@@ -80,6 +80,13 @@ export function ExportPanel({project,scenes,exports,globalBusy,refresh,timelineV
       {(selected.result.timelineVersion??0)!==timelineVersion&&<p className="message">Timeline changed since this render. It is still playable, but export again for the current timeline.</p>}
       <ExportVideo key={selected.id} item={selected}/>
       <small>{selected.result.width}×{selected.result.height} · {selected.options.fps} fps · {selected.result.seconds.toFixed(2)}s · {selected.result.audio?'Audio':'Silent'}</small>
+      {selected.result.quality&&<details><summary>Output checks and render metrics</summary>
+        <ul className="art-links"><li>{selected.result.quality.frameSamples} sampled frames · {selected.result.quality.nearBlackSamples} nearly black</li>
+          <li>{selected.result.quality.peakDb===null?'Audio peak not measured':selected.result.quality.peakDb+' dBFS audio peak'} · {selected.result.quality.captionCount} caption cues</li>
+          <li>{selected.result.quality.stagedDistinct} unique assets staged for {selected.result.quality.assetReferences} references · {selected.result.quality.wallSeconds}s to render and verify</li>
+          {selected.result.quality.concerns.map(item=><li key={item}>{item}</li>)}</ul>
+        <small>These are local technical checks, not a rating of motion, story or visual quality.</small>
+      </details>}
       <div className="inline"><a href={'/api/exports/'+selected.id+'/mp4'} download="Wanderer-export.mp4"><Download size={15}/> Download MP4</a>
       {selected.result.srt&&<a href={'/api/exports/'+selected.id+'/srt'} download="Wanderer-captions.srt">Download SRT</a>}</div>
     </section>:<p className="muted">No verified project render yet.</p>}

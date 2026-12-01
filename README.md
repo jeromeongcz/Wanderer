@@ -17,7 +17,7 @@ Support original short stories and series, magic and superpowers, folklore, myst
 - [Agent instructions](AGENTS.md)
 - [Progress](PROGRESS.md)
 
-## Run the Phase 1 foundation
+## Run the local studio
 
 Requires Node.js 24 or newer. Install and start from this repository:
 
@@ -29,6 +29,15 @@ npm run server
 
 Open `http://127.0.0.1:4317`. For local UI development run `npm run server -- --dev` and, in another terminal, `npm run dev`, then open `http://127.0.0.1:5173`. Run one server per workspace. Projects, scenes, jobs, notifications, and original preview bytes live in the ignored `workspace/` directory (or `WANDERER_DATA_DIR` if set). Browser appearance and provider display defaults are stored on the current browser.
 
-Create a video project, save Creative Studio notes, add a scene in Visuals & Animation, and import a local JPG, PNG, WebP, MP4 or WebM (up to 128 MB). A supported video plays and seeks without regeneration. Read the [Phase 1 report](docs/PHASE-1.md) for verification and scope.
+Create a video project, save Creative Studio notes, add a scene in Visuals & Animation, and import a local JPG, PNG, WebP, MP4 or WebM (up to 128 MB). A supported video plays and seeks without regeneration. You can also use local raster plates, the approved asset library, scene motion and sound, the timeline, and native MP4 export.
 
-The prototype is loopback-only. Remote service management and Tailscale are not part of this phase. Wander Studio is independent. Live AI routing, generation, final composition and export are later phases.
+The prototype is loopback-only. Remote service management and Tailscale are not part of this phase. Wander Studio is independent. Native MP4 needs FFmpeg/FFprobe and working Chromium (set `HYPERFRAMES_BROWSER_PATH` if needed). English local voice is optional and uses Flite SLT; importing your own finished voice needs no TTS engine. AI planning is optional and never required for these local paths.
+
+## Verified benchmarks and rollout
+
+- [Phase 10 benchmark and acceptance report](docs/PHASE-10.md)
+- [Native B01–B04 benchmark source and report](benchmarks/phase0)
+- [Provider configuration and pending authenticated checks](docs/PHASE-2.md)
+- [Phase status](PROGRESS.md)
+
+The final feature branch includes the preceding app phases and the exact original Phase 0 benchmark fixtures. Running benchmarks only calls local tooling. No developer or personal credentials are included.

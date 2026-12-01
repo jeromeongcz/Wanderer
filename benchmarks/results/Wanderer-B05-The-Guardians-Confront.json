@@ -1,0 +1,28 @@
+{
+  "mode": "b05",
+  "filename": "Wanderer-B05-The-Guardians-Confront",
+  "result": {
+    "width": 1280,
+    "height": 720,
+    "seconds": 15,
+    "frames": 360,
+    "audio": true,
+    "srt": false,
+    "bytes": 7326636,
+    "timelineVersion": 0,
+    "quality": {
+      "frameSamples": 60,
+      "nearBlackSamples": 0,
+      "longestNearBlackSeconds": 0,
+      "peakDb": -6.9,
+      "maxSilence": null,
+      "captionCount": 6,
+      "stagedDistinct": 7,
+      "assetReferences": 9,
+      "wallSeconds": 34.86,
+      "concerns": []
+    }
+  },
+  "imagesGeneratedByProvider": 0,
+  "textProviderRequests": 0
+}

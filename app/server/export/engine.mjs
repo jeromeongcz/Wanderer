@@ -74,7 +74,7 @@ export async function createExporter({store,dir,media,publish,motion,sound,creat
     const opts=optionsInput(optsValue);
     const manifest=snapshot(id,opts);
     const timelineVersion=timeline.read(id).version;
-    const fingerprint=createHash('sha256').update(JSON.stringify(['export-v1',manifest])).digest('hex');
+    const fingerprint=createHash('sha256').update(JSON.stringify(['export-v2',manifest])).digest('hex');
     const cached=get("SELECT id,result FROM export_jobs WHERE project_id=? AND fingerprint=? AND state='completed' ORDER BY created DESC LIMIT 1",id,fingerprint);
     if(cached&&await stat(join(output,cached.id+'.mp4')).catch(()=>null)){
       run('UPDATE export_jobs SET result=? WHERE id=?',JSON.stringify({...parse(cached.result),timelineVersion}),cached.id);
@@ -124,7 +124,7 @@ export async function createExporter({store,dir,media,publish,motion,sound,creat
         if(r.srt)await writeFile(subtitle,r.srt,{mode:0o600,flag:'wx'});
         controller.signal.throwIfAborted();
         const {size}=await stat(final);
-        const result={width:r.width,height:r.height,seconds:r.seconds,frames:r.frames,audio:r.audio,srt:!!r.srt,bytes:size,timelineVersion};
+        const result={width:r.width,height:r.height,seconds:r.seconds,frames:r.frames,audio:r.audio,srt:!!r.srt,bytes:size,timelineVersion,quality:r.quality??null};
         tx(()=>{
           run("UPDATE export_jobs SET state='completed',stage='Export ready',done=?,total=?,result=?,updated=? WHERE id=?",
             r.frames,r.frames,JSON.stringify(result),Date.now(),job);

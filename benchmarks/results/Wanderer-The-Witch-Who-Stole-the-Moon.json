@@ -1,0 +1,29 @@
+{
+  "wallSeconds": 292.83,
+  "sourceStorySeconds": 60,
+  "sample": "Wanderer-The-Witch-Who-Stole-the-Moon.mp4",
+  "textProviderRequests": 0,
+  "imageProviderRequests": 0,
+  "result": {
+    "width": 1920,
+    "height": 1080,
+    "seconds": 60,
+    "frames": 1800,
+    "audio": true,
+    "srt": false,
+    "bytes": 85193180,
+    "timelineVersion": 0,
+    "quality": {
+      "frameSamples": 240,
+      "nearBlackSamples": 0,
+      "longestNearBlackSeconds": 0,
+      "peakDb": -6.9,
+      "maxSilence": null,
+      "captionCount": 15,
+      "stagedDistinct": 15,
+      "assetReferences": 18,
+      "wallSeconds": 291.53,
+      "concerns": []
+    }
+  }
+}
