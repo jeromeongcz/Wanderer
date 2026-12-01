@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createStore } from './store.mjs';
+import { createArtwork } from './artwork/library.mjs';
 import { createCreative } from './creative/engine.mjs';
 import { formats, kinds } from '../shared/model.ts';
 
@@ -74,15 +75,18 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
   const notice = (job, title, detail) => run('INSERT INTO notices VALUES (?,?,?,?,?,0)',
     randomUUID(),job,title,detail,Date.now());
   const creative=createCreative({store,publish,adapters:creativeAdapters});
+  const artwork=createArtwork({store,media,publish});
   const getJob = id => get('SELECT * FROM jobs WHERE id=?',id);
   const bootstrap = () => {
     const {jobs,notices,unread,...creativeState}=creative.stats();
+    const artIds=artwork.jobIds();
     return ({
     ...creativeState,
+    library:artwork.list(),artLayers:artwork.layers(),
     projects: all('SELECT * FROM projects ORDER BY updated DESC'),
     scenes: all('SELECT * FROM scenes ORDER BY created, rowid'),
     assets: all('SELECT * FROM assets ORDER BY created DESC'),
-    jobs: [...jobs,...all('SELECT * FROM jobs ORDER BY created DESC LIMIT 150')].sort((a,b)=>b.created-a.created),
+    jobs: [...jobs,...all('SELECT * FROM jobs ORDER BY created DESC LIMIT 150').map(j=>({...j,localArtwork:artIds.has(j.id)}))].sort((a,b)=>b.created-a.created),
     notices: [...notices,...all('SELECT * FROM notices ORDER BY created DESC LIMIT 100')].sort((a,b)=>b.created-a.created),
     unread: unread+get('SELECT count(*) AS count FROM notices WHERE seen=0').count,
   });};
@@ -217,6 +221,15 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       res.once('close',()=>{clearInterval(keep);streams.delete(res);});
       return;
     }
+    const promote=idRoute('assets','/library').exec(p);
+    if(method==='POST'&&promote)return reply(res,200,await artwork.promote(promote[1],await jsonBody(req)));
+    const review=idRoute('library','/approve').exec(p);
+    if(method==='POST'&&review)return reply(res,200,artwork.approve(review[1]));
+    const art=idRoute('scenes','/artwork/(generate|attach|prompt|detach)').exec(p);
+    if(method==='POST'&&art){
+      const [,id,op]=art,b=await jsonBody(req);
+      return reply(res,op==='prompt'?200:202,op==='prompt'?artwork.prompt(id):op==='attach'?artwork.attach(id,b.id):op==='detach'?artwork.detach(id,b.id):artwork.generate(id,b));
+    }
     if(method==='POST'&&p==='/api/ai/catalog'){
       const b=await jsonBody(req);
       return reply(res,200,{models:await creative.catalog(b.provider,true,b.test===true)});
@@ -264,7 +277,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     if (method==='POST'&&match) return receive(req,res,match[1],url);
     match=idRoute('jobs','/cancel').exec(p);
     if (method==='POST'&&match) {
-      if(creative.cancel(match[1])) return reply(res,202,{});
+      if(creative.cancel(match[1])||artwork.cancel(match[1])) return reply(res,202,{});
       const active=uploads.get(match[1]);
       if (!active || getJob(match[1])?.state!=='running') throw new Fault(409,'This import is no longer running.');
       active.cancelled=true;
@@ -335,7 +348,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       for (const res of streams) res.end();
       for (const active of uploads.values()) active.req.destroy();
       await new Promise((ok,fail)=>server.close(err=>err?fail(err):ok()));
-      await creative.close();
+      await Promise.all([creative.close(),artwork.close()]);
       while (uploads.size) await new Promise(ok=>setTimeout(ok,10));
       store.close();
     },

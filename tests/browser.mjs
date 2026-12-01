@@ -92,6 +92,21 @@ try {
   await page.getByRole('button',{name:'Continue to Visuals'}).click();
   await page.getByText('1 of 2 scenes have a preview').waitFor();
   await page.locator('.scene-card').getByText('The roots stir').waitFor();
+  await page.getByRole('button',{name:/The roots stir/}).click();
+  await page.getByRole('button',{name:'Create local raster'}).click();
+  await page.getByText('2 of 2 scenes have a preview').waitFor();
+  await page.locator('.preview img').waitFor();
+  await page.waitForFunction(()=>document.querySelector('.preview img')?.naturalWidth===960);
+  await page.getByRole('button',{name:'Save to library',exact:true}).click();
+  await page.getByLabel('Library title').fill('The Moon');
+  await page.getByLabel('License or rights note').fill('Original procedural artwork');
+  await page.getByRole('button',{name:'Save asset for review'}).click();
+  await page.getByText('Saved as a draft. Open Assets to review and approve it.').waitFor();
+  await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Assets',exact:true}).click();
+  await page.getByRole('button',{name:'Approve asset'}).click();
+  await page.getByText('1 approved',{exact:true}).waitFor();
+  await page.goto(savedUrl);
+  await page.getByText('2 of 2 scenes have a preview').waitFor();
   await page.setViewportSize({width:390,height:844});
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await page.getByRole('button',{name:/Jobs \(0 active/}).click();
@@ -101,7 +116,7 @@ try {
   await page.getByRole('button',{name:'Continue to Export'}).click();
   await page.getByText('Native production export is a later phase.').waitFor();
   assert.deepEqual(crashes,[]);
-  console.log(`Browser checks passed: five steps, persisted ${sample?'MP4 playback/seek':'image preview'}, notifications, queue, theme, simulated AI route and active job, edited/approved storyboard, mobile layout`);
+  console.log(`Browser checks passed: five steps, persisted ${sample?'MP4 playback/seek':'image preview'}, notifications, queue, theme, simulated AI route and active job, edited/approved storyboard, local raster and asset approval, mobile layout`);
 }finally{
   await browser?.close();
   await server.close();
