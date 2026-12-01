@@ -1,0 +1,174 @@
+import { randomUUID,createHash } from 'node:crypto';
+import { open, rename, readFile, rm, mkdtemp } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { spawn } from 'node:child_process';
+import { CreativeError } from '../creative/providers.mjs';
+import { defaultSound,effects,slots } from '../../shared/sound.ts';
+const err=(status,message)=>new CreativeError(status,message);
+const flite=fileURLToPath(new URL('./flite.py',import.meta.url));
+const check=(v,a,b)=>typeof v==='number'&&Number.isFinite(v)&&v>=a&&v<=b;
+export function soundSpec(raw){
+  if(!raw||!effects.includes(raw.effect)||typeof raw.color!=='string'||!/^#[0-9a-f]{6}$/i.test(raw.color)||
+    !check(raw.strength,0,1)||!check(raw.speed,.25,3)||!check(raw.scale,.2,2)||!check(raw.x,0,1)||!check(raw.y,0,1)||
+    !check(raw.start,0,60)||!check(raw.duration,.25,60)||!check(raw.voiceOffset,0,30)||
+    typeof raw.captions!=='boolean'||typeof raw.speaker!=='boolean'||typeof raw.ducking!=='boolean'||
+    !['voiceGain','bedGain','effectGain'].every(k=>check(raw[k],0,1))||
+    raw.voiceGain+raw.bedGain+raw.effectGain>1.00001)throw err(400,'Use valid effect and volume controls. The gains must add up to 100% or less.');
+  return Object.fromEntries(Object.keys(defaultSound).map(k=>[k,raw[k]]));
+}
+const sine=(f,t)=>Math.sin(f*t*2*Math.PI);
+export function synthAmbience(duration,seed=43){
+  const rate=24000,len=Math.floor(rate*duration)*2;
+  const buff=Buffer.alloc(len+44);
+  buff.write('RIFF');buff.writeUInt32LE(len+36,4);buff.write('WAVEfmt ',8);buff.writeUInt32LE(16,16);buff.writeUInt16LE(1,20);
+  buff.writeUInt16LE(1,22);buff.writeUInt32LE(rate,24);buff.writeUInt32LE(rate*2,28);buff.writeUInt16LE(2,32);
+  buff.writeUInt16LE(16,34);buff.write('data',36);buff.writeUInt32LE(len,40);
+  let slow=0;
+  for(let i=0;i<len/2;i++){
+    const t=i/rate;seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+    slow=slow*.95+.05*((seed&65535)/32768-1);
+    const envelope=Math.max(0,Math.min(1,t/.22,(duration-t)/.55));
+    const windy=.125*slow*(.5+.5*sine(.27,t));const bass=.068*sine(55,t)+.038*sine(82.4,t);
+    const bells=.055*sine(328,t)*Math.exp(-((t+.45)%2.65)*3.3)+.028*sine(492,t)*Math.exp(-((t+1.55)%2.65)*4);
+    buff.writeInt16LE(Math.round((windy+bass+bells)*envelope*32767),44+2*i);
+  }
+  return buff;
+}
+export function captionCues(text,seconds,phones){
+  const chunks=[];
+  for(const sentence of text.match(/[^.!?]+[.!?]*/g)??[text]){
+    let line='';
+    for(const word of sentence.trim().split(/\s+/)){
+      if(line&&(line+' '+word).length>42){chunks.push(line);line='';}
+      if(word)line+=(line?' ':'')+word;
+    }
+    if(line)chunks.push(line);
+  }
+  const weight=chunks.map(c=>c.split(/\s+/).length);
+  const total=weight.reduce((a,b)=>a+b,0);
+  const pauses=phones.filter(([a,b,p])=>p==='pau'&&a>.1&&b<seconds-.08&&b-a>.075);
+  const matched=pauses.length===chunks.length-1;
+  let cumulative=0;
+  return chunks.map((text,i)=>{
+    const estimated=seconds*cumulative/total;cumulative+=weight[i];
+    const start=matched?(i?pauses[i-1][1]:(phones[0]?.[2]==='pau'?phones[0][1]:0)):estimated;
+    const end=matched?(i<pauses.length?pauses[i][0]:seconds):seconds*cumulative/total;
+    return {start,end,text};
+  });
+}
+export function runSpeech(text,signal){
+  return (async()=>{
+    const cwd=await mkdtemp(join(tmpdir(),'wanderer-speech-'));
+    try{
+      const timeout=AbortSignal.any([signal,AbortSignal.timeout(15_000)]);
+      await new Promise((resolve,reject)=>{
+        const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>/^(PATH|HOME|LANG|LC_[A-Z]+|TMPDIR|SystemRoot)$/.test(k)));
+        const child=spawn('python3',[flite,cwd],{cwd,env,signal:timeout,stdio:['pipe','ignore','ignore']});
+        child.once('error',()=>reject(err(503,'Local Flite is unavailable. Import a finished voice track instead.')));
+        child.once('close',code=>code===0?resolve():reject(err(503,'Local Flite could not synthesize this line. Check the Flite voice installation.')));
+        child.stdin.on('error',()=>{});child.stdin.end(text);
+      });
+      const [bytes,info]=await Promise.all([readFile(join(cwd,'voice.wav')),readFile(join(cwd,'speech.json'),'utf8')]);
+      const v=JSON.parse(info);
+      if(!check(v.seconds,0,60)||!Array.isArray(v.phones)||bytes.length>5_000_000)throw err(400,'The line exceeds the local voice duration limit.');
+      return {bytes,duration:v.seconds,phones:v.phones,captions:captionCues(text,v.seconds,v.phones),text};
+    }finally{await rm(cwd,{recursive:true,force:true});}
+  })();
+}
+
+export function createSound({store,media,publish}){
+  const {get,all,run,tx}=store;
+  store.exec(`
+    CREATE TABLE IF NOT EXISTS scene_sound (
+      scene_id TEXT PRIMARY KEY REFERENCES scenes(id), spec TEXT NOT NULL, version INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS sound_tracks (
+      id TEXT PRIMARY KEY,scene_id TEXT NOT NULL REFERENCES scenes(id),slot TEXT NOT NULL,
+      asset_id TEXT NOT NULL REFERENCES assets(id),duration REAL,phones TEXT NOT NULL,captions TEXT NOT NULL,
+      text TEXT,cache_key TEXT, UNIQUE(scene_id,slot));
+    CREATE TABLE IF NOT EXISTS sound_jobs (job_id TEXT PRIMARY KEY REFERENCES jobs(id));
+  `);
+  const active=new Map();
+  const exists=id=>{if(!get('SELECT id FROM scenes WHERE id=?',id))throw err(404,'Scene not found.');};
+  function read(id){
+    const cfg=get('SELECT * FROM scene_sound WHERE scene_id=?',id);
+    const tracks=all('SELECT id,slot,asset_id,duration,phones,captions,text FROM sound_tracks WHERE scene_id=?',id)
+      .map(t=>({...t,phones:JSON.parse(t.phones),captions:JSON.parse(t.captions)}));
+    return {spec:cfg?JSON.parse(cfg.spec):defaultSound,tracks,version:cfg?.version??0};
+  }
+  const list=()=>Object.fromEntries(all(`SELECT scene_id FROM scene_sound UNION SELECT scene_id FROM sound_tracks`).map(({scene_id})=>[scene_id,read(scene_id)]));
+  const jobIds=()=>new Set(all('SELECT job_id FROM sound_jobs').map(x=>x.job_id));
+  function save(id,b){
+    exists(id);
+    const c=read(id);
+    if(b.version!==c.version)throw err(409,'Sound settings changed. Reopen the scene before saving.');
+    const cfg=soundSpec(b.spec);
+    run(`INSERT INTO scene_sound VALUES (?,?,?) ON CONFLICT(scene_id) DO UPDATE SET spec=excluded.spec,version=excluded.version`,
+      id,JSON.stringify(cfg),c.version+1);
+    publish();return read(id);
+  }
+  function writeTrack(scene,slot,asset,{duration=null,phones=[],captions=[],text=null,cacheKey=null}={}){
+    if(!slots.includes(slot))throw err(400,'Choose a sound track.');
+    run(`INSERT INTO sound_tracks VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(scene_id,slot) DO UPDATE SET
+      asset_id=excluded.asset_id,duration=excluded.duration,phones=excluded.phones,captions=excluded.captions,text=excluded.text,cache_key=excluded.cache_key`,
+      randomUUID(),scene,slot,asset,duration,JSON.stringify(phones),JSON.stringify(captions),text,cacheKey);
+  }
+  const note=(id,title,detail)=>run('INSERT INTO notices VALUES (?,?,?,?,?,0)',randomUUID(),id,title,detail,Date.now());
+  function synth(scene,b){
+    exists(scene);
+    if(get("SELECT id FROM jobs WHERE scene_id=? AND state='running'",scene))throw err(409,'This scene already has an active job.');
+    if(!['voice','bed'].includes(b.slot))throw err(400,'Choose local voice or ambience.');
+    const voice=b.slot==='voice';
+    const input=voice?(typeof b.text==='string'?b.text.trim():''):b.seconds;
+    if(voice?(input.length<1||input.length>600):!check(input,1,60))throw err(400,voice?'Enter a line from 1 to 600 characters.':'Set a duration from 1 to 60 seconds.');
+    const cacheKey=createHash('sha256').update(JSON.stringify(['sound-v1',b.slot,input])).digest('hex');
+    if(get('SELECT id FROM sound_tracks WHERE scene_id=? AND slot=? AND cache_key=?',scene,b.slot,cacheKey))return {reused:true};
+    const job=randomUUID(),id=randomUUID(),controller=new AbortController(),name=voice?'Local narration.wav':'Moonlit ambience.wav';
+    const path=join(media,id),tmp=path+'.part';
+    tx(()=>{
+      run('INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?,?,?)',job,scene,name,'running',voice?'Synthesizing local voice':'Preparing local ambience',null,null,Date.now(),Date.now(),null);
+      run('INSERT INTO sound_jobs VALUES (?)',job);
+    });
+    const task={controller,promise:null};active.set(job,task);publish();
+    task.promise=(async()=>{
+      let saved=false;
+      try{
+        // Yield so the job can be observed before generating local samples.
+        await new Promise(resolve=>setImmediate(resolve));
+        const data=voice?await runSpeech(input,controller.signal):{bytes:synthAmbience(input),duration:input};
+        controller.signal.throwIfAborted();
+        const fd=await open(tmp,'wx',0o600);
+        try{await fd.writeFile(data.bytes);await fd.sync();}finally{await fd.close();}
+        await rename(tmp,path);
+        controller.signal.throwIfAborted();
+        tx(()=>{
+          run('INSERT INTO assets VALUES (?,?,?,?,?,?)',id,scene,name,'audio/wav',data.bytes.length,Date.now());
+          writeTrack(scene,b.slot,id,{...data,cacheKey});
+          run("UPDATE jobs SET state='completed',stage='Saved',updated=? WHERE id=?",Date.now(),job);
+          note(job,'Sound ready',name+' is ready to audition.');
+        });
+        saved=true;
+      }catch(e){
+        const cancelled=controller.signal.aborted;
+        const detail=cancelled?'Audio cancelled. Previous track was kept.':e instanceof CreativeError?e.message:'Could not prepare local audio.';
+        tx(()=>{
+          run('UPDATE jobs SET state=?,stage=?,detail=?,updated=? WHERE id=?',cancelled?'cancelled':'failed',cancelled?'Cancelled':'Sound not saved',detail,Date.now(),job);
+          note(job,cancelled?'Sound cancelled':'Sound failed',detail);
+        });
+      }finally{
+        if(!saved)await rm(path,{force:true}).catch(()=>{});
+        await rm(tmp,{force:true}).catch(()=>{});
+        active.delete(job);publish();
+      }
+    })();
+    return {id:job};
+  }
+  function remove(scene,slot){
+    exists(scene);if(!slots.includes(slot))throw err(400,'Choose a track.');
+    run('DELETE FROM sound_tracks WHERE scene_id=? AND slot=?',scene,slot);publish();return {};
+  }
+  return {read,list,jobIds,save,synth,writeTrack,remove,
+    cancel(id){const t=active.get(id);if(!t)return false;t.controller.abort();return true;},
+    async close(){const rows=[...active.values()];for(const t of rows)t.controller.abort();await Promise.allSettled(rows.map(t=>t.promise));}};
+}

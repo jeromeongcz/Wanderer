@@ -5,6 +5,8 @@ import { randomUUID } from 'node:crypto';
 import { extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createStore } from './store.mjs';
+import { createSound } from './audio/engine.mjs';
+import { slots } from '../shared/sound.ts';
 import { createMotion } from './motion.mjs';
 import { createArtwork } from './artwork/library.mjs';
 import { createCreative } from './creative/engine.mjs';
@@ -56,6 +58,8 @@ function validSignature(header, mime) {
     'image/png': () => header.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])),
     'image/webp': () => header.subarray(0,4).toString()==='RIFF' && header.subarray(8,12).toString()==='WEBP',
     'video/mp4': () => header.subarray(4,8).toString()==='ftyp',
+    'audio/wav': () => header.subarray(0,4).toString()==='RIFF' && header.subarray(8,12).toString()==='WAVE',
+    'audio/mpeg': () => header.subarray(0,3).toString()==='ID3' || (header[0]===255&&(header[1]&224)===224),
     'video/webm': () => header.subarray(0,4).equals(Buffer.from([26,69,223,163])) && header.includes(Buffer.from('webm')),
   })[mime]?.() ?? false;
 }
@@ -78,18 +82,19 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
   const creative=createCreative({store,publish,adapters:creativeAdapters});
   const artwork=createArtwork({store,media,publish});
   const motion=createMotion({store,publish});
+  const sound=createSound({store,media,publish});
   const getJob = id => get('SELECT * FROM jobs WHERE id=?',id);
   const bootstrap = () => {
     const {jobs,notices,unread,...creativeState}=creative.stats();
-    const artIds=artwork.jobIds();
+    const artIds=artwork.jobIds(), soundIds=sound.jobIds();
     return ({
     ...creativeState,
-    motion:motion.list(),
+    motion:motion.list(),sound:sound.list(),
     library:artwork.list(),artLayers:artwork.layers(),
     projects: all('SELECT * FROM projects ORDER BY updated DESC'),
     scenes: all('SELECT * FROM scenes ORDER BY created, rowid'),
     assets: all('SELECT * FROM assets ORDER BY created DESC'),
-    jobs: [...jobs,...all('SELECT * FROM jobs ORDER BY created DESC LIMIT 150').map(j=>({...j,localArtwork:artIds.has(j.id)}))].sort((a,b)=>b.created-a.created),
+    jobs: [...jobs,...all('SELECT * FROM jobs ORDER BY created DESC LIMIT 150').map(j=>({...j,localArtwork:artIds.has(j.id)||soundIds.has(j.id)}))].sort((a,b)=>b.created-a.created),
     notices: [...notices,...all('SELECT * FROM notices ORDER BY created DESC LIMIT 100')].sort((a,b)=>b.created-a.created),
     unread: unread+get('SELECT count(*) AS count FROM notices WHERE seen=0').count,
   });};
@@ -97,9 +102,10 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
   let closing = false;
   let ready = false;
 
-  async function receive(req,res,sceneId,url) {
+  async function receive(req,res,sceneId,url,slot=null) {
     const scene = expect(get('SELECT * FROM scenes WHERE id=?',sceneId),'Scene');
-    const mime = member(req.headers['content-type'],allowed,'media type');
+    if(slot!==null)member(slot,slots,'sound track');
+    const mime = member(req.headers['content-type'],slot?['audio/wav','audio/mpeg']:allowed,'media type');
     const size = Number(req.headers['content-length']);
     if (!Number.isSafeInteger(size) || size<16 || size>MAX) throw new Fault(413,'Choose a file from 16 bytes to 128 MB.');
     let name;
@@ -109,6 +115,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       throw new Fault(409,'This scene already has an active import.');
     const retry = url.searchParams.get('retry');
     let job = randomUUID();
+    if (retry&&slot)throw new Fault(400,'Retry an audio upload from the selected track.');
     if (retry) {
       const previous = expect(getJob(retry),'Job');
       if (previous.scene_id!==scene.id || !['failed','cancelled','interrupted'].includes(previous.state) || previous.name!==name)
@@ -116,7 +123,10 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       job=retry;
       run("UPDATE jobs SET state='running',stage='Receiving file',done=0,total=?,created=?,updated=?,detail=NULL WHERE id=?",size,Date.now(),Date.now(),job);
     } else {
-      run('INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?,?,?)',job,scene.id,name,'running','Receiving file',0,size,Date.now(),Date.now(),null);
+      tx(()=>{
+        run('INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?,?,?)',job,scene.id,name,'running','Receiving file',0,size,Date.now(),Date.now(),null);
+        if(slot)run('INSERT INTO sound_jobs VALUES (?)',job);
+      });
     }
     const active = { cancelled:false, req };
     uploads.set(job,active);
@@ -149,10 +159,11 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       tx(() => {
         const now = Date.now();
         run('INSERT INTO assets VALUES (?,?,?,?,?,?)',asset,scene.id,name,mime,size,now);
-        run('UPDATE scenes SET asset_id=? WHERE id=?',asset,scene.id);
+        if(slot)sound.writeTrack(scene.id,slot,asset);
+        else run('UPDATE scenes SET asset_id=? WHERE id=?',asset,scene.id);
         run('UPDATE projects SET updated=? WHERE id=?',now,scene.project_id);
         run("UPDATE jobs SET state='completed',stage='Saved',done=?,updated=? WHERE id=?",size,now,job);
-        notice(job,'Preview imported',`${name} is saved in ${scene.title}.`);
+        notice(job,slot?'Sound imported':'Preview imported',`${name} is saved in ${scene.title}.`);
       });
       committed=true;
       publish();
@@ -224,6 +235,13 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       res.once('close',()=>{clearInterval(keep);streams.delete(res);});
       return;
     }
+    const audioUpload=idRoute('scenes','/sound/import/(voice|bed|effect)').exec(p);
+    if(method==='POST'&&audioUpload)return receive(req,res,audioUpload[1],url,audioUpload[2]);
+    const soundAction=idRoute('scenes','/sound/(save|synthesize|remove)').exec(p);
+    if(method==='POST'&&soundAction){
+      const [,id,op]=soundAction,b=await jsonBody(req);
+      return reply(res,op==='synthesize'?202:200,op==='save'?sound.save(id,b):op==='remove'?sound.remove(id,b.slot):sound.synth(id,b));
+    }
     const moving=idRoute('scenes','/motion/(save|approve)').exec(p);
     if(method==='POST'&&moving)return reply(res,200,motion.save(moving[1],await jsonBody(req),moving[2]==='approve'));
     const promote=idRoute('assets','/library').exec(p);
@@ -282,7 +300,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     if (method==='POST'&&match) return receive(req,res,match[1],url);
     match=idRoute('jobs','/cancel').exec(p);
     if (method==='POST'&&match) {
-      if(creative.cancel(match[1])||artwork.cancel(match[1])) return reply(res,202,{});
+      if(creative.cancel(match[1])||artwork.cancel(match[1])||sound.cancel(match[1])) return reply(res,202,{});
       const active=uploads.get(match[1]);
       if (!active || getJob(match[1])?.state!=='running') throw new Fault(409,'This import is no longer running.');
       active.cancelled=true;
@@ -353,7 +371,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       for (const res of streams) res.end();
       for (const active of uploads.values()) active.req.destroy();
       await new Promise((ok,fail)=>server.close(err=>err?fail(err):ok()));
-      await Promise.all([creative.close(),artwork.close()]);
+      await Promise.all([creative.close(),artwork.close(),sound.close()]);
       while (uploads.size) await new Promise(ok=>setTimeout(ok,10));
       store.close();
     },

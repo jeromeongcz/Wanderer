@@ -3,6 +3,8 @@ import { ArrowRight, Check, Play, Pause, Plus } from 'lucide-react';
 import { request } from './api.ts';
 import { Progress } from './progress.tsx';
 import { actions, bound, cameras, defaultTrack, entrances, inspectMotion, motionDefault } from '../shared/motion.ts';
+import { duckByVoice } from '../shared/sound.ts';
+import type { SceneSound, Slot } from '../shared/sound.ts';
 import { drawMotion } from '../shared/draw-motion.ts';
 import type { MotionRecord, MotionSpec, MotionTrack } from '../shared/motion.ts';
 import type { FrameAssets } from '../shared/draw-motion.ts';
@@ -15,8 +17,8 @@ const loadImage=(id:string)=>new Promise<HTMLImageElement>((resolve,reject)=>{
 });
 const clampPosition=(n:number)=>Math.round(bound(n,.05,.95)*1000)/1000;
 
-export function MotionEditor({project,scene,asset,library,links,saved,refresh}:{
-  project:Project;scene:Scene;asset?:Asset;library:LibraryEntry[];links:ArtLayer[];saved?:MotionRecord;refresh:()=>void;
+export function MotionEditor({project,scene,asset,library,links,saved,sound,refresh}:{
+  project:Project;scene:Scene;asset?:Asset;library:LibraryEntry[];links:ArtLayer[];saved?:MotionRecord;sound?:SceneSound;refresh:()=>void;
 }){
   const [record,setRecord]=useState<MotionRecord>(saved??{version:0,spec:motionDefault,approved:null,stale:false});
   const [spec,setSpec]=useState(record.spec);
@@ -29,6 +31,8 @@ export function MotionEditor({project,scene,asset,library,links,saved,refresh}:{
   const [assets,setAssets]=useState<FrameAssets>();
   const canvas=useRef<HTMLCanvasElement>(null);
   const clock=useRef(time);
+  const audio=useRef(new Map<Slot,HTMLAudioElement>());
+  const warned=useRef(false);
   const dragging=useRef<{pointer:number;dx:number;dy:number}|null>(null);
   const byId=library.filter(x=>links.some(l=>l.scene_id===scene.id&&l.item_id===x.id)&&x.approved&&x.mime.startsWith('image/'));
   const cast=byId.filter(x=>x.role==='Character');
@@ -53,27 +57,54 @@ export function MotionEditor({project,scene,asset,library,links,saved,refresh}:{
     void load();return()=>{live=false;};
   },[fingerprint]); // image bytes are immutable and keyed by their stored IDs
 
+  useEffect(()=>{
+    const set=new Map<Slot,HTMLAudioElement>();
+    for(const row of sound?.tracks??[]){
+      const a=new Audio('/api/assets/'+row.asset_id);a.preload='metadata';set.set(row.slot,a);
+    }
+    audio.current=set;warned.current=false;
+    return()=>{for(const a of set.values()){a.pause();a.removeAttribute('src');a.load();}audio.current.clear();};
+  },[sound?.tracks.map(t=>t.asset_id).join(',')]);
+
+  function sync(t:number,go:boolean){
+    if(!sound)return;
+    const voice=sound.tracks.find(x=>x.slot==='voice');
+    const voiceElement=audio.current.get('voice');
+    const known=voice&&voice.duration===null&&voiceElement&&Number.isFinite(voiceElement.duration)?{...voice,duration:voiceElement.duration}:voice;
+    for(const [slot,player] of audio.current){
+      if(!go){player.pause();continue;}
+      const seek=t-(slot==='voice'?sound.spec.voiceOffset:0);
+      const active=seek>=0&&(!Number.isFinite(player.duration)||seek<player.duration-.01);
+      if(!active){player.pause();continue;}
+      const v=slot==='voice'?sound.spec.voiceGain:slot==='bed'?sound.spec.bedGain*duckByVoice(sound.spec,known,t):sound.spec.effectGain;
+      player.volume=bound(v);
+      if(player.readyState>=1&&Math.abs(player.currentTime-seek)>.13)player.currentTime=seek;
+      if(player.paused)void player.play().catch(()=>{
+        if(!warned.current){warned.current=true;setSceneError('The browser could not play a scene track. Audition it from Effects & Sound.');}
+      });
+    }
+  }
   function at(t:number){clock.current=t;setTime(t);}
   function frame(t:number){
     const c=canvas.current?.getContext('2d');
-    if(c&&assets)drawMotion(c,c.canvas.width,c.canvas.height,spec,assets,t);
+    if(c&&assets)drawMotion(c,c.canvas.width,c.canvas.height,spec,{...assets,sound},t);
   }
   useEffect(()=>{
     let handle=0,last=0;
-    frame(clock.current);
+    frame(clock.current);sync(clock.current,playing);
     if(playing) {
       const tick=(ms:number)=>{
         if(last) {
           const next=clock.current+(ms-last)/1000;
           if(next>=spec.seconds){at(spec.seconds);frame(spec.seconds);play(false);return;}
-          at(next);frame(next);
+          at(next);frame(next);sync(next,true);
         }
         last=ms;handle=requestAnimationFrame(tick);
       };
       handle=requestAnimationFrame(tick);
     }
     return()=>cancelAnimationFrame(handle);
-  },[assets,spec,playing]);
+  },[assets,spec,playing,sound?.version,sound?.tracks.map(t=>t.asset_id).join(',')]);
   function updateTrack(id:string,patch:Partial<MotionTrack>){setSpec(old=>({...old,tracks:old.tracks.map(t=>t.id===id?{...t,...patch}:t)}));}
   async function save(approve:boolean){
     setBusy(approve?'Approving motion':'Saving motion');setError('');
@@ -111,7 +142,7 @@ export function MotionEditor({project,scene,asset,library,links,saved,refresh}:{
         <div className="inline motion-transport">
           <button aria-label={playing?'Pause motion':'Play motion'} onClick={()=>{
             if(playing){play(false);return;}
-            if(clock.current>=spec.seconds-.03)at(0);play(true);
+            if(clock.current>=spec.seconds-.03)at(0);sync(clock.current,true);play(true);
           }}>{playing?<Pause size={17}/>:<Play size={17}/>}</button>
           <input aria-label="Motion timeline" type="range" min={0} max={spec.seconds} step={1/30} value={time}
             onChange={e=>{play(false);const t=Number(e.target.value);at(t);frame(t);}}/>

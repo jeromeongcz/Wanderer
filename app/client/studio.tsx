@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, Bell, Check, ChevronRight, CircleAlert, Clapperb
   Image, Layers, Menu, Palette, Plus, Settings as Gear, Sparkles, Upload, X } from 'lucide-react';
 import { accepted, request, upload } from './api.ts';
 import { Elapsed, JobProgress, Progress } from './progress.tsx';
+import { SoundEditor } from './sound.tsx';
 import { MotionEditor } from './motion.tsx';
 import { Artwork, ArtworkLibrary } from './artwork.tsx';
 import { AiSettings } from './ai-settings.tsx';
@@ -12,7 +13,7 @@ import { Settings, useSettings } from './settings.tsx';
 import { formats, kinds, steps } from '../shared/model.ts';
 import type { Asset, Job, Project, Scene, State } from '../shared/model.ts';
 
-const initial:State={projects:[],scenes:[],assets:[],jobs:[],notices:[],unread:0,aiRoutes:{default:null,overrides:{}},aiLimits:[],creative:{},library:[],artLayers:[],motion:{}};
+const initial:State={projects:[],scenes:[],assets:[],jobs:[],notices:[],unread:0,aiRoutes:{default:null,overrides:{}},aiLimits:[],creative:{},library:[],artLayers:[],motion:{},sound:{}};
 const nav=[['Home',House],['Create Video',Sparkles],['Projects',Folder],['Assets',Image],['Series',Layers],['Settings',Gear]] as const;
 type Page=typeof nav[number][0]|'Workspace';
 type DialogType='jobs'|'notices'|'scene'|'rename'|null;
@@ -299,7 +300,10 @@ export function Studio() {
             library={state.library} layers={state.artLayers} job={busyScene} refresh={()=>refresh.current()}/>}
           {scene&&project.step===2&&<details className="motion-disclosure"><summary>Shape the motion</summary>
             <MotionEditor key={scene.id} project={project} scene={scene} asset={asset} library={state.library} links={state.artLayers}
-              saved={state.motion[scene.id]} refresh={()=>refresh.current()}/></details>}
+              saved={state.motion[scene.id]} sound={state.sound[scene.id]} refresh={()=>refresh.current()}/></details>}
+          {scene&&project.step===2&&<details className="motion-disclosure"><summary>Effects &amp; Sound</summary>
+            <SoundEditor key={scene.id} scene={scene} saved={state.sound[scene.id]} seconds={state.motion[scene.id]?.spec.seconds??4}
+              job={busyScene} refresh={()=>refresh.current()}/></details>}
         </>}
       </section>}
 
