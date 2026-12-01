@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { createReadStream } from 'node:fs';
-import { mkdir, open, readdir, rename, rm, stat } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -13,6 +13,8 @@ import { slots } from '../shared/sound.ts';
 import { createMotion } from './motion.mjs';
 import { createArtwork } from './artwork/library.mjs';
 import { createCreative } from './creative/engine.mjs';
+import { createPublish } from './publish.mjs';
+import { createProviders } from './creative/providers.mjs';
 import { formats, kinds } from '../shared/model.ts';
 
 const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -83,11 +85,16 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
   const notice = (job, title, detail) => run('INSERT INTO notices VALUES (?,?,?,?,?,0)',
     randomUUID(),job,title,detail,Date.now());
   const series=createSeries({store,publish});
-  const creative=createCreative({store,publish,adapters:creativeAdapters,seriesContext:series.contextForProject});
+  // OpenRouter key: stored only on this server (0600, git-ignored workspace), never returned to the browser.
+  const keyFile=join(dir,'openrouter.key');
+  let savedKey=(await readFile(keyFile,'utf8').catch(()=>'')).trim();
+  const openRouterKey=()=>savedKey||process.env.OPENROUTER_API_KEY||'';
+  const creative=createCreative({store,publish,adapters:creativeAdapters??createProviders({getKey:openRouterKey}),seriesContext:series.contextForProject});
   const artwork=createArtwork({store,media,publish});
   const motion=createMotion({store,publish});
   const sound=createSound({store,media,publish});
   const timeline=createTimeline({store,publish});
+  const publishKits=createPublish({store,publish});
   const exporter=await createExporter({store,dir,media,publish,motion,sound,creative,timeline,renderer});
   const getJob = id => get('SELECT * FROM jobs WHERE id=?',id);
   const bootstrap = () => {
@@ -95,7 +102,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     const artIds=artwork.jobIds(), soundIds=sound.jobIds(), exp=exporter.stats();
     return ({
     ...creativeState,
-    motion:motion.list(),sound:sound.list(),exports:exp.items,timelines:timeline.list(),series:series.listAll(),
+    motion:motion.list(),sound:sound.list(),exports:exp.items,timelines:timeline.list(),publish:publishKits.list(),series:series.listAll(),
     library:artwork.list(),artLayers:artwork.layers(),
     projects: all('SELECT * FROM projects ORDER BY updated DESC'),
     scenes: timeline.allScenes(),
@@ -285,6 +292,22 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       const b=await jsonBody(req);
       return reply(res,200,{models:await creative.catalog(b.provider,true,b.test===true)});
     }
+    if(method==='GET'&&p==='/api/ai/openrouter-key')
+      return reply(res,200,{configured:!!openRouterKey(),source:savedKey?'saved':process.env.OPENROUTER_API_KEY?'environment':null});
+    if(method==='POST'&&p==='/api/ai/openrouter-key'){
+      const {key}=await jsonBody(req);
+      if(key===null){
+        savedKey='';await rm(keyFile,{force:true});await creative.catalog('OpenRouter Free',true).catch(()=>{});publish();
+        return reply(res,200,{configured:!!openRouterKey(),source:process.env.OPENROUTER_API_KEY?'environment':null});
+      }
+      if(typeof key!=='string'||!/^[\x21-\x7e]{16,300}$/.test(key.trim()))throw new Fault(400,'Enter your OpenRouter API key (it starts with sk-or-).');
+      const previous=savedKey;savedKey=key.trim();
+      try{await creative.catalog('OpenRouter Free',true,true);}
+      catch(e){savedKey=previous;throw e;}
+      await writeFile(keyFile,savedKey+'\n',{mode:0o600});
+      publish();return reply(res,200,{configured:true,source:'saved'});
+    }
+    if(method==='POST'&&p==='/api/ai/signin'){await creative.signIn((await jsonBody(req)).provider);return reply(res,202,{started:true});}
     if(method==='POST'&&p==='/api/ai/routes')return reply(res,200,await creative.saveRoutes(await jsonBody(req)));
     if(method==='POST'&&p==='/api/ai/clear-limit'){
       const b=await jsonBody(req);creative.clearLimit(b.provider);return reply(res,200,{});
@@ -297,23 +320,42 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     }
     if (method==='POST'&&p==='/api/projects') {
       const b=await jsonBody(req), id=randomUUID();
-      run('INSERT INTO projects VALUES (?,?,?,?,?,?,?)',id,required(b.title,100,'title'),
-        member(b.format,formats,'aspect ratio'),member(b.kind,kinds,'content type'),'',0,Date.now());
+      const typed=typeof b.title==='string'&&b.title.trim()!=='';
+      if (b.premise!==undefined&&(typeof b.premise!=='string'||b.premise.length>8000))
+        throw new Fault(400,'The production notes may not exceed 8,000 characters.');
+      run('INSERT INTO projects (id,title,format,kind,premise,step,updated,title_custom) VALUES (?,?,?,?,?,?,?,?)',id,
+        typed?required(b.title,100,'title'):'Untitled video',
+        member(b.format,formats,'aspect ratio'),member(b.kind,kinds,'content type'),b.premise??'',0,Date.now(),typed?1:0);
       publish(); return reply(res,201,{id});
     }
     let match=idRoute('projects').exec(p);
     if (method==='POST'&&match) {
       const b=await jsonBody(req);
       const project=expect(get('SELECT * FROM projects WHERE id=?',match[1]),'Project');
-      if (b.step!==undefined && (!Number.isInteger(b.step) || b.step<0 || b.step>4))
+      if (b.step!==undefined && (!Number.isInteger(b.step) || b.step<0 || b.step>3))
         throw new Fault(400,'Invalid workflow step.');
       if (b.premise!==undefined && (typeof b.premise!=='string'||b.premise.length>8000))
         throw new Fault(400,'The production notes may not exceed 8,000 characters.');
-      run('UPDATE projects SET title=?,premise=?,step=?,updated=? WHERE id=?',
-        b.title===undefined?project.title:required(b.title,100,'title'),b.premise??project.premise,
+      let title=project.title,custom=project.title_custom;
+      if (b.title!==undefined) {
+        const next=required(b.title,100,'title');
+        if (next!==project.title||custom===0) {title=next;custom=1;}
+      }
+      if (b.followPlan===true) {
+        custom=0;
+        const plan=get('SELECT draft FROM creative_plans WHERE project_id=?',project.id);
+        let planTitle=''; try {planTitle=JSON.parse(plan?.draft??'null')?.title??'';} catch { /* no usable draft */ }
+        if (typeof planTitle==='string'&&planTitle.trim()) title=planTitle.trim().slice(0,100);
+      }
+      run('UPDATE projects SET title=?,title_custom=?,format=?,kind=?,premise=?,step=?,updated=? WHERE id=?',
+        title,custom,
+        b.format===undefined?project.format:member(b.format,formats,'aspect ratio'),
+        b.kind===undefined?project.kind:member(b.kind,kinds,'content type'),b.premise??project.premise,
         b.step??project.step,Date.now(),project.id);
       publish(); return reply(res,200,{id:project.id});
     }
+    match=idRoute('projects','/publish').exec(p);
+    if (method==='POST'&&match) return reply(res,200,publishKits.save(match[1],await jsonBody(req,64_000)));
     match=idRoute('projects','/scenes').exec(p);
     if (method==='POST'&&match) {
       const project=expect(get('SELECT id FROM projects WHERE id=?',match[1]),'Project');

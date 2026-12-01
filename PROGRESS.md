@@ -1,4 +1,5 @@
 # Development progress
+Four-step workflow (branch `feature/four-step-workflow`): the application now follows Creative Studio → Visuals & Animation → Compose and Refine → Export & Publish. See “Four-step workflow evidence” below for what is verified and what is still pending.
 Status: local Phase 0–10 implementation and verification evidence is on feature branches. Individual phase reports record the remaining scope.
 - [ ] Phase 0 — Video engine and quality validation: four playable 1080p/30 native HyperFrames samples technically verified. Human approval of cinematic quality is pending.
 - [x] Phase 1 — Application foundation and UI (verified on feature branch; integration pending)
@@ -67,3 +68,10 @@ Planning update: AI-PROVIDERS.md specifies three providers, free-only OpenRouter
 ## Create Video UI follow-up
 - Eight offline illustrated content-type cards replace the dropdown. Native radio controls preserve keyboard navigation, the default, and saved content type.
 - The Local workspace indicator and Jobs button now sit together in the header. Verified at desktop and at 320–390px, including touch selection, keyboard selection, project persistence and opening the queue. No live provider or image generation calls.
+
+## Four-step workflow evidence
+- Branch: `feature/four-step-workflow`, based on `main` (all earlier phase PRs are merged there). Not merged; PR opened for review.
+- Implemented and verified: four-step stepper with real completion marks; Create Video outside the stepper; versioned idempotent migration (`PRAGMA user_version` 2; tested on a synthetic five-step database and on the real workspace); Creative Studio tabs; Visuals & Animation workspaces; motion undo/redo/duplicate; composition strip and local quality review; publishing kit with validation and conflict detection; project title that follows the plan until customised; “Publishing metadata” AI process route; Jobs beside Local with dropdown panels.
+- Checks run: typecheck; `npm test` 34/34 (includes new `tests/workflow.test.mjs`: migration, step validation, publishing kit, title behavior); `tests/browser.mjs` end-to-end (four steps, notes, simulated provider route and job, plan approval, artwork, motion playback, effects/audio, timeline history, export queue, Series, mobile layout); manual desktop and 375px checks of all four workspaces; one production build. No live AI provider was called.
+- Not implemented (see [WORKFLOW.md](WORKFLOW.md) status table): motion keyframes/drag-and-drop clips/rotation/opacity/easing/per-animation visibility, facial and body character animation, multitrack composition, clip split, per-cut transitions, timeline zoom, composition-level audio mixing, natural-language edits, AI metadata generation, rendered thumbnails, platform publishing, server-enforced Guided-mode approval gates.
+- Known limitations: the Scene Planning, Script and Research tabs edit the same plan, so Save draft appears in two tabs; Character Animation is an honest capability list, not an editor; the quality review is deterministic and technical only; a project’s stored step is shared across browsers.

@@ -3,7 +3,7 @@ All requirements are proposed, not implemented. Output first; no mandatory SVG o
 
 ## Phases
 - [ ] 0 — feature/quality-validation: native HyperFrames, deterministic procedural scene, cinematic raster artwork, visible character movement, talking character/lip sync, render performance and measured AI/image usage. Gate: actual playable short samples.
-- [ ] 1 — feature/app-foundation: application shell, five-step workflow, simplified UI, universal themes, project saving, notifications, centralized universal progress and basic job state and AI provider header shell. Integrate progress into every subsequent action.
+- [ ] 1 — feature/app-foundation: application shell, workflow stepper (now four steps, see below), simplified UI, universal themes, project saving, notifications, centralized universal progress and basic job state and AI provider header shell. Integrate progress into every subsequent action.
 - [ ] 2 — feature/creative-studio: Codex/Claude Code/OpenRouter Free supported integrations, per-process provider/model/reasoning routing and live header indicator, content/genre selection, original stories, factual research with sources, unified script/storyboard, characters/environments, structured scene specifications.
 - [ ] 3 — feature/artwork-engine: raster import, ChatGPT prompt/import workflow, procedural art, optional image provider, reference/expression/action sheets, reusable library, budgets.
 - [ ] 4 — feature/animation-engine: layered raster preparation, breathing/blinking, head/face/hand motion, hair/clothing, framing/parallax, reusable presets, smooth transitions, walking/running, spellcasting, transformations, multiple-character interaction, intro/outro, intensity/speed, environmental interaction and motion inspection.
@@ -21,5 +21,13 @@ Assets: shared library of characters, environments, expressions, motion, effects
 Audio: local TTS, narrator and multiple persistent character voices, dialogue timing, lip sync, emotional speech where supported, music/SFX/ambience, ducking, normalization, captions, manual import and selective regeneration.
 AI: see [AI-PROVIDERS.md](AI-PROVIDERS.md); capability detection, model/reasoning selection, per-process switcher, token/image budgets, usage where available, structured output, caching, single agent, no silent fallback, provider-limit handling.
 Video: deterministic timing, scene composition, assembly, transitions, audio/caption sync, preview/render consistency, cached scene rendering, progress/cancel, MP4 and integrity validation.
-MVP: native render, five-step UI/themes/progress/notifications, all three creative providers, unified planning, raster import and viable art source, reusable assets, natural movement, effects, dialogue/lip sync, preview/edit/selective regeneration, complete 60-second benchmark.
+MVP: native render, four-step UI/themes/progress/notifications, all three creative providers, unified planning, raster import and viable art source, reusable assets, natural movement, effects, dialogue/lip sync, preview/edit/selective regeneration, complete 60-second benchmark.
 Deferred: remote access/Tailscale, server management/startup/monitoring, advanced authentication/security audits/backups, native mobile, cloud rendering, collaboration, automatic publishing, full multitrack editor, advanced 3D combat, GPU-heavy image generation, 4K/60fps optimization. Basic safe execution, credential protection, saving and recovery remain mandatory.
+
+## Four-step workflow restructure (feature/four-step-workflow)
+- [x] Four steps: Creative Studio, Visuals & Animation, Compose and Refine, Export & Publish; Create is a separate screen; versioned idempotent migration; real completion status.
+- [x] Creative Studio tabs; Visuals & Animation workspaces; motion undo/redo/duplicate; composition strip and local quality review; publishing kit (manual).
+- [ ] Motion editor: keyframes, drag-and-drop clips, rotation/opacity, easing, per-animation show/hide, facial/body character animation.
+- [ ] Compose: multitrack, split, per-cut transitions, timeline zoom, composition-level audio mixing, natural-language edits.
+- [ ] Export & Publish: AI metadata generation, rendered thumbnails, authenticated platform publishing.
+- [ ] Server-enforced approval gates in Guided mode.

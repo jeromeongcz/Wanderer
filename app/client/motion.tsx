@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Check, Play, Pause, Plus } from 'lucide-react';
+import { ArrowRight, Check, Copy, Play, Pause, Plus, Redo2, Undo2 } from 'lucide-react';
 import { request } from './api.ts';
 import { Progress } from './progress.tsx';
 import { actions, bound, cameras, defaultTrack, entrances, inspectMotion, motionDefault } from '../shared/motion.ts';
@@ -21,7 +21,29 @@ export function MotionEditor({project,scene,asset,library,links,saved,sound,refr
   project:Project;scene:Scene;asset?:Asset;library:LibraryEntry[];links:ArtLayer[];saved?:MotionRecord;sound?:SceneSound;refresh:()=>void;
 }){
   const [record,setRecord]=useState<MotionRecord>(saved??{version:0,spec:motionDefault,approved:null,stale:false});
-  const [spec,setSpec]=useState(record.spec);
+  const [spec,setSpecNow]=useState(record.spec);
+  // Undo/redo: every edit pushes the previous spec; nothing is saved to the server until Save.
+  const past=useRef<MotionSpec[]>([]);
+  const future=useRef<MotionSpec[]>([]);
+  const [,bump]=useState(0);
+  const lastEdit=useRef(0);
+  const setSpec=(next:MotionSpec|((old:MotionSpec)=>MotionSpec))=>setSpecNow(old=>{
+    const value=typeof next==='function'?next(old):next;
+    if(JSON.stringify(value)===JSON.stringify(old))return old;
+    const now=Date.now();
+    if(now-lastEdit.current>500)past.current=[...past.current.slice(-49),old]; // edits in quick succession (drag, slider) form one undo step
+    lastEdit.current=now;future.current=[];bump(n=>n+1);return value;
+  });
+  const jumpTo=(value:MotionSpec,from:'past'|'future')=>{
+    play(false);
+    setSpecNow(old=>{
+      if(from==='past')future.current=[...future.current,old];else past.current=[...past.current,old];
+      return value;
+    });
+    setTrack(id=>value.tracks.some(t=>t.id===id)?id:value.tracks[0]?.id??'');bump(n=>n+1);
+  };
+  const undo=()=>{const v=past.current.pop();if(v)jumpTo(v,'past');};
+  const redo=()=>{const v=future.current.pop();if(v)jumpTo(v,'future');};
   const [trackId,setTrack]=useState(record.spec.tracks[0]?.id??'');
   const [playing,play]=useState(false);
   const [time,setTime]=useState(record.spec.seconds*.4);
@@ -110,20 +132,20 @@ export function MotionEditor({project,scene,asset,library,links,saved,sound,refr
     setBusy(approve?'Approving motion':'Saving motion');setError('');
     try {
       const r=await request<MotionRecord>('/scenes/'+scene.id+'/motion/'+(approve?'approve':'save'),{version:basedOn.version,spec});
-      setRecord(r);setSpec(r.spec);refresh();
+      setRecord(r);setSpecNow(r.spec);past.current=[];future.current=[];refresh();
     }catch(e){setError(e instanceof Error?e.message:'Could not save motion.');}
     finally{setBusy('');}
   }
   const reviews=inspectMotion(spec);
   return <section className="panel motion-panel" aria-label="Shape the motion">
-    <div className="line"><div><h2>Shape the motion</h2><p className="muted">Animate linked character art or use the articulated koi rig. Drag a subject in the preview or use sliders.</p></div>
+    <div className="line"><div><h2>Motion Editor</h2><p className="muted">Animate linked character art or use the articulated koi rig. Drag a subject in the preview or use sliders; edits are deterministic and can be undone.</p></div>
       {basedOn.stale?<span className="tag limit">Scene assets changed · review again</span>:basedOn.approved&&!changed?<span className="tag completed"><Check size={14}/> Approved</span>:<span className="tag">Motion draft</span>}</div>
     {asset?.mime.startsWith('video/')&&<p className="muted">Imported video stays in the main preview. Motion over video is not yet available in this editor.</p>}
     {error&&<p role="alert" className="error">{error}</p>}
     {busy&&<Progress label={busy}/>}
     {!assets&&!sceneError&&<Progress label="Loading motion layers"/>}
     {sceneError&&<p role="alert" className="error">{sceneError}</p>}
-    {conflict&&<div className="message">Another edit was saved. <button onClick={()=>{if(saved){setRecord(saved);setSpec(saved.spec);setTrack(saved.spec.tracks[0]?.id??'');at(saved.spec.seconds*.4);}}}>Load saved motion</button></div>}
+    {conflict&&<div className="message">Another edit was saved. <button onClick={()=>{if(saved){setRecord(saved);setSpecNow(saved.spec);past.current=[];future.current=[];setTrack(saved.spec.tracks[0]?.id??'');at(saved.spec.seconds*.4);}}}>Load saved motion</button></div>}
     <div className="motion-grid">
       <div className="motion-viewer">
         <canvas ref={canvas} width={dims[0]} height={dims[1]} aria-label="Motion canvas"
@@ -151,6 +173,8 @@ export function MotionEditor({project,scene,asset,library,links,saved,sound,refr
       </div>
       <fieldset className="form motion-settings" disabled={!!busy||conflict}>
         <legend>Shot controls</legend>
+        <div className="inline"><button type="button" aria-label="Undo" disabled={!past.current.length} onClick={undo}><Undo2 size={15}/> Undo</button>
+          <button type="button" aria-label="Redo" disabled={!future.current.length} onClick={redo}><Redo2 size={15}/> Redo</button></div>
         <label>Duration (seconds)<input type="number" min={1} max={60} value={spec.seconds}
           onChange={e=>{const seconds=bound(Math.round(Number(e.target.value)),1,60);setSpec({...spec,seconds});if(time>seconds)at(seconds);}}/></label>
         <label>Camera<select value={spec.camera} onChange={e=>setSpec({...spec,camera:e.target.value as MotionSpec['camera']})}>{cameras.map(x=><option key={x}>{x}</option>)}</select></label>
@@ -172,6 +196,7 @@ export function MotionEditor({project,scene,asset,library,links,saved,sound,refr
               step={step} onChange={e=>updateTrack(selected.id,{[key]:Number(e.target.value)})}/></label>)}
           {(['intro','outro'] as const).map(key=><label key={key}>{key==='intro'?'Entrance':'Exit'}<select value={selected[key]} onChange={e=>updateTrack(selected.id,{[key]:e.target.value as MotionTrack[typeof key]})}>
             {entrances.map(x=><option key={x}>{x}</option>)}</select></label>)}
+          <button disabled={spec.tracks.length>=6} onClick={()=>{const id=crypto.randomUUID();setSpec({...spec,tracks:[...spec.tracks,{...selected,id,x:clampPosition(selected.x+.08)}]});setTrack(id);}}><Copy size={15}/> Duplicate track</button>
           <button onClick={()=>{const tracks=spec.tracks.filter(t=>t.id!==selected.id);setSpec({...spec,tracks});setTrack(tracks[0]?.id??'');}}>Remove track</button>
         </>}
       </fieldset>

@@ -15,12 +15,12 @@ export const factualKinds=new Set(['Facts & discoveries','History & documentary'
 export const genres=['AI decides','Witchcraft','Magic academy','Superpowers','Dark fantasy','High fantasy','Urban fantasy','Adventure','Horror','Sci-fi','Drama','Comedy','Mystery','Folklore','Isekai','Documentary','Educational'];
 export const looks=['AI decides','Cinematic fantasy','Anime','Stylized 3D','Dark folklore','Painterly','Realistic','Documentary','Minimalist'];
 export const languages=['English','Filipino','Cebuano','Taglish'];
-export const processes=[
+export const processes:[string,string][]=[
   ['plan','Unified creative plan'],['scene','Storyboard scene refinement'],['research','Research and source analysis'],
   ['concept','Story and concept'],['script','Script refinement'],['characters','Character and world design'],['direction','Art direction'],
   ['artwork','Artwork prompts'],['procedural','Procedural artwork'],['motion','Motion direction'],['effects','Effects direction'],
   ['dialogue','Dialogue and audio direction'],['compose','Scene composition'],['review','Quality review'],
-  ['corrections','Natural language corrections'],['series','Series planning and continuity'],
+  ['corrections','Natural language corrections'],['series','Series planning and continuity'],['publish','Publishing metadata'],
 ];
 export const configDefault:CreativeConfig={genre:['AI decides'],style:'AI decides',duration:30,language:'English',quality:'Cinematic',mode:'Guided',
   dialogue:true,captions:true,outputBudget:2500,sources:[]};

@@ -66,6 +66,9 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     run(`INSERT INTO creative_plans VALUES (?,?,?,?,?)
       ON CONFLICT(project_id) DO UPDATE SET config=excluded.config,draft=excluded.draft,approved=excluded.approved,version=excluded.version`,
       id,stringify(c.config),c.draft?stringify(c.draft):null,c.approved,c.version);
+    // A project whose title the user never typed is named by its creative plan.
+    const planTitle=typeof c.draft?.title==='string'?c.draft.title.trim().slice(0,100):'';
+    if(planTitle)run('UPDATE projects SET title=?,updated=? WHERE id=? AND title_custom=0',planTitle,now(),id);
     run('UPDATE projects SET updated=? WHERE id=?',now(),id);
   }
   const conflict=()=>error(409,'This plan changed in another action. Reload before saving.');
@@ -100,6 +103,11 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     if(!connect)probes.set(provider,task);
     try{return await task;}
     finally{if(!connect&&probes.get(provider)===task)probes.delete(provider);}
+  }
+  async function signIn(provider){
+    if(!providers.includes(provider))throw error(400,'Unknown provider.');
+    if(!adapters[provider].signIn)throw error(400,provider+' has no sign-in. Configure it on the server.');
+    await adapters[provider].signIn();
   }
   async function saveRoutes(body){
     if(!isObject(body.overrides)||Object.keys(body.overrides).length>processes.length)throw error(400,'Invalid routing overrides.');
@@ -239,7 +247,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
       }
     });
   }
-  return {stats,read,catalog,saveRoutes,saveConfig,saveDraft,generate,approve,unlock,recover,
+  return {stats,read,catalog,signIn,saveRoutes,saveConfig,saveDraft,generate,approve,unlock,recover,
     clearLimit(provider){if(!providers.includes(provider))throw error(400,'Unknown provider.');run('DELETE FROM creative_limits WHERE provider=?',provider);publish();},
     mark(id){if(id)run('UPDATE creative_notices SET seen=1 WHERE id=?',id);else run('UPDATE creative_notices SET seen=1');},
     cancel(job){const s=active.get(job);if(!s)return false;s.controller.abort();return true;},

@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, Bell, Check, ChevronRight, CircleAlert, Clapperboard, Film, Folder, House,
-  Image, Layers, Menu, Palette, Plus, Settings as Gear, Sparkles, Upload, X } from 'lucide-react';
+  Cpu, Image, Layers, Menu, Palette, Plus, Settings as Gear, Sparkles, Upload, X } from 'lucide-react';
 import { accepted, request, upload } from './api.ts';
 import { Elapsed, JobProgress, Progress } from './progress.tsx';
 import { SeriesStudio } from './series.tsx';
@@ -11,20 +11,42 @@ import { SoundEditor } from './sound.tsx';
 import { MotionEditor } from './motion.tsx';
 import { Artwork, ArtworkLibrary } from './artwork.tsx';
 import { AiSettings } from './ai-settings.tsx';
+import { CompositionReview } from './compose.tsx';
+import { PublishKitPanel } from './publish.tsx';
+import { CharacterAnimation, SceneApproval, vtabs } from './visuals.tsx';
+import type { VTab } from './visuals.tsx';
 import { CreativePlanner } from './creative.tsx';
 import { Settings, useSettings } from './settings.tsx';
 import { ContentTypeGallery } from './content-type-gallery.tsx';
-import { formats, steps } from '../shared/model.ts';
+import { formats, kinds, steps } from '../shared/model.ts';
 import type { Asset, Job, Project, Scene, State } from '../shared/model.ts';
 
-const initial:State={projects:[],scenes:[],assets:[],jobs:[],notices:[],unread:0,aiRoutes:{default:null,overrides:{}},aiLimits:[],creative:{},library:[],artLayers:[],motion:{},sound:{},exports:[],timelines:{},series:[]};
+const initial:State={projects:[],scenes:[],assets:[],jobs:[],notices:[],unread:0,aiRoutes:{default:null,overrides:{}},aiLimits:[],creative:{},library:[],artLayers:[],motion:{},sound:{},exports:[],timelines:{},publish:{},series:[]};
 const nav=[['Home',House],['Create Video',Sparkles],['Projects',Folder],['Assets',Image],['Series',Layers],['Settings',Gear]] as const;
 type Page=typeof nav[number][0]|'Workspace';
 type DialogType='jobs'|'notices'|'scene'|'rename'|null;
 const mediaPath=(asset:Asset)=>'/api/assets/'+asset.id;
 const date=(ms:number)=>new Date(ms).toLocaleString([], {dateStyle:'medium',timeStyle:'short'});
+const pageNames:readonly string[]=nav.map(n=>n[0]);
+const savedView=():{page?:string;setting?:string;scene?:{project:string;id:string}}=>{
+  try{const v=JSON.parse(localStorage.getItem('wanderer.view')||'null');return v&&typeof v==='object'?v:{};}catch{return {};}
+};
 const projectFromHash=()=>location.hash.startsWith('#project=')?location.hash.slice(9):'';
 const errorMessage=(e:unknown)=>e instanceof Error?e.message:'Something went wrong.';
+
+function Dropdown({title,close,children}:{title:string;close:()=>void;children:ReactNode}) {
+  const ref=useRef<HTMLDivElement>(null);
+  useEffect(()=>{
+    const away=(e:MouseEvent)=>{const el=e.target as Element|null;if(!ref.current?.contains(el)&&!el?.closest('[data-drop-trigger]'))close();};
+    const key=(e:KeyboardEvent)=>{if(e.key==='Escape')close();};
+    document.addEventListener('mousedown',away);document.addEventListener('keydown',key);
+    return()=>{document.removeEventListener('mousedown',away);document.removeEventListener('keydown',key);};
+  },[close]);
+  return <div ref={ref} className="dropdown" role="dialog" aria-label={title}>
+    <div className="dialog-title"><h2>{title}</h2><button className="icon" aria-label="Close" onClick={close}><X/></button></div>
+    {children}
+  </div>;
+}
 
 function Dialog({title,close,children}:{title:string;close:()=>void;children:ReactNode}) {
   const ref=useRef<HTMLDialogElement>(null);
@@ -35,25 +57,35 @@ function Dialog({title,close,children}:{title:string;close:()=>void;children:Rea
   </dialog>;
 }
 
-function ProjectForm({submit,busy}:{submit:(v:unknown)=>void;busy:boolean}) {
+function ProjectForm({submit,busy,project,planTitle='',usePlanTitle}:{submit:(v:unknown)=>void;busy:boolean;project?:Project;planTitle?:string;usePlanTitle?:()=>void}) {
+  const [title,setTitle]=useState(project?.title??'');
+  useEffect(()=>{if(project)setTitle(project.title);},[project?.title,project?.id]);
+  const following=project?.title_custom===0;
   const go=(e:FormEvent<HTMLFormElement>)=>{
     e.preventDefault();
     const f=new FormData(e.currentTarget);
-    submit({title:f.get('title'),format:f.get('format'),kind:f.get('kind')});
+    if(!project){submit({title:f.get('title'),format:f.get('format'),kind:f.get('kind'),premise:''});return;}
+    // Only send the title when it was changed, so an untouched plan-named title keeps following the plan.
+    submit({...(title.trim()!==project.title?{title:title.trim()}:{}),format:f.get('format'),kind:f.get('kind')});
   };
-  return <form className="panel form project-form" onSubmit={go}>
+  return <form key={project?project.id+':'+project.updated:'new'} className="panel form project-form" onSubmit={go}>
     <div className="project-form-intro">
-      <span className="eyebrow"><Clapperboard size={16}/> NEW PROJECT</span>
-      <h1>Start a new video</h1>
-      <p>Choose what you’re making, then build it one scene at a time.</p>
+      <span className="eyebrow"><Clapperboard size={16}/> {project?'PROJECT SETUP':'NEW PROJECT'}</span>
+      <h1>{project?'Your video':'Start a new video'}</h1>
+      <p>{project?'Change the title, aspect ratio or content type at any time.':'Name it, choose the shape, then pick what you’re making. Creative Studio opens next.'}</p>
     </div>
     <div className="project-form-details">
-      <label>Project title<input name="title" maxLength={100} placeholder="The Witch’s Awakening" required/></label>
-      <label>Aspect ratio<select name="format">{formats.map(f=><option key={f}>{f}</option>)}</select></label>
-      <button className="primary" disabled={busy}><Plus size={17}/> Create project</button>
+      <label><span>Project title{!project&&<small> (optional)</small>}</span>
+        {project?<input name="title" maxLength={100} value={title} onChange={e=>setTitle(e.target.value)} required/>
+          :<input name="title" maxLength={100} placeholder="Leave blank to name it from your creative plan"/>}
+        {project&&<small className="title-hint">{following?'Named from your creative plan. Edit it to use your own title.':'Custom title.'}
+          {!following&&planTitle&&<> Plan title: “{planTitle}” <button type="button" className="text-button" disabled={busy} onClick={usePlanTitle}>Use plan title</button></>}</small>}</label>
+      <label>Aspect ratio<select name="format" defaultValue={project?.format}>{formats.map(f=><option key={f}>{f}</option>)}</select></label>
+      <button className="primary" disabled={busy}>{project?<><Check size={17}/> Save changes</>:<><Plus size={17}/> Create project</>}</button>
     </div>
     {busy&&<Progress label="Saving project"/>}
-    <ContentTypeGallery/>
+    {project?<ContentTypeGallery value={project.kind}/>
+      :<ContentTypeGallery/>}
   </form>;
 }
 
@@ -99,14 +131,15 @@ export function Studio() {
   const [state,setState]=useState(initial);
   const [connected,setConnected]=useState(false);
   const [fetching,setFetching]=useState(true);
-  const [page,setPage]=useState<Page>(()=>projectFromHash()?'Workspace':'Home');
+  const [page,setPage]=useState<Page>(()=>{const v=savedView().page;return projectFromHash()?'Workspace':v&&pageNames.includes(v)?v as Page:'Home';});
   const [selected,setSelected]=useState(projectFromHash);
-  const [selectedScene,setSelectedScene]=useState('');
+  const [selectedScene,setSelectedScene]=useState(()=>{const s=savedView().scene;return s&&s.project===projectFromHash()?s.id:'';});
   const [notes,setNotes]=useState<{project:string;value:string}|null>(null);
   const [dialog,setDialog]=useState<DialogType>(null);
   const [focusedJob,setFocusedJob]=useState('');
   const [jobFilter,setJobFilter]=useState('all');
-  const [setting,setSetting]=useState<'appearance'|'ai'>('appearance');
+  const [vtab,setVtab]=useState<VTab>('visuals');
+  const [setting,setSetting]=useState<'appearance'|'ai'>(()=>savedView().setting==='ai'?'ai':'appearance');
   const [pending,setPending]=useState('');
   const [error,setError]=useState('');
   const [feedback,setFeedback]=useState('');
@@ -145,6 +178,10 @@ export function Studio() {
     return()=>removeEventListener('hashchange',changed);
   },[]);
 
+  useEffect(()=>{
+    try{localStorage.setItem('wanderer.view',JSON.stringify({page:page==='Workspace'?savedView().page:page,setting,scene:selected&&selectedScene?{project:selected,id:selectedScene}:undefined}));}catch{ /* storage unavailable */ }
+  },[page,setting,selected,selectedScene]);
+
   const project=state.projects.find(p=>p.id===selected);
   const draft=notes?.project===project?.id?notes?.value??'':project?.premise??'';
   const dirty=!!project&&draft!==project.premise;
@@ -165,7 +202,12 @@ export function Studio() {
   const pendingNative=state.exports.filter(e=>e.state==='queued'||e.state==='paused').length;
   const shownJobs=focusedJob?[...currentJobs].sort((a,b)=>Number(b.id===focusedJob)-Number(a.id===focusedJob)):currentJobs;
   const ready=scenes.filter(s=>!!s.asset_id).length;
+  // Actual completion only: an approved plan, every scene has media, an assembled timeline, a finished full-video export.
+  const stepDone=project?[state.creative[project.id]?.approved!=null,scenes.length>0&&ready===scenes.length,
+    (state.timelines[project.id]?.version??0)>0&&scenes.length>0&&ready===scenes.length,
+    state.exports.some(e=>e.project_id===project.id&&e.state==='completed'&&!e.options.sceneId)]:[false,false,false,false];
   const online=connected&&!fetching;
+  const closeDrop=useCallback(()=>setDialog(d=>d==='jobs'||d==='notices'?null:d),[]);
   const goto=(p:Page)=>{
     history.replaceState(null,'',location.pathname+location.search);
     setPage(p);setDialog(null);setError('');setFeedback('');
@@ -185,7 +227,7 @@ export function Studio() {
     catch(e){setError(errorMessage(e));}
     finally{pendingRef.current=false;setPending('');refresh.current();}
   }
-  const create=(value:unknown)=>void action('Saving project',()=>request<{id:string}>('/projects',value),({id})=>{
+  const create=(value:unknown)=>void action('Saving project',async()=>{const made=await request<{id:string}>('/projects',value);return made;},({id})=>{
     history.replaceState(null,'','#project='+id);setSelected(id);setSelectedScene('');setPage('Workspace');
   },'Project created.');
   const update=(data:unknown,label='Saving project',onSaved?:()=>void)=> {
@@ -221,20 +263,26 @@ export function Studio() {
       <button className="brand" onClick={()=>goto('Home')}><Sparkles className="star" size={28}/><span><b>Wanderer</b><small>AI Cinematic Studio</small></span></button>
       <div className="header-actions">
         {pending?<span className="header-busy"><Progress label={pending}/></span>:running.length===1&&running[0]&&<span className="header-busy"><JobProgress job={running[0]}/></span>}
-        <button className="ai-chip" onClick={()=>{if(running.length){setFocusedJob('');setDialog('jobs');}else{goto('Settings');setSetting('ai');}}}
-          title={activeLabel}>
-          <span className={'status-dot'+(running.length?' active':'')}/>
-          <span className="ai-content"><strong>{activeRoute?.provider??(running.length?'Local':ai?.provider??'Not configured')}{running.length>1?` · ${running.length} jobs`:''}</strong><small title={activeLabel}>{activeLabel}{activeAI&&<> · <Elapsed job={activeAI}/></>}</small></span>
-        </button>
         <div className="header-local-jobs">
-          <small className="local" title={online?'Local workspace connected':'Local workspace disconnected'}>
-            <span className={`status-dot${online?' active':''}`} aria-hidden="true"/> Local
+          <span className={'local-pill local'+(online?'':' off')} title={online?'Local workspace connected':'Local workspace disconnected'}>
+            <i className="status-dot active" aria-hidden="true"/> {online?'Local':'Offline'}
             <span className="visually-hidden"> workspace {online?'connected':'disconnected'}</span>
-          </small>
-          <button className="header-jobs" aria-label={`Jobs (${running.length} active)`} onClick={()=>{setFocusedJob('');setDialog('jobs');}}><Layers size={17}/> <span>Jobs</span> <b>{running.length}</b></button>
+          </span>
+          <button className="header-jobs" data-drop-trigger aria-expanded={dialog==='jobs'} aria-label={`Jobs (${running.length} active)`} onClick={()=>{setFocusedJob('');setDialog(dialog==='jobs'?null:'jobs');}}><Layers size={17}/> <span>Jobs</span> <b>{running.length}</b></button>
         </div>
+        <button className={'ai-chip'+(running.length?' busy':'')} data-drop-trigger onClick={()=>{if(running.length){setFocusedJob('');setDialog(dialog==='jobs'?null:'jobs');}else{goto('Settings');setSetting('ai');}}}
+          title={activeLabel} aria-label={`AI provider: ${activeLabel}`}>
+          <span className="ai-mark" aria-hidden="true"><Cpu size={18}/><i className={'ai-pulse'+(running.length?' on':ai?' ready':'')}/></span>
+          <span className="ai-content">
+            <span className="ai-top"><strong>{activeRoute?.provider??(running.length?'Local':ai?.provider??'Not configured')}{running.length>1?` · ${running.length} jobs`:''}</strong>
+              <em className={'ai-state'+(running.length?' on':'')}>{running.length?(activeAI?<>Running · <Elapsed job={activeAI}/></>:'Working'):ai?'Idle':'Not set'}</em></span>
+            <span className="ai-meta">{activeRoute||ai?<>
+              <span title="Model">{(activeRoute??ai)?.model}</span><span title="Reasoning">{(activeRoute??ai)?.reasoning==='default'?'default reasoning':(activeRoute??ai)?.reasoning}</span></>
+              :<span>{running.length?activeLabel:'Choose a provider in Settings'}</span>}</span>
+          </span>
+        </button>
         <button className="icon" aria-label="Appearance" title="Appearance" onClick={()=>{goto('Settings');setSetting('appearance');}}><Palette size={18}/></button>
-        <button className="icon notification" aria-label={`Notifications (${state.unread} unread)`} onClick={()=>setDialog('notices')}><Bell size={18}/>{state.unread>0&&<span>{Math.min(state.unread,99)}</span>}</button>
+        <button className="icon notification" data-drop-trigger aria-expanded={dialog==='notices'} aria-label={`Notifications (${state.unread} unread)`} onClick={()=>setDialog(dialog==='notices'?null:'notices')}><Bell size={18}/>{state.unread>0&&<span>{Math.min(state.unread,99)}</span>}</button>
       </div>
     </header>
     <aside className="sidebar" aria-label="Main navigation">
@@ -256,7 +304,15 @@ export function Studio() {
         <h2 className="section-title">Recent projects</h2>
         {state.projects.length? <div className="cards">{state.projects.slice(0,6).map(p=><button className="panel project-card" key={p.id} onClick={()=>open(p)}><Clapperboard size={21}/><strong>{p.title}</strong><small>{p.kind} · {p.format}</small></button>)}</div>:<p className="muted">No projects yet. Start with a story or bring your own video.</p>}
       </section>}
-      {page==='Create Video'&&<ProjectForm submit={create} busy={!!pending||!online}/>}
+      {page==='Create Video'&&<section className="work">
+        <div className="create-layout">
+          <ProjectForm submit={create} busy={!!pending||!online}/>
+          <aside className="panel create-projects" aria-label="Projects">
+            <h2>Projects</h2>
+            {state.projects.length?<ul>{state.projects.map(p=><li key={p.id}><button onClick={()=>open(p)}><Clapperboard size={18}/><span><strong>{p.title}</strong><small>{p.kind} · {p.format}</small><small>Saved {date(p.updated)}</small></span></button></li>)}</ul>
+              :<p className="muted">Your saved projects will appear here.</p>}
+          </aside>
+        </div></section>}
       {page==='Projects'&&<section><div className="line"><h1>Projects</h1><button className="primary" onClick={()=>goto('Create Video')}><Plus size={17}/> Create Video</button></div>
         <div className="cards">{state.projects.map(p=><button className="panel project-card" key={p.id} onClick={()=>open(p)}><Clapperboard size={21}/><strong>{p.title}</strong><small>{p.kind} · {p.format}</small><small>Saved {date(p.updated)}</small></button>)}</div>
         {!state.projects.length&&<p className="muted">Your saved projects will appear here.</p>}</section>}
@@ -275,24 +331,40 @@ export function Studio() {
           <div className="project-info"><button className="title-button" title="Rename project" onClick={()=>setDialog('rename')}><h1>{project.title}</h1></button><small>{project.kind} · {project.format}</small></div>
           <span className={'saved'+(dirty?' unsaved':'')}>{!dirty&&<Check size={14}/>} {pending?'Saving…':dirty?'Unsaved notes':'Saved locally'}</span>
         </div>
-        <nav className="stepper" aria-label="Production steps">{steps.map((name,i)=><button key={name} aria-current={i===project.step?'step':undefined} disabled={!!pending||!online} onClick={()=>jump(i)}><b>{i!==project.step&&(i===0||(i===1&&project.premise.trim()))?<Check size={14}/>:i+1}</b><span>{name}</span></button>)}</nav>
-        {project.step===0&&<section className="panel form"><span className="eyebrow">STEP 01</span><h2>Project setup</h2><p>{project.kind} · {project.format}</p><button className="primary" disabled={!!pending} onClick={()=>jump(1)}>Open Creative Studio <ArrowRight size={17}/></button></section>}
-        {project.step===1&&<div className="creative-layout"><form key={project.id} className="panel form" onSubmit={e=>{e.preventDefault();update({premise:draft});}}>
-          <span className="eyebrow">STEP 02</span><h2>Creative Studio</h2><p>Save the story idea or production notes for the unified creative brief.</p>
-          {state.series.some(s=>s.episodes.some(e=>e.project_id===project.id))&&<small>Series-linked: an explicit AI draft request includes selected Bible details and approved earlier episodes, never media files.</small>}
-          <label>Story and production notes<textarea name="premise" maxLength={8000} rows={7} value={draft} onChange={e=>setNotes({project:project.id,value:e.target.value})} placeholder="A young witch hears her name whispered by an ancient tree…"/></label>
-          <div className="inline"><button className="primary" disabled={!online||!!pending}>Save notes</button><button type="button" disabled={!online||!!pending} onClick={()=>jump(2)}>Continue to Visuals <ArrowRight size={17}/></button></div>
-          {pending==='Saving project'&&<Progress label={pending}/>}
-        </form>
-        <CreativePlanner key={project.id} project={project} document={state.creative[project.id]} routes={state.aiRoutes}
-          limits={state.aiLimits} active={activeAI?.project_id===project.id?activeAI:undefined}
-          online={online} dirtyNotes={dirty} refresh={()=>refresh.current()} openAI={()=>{goto('Settings');setSetting('ai');}}/>
+        <nav className="stepper" aria-label="Production steps">{steps.map((name,i)=><button key={name} aria-current={i===project.step?'step':undefined} data-done={stepDone[i]||undefined}
+          disabled={!!pending||!online} onClick={()=>jump(i)}><b>{stepDone[i]?<Check size={14}/>:i+1}</b><span>{name}</span>{stepDone[i]&&<span className="visually-hidden"> completed</span>}</button>)}</nav>
+        {project.step===0&&<div className="creative-studio">
+          <div className="studio-col">
+          <ProjectForm project={project} busy={!!pending||!online} planTitle={state.creative[project.id]?.draft?.title??''}
+            submit={v=>update(v,'Saving project')} usePlanTitle={()=>update({followPlan:true},'Saving title')}/>
+          </div>
+          <div className="studio-col">
+          <section className="creative-head" aria-label="Creative Studio">
+            <div><span className="eyebrow"><Sparkles size={15}/> CREATIVE STUDIO</span><h2>Story and creative plan</h2></div>
+            <ol className="create-checks inline-checks" aria-label="Progress">{[
+              ['Story notes',!!project.premise.trim()],['Brief saved',(state.creative[project.id]?.version??0)>0],
+              ['Plan drafted',!!state.creative[project.id]?.draft],['Plan approved',state.creative[project.id]?.approved!=null]].map(([label,done])=>
+              <li key={String(label)} className={done?'done':''}><span aria-hidden="true">{done?<Check size={13}/>:''}</span>{label}</li>)}</ol>
+          </section>
+          <CreativePlanner key={project.id} project={project} document={state.creative[project.id]} routes={state.aiRoutes}
+            limits={state.aiLimits} active={activeAI?.project_id===project.id?activeAI:undefined}
+            online={online} dirtyNotes={dirty} refresh={()=>refresh.current()} openAI={()=>{goto('Settings');setSetting('ai');}}
+            notes={<div className="form story-notes">
+              <h3>Story and production notes</h3><p>Describe the idea. Your notes feed the plan.</p>
+              {state.series.some(s=>s.episodes.some(e=>e.project_id===project.id))&&<small>Series-linked: an explicit AI draft request includes selected Bible details and approved earlier episodes, never media files.</small>}
+              <label>Story idea<textarea name="premise" maxLength={8000} rows={1} value={draft} onChange={e=>setNotes({project:project.id,value:e.target.value})} placeholder="A young witch hears her name whispered by an ancient tree…"/></label>
+              <div className="inline"><button type="button" className="primary" disabled={!online||!!pending||!dirty} onClick={()=>update({premise:draft})}>Save notes</button>{!dirty&&!!project.premise&&<small>Saved</small>}</div>
+              {pending==='Saving project'&&<Progress label={pending}/>}
+            </div>}/>
+          <div className="inline"><button className="primary" disabled={!online||!!pending} onClick={()=>jump(1)}>Continue to Visuals &amp; Animation <ArrowRight size={17}/></button></div>
+          </div>
         </div>}
-        {project.step>=2&&<>
+        {project.step>=1&&<>
+          {project.step<3&&<>
           <div className="production">
             <section className="viewer" aria-label="Scene preview">
-              <Preview key={(asset?.id??'blank')+':'+(project.step===3?scene?.trim_in:'')} asset={asset} format={project.format}
-                trim={project.step===3?scene?.trim_in:0} length={project.step===3?scene?.duration:null}/>
+              <Preview key={(asset?.id??'blank')+':'+(project.step===2?scene?.trim_in:'')} asset={asset} format={project.format}
+                trim={project.step===2?scene?.trim_in:0} length={project.step===2?scene?.duration:null}/>
               <footer><Film size={16}/><strong>{scene?.title??'Scene preview'}</strong><span>{asset?.mime.startsWith('video/')?'Video preview':asset?'Still preview':'No preview yet'}</span></footer>
             </section>
             <div className="production-side">
@@ -322,25 +394,39 @@ export function Studio() {
             <div className="import-action"><button disabled={!scene||!!busyScene||!!transfer||!online} onClick={()=>choose(scene)}><Upload size={17}/> Import Preview</button>
               {transfer?.scene===scene?.id&&transfer&&<Progress label={transfer.done===transfer.total?'Saving imported asset':'Uploading selected preview'} done={transfer.done===transfer.total?null:transfer.done} total={transfer.total}/>}
             </div>
-            {project.step<4?<button className="primary" disabled={!!pending||!online} onClick={()=>jump(project.step+1)}>{project.step===2?'Continue to Compose & Refine':'Continue to Export'} <ArrowRight size={17}/></button>:
+            {project.step<3?<button className="primary" disabled={!!pending||!online} onClick={()=>jump(project.step+1)}>{project.step===1?'Continue to Compose and Refine':'Continue to Export & Publish'} <ArrowRight size={17}/></button>:
               <span className="muted">Render saved scenes below.</span>}
           </div>
-          {scene&&project.step===2&&<Artwork key={scene.id+':'+(asset?.id??'empty')} scene={scene} asset={asset}
-            library={state.library} layers={state.artLayers} job={busyScene} refresh={()=>refresh.current()}/>}
-          {scene&&project.step===2&&<details className="motion-disclosure"><summary>Shape the motion</summary>
-            <MotionEditor key={scene.id} project={project} scene={scene} asset={asset} library={state.library} links={state.artLayers}
-              saved={state.motion[scene.id]} sound={state.sound[scene.id]} refresh={()=>refresh.current()}/></details>}
-          {scene&&project.step===2&&<details className="motion-disclosure"><summary>Effects &amp; Sound</summary>
-            <SoundEditor key={scene.id} scene={scene} saved={state.sound[scene.id]} seconds={state.motion[scene.id]?.spec.seconds??4}
-              job={busyScene} refresh={()=>refresh.current()}/></details>}
-          {project.step===3&&<TimelineEditor key={project.id} project={project} scenes={scenes} scene={scene} assets={state.assets}
-            data={state.timelines[project.id]} select={setSelectedScene} refresh={()=>refresh.current()} editVisual={()=>jump(2)} openCreative={()=>jump(1)}/>}
-          {project.step>=3&&<ExportPanel key={project.id+':'+project.step} project={project} scenes={scenes} exports={state.exports}
-            globalBusy={!online} refresh={()=>refresh.current()} timelineVersion={state.timelines[project.id]?.version} previewOnly={project.step===3}/>}
+          </>}
+          {project.step===1&&<div className="visual-tabs">
+            <div className="segments studio-tabs" role="tablist" aria-label="Visuals and animation workspaces">{vtabs.map(([id,label])=>
+              <button key={id} role="tab" aria-selected={vtab===id} aria-pressed={vtab===id} onClick={()=>setVtab(id)}>{label}</button>)}</div>
+            {!scene&&vtab!=='approve'&&<p className="muted">Select or add a scene above to work on it.</p>}
+            {scene&&<>
+              <div hidden={vtab!=='visuals'}><Artwork key={scene.id+':'+(asset?.id??'empty')} scene={scene} asset={asset}
+                library={state.library} layers={state.artLayers} job={busyScene} refresh={()=>refresh.current()}/></div>
+              <div hidden={vtab!=='motion'}><MotionEditor key={scene.id} project={project} scene={scene} asset={asset} library={state.library} links={state.artLayers}
+                saved={state.motion[scene.id]} sound={state.sound[scene.id]} refresh={()=>refresh.current()}/></div>
+              <div hidden={vtab!=='character'}><CharacterAnimation openTab={setVtab}/></div>
+              <div hidden={vtab!=='effects'&&vtab!=='audio'}><SoundEditor key={scene.id} scene={scene} saved={state.sound[scene.id]} seconds={state.motion[scene.id]?.spec.seconds??4}
+                job={busyScene} refresh={()=>refresh.current()} part={vtab==='audio'?'audio':'effects'}/></div>
+            </>}
+            <div hidden={vtab!=='approve'}><SceneApproval scenes={scenes} asset={byScene} motion={state.motion} sound={state.sound} current={scene?.id}
+              select={setSelectedScene} openTab={setVtab}/></div>
+          </div>}
+          {project.step===2&&<CompositionReview scenes={scenes} timeline={state.timelines[project.id]} motion={state.motion} sound={state.sound}
+            assets={state.assets} planSeconds={state.creative[project.id]?.config.duration} exports={state.exports.filter(e=>e.project_id===project.id)}
+            current={scene?.id} select={setSelectedScene}/>}
+          {project.step===2&&<TimelineEditor key={project.id} project={project} scenes={scenes} scene={scene} assets={state.assets}
+            data={state.timelines[project.id]} select={setSelectedScene} refresh={()=>refresh.current()} editVisual={()=>jump(1)} openCreative={()=>jump(0)}/>}
+          {project.step>=2&&<ExportPanel key={project.id+':'+project.step} project={project} scenes={scenes} exports={state.exports}
+            globalBusy={!online} refresh={()=>refresh.current()} timelineVersion={state.timelines[project.id]?.version} previewOnly={project.step===2}/>}
+          {project.step===3&&<PublishKitPanel key={project.id} project={project} scenes={scenes} assets={state.assets} saved={state.publish[project.id]}
+            plan={state.creative[project.id]} exports={state.exports} refresh={()=>refresh.current()}/>}
         </>}
       </section>}
 
-      {dialog==='jobs'&&<Dialog title="Job Queue" close={()=>setDialog(null)}>
+      {dialog==='jobs'&&<Dropdown title="Job Queue" close={closeDrop}>
         <p className="muted">{running.length} active · {pendingNative} queued or paused native exports. Only not-yet-started exports can pause. Retry uses the saved inputs.</p>
         <label className="inline">Filter state<select aria-label="Filter job state" value={jobFilter} onChange={e=>setJobFilter(e.target.value)}>
           {['all','running','queued','paused','completed','failed','interrupted','cancelled','limit'].map(s=><option key={s} value={s}>{s}</option>)}
@@ -348,8 +434,8 @@ export function Studio() {
         {pending&&<Progress label={pending}/>}
         {shownJobs.length?jobRows(shownJobs,true):<p>No jobs yet.</p>}
         {error&&<p className="error" role="alert">{error}</p>}
-      </Dialog>}
-      {dialog==='notices'&&<Dialog title="Notifications" close={()=>setDialog(null)}>
+      </Dropdown>}
+      {dialog==='notices'&&<Dropdown title="Notifications" close={closeDrop}>
         <button className="subtle" disabled={!state.unread||!!pending} onClick={()=>void action('Marking notifications read',()=>request('/notices/read',{}))}>Mark all read</button>
         {pending&&<Progress label={pending}/>}
         {!state.notices.length&&<p className="muted">You’re all caught up.</p>}
@@ -357,7 +443,7 @@ export function Studio() {
           <details><summary><strong>{n.title}</strong> <small>{date(n.created)}</small></summary><p>{n.detail}</p></details>
           <button className="text-button" onClick={()=>void action('Opening notification',()=>request('/notices/read',{id:n.id}),()=>{setFocusedJob(n.job_id);setJobFilter('all');setDialog('jobs');})}>View job <ChevronRight size={15}/></button>
         </li>)}</ul>
-      </Dialog>}
+      </Dropdown>}
       {(dialog==='scene'||dialog==='rename')&&project&&<Dialog title={dialog==='scene'?'Add Scene':'Rename project'} close={()=>setDialog(null)}>
         <form className="form dialog-form" onSubmit={e=>{
           e.preventDefault();const title=new FormData(e.currentTarget).get('title');

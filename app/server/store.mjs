@@ -31,6 +31,19 @@ export function createStore(file) {
       seen INTEGER NOT NULL DEFAULT 0
     );
   `);
+  // title_custom: 1 when the user typed the title (kept as is); 0 when it follows the creative plan. Existing projects count as custom.
+  if (!db.prepare('PRAGMA table_info(projects)').all().some(c => c.name === 'title_custom'))
+    db.exec('ALTER TABLE projects ADD COLUMN title_custom INTEGER NOT NULL DEFAULT 1');
+  // Versioned, idempotent migrations (PRAGMA user_version). v2: five workflow steps -> four.
+  // Old 0 Create and 1 Creative Studio -> 0 Creative Studio; old 2 Visuals -> 1; old 3 Compose -> 2; old 4 Export -> 3.
+  if (db.prepare('PRAGMA user_version').get().user_version < 2) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.exec('UPDATE projects SET step = CASE WHEN step <= 1 THEN 0 ELSE step - 1 END');
+      db.exec('PRAGMA user_version = 2');
+      db.exec('COMMIT');
+    } catch (err) { db.exec('ROLLBACK'); throw err; }
+  }
   const get = (sql, ...params) => db.prepare(sql).get(...params);
   const all = (sql, ...params) => db.prepare(sql).all(...params);
   const run = (sql, ...params) => db.prepare(sql).run(...params);
