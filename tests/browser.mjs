@@ -25,6 +25,13 @@ const renderer=async(_snapshot,ctx)=>{
 };
 const server=await start({port:0,dir,creativeAdapters,renderer});
 const url=`http://127.0.0.1:${server.port}`;
+async function assertProjectControlsAboveGallery(page){
+  const gallery=await page.getByRole('group',{name:'Content type'}).boundingBox();
+  for(const control of [page.getByLabel('Project title'),page.getByLabel('Aspect ratio'),page.getByRole('button',{name:'Create project'})]){
+    const box=await control.boundingBox();
+    assert.ok(box&&gallery&&box.y+box.height<gallery.y,'Project controls must be above the content gallery');
+  }
+}
 const name='The Witch’s Awakening';
 const sceneName='The Balete Watcher';
 const sample=process.env.WANDERER_TEST_VIDEO;
@@ -37,10 +44,51 @@ try {
   page.on('pageerror',err=>crashes.push(err.message));
   await page.goto(url);
   await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Create Video'}).click();
+  await assertProjectControlsAboveGallery(page);
+  const gallery=page.getByRole('group',{name:'Content type'});
+  const images=gallery.locator('img');
+  assert.equal(await gallery.getByRole('radio').count(),8);
+  assert.equal(await images.count(),8);
+  await page.waitForFunction(()=>[...document.querySelectorAll('.content-type-cover img')]
+    .every(img=>img.complete&&img.naturalWidth>0));
+  assert.equal(new Set(await images.evaluateAll(imgs=>imgs.map(img=>img.src))).size,8);
+  const first=gallery.getByRole('radio',{name:'Original short story',exact:true});
+  assert.equal(await first.isChecked(),true);
+  await first.focus();
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await gallery.getByRole('radio',{name:'Original series',exact:true}).isChecked(),true);
+  await gallery.getByText('Folklore',{exact:true}).click();
+  assert.equal(await gallery.getByRole('radio',{name:'Folklore',exact:true}).isChecked(),true);
+  assert.equal(await page.locator('.header-local-jobs .local + .header-jobs').count(),1);
+  await page.getByRole('button',{name:'Jobs (0 active)'}).click();
+  await page.getByRole('dialog',{name:'Job Queue'}).waitFor();
+  await page.keyboard.press('Escape');
+  if(process.env.WANDERER_GALLERY_SCREENSHOT)await page.screenshot({path:process.env.WANDERER_GALLERY_SCREENSHOT,fullPage:true});
+
+  const phone=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+  phone.on('pageerror',err=>crashes.push(err.message));
+  await phone.goto(url);
+  await phone.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Create Video'}).tap();
+  await assertProjectControlsAboveGallery(phone);
+  await phone.getByText('Science & education',{exact:true}).tap();
+  assert.equal(await phone.getByRole('radio',{name:'Science & education',exact:true}).isChecked(),true);
+  for(const width of [320,390]){
+    await phone.setViewportSize({width,height:844});
+    assert.equal(await phone.evaluate(()=>document.documentElement.scrollWidth),width);
+    const [local,jobs]=await phone.locator('.header-local-jobs').locator('.local, .header-jobs').evaluateAll(els=>els.map(el=>{
+      const {x,y,width,height}=el.getBoundingClientRect();return {x,y,width,height};
+    }));
+    assert.ok(local.x+local.width<=jobs.x&&jobs.x+jobs.width<=width&&Math.abs(local.y+local.height/2-jobs.y-jobs.height/2)<1);
+  }
+  await phone.evaluate(()=>window.scrollTo(0,0));
+  if(process.env.WANDERER_GALLERY_MOBILE_SCREENSHOT)await phone.screenshot({path:process.env.WANDERER_GALLERY_MOBILE_SCREENSHOT,fullPage:true});
+  await phone.close();
+
   await page.getByLabel('Project title').fill(name);
-  await page.getByLabel('Content type').selectOption('Folklore');
   await page.getByRole('button',{name:'Create project'}).click();
   await page.getByRole('heading',{name}).waitFor();
+  assert.equal(await page.evaluate(async title=>(await (await fetch('/api/state')).json()).projects
+    .find(project=>project.title===title)?.kind,name),'Folklore');
   await page.getByRole('button',{name:'Open Creative Studio'}).click();
   await page.getByLabel('Story and production notes').fill('A watcher stands beside the lantern.');
   await page.getByRole('button',{name:'Save notes'}).click();
@@ -140,7 +188,8 @@ try {
   await page.getByRole('button',{name:/Jobs \(0 active/}).click();
   await page.getByRole('dialog',{name:'Job Queue'}).waitFor();
   await page.getByRole('button',{name:'Close',exact:true}).click();
-  await page.getByRole('button',{name:'Continue to Preview'}).click();
+  await page.getByRole('button',{name:'Continue to Compose & Refine'}).click();
+  await page.getByRole('navigation',{name:'Production steps'}).getByRole('button',{name:/Compose & Refine/}).waitFor();
   const editor=page.getByRole('region',{name:'Timeline editor'});
   await editor.getByRole('button',{name:'Duplicate scene'}).click();
   await editor.getByText(/\(copy\)/).first().waitFor();
@@ -174,7 +223,7 @@ try {
   await page.getByRole('button',{name:'Episodes',exact:true}).click();
   await page.getByRole('button',{name:'Create an Original series project'}).waitFor();
   assert.deepEqual(crashes,[]);
-  console.log(`Browser checks passed: five steps, persisted ${sample?'MP4 playback/seek':'image preview'}, notifications, queue, theme, simulated AI route and active job, edited/approved storyboard, local raster and asset approval, playable motion preview, local soundtrack and effects, non-destructive timeline history, native queue controls, Series Bible, mobile layout`);
+  console.log(`Browser checks passed: content gallery selection and mobile header, five steps, persisted ${sample?'MP4 playback/seek':'image preview'}, notifications, queue, theme, simulated AI route and active job, edited/approved storyboard, local raster and asset approval, playable motion preview, local soundtrack and effects, non-destructive timeline history, native queue controls, Series Bible, mobile layout`);
 }finally{
   await browser?.close();
   await server.close();

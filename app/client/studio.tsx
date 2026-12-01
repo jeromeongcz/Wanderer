@@ -13,7 +13,8 @@ import { Artwork, ArtworkLibrary } from './artwork.tsx';
 import { AiSettings } from './ai-settings.tsx';
 import { CreativePlanner } from './creative.tsx';
 import { Settings, useSettings } from './settings.tsx';
-import { formats, kinds, steps } from '../shared/model.ts';
+import { ContentTypeGallery } from './content-type-gallery.tsx';
+import { formats, steps } from '../shared/model.ts';
 import type { Asset, Job, Project, Scene, State } from '../shared/model.ts';
 
 const initial:State={projects:[],scenes:[],assets:[],jobs:[],notices:[],unread:0,aiRoutes:{default:null,overrides:{}},aiLimits:[],creative:{},library:[],artLayers:[],motion:{},sound:{},exports:[],timelines:{},series:[]};
@@ -40,14 +41,19 @@ function ProjectForm({submit,busy}:{submit:(v:unknown)=>void;busy:boolean}) {
     const f=new FormData(e.currentTarget);
     submit({title:f.get('title'),format:f.get('format'),kind:f.get('kind')});
   };
-  return <form className="panel form" onSubmit={go}>
-    <h2>Start a new video</h2>
-    <p>Give your project a name, then build the story one scene at a time.</p>
-    <label>Project title<input name="title" maxLength={100} placeholder="The Witch’s Awakening" required autoFocus/></label>
-    <label>Content type<select name="kind">{kinds.map(k=><option key={k}>{k}</option>)}</select></label>
-    <label>Aspect ratio<select name="format">{formats.map(f=><option key={f}>{f}</option>)}</select></label>
-    <button className="primary" disabled={busy}><Plus size={17}/> Create project</button>
+  return <form className="panel form project-form" onSubmit={go}>
+    <div className="project-form-intro">
+      <span className="eyebrow"><Clapperboard size={16}/> NEW PROJECT</span>
+      <h1>Start a new video</h1>
+      <p>Choose what you’re making, then build it one scene at a time.</p>
+    </div>
+    <div className="project-form-details">
+      <label>Project title<input name="title" maxLength={100} placeholder="The Witch’s Awakening" required/></label>
+      <label>Aspect ratio<select name="format">{formats.map(f=><option key={f}>{f}</option>)}</select></label>
+      <button className="primary" disabled={busy}><Plus size={17}/> Create project</button>
+    </div>
     {busy&&<Progress label="Saving project"/>}
+    <ContentTypeGallery/>
   </form>;
 }
 
@@ -220,9 +226,15 @@ export function Studio() {
           <span className={'status-dot'+(running.length?' active':'')}/>
           <span className="ai-content"><strong>{activeRoute?.provider??(running.length?'Local':ai?.provider??'Not configured')}{running.length>1?` · ${running.length} jobs`:''}</strong><small title={activeLabel}>{activeLabel}{activeAI&&<> · <Elapsed job={activeAI}/></>}</small></span>
         </button>
+        <div className="header-local-jobs">
+          <small className="local" title={online?'Local workspace connected':'Local workspace disconnected'}>
+            <span className={`status-dot${online?' active':''}`} aria-hidden="true"/> Local
+            <span className="visually-hidden"> workspace {online?'connected':'disconnected'}</span>
+          </small>
+          <button className="header-jobs" aria-label={`Jobs (${running.length} active)`} onClick={()=>{setFocusedJob('');setDialog('jobs');}}><Layers size={17}/> <span>Jobs</span> <b>{running.length}</b></button>
+        </div>
         <button className="icon" aria-label="Appearance" title="Appearance" onClick={()=>{goto('Settings');setSetting('appearance');}}><Palette size={18}/></button>
         <button className="icon notification" aria-label={`Notifications (${state.unread} unread)`} onClick={()=>setDialog('notices')}><Bell size={18}/>{state.unread>0&&<span>{Math.min(state.unread,99)}</span>}</button>
-        <button className="header-jobs" aria-label={`Jobs (${running.length} active)`} onClick={()=>{setFocusedJob('');setDialog('jobs');}}><Layers size={17}/> <span>Jobs</span> <b>{running.length}</b></button>
       </div>
     </header>
     <aside className="sidebar" aria-label="Main navigation">
@@ -230,7 +242,6 @@ export function Studio() {
         className={page===label||(label==='Create Video'&&page==='Workspace')?'selected':''}
         onClick={()=>{goto(label);if(label==='Settings')setSetting('appearance');}}><Icon size={19}/><span>{label}</span></button>)}</nav>
       <div className="sidebar-art" aria-hidden="true"><div/><div/><div/></div>
-      <small className="local"><span/> Local workspace</small>
     </aside>
     <main>
       {!online&&<div className="message" role="status"><Progress label={fetching?'Connecting to local workspace…':'Local server unavailable. Reconnecting…'}/></div>}
@@ -311,7 +322,7 @@ export function Studio() {
             <div className="import-action"><button disabled={!scene||!!busyScene||!!transfer||!online} onClick={()=>choose(scene)}><Upload size={17}/> Import Preview</button>
               {transfer?.scene===scene?.id&&transfer&&<Progress label={transfer.done===transfer.total?'Saving imported asset':'Uploading selected preview'} done={transfer.done===transfer.total?null:transfer.done} total={transfer.total}/>}
             </div>
-            {project.step<4?<button className="primary" disabled={!!pending||!online} onClick={()=>jump(project.step+1)}>{project.step===2?'Continue to Preview':'Continue to Export'} <ArrowRight size={17}/></button>:
+            {project.step<4?<button className="primary" disabled={!!pending||!online} onClick={()=>jump(project.step+1)}>{project.step===2?'Continue to Compose & Refine':'Continue to Export'} <ArrowRight size={17}/></button>:
               <span className="muted">Render saved scenes below.</span>}
           </div>
           {scene&&project.step===2&&<Artwork key={scene.id+':'+(asset?.id??'empty')} scene={scene} asset={asset}

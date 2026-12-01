@@ -41,8 +41,8 @@ button svg{flex:none}
 .ai-chip{max-width:270px;min-width:0;justify-content:flex-start;text-align:left;gap:9px;background:transparent}
 .ai-content{display:grid;min-width:0}
 .ai-chip small,.ai-chip strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.status-dot,.local span{width:7px;height:7px;border-radius:50%;background:var(--muted);flex:none}
-.status-dot.active,.local span{background:var(--good)}
+.status-dot{width:7px;height:7px;border-radius:50%;background:var(--muted);flex:none}
+.status-dot.active{background:var(--good)}
 .header-busy{width:105px}
 .header-busy .progress-meta{font-size:10px}
 .header-jobs b{min-width:1.25em;color:var(--muted)}
@@ -59,9 +59,10 @@ button svg{flex:none}
 .sidebar-art div{position:absolute;inset:30% 0 0 0;background:color-mix(in srgb,var(--side) 66%,var(--accent));clip-path:polygon(0 62%,12% 49%,22% 60%,38% 29%,47% 47%,57% 18%,69% 42%,78% 58%,90% 36%,100% 51%,100% 100%,0 100%)}
 .sidebar-art div:nth-child(2){transform:translateY(16%) scaleX(-1);background:color-mix(in srgb,var(--side) 84%,var(--accent))}
 .sidebar-art div:nth-child(3){transform:translateY(31%);background:var(--side)}
-.local{z-index:1;display:flex;align-items:center;gap:8px;justify-content:center}
+.header-local-jobs{display:flex;align-items:center;gap:6px;flex:none}
+.local{display:flex;align-items:center;gap:5px;white-space:nowrap}
 .narrow .sidebar button{justify-content:center;padding:0}
-.narrow .sidebar button span,.narrow .sidebar .local,.narrow .sidebar-art{display:none}
+.narrow .sidebar button span,.narrow .sidebar-art{display:none}
 main{grid-column:2;padding:22px clamp(14px,2.6vw,32px) 38px;min-width:0;width:100%;max-width:1740px;margin:0 auto}
 .panel{background:linear-gradient(145deg,var(--surface-top),var(--surface));border:1px solid var(--border);border-radius:15px;padding:16px;min-width:0}
 .line,.inline{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
@@ -78,6 +79,38 @@ main{grid-column:2;padding:22px clamp(14px,2.6vw,32px) 38px;min-width:0;width:10
 .form>button,.settings>button,.dialog-form>button{justify-self:start}
 .form label{display:grid;gap:6px;font-weight:600}
 .form p,.settings p{color:var(--muted)}
+.visually-hidden,.content-type-radio{position:absolute;width:1px;height:1px;padding:0;margin:-1px;min-height:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+.project-form{max-width:1160px;gap:22px;padding:clamp(14px,2.45vw,28px)}
+.project-form-intro{display:grid;gap:8px}
+.content-types{padding:0;margin:0;border:0;min-inline-size:0}
+.content-types legend{font-size:16px;font-weight:700;padding:0;margin-bottom:4px}
+.content-types p{margin-bottom:12px}
+.content-type-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,221px),1fr));gap:12px}
+.form label.content-type-option{position:relative;display:flex;min-width:0;cursor:pointer;font-weight:inherit;-webkit-tap-highlight-color:transparent}
+.content-type-card{display:flex;flex:1;min-width:0;flex-direction:column;overflow:hidden;border:1px solid var(--border);border-radius:12px;background:var(--bg)}
+.content-type-cover{display:block;position:relative;overflow:hidden;aspect-ratio:16/9;background:var(--surface-top)}
+.content-type-cover img{display:block;width:100%;height:100%;object-fit:cover}
+.content-type-copy{display:grid;gap:3px;padding:10px 11px 12px;overflow-wrap:anywhere}
+.content-type-copy strong{font-size:14px;line-height:1.24}
+.content-type-copy small{line-height:1.3}
+.content-type-check{display:none;position:absolute;top:8px;right:8px;place-items:center;width:25px;height:25px;border-radius:50%;color:white;background:#241838;border:1px solid #fff}
+.content-type-option:hover .content-type-card,.content-type-radio:checked+.content-type-card{border-color:var(--accent)}
+.content-type-radio:checked+.content-type-card{background:color-mix(in srgb,var(--bg) 84%,var(--accent));box-shadow:0 0 0 1px var(--accent)}
+.content-type-radio:checked+.content-type-card .content-type-check{display:grid}
+.content-type-radio:focus-visible+.content-type-card{outline:2px solid var(--fg);outline-offset:3px}
+.project-form-details{display:grid;grid-template-columns:minmax(0,1fr) minmax(100px,.35fr) auto;gap:12px;align-items:end;padding-bottom:17px;border-bottom:1px solid var(--border)}
+.project-form-details button{min-height:39px}
+@media(max-width:620px){
+  .content-type-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+  .content-type-copy{padding:8px}
+  .content-type-copy strong{font-size:13px}
+  .project-form-details{grid-template-columns:minmax(0,1fr) auto}
+  .project-form-details>label:first-child{grid-column:1/-1}
+}
+@media(forced-colors:active){
+  .content-type-radio:checked+.content-type-card{border-color:Highlight}
+  .content-type-check{color:HighlightText;background:Highlight;forced-color-adjust:none}
+}
 .settings-tabs{margin:14px 0}
 .segments,.swatches{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .segments button[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb,var(--control) 80%,var(--accent))}
@@ -165,14 +198,14 @@ details{color:var(--muted);font-size:12px}summary{cursor:pointer;padding:3px 0;c
   .header .menu,.brand small,.header-jobs span{display:none}
   .brand b{font-size:17px}
   .brand svg{width:20px}.brand{gap:4px}
-  .header-actions{gap:4px}.header-actions .icon{width:30px;height:34px;min-height:34px}.header-jobs{padding-inline:5px;gap:4px;font-size:11px}
+  .header-actions{gap:4px}.header-local-jobs{gap:4px}.local{gap:3px;font-size:10px}.header-actions .icon{width:30px;height:34px;min-height:34px}.header-jobs{padding-inline:5px;gap:4px;font-size:11px}
   .ai-chip{padding-inline:5px;gap:4px;max-width:130px}.ai-chip strong{font-size:11px}.ai-chip small{font-size:9px}
   .sidebar{top:var(--top);height:auto;display:block;border-bottom:1px solid var(--border);border-right:0;padding:4px 6px}
   .sidebar nav{display:flex;justify-content:space-between}
   .sidebar button,.narrow .sidebar button{min-width:0;padding:4px;min-height:43px;flex-direction:column;justify-content:center;gap:3px}
   .sidebar button svg{width:16px;height:16px}
   .narrow .sidebar button span,.sidebar button span{display:block;font-size:9px}
-  .sidebar-art,.local{display:none}
+  .sidebar-art{display:none}
   main{padding-top:15px}
   .project-title{gap:7px}
   .saved{font-size:10px}
