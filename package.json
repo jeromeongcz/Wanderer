@@ -1,0 +1,41 @@
+{
+  "name": "wanderer",
+  "version": "1.0.0",
+  "directories": {
+    "test": "tests"
+  },
+  "scripts": {
+    "test": "node --test tests/api.test.mjs",
+    "dev": "vite --host 127.0.0.1",
+    "server": "node --disable-warning=ExperimentalWarning app/server/index.mjs",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "test:browser": "node tests/browser.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jeromeongcz/Wanderer.git"
+  },
+  "type": "module",
+  "bugs": {
+    "url": "https://github.com/jeromeongcz/Wanderer/issues"
+  },
+  "homepage": "https://github.com/jeromeongcz/Wanderer#readme",
+  "engines": {
+    "node": ">=24"
+  },
+  "private": true,
+  "dependencies": {
+    "lucide-react": "0.468.0",
+    "react": "19.2.0",
+    "react-dom": "19.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.0",
+    "@types/react": "19.2.2",
+    "@types/react-dom": "19.2.2",
+    "playwright-core": "1.56.1",
+    "typescript": "5.9.3",
+    "vite": "7.2.2"
+  }
+}

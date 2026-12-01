@@ -1,7 +1,7 @@
 # Development progress
-Status: Phase 0 technical samples verified on `feature/quality-validation` and submitted for review. The application and later phases were not started.
+Status: Phase 0 technical samples and the Phase 1 application foundation are verified and merged to main. The full production workflow is not yet implemented.
 - [ ] Phase 0 — Video engine and quality validation: four playable 1080p/30 native HyperFrames samples technically verified. Human approval of cinematic quality is pending.
-- [ ] Phase 1 — Application foundation and UI
+- [x] Phase 1 — Application foundation and UI
 - [ ] Phase 2 — Creative Studio
 - [ ] Phase 3 — Artwork and asset library
 - [ ] Phase 4 — Character animation
@@ -11,6 +11,13 @@ Status: Phase 0 technical samples verified on `feature/quality-validation` and s
 - [ ] Phase 8 — Production management
 - [ ] Phase 9 — Original Series Studio
 - [ ] Phase 10 — Quality and production optimization
+## Phase 1 evidence
+- Branch: `feature/app-foundation`; integration target: `develop`; do not merge to `main` without approval.
+- Five-step workspace, universal themes, SQLite project saving, persistent local import history and notifications, and AI header/settings shell available. [Scope and checks](docs/PHASE-1.md).
+- Five targeted API tests, typecheck, one final production bundle and desktop/mobile Chromium smoke test passed. A Phase 0 MP4 was imported, played and seeked without an AI request.
+- Phase 0 native renderer benchmark evidence is kept in its separate [PR #1](https://github.com/jeromeongcz/Wanderer/pull/1); not pulled into this branch. Phase 1 neither reran nor merged it.
+- Phase 2 and later phases were not started.
+
 ## Phase 0 evidence
 - Source and tests: [benchmarks/phase0](benchmarks/phase0). [Verified results and limitations](benchmarks/phase0/RESULTS.md).
 - B01–B04 native renders and technical gates passed. Voice is local, English-only proof of concept: −5.4 dBFS; no measurable alignment offset at 16 kHz against the prepared waveform. Motion is stylized, not production full-body acting.

@@ -1,0 +1,10 @@
+export const steps = ['Create', 'Creative Studio', 'Visuals & Animation', 'Preview & Refine', 'Export'] as const;
+export const formats = ['16:9', '9:16', '1:1'] as const;
+export const kinds = ['Original short story','Original series','Facts & discoveries','Mysteries','Folklore','History & documentary','Science & education','Custom'] as const;
+export type Project = { id:string; title:string; format:typeof formats[number]; kind:typeof kinds[number]; premise:string; step:number; updated:number };
+export type Scene = { id:string; project_id:string; title:string; asset_id:string|null; created:number };
+export type Asset = { id:string; scene_id:string; name:string; mime:string; bytes:number; created:number };
+export type JobState = 'running'|'completed'|'failed'|'interrupted'|'cancelled';
+export type Job = { id:string; scene_id:string; name:string; state:JobState; stage:string; done:number|null; total:number|null; created:number; updated:number; detail:string|null };
+export type Notice = { id:string; job_id:string; title:string; detail:string; created:number; seen:0|1 };
+export type State = { projects:Project[]; scenes:Scene[]; assets:Asset[]; jobs:Job[]; notices:Notice[]; unread:number };
