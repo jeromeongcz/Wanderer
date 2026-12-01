@@ -25,6 +25,13 @@ const renderer=async(_snapshot,ctx)=>{
 };
 const server=await start({port:0,dir,creativeAdapters,renderer});
 const url=`http://127.0.0.1:${server.port}`;
+async function assertProjectControlsAboveGallery(page){
+  const gallery=await page.getByRole('group',{name:'Content type'}).boundingBox();
+  for(const control of [page.getByLabel('Project title'),page.getByLabel('Aspect ratio'),page.getByRole('button',{name:'Create project'})]){
+    const box=await control.boundingBox();
+    assert.ok(box&&gallery&&box.y+box.height<gallery.y,'Project controls must be above the content gallery');
+  }
+}
 const name='The Witch’s Awakening';
 const sceneName='The Balete Watcher';
 const sample=process.env.WANDERER_TEST_VIDEO;
@@ -37,6 +44,7 @@ try {
   page.on('pageerror',err=>crashes.push(err.message));
   await page.goto(url);
   await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Create Video'}).click();
+  await assertProjectControlsAboveGallery(page);
   const gallery=page.getByRole('group',{name:'Content type'});
   const images=gallery.locator('img');
   assert.equal(await gallery.getByRole('radio').count(),8);
@@ -61,6 +69,7 @@ try {
   phone.on('pageerror',err=>crashes.push(err.message));
   await phone.goto(url);
   await phone.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Create Video'}).tap();
+  await assertProjectControlsAboveGallery(phone);
   await phone.getByText('Science & education',{exact:true}).tap();
   assert.equal(await phone.getByRole('radio',{name:'Science & education',exact:true}).isChecked(),true);
   for(const width of [320,390]){

@@ -47,13 +47,13 @@ function ProjectForm({submit,busy}:{submit:(v:unknown)=>void;busy:boolean}) {
       <h1>Start a new video</h1>
       <p>Choose what you’re making, then build it one scene at a time.</p>
     </div>
-    <ContentTypeGallery/>
     <div className="project-form-details">
       <label>Project title<input name="title" maxLength={100} placeholder="The Witch’s Awakening" required/></label>
       <label>Aspect ratio<select name="format">{formats.map(f=><option key={f}>{f}</option>)}</select></label>
       <button className="primary" disabled={busy}><Plus size={17}/> Create project</button>
     </div>
     {busy&&<Progress label="Saving project"/>}
+    <ContentTypeGallery/>
   </form>;
 }
 

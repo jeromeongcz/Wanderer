@@ -98,7 +98,7 @@ main{grid-column:2;padding:22px clamp(14px,2.6vw,32px) 38px;min-width:0;width:10
 .content-type-radio:checked+.content-type-card{background:color-mix(in srgb,var(--bg) 84%,var(--accent));box-shadow:0 0 0 1px var(--accent)}
 .content-type-radio:checked+.content-type-card .content-type-check{display:grid}
 .content-type-radio:focus-visible+.content-type-card{outline:2px solid var(--fg);outline-offset:3px}
-.project-form-details{display:grid;grid-template-columns:minmax(0,1fr) minmax(100px,.35fr) auto;gap:12px;align-items:end;padding-top:17px;border-top:1px solid var(--border)}
+.project-form-details{display:grid;grid-template-columns:minmax(0,1fr) minmax(100px,.35fr) auto;gap:12px;align-items:end;padding-bottom:17px;border-bottom:1px solid var(--border)}
 .project-form-details button{min-height:39px}
 @media(max-width:620px){
   .content-type-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
