@@ -4,7 +4,7 @@ import type { ExportRecord } from './export.ts';
 import type { SceneSound } from './sound.ts';
 import type { MotionRecord } from './motion.ts';
 import type { AiMeta, Creative, Provider, Route, Routes } from './creative.ts';
-export const steps = ['Create', 'Creative Studio', 'Visuals & Animation', 'Preview & Refine', 'Export'] as const;
+export const steps = ['Create', 'Creative Studio', 'Visuals & Animation', 'Compose & Refine', 'Export'] as const;
 export const formats = ['16:9', '9:16', '1:1'] as const;
 export const kinds = ['Original short story','Original series','Facts & discoveries','Mysteries','Folklore','History & documentary','Science & education','Custom'] as const;
 export type Project = { id:string; title:string; format:typeof formats[number]; kind:typeof kinds[number]; premise:string; step:number; updated:number };

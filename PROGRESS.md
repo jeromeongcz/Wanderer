@@ -7,7 +7,7 @@ Status: local Phase 0–10 implementation and verification evidence is on featur
 - [ ] Phase 4 — Character animation (editor and koi rig verified; general skeletal/anatomical motion pending)
 - [ ] Phase 5 — Cinematic effects and audio (local presets, mixing, and English lip sync verified; advanced and multilingual quality gates open)
 - [ ] Phase 6 — Complete video production (in-app native assembly/export verified; unattended workflow and long-form gates open)
-- [x] Phase 7 — Preview and refine (local timeline, native trim and history verified on feature branch)
+- [x] Phase 7 — Compose & Refine (local timeline, native trim and history verified on feature branch)
 - [ ] Phase 8 — Production management (native queue, retry and restart recovery verified; broader ETA and checkpoint features open)
 - [ ] Phase 9 — Original Series Studio
 - [ ] Phase 10 — Quality and production optimization (technical benchmarks and reuse verified; equal-quality comparison and acceptance open)

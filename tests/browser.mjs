@@ -188,7 +188,8 @@ try {
   await page.getByRole('button',{name:/Jobs \(0 active/}).click();
   await page.getByRole('dialog',{name:'Job Queue'}).waitFor();
   await page.getByRole('button',{name:'Close',exact:true}).click();
-  await page.getByRole('button',{name:'Continue to Preview'}).click();
+  await page.getByRole('button',{name:'Continue to Compose & Refine'}).click();
+  await page.getByRole('navigation',{name:'Production steps'}).getByRole('button',{name:/Compose & Refine/}).waitFor();
   const editor=page.getByRole('region',{name:'Timeline editor'});
   await editor.getByRole('button',{name:'Duplicate scene'}).click();
   await editor.getByText(/\(copy\)/).first().waitFor();

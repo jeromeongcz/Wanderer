@@ -1,6 +1,6 @@
-# Phase 7: Preview & Refine
+# Phase 7: Compose & Refine
 
-The Preview & Refine step now has a non-destructive scene timeline. Drag scene cards to reorder (or use the accessible move buttons), rename, set a duration, trim the start of a source video, add or duplicate a scene, and remove it from the timeline without deleting its media. The scene player observes saved trim boundaries. Links open the Visuals motion/sound tools or Creative Studio's selective refinement.
+The Compose & Refine step now has a non-destructive scene timeline. Drag scene cards to reorder (or use the accessible move buttons), rename, set a duration, trim the start of a source video, add or duplicate a scene, and remove it from the timeline without deleting its media. The scene player observes saved trim boundaries. Links open the Visuals motion/sound tools or Creative Studio's selective refinement.
 
 Timeline history records scene order, title, membership, and timing. Undo, redo and restore preserve original photos, clips, approvals, sound and working files. A duplicated scene reuses source bytes and copies linked visual and sound settings. A render from an older timeline is labeled; an exactly matching export can be reused after undo.
 
