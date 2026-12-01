@@ -134,10 +134,17 @@ try {
   await page.getByRole('dialog',{name:'Job Queue'}).waitFor();
   await page.getByRole('button',{name:'Close',exact:true}).click();
   await page.getByRole('button',{name:'Continue to Preview'}).click();
+  const editor=page.getByRole('region',{name:'Timeline editor'});
+  await editor.getByRole('button',{name:'Duplicate scene'}).click();
+  await editor.getByText(/\(copy\)/).first().waitFor();
+  await editor.getByRole('button',{name:'Undo',exact:true}).click();
+  await editor.getByRole('button',{name:'Redo',exact:true}).waitFor();
+  await editor.getByRole('button',{name:'Redo',exact:true}).click();
+  await editor.getByText(/\(copy\)/).first().waitFor();
   await page.getByRole('button',{name:'Continue to Export'}).click();
   await page.getByRole('button',{name:'Render MP4'}).waitFor();
   assert.deepEqual(crashes,[]);
-  console.log(`Browser checks passed: five steps, persisted ${sample?'MP4 playback/seek':'image preview'}, notifications, queue, theme, simulated AI route and active job, edited/approved storyboard, local raster and asset approval, playable motion preview, local soundtrack and effects, mobile layout`);
+  console.log(`Browser checks passed: five steps, persisted ${sample?'MP4 playback/seek':'image preview'}, notifications, queue, theme, simulated AI route and active job, edited/approved storyboard, local raster and asset approval, playable motion preview, local soundtrack and effects, non-destructive timeline history, mobile layout`);
 }finally{
   await browser?.close();
   await server.close();

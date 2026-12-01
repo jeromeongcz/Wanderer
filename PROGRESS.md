@@ -1,5 +1,5 @@
 # Development progress
-Status: local Phase 1–6 implementation and verification evidence is on feature branches. Individual phase reports record the remaining scope.
+Status: local Phase 1–7 implementation and verification evidence is on feature branches. Individual phase reports record the remaining scope.
 - [ ] Phase 0 — Video engine and quality validation: four playable 1080p/30 native HyperFrames samples technically verified. Human approval of cinematic quality is pending.
 - [x] Phase 1 — Application foundation and UI (verified on feature branch; integration pending)
 - [ ] Phase 2 — Creative Studio (implemented and tested offline on feature branch; live providers not verified)
@@ -7,7 +7,7 @@ Status: local Phase 1–6 implementation and verification evidence is on feature
 - [ ] Phase 4 — Character animation (editor and koi rig verified; general skeletal/anatomical motion pending)
 - [ ] Phase 5 — Cinematic effects and audio (local presets, mixing, and English lip sync verified; advanced and multilingual quality gates open)
 - [ ] Phase 6 — Complete video production (in-app native assembly/export verified; unattended workflow and long-form gates open)
-- [ ] Phase 7 — Preview and refine
+- [x] Phase 7 — Preview and refine (local timeline, native trim and history verified on feature branch)
 - [ ] Phase 8 — Production management
 - [ ] Phase 9 — Original Series Studio
 - [ ] Phase 10 — Quality and production optimization
@@ -46,3 +46,7 @@ Planning update: AI-PROVIDERS.md specifies three providers, free-only OpenRouter
 ## Phase 6 evidence
 - Branch: `feature/video-production`. [Native project export and real three-scene app benchmark](docs/PHASE-6.md).
 - 23 targeted tests, typecheck, production build and Chromium checks; verified and reused a 13-second 1080p/30 H.264/AAC project export.
+
+## Phase 7 evidence
+- Branch: `feature/scene-editor`. [Preview, editing and native trim verification](docs/PHASE-7.md).
+- 24 tests, Chromium, typecheck and build. A 42-frame native trim passed full decode.

@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, Bell, Check, ChevronRight, CircleAlert, Clapperb
   Image, Layers, Menu, Palette, Plus, Settings as Gear, Sparkles, Upload, X } from 'lucide-react';
 import { accepted, request, upload } from './api.ts';
 import { Elapsed, JobProgress, Progress } from './progress.tsx';
+import { TimelineEditor } from './timeline.tsx';
 import { ExportPanel } from './export.tsx';
 import { SoundEditor } from './sound.tsx';
 import { MotionEditor } from './motion.tsx';
@@ -14,7 +15,7 @@ import { Settings, useSettings } from './settings.tsx';
 import { formats, kinds, steps } from '../shared/model.ts';
 import type { Asset, Job, Project, Scene, State } from '../shared/model.ts';
 
-const initial:State={projects:[],scenes:[],assets:[],jobs:[],notices:[],unread:0,aiRoutes:{default:null,overrides:{}},aiLimits:[],creative:{},library:[],artLayers:[],motion:{},sound:{},exports:[]};
+const initial:State={projects:[],scenes:[],assets:[],jobs:[],notices:[],unread:0,aiRoutes:{default:null,overrides:{}},aiLimits:[],creative:{},library:[],artLayers:[],motion:{},sound:{},exports:[],timelines:{}};
 const nav=[['Home',House],['Create Video',Sparkles],['Projects',Folder],['Assets',Image],['Series',Layers],['Settings',Gear]] as const;
 type Page=typeof nav[number][0]|'Workspace';
 type DialogType='jobs'|'notices'|'scene'|'rename'|null;
@@ -49,10 +50,13 @@ function ProjectForm({submit,busy}:{submit:(v:unknown)=>void;busy:boolean}) {
   </form>;
 }
 
-function Preview({asset,format}:{asset:Asset|undefined;format:string}){
+function Preview({asset,format,trim=0,length}:{asset:Asset|undefined;format:string;trim?:number;length?:number|null}){
   const [status,setStatus]=useState(asset?'loading':'idle');
   const presentation=asset?.mime.startsWith('video/')?
-    <video controls preload="metadata" playsInline src={mediaPath(asset)} onLoadedMetadata={()=>setStatus('ready')} onError={()=>setStatus('error')}/>:
+    <video controls preload="metadata" playsInline src={mediaPath(asset)} onLoadedMetadata={e=>{if(trim>0&&trim<e.currentTarget.duration)e.currentTarget.currentTime=trim;setStatus('ready');}}
+      onPlay={e=>{const video=e.currentTarget;if(length!=null&&(video.currentTime>=trim+length-.04||video.currentTime<trim))video.currentTime=trim;}}
+      onTimeUpdate={e=>{const video=e.currentTarget;if(length!=null&&video.currentTime>=trim+length)video.pause();}}
+      onError={()=>setStatus('error')}/>:
     asset?<img src={mediaPath(asset)} alt={asset.name} onLoad={()=>setStatus('ready')} onError={()=>setStatus('error')}/>:null;
   return <div className="preview" data-format={format}>
     {presentation??<div className="preview-empty"><div className="orb"><Film size={28}/></div><h3>Your scene goes here</h3><p>Add a scene and import a local preview to start.</p></div>}
@@ -264,7 +268,8 @@ export function Studio() {
         {project.step>=2&&<>
           <div className="production">
             <section className="viewer" aria-label="Scene preview">
-              <Preview key={asset?.id??'blank'} asset={asset} format={project.format}/>
+              <Preview key={(asset?.id??'blank')+':'+(project.step===3?scene?.trim_in:'')} asset={asset} format={project.format}
+                trim={project.step===3?scene?.trim_in:0} length={project.step===3?scene?.duration:null}/>
               <footer><Film size={16}/><strong>{scene?.title??'Scene preview'}</strong><span>{asset?.mime.startsWith('video/')?'Video preview':asset?'Still preview':'No preview yet'}</span></footer>
             </section>
             <div className="production-side">
@@ -305,8 +310,10 @@ export function Studio() {
           {scene&&project.step===2&&<details className="motion-disclosure"><summary>Effects &amp; Sound</summary>
             <SoundEditor key={scene.id} scene={scene} saved={state.sound[scene.id]} seconds={state.motion[scene.id]?.spec.seconds??4}
               job={busyScene} refresh={()=>refresh.current()}/></details>}
+          {project.step===3&&<TimelineEditor key={project.id} project={project} scenes={scenes} scene={scene} assets={state.assets}
+            data={state.timelines[project.id]} select={setSelectedScene} refresh={()=>refresh.current()} editVisual={()=>jump(2)} openCreative={()=>jump(1)}/>}
           {project.step>=3&&<ExportPanel key={project.id+':'+project.step} project={project} scenes={scenes} exports={state.exports}
-            globalBusy={!online||state.exports.some(e=>e.state==='running')} refresh={()=>refresh.current()} previewOnly={project.step===3}/>}
+            globalBusy={!online||state.exports.some(e=>e.state==='running')} refresh={()=>refresh.current()} timelineVersion={state.timelines[project.id]?.version} previewOnly={project.step===3}/>}
         </>}
       </section>}
 

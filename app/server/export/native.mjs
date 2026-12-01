@@ -103,7 +103,7 @@ export async function renderNative(snapshot,{dir,media,signal,progress}){
     signal.throwIfAborted();
     const s=snapshot.scenes[i],prefix='s'+i;
     const shot={seconds:s.seconds,kind:s.asset?.mime.startsWith('video/')?'video':'raster',art:{},cast:[],foreground:[],
-      motion:{...s.motion,seconds:s.seconds},sound:s.sound?structuredClone(s.sound):undefined};
+      mediaStart:s.mediaStart??0,motion:{...s.motion,seconds:s.seconds},sound:s.sound?structuredClone(s.sound):undefined};
     if(s.asset){
       const src=await stage(s.asset,prefix+'-main');
       if(shot.kind==='video'){
@@ -112,7 +112,7 @@ export async function renderNative(snapshot,{dir,media,signal,progress}){
         const duration=Number(pic?.duration??meta.format?.duration);
         if(!pic||!Number.isFinite(duration)||duration<=0)throw fail('A scene clip is invalid.');
         if(!s.fixedLength)shot.seconds=Math.min(60,Math.floor(duration*fps)/fps);
-        if(shot.seconds>duration+1/fps)throw fail('A source clip is shorter than its planned scene. Trim the scene or use a longer clip.');
+        if(shot.mediaStart+shot.seconds>duration+1/fps)throw fail('A source clip is shorter than its planned scene. Trim the scene or use a longer clip.');
         shot.art.video=src;
       }else shot.art.background=src;
     }
@@ -184,7 +184,7 @@ export async function renderNative(snapshot,{dir,media,signal,progress}){
   await writeFile(join(dir,'scene.js'),outputFiles[0].contents);
   let mediaMarkup='';
   for(const [i,s] of timed.timeline.entries()){
-    if(s.art.video)mediaMarkup+=`<video id="video-${i}" src="${s.art.video}" class="clip picture" data-start="${sec(s.start)}" data-duration="${sec(s.seconds)}" data-track-index="1" muted playsinline></video>`;
+    if(s.art.video)mediaMarkup+=`<video id="video-${i}" src="${s.art.video}" class="clip picture" data-start="${sec(s.start)}" data-media-start="${sec(s.mediaStart)}" data-duration="${sec(s.seconds)}" data-track-index="1" muted playsinline></video>`;
     if(s.sound){
       const voice=s.sound.tracks.find(t=>t.slot==='voice');
       for(const t of s.sound.tracks)mediaMarkup+=nativeAudio({...t,voiceDuration:voice?.duration},s.sound.spec,s.seconds,s.start,'s'+i);

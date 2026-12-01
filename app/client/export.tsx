@@ -15,8 +15,8 @@ function ExportVideo({item}:{item:ExportRecord}){
     {state==='error'&&<p className="error" role="alert">This browser could not play the rendered video.</p>}
   </>;
 }
-export function ExportPanel({project,scenes,exports,globalBusy,refresh,previewOnly=false}:{
-  project:Project;scenes:Scene[];exports:ExportRecord[];globalBusy:boolean;refresh:()=>void;previewOnly?:boolean;
+export function ExportPanel({project,scenes,exports,globalBusy,refresh,timelineVersion=0,previewOnly=false}:{
+  project:Project;scenes:Scene[];exports:ExportRecord[];globalBusy:boolean;refresh:()=>void;timelineVersion?:number;previewOnly?:boolean;
 }){
   const [options,setOptions]=useState(defaultExport);
   const [busy,setBusy]=useState('');
@@ -75,6 +75,7 @@ export function ExportPanel({project,scenes,exports,globalBusy,refresh,previewOn
       <h3>{selected.options.sceneId?'Rendered scene':'Rendered project'}</h3>
       {!previewOnly&&done.length>1&&<select aria-label="Saved export" value={selected.id} onChange={e=>setView(e.target.value)}>
         {done.map(e=><option key={e.id} value={e.id}>{new Date(e.updated).toLocaleString()} · {e.options.sceneId?'Scene':'Project'}</option>)}</select>}
+      {(selected.result.timelineVersion??0)!==timelineVersion&&<p className="message">Timeline changed since this render. It is still playable, but export again for the current timeline.</p>}
       <ExportVideo key={selected.id} item={selected}/>
       <small>{selected.result.width}×{selected.result.height} · {selected.options.fps} fps · {selected.result.seconds.toFixed(2)}s · {selected.result.audio?'Audio':'Silent'}</small>
       <div className="inline"><a href={'/api/exports/'+selected.id+'/mp4'} download="Wanderer-export.mp4"><Download size={15}/> Download MP4</a>

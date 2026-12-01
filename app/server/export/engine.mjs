@@ -18,7 +18,7 @@ export function optionsInput(raw){
 }
 const parse=(x)=>x?JSON.parse(x):null;
 
-export async function createExporter({store,dir,media,publish,motion,sound,creative,renderer=renderNative}){
+export async function createExporter({store,dir,media,publish,motion,sound,creative,timeline,renderer=renderNative}){
   const {get,all,run,tx}=store;
   const output=join(dir,'exports'),working=join(dir,'native-render');
   await mkdir(output,{recursive:true,mode:0o700});
@@ -40,7 +40,7 @@ export async function createExporter({store,dir,media,publish,motion,sound,creat
   function snapshot(id,opts){
     const project=get('SELECT id,format FROM projects WHERE id=?',id);
     if(!project)throw err(404,'Project not found.');
-    const allScenes=all('SELECT * FROM scenes WHERE project_id=? ORDER BY created,rowid',id);
+    const allScenes=timeline.selected(id);
     const selected=opts.sceneId?allScenes.filter(s=>s.id===opts.sceneId):allScenes;
     if(!selected.length||selected.length>40)throw err(422,'Select a project with 1–40 scenes.');
     const plan=creative.read(id);
@@ -52,24 +52,28 @@ export async function createExporter({store,dir,media,publish,motion,sound,creat
       if(!asset&&!applied.tracks.length)throw err(422,`Add a picture, a clip or approved motion for ${scene.title} before export.`);
       const link=get('SELECT position FROM creative_links WHERE scene_id=?',scene.id);
       const planned=link?shots?.[link.position]?.seconds:null;
-      const fixedLength=!!planned||(!video&&!!m.approved);
-      const seconds=planned??(!video&&m.approved?m.spec.seconds:4);
+      const fixedLength=scene.duration!==null||!!planned||(!video&&!!m.approved);
+      const seconds=scene.duration??planned??(!video&&m.approved?m.spec.seconds:4);
       const layers=video?[]:all(`SELECT l.id,l.role,a.id AS asset_id,a.mime FROM artwork_layers e JOIN library_entries l ON e.item_id=l.id
         JOIN assets a ON a.id=l.asset_id WHERE e.scene_id=? AND l.approved IS NOT NULL AND a.mime LIKE 'image/%'
         AND l.role IN ('Foreground layer','Character') ORDER BY e.rowid`,scene.id)
         .map(l=>({id:l.id,role:l.role,asset:{id:l.asset_id,mime:l.mime}}));
       const soundData=sound.read(scene.id);
       const tracks=soundData.tracks.map(t=>({...t,asset:baseAsset(t.asset_id)}));
-      return {id:scene.id,asset,layers,seconds,fixedLength,motion:applied,sound:{spec:soundData.spec,tracks}};
+      return {id:scene.id,asset,layers,seconds,fixedLength,mediaStart:video?scene.trim_in:0,motion:applied,sound:{spec:soundData.spec,tracks}};
     });
     return {format:project.format,options:opts,scenes};
   }
   async function start(id,optsValue){
     const opts=optionsInput(optsValue);
     const manifest=snapshot(id,opts);
+    const timelineVersion=timeline.read(id).version;
     const fingerprint=createHash('sha256').update(JSON.stringify(['export-v1',manifest])).digest('hex');
-    const cached=get("SELECT id FROM export_jobs WHERE project_id=? AND fingerprint=? AND state='completed' ORDER BY created DESC LIMIT 1",id,fingerprint);
-    if(cached&&await stat(join(output,cached.id+'.mp4')).catch(()=>null))return {id:cached.id,reused:true};
+    const cached=get("SELECT id,result FROM export_jobs WHERE project_id=? AND fingerprint=? AND state='completed' ORDER BY created DESC LIMIT 1",id,fingerprint);
+    if(cached&&await stat(join(output,cached.id+'.mp4')).catch(()=>null)){
+      run('UPDATE export_jobs SET result=? WHERE id=?',JSON.stringify({...parse(cached.result),timelineVersion}),cached.id);
+      publish();return {id:cached.id,reused:true};
+    }
     if(get("SELECT id FROM export_jobs WHERE state='running'"))throw err(409,'A native export is already running.');
     const job=randomUUID(),controller=new AbortController(),now=Date.now();
     run('INSERT INTO export_jobs VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',job,id,'running','Preparing export',JSON.stringify(opts),
@@ -94,7 +98,7 @@ export async function createExporter({store,dir,media,publish,motion,sound,creat
         if(r.srt)await writeFile(subtitle,r.srt,{mode:0o600,flag:'wx'});
         controller.signal.throwIfAborted();
         const {size}=await stat(final);
-        const result={width:r.width,height:r.height,seconds:r.seconds,frames:r.frames,audio:r.audio,srt:!!r.srt,bytes:size};
+        const result={width:r.width,height:r.height,seconds:r.seconds,frames:r.frames,audio:r.audio,srt:!!r.srt,bytes:size,timelineVersion};
         tx(()=>{
           run("UPDATE export_jobs SET state='completed',stage='Export ready',done=?,total=?,result=?,updated=? WHERE id=?",
             r.frames,r.frames,JSON.stringify(result),Date.now(),job);

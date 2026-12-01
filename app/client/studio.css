@@ -217,3 +217,11 @@ details{color:var(--muted);font-size:12px}summary{cursor:pointer;padding:3px 0;c
 .export-panel .creative-fields label{display:grid;gap:5px}
 .export-preview{width:100%;max-height:60vh;background:#080910;border-radius:8px}
 .export-panel a{display:inline-flex;gap:5px;align-items:center}
+.timeline-scene-list{display:flex;gap:8px;overflow:auto;list-style:none;padding:4px 3px 8px}
+.timeline-scene-list li{min-width:145px;max-width:240px}
+.timeline-scene-list li.drag-over{outline:2px dashed var(--accent);border-radius:8px}
+.timeline-scene-button{width:100%;text-align:left;justify-content:flex-start;cursor:grab}
+.timeline-scene-button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.timeline-scene-button[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb,var(--surface) 83%,var(--accent))}
+.timeline-edit-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+@media(max-width:680px){.timeline-edit-grid{grid-template-columns:1fr}}
