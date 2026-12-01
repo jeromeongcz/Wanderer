@@ -1,0 +1,1 @@
+{"name":"wanderer-phase0","private":true,"type":"module","engines":{"node":">=22"},"scripts":{"test":"node --test *.test.mjs","render":"node render.mjs"},"dependencies":{"hyperframes":"0.10.4","gsap":"3.13.0"}}
