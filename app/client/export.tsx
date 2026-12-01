@@ -24,6 +24,7 @@ export function ExportPanel({project,scenes,exports,globalBusy,refresh,timelineV
   const [error,setError]=useState('');
   const history=exports.filter(e=>e.project_id===project.id);
   const active=history.find(e=>e.state==='running');
+  const wait=history.filter(e=>e.state==='queued'||e.state==='paused');
   const [view,setView]=useState('');
   const done=history.filter(e=>e.state==='completed'&&e.result);
   const selected=done.find(e=>e.id===view)??(previewOnly?done.find(e=>!e.options.sceneId):done[0]);
@@ -32,7 +33,7 @@ export function ExportPanel({project,scenes,exports,globalBusy,refresh,timelineV
     setBusy('Preparing native export');setStatus('');setError('');
     try{
       const r=await request<{id:string;reused:boolean}>('/projects/'+project.id+'/export',options);
-      setView(r.id);setStatus(r.reused?'Exact existing export reused.':'Native export started. You can keep working in Wanderer.');
+      setView(r.id);setStatus(r.reused?'Exact existing export reused.':'Native export added. See Jobs for live status.');
     }catch(e){setError(e instanceof Error?e.message:'Could not start export.');}
     finally{setBusy('');refresh();}
   }
@@ -49,6 +50,7 @@ export function ExportPanel({project,scenes,exports,globalBusy,refresh,timelineV
       'Export your scenes in order. Uses saved pictures, clips, approved motion, and the saved sound mix. The render does not call an AI provider.'}</p>
     {active&&<div className="provider-card"><Progress label={active.stage} done={active.done} total={active.total}/>
       <button className="subtle" disabled={!!busy} onClick={()=>void cancel()}>Cancel native export</button></div>}
+    {!!wait.length&&<p className="muted">{wait.length} project export(s) queued or paused. Open Jobs to prioritize, pause, resume or cancel.</p>}
     {busy&&<Progress label={busy}/>}
     {status&&<p role="status">{status}</p>}
     {error&&<p role="alert" className="error">{error}</p>}
@@ -69,7 +71,7 @@ export function ExportPanel({project,scenes,exports,globalBusy,refresh,timelineV
           <option>Cut</option><option>Dip to black</option></select></label>
       </fieldset>
       <div className="inline"><button className="primary" disabled={!scenes.length||globalBusy||!!busy} onClick={()=>void exportNow()}><Film size={16}/> Render MP4</button>
-        <small>One export at a time. Configure FFmpeg and Chromium locally.</small></div>
+        <small>One CPU render at a time. Additional exports wait in Jobs.</small></div>
     </>}
     {selected?.result?<section className="form">
       <h3>{selected.options.sceneId?'Rendered scene':'Rendered project'}</h3>

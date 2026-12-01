@@ -241,6 +241,8 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       res.once('close',()=>{clearInterval(keep);streams.delete(res);});
       return;
     }
+    const queueAction=idRoute('jobs','/native').exec(p);
+    if(method==='POST'&&queueAction){const b=await jsonBody(req);return reply(res,200,await exporter.handle(queueAction[1],b.action));}
     const edit=idRoute('projects','/timeline').exec(p);
     if(method==='POST'&&edit)return reply(res,200,timeline.perform(edit[1],await jsonBody(req)));
     const render=idRoute('projects','/export').exec(p);

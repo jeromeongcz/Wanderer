@@ -1,5 +1,5 @@
 # Development progress
-Status: local Phase 1–7 implementation and verification evidence is on feature branches. Individual phase reports record the remaining scope.
+Status: local Phase 1–8 implementation and verification evidence is on feature branches. Individual phase reports record the remaining scope.
 - [ ] Phase 0 — Video engine and quality validation: four playable 1080p/30 native HyperFrames samples technically verified. Human approval of cinematic quality is pending.
 - [x] Phase 1 — Application foundation and UI (verified on feature branch; integration pending)
 - [ ] Phase 2 — Creative Studio (implemented and tested offline on feature branch; live providers not verified)
@@ -8,7 +8,7 @@ Status: local Phase 1–7 implementation and verification evidence is on feature
 - [ ] Phase 5 — Cinematic effects and audio (local presets, mixing, and English lip sync verified; advanced and multilingual quality gates open)
 - [ ] Phase 6 — Complete video production (in-app native assembly/export verified; unattended workflow and long-form gates open)
 - [x] Phase 7 — Preview and refine (local timeline, native trim and history verified on feature branch)
-- [ ] Phase 8 — Production management
+- [ ] Phase 8 — Production management (native queue, retry and restart recovery verified; broader ETA and checkpoint features open)
 - [ ] Phase 9 — Original Series Studio
 - [ ] Phase 10 — Quality and production optimization
 ## Phase 1 evidence
@@ -50,3 +50,7 @@ Planning update: AI-PROVIDERS.md specifies three providers, free-only OpenRouter
 ## Phase 7 evidence
 - Branch: `feature/scene-editor`. [Preview, editing and native trim verification](docs/PHASE-7.md).
 - 24 tests, Chromium, typecheck and build. A 42-frame native trim passed full decode.
+
+## Phase 8 evidence
+- Branch: `feature/production-management`. [Production queue and recovery](docs/PHASE-8.md).
+- 26 API/logic tests and Chromium queue controls passed. No live provider requests.
