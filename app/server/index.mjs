@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createStore } from './store.mjs';
+import { createExporter } from './export/engine.mjs';
 import { createSound } from './audio/engine.mjs';
 import { slots } from '../shared/sound.ts';
 import { createMotion } from './motion.mjs';
@@ -64,7 +65,7 @@ function validSignature(header, mime) {
   })[mime]?.() ?? false;
 }
 
-export async function start({port=4317, dir=join(mainDir,'workspace'), development=false, creativeAdapters} = {}) {
+export async function start({port=4317, dir=join(mainDir,'workspace'), development=false, creativeAdapters, renderer} = {}) {
   const media = join(dir,'media');
   await mkdir(media, {recursive:true, mode:0o700});
   const store = createStore(join(dir,'wanderer.sqlite'));
@@ -83,20 +84,21 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
   const artwork=createArtwork({store,media,publish});
   const motion=createMotion({store,publish});
   const sound=createSound({store,media,publish});
+  const exporter=await createExporter({store,dir,media,publish,motion,sound,creative,renderer});
   const getJob = id => get('SELECT * FROM jobs WHERE id=?',id);
   const bootstrap = () => {
     const {jobs,notices,unread,...creativeState}=creative.stats();
-    const artIds=artwork.jobIds(), soundIds=sound.jobIds();
+    const artIds=artwork.jobIds(), soundIds=sound.jobIds(), exp=exporter.stats();
     return ({
     ...creativeState,
-    motion:motion.list(),sound:sound.list(),
+    motion:motion.list(),sound:sound.list(),exports:exp.items,
     library:artwork.list(),artLayers:artwork.layers(),
     projects: all('SELECT * FROM projects ORDER BY updated DESC'),
     scenes: all('SELECT * FROM scenes ORDER BY created, rowid'),
     assets: all('SELECT * FROM assets ORDER BY created DESC'),
-    jobs: [...jobs,...all('SELECT * FROM jobs ORDER BY created DESC LIMIT 150').map(j=>({...j,localArtwork:artIds.has(j.id)||soundIds.has(j.id)}))].sort((a,b)=>b.created-a.created),
-    notices: [...notices,...all('SELECT * FROM notices ORDER BY created DESC LIMIT 100')].sort((a,b)=>b.created-a.created),
-    unread: unread+get('SELECT count(*) AS count FROM notices WHERE seen=0').count,
+    jobs: [...jobs,...exp.jobs,...all('SELECT * FROM jobs ORDER BY created DESC LIMIT 150').map(j=>({...j,localArtwork:artIds.has(j.id)||soundIds.has(j.id)}))].sort((a,b)=>b.created-a.created),
+    notices: [...notices,...exp.notices,...all('SELECT * FROM notices ORDER BY created DESC LIMIT 100')].sort((a,b)=>b.created-a.created),
+    unread: unread+exp.unread+get('SELECT count(*) AS count FROM notices WHERE seen=0').count,
   });};
   let addr;
   let closing = false;
@@ -190,9 +192,11 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
 
   async function assetResponse(req,res,id) {
     const a=expect(get('SELECT * FROM assets WHERE id=?',id),'Asset');
-    const file=join(media,a.id);
+    return rangeResponse(req,res,join(media,a.id),a.mime);
+  }
+  async function rangeResponse(req,res,file,mime) {
     const {size}=await stat(file);
-    const baseHeaders={'content-type':a.mime,'accept-ranges':'bytes','cache-control':'private, max-age=3600'};
+    const baseHeaders={'content-type':mime,'accept-ranges':'bytes','cache-control':'private, max-age=3600'};
     const range=req.headers.range;
     let startByte=0,endByte=size-1;
     if (range) {
@@ -235,6 +239,11 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       res.once('close',()=>{clearInterval(keep);streams.delete(res);});
       return;
     }
+    const render=idRoute('projects','/export').exec(p);
+    if(method==='POST'&&render)return reply(res,202,await exporter.start(render[1],await jsonBody(req)));
+    const exported=idRoute('exports','/(mp4|srt)').exec(p);
+    if(['GET','HEAD'].includes(method)&&exported)
+      return rangeResponse(req,res,exporter.file(exported[1],exported[2]),exported[2]==='mp4'?'video/mp4':'text/plain; charset=utf-8');
     const audioUpload=idRoute('scenes','/sound/import/(voice|bed|effect)').exec(p);
     if(method==='POST'&&audioUpload)return receive(req,res,audioUpload[1],url,audioUpload[2]);
     const soundAction=idRoute('scenes','/sound/(save|synthesize|remove)').exec(p);
@@ -300,7 +309,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     if (method==='POST'&&match) return receive(req,res,match[1],url);
     match=idRoute('jobs','/cancel').exec(p);
     if (method==='POST'&&match) {
-      if(creative.cancel(match[1])||artwork.cancel(match[1])||sound.cancel(match[1])) return reply(res,202,{});
+      if(creative.cancel(match[1])||artwork.cancel(match[1])||sound.cancel(match[1])||exporter.cancel(match[1])) return reply(res,202,{});
       const active=uploads.get(match[1]);
       if (!active || getJob(match[1])?.state!=='running') throw new Fault(409,'This import is no longer running.');
       active.cancelled=true;
@@ -311,7 +320,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       const b=await jsonBody(req);
       if (b.id) run('UPDATE notices SET seen=1 WHERE id=?',b.id);
       else run('UPDATE notices SET seen=1');
-      creative.mark(b.id);
+      creative.mark(b.id);exporter.mark(b.id);
       publish(); return reply(res,200,{});
     }
     match=idRoute('assets').exec(p);
@@ -358,6 +367,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
         await rm(join(media,file),{force:true});
     }
     creative.recover();
+    await exporter.recover();
     ready=true;
   } catch (err) {
     if (server.listening) await new Promise(ok=>server.close(ok));
@@ -371,7 +381,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       for (const res of streams) res.end();
       for (const active of uploads.values()) active.req.destroy();
       await new Promise((ok,fail)=>server.close(err=>err?fail(err):ok()));
-      await Promise.all([creative.close(),artwork.close(),sound.close()]);
+      await Promise.all([creative.close(),artwork.close(),sound.close(),exporter.close()]);
       while (uploads.size) await new Promise(ok=>setTimeout(ok,10));
       store.close();
     },

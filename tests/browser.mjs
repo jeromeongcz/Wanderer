@@ -135,7 +135,7 @@ try {
   await page.getByRole('button',{name:'Close',exact:true}).click();
   await page.getByRole('button',{name:'Continue to Preview'}).click();
   await page.getByRole('button',{name:'Continue to Export'}).click();
-  await page.getByText('Native production export is a later phase.').waitFor();
+  await page.getByRole('button',{name:'Render MP4'}).waitFor();
   assert.deepEqual(crashes,[]);
   console.log(`Browser checks passed: five steps, persisted ${sample?'MP4 playback/seek':'image preview'}, notifications, queue, theme, simulated AI route and active job, edited/approved storyboard, local raster and asset approval, playable motion preview, local soundtrack and effects, mobile layout`);
 }finally{

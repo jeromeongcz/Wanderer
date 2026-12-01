@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, Bell, Check, ChevronRight, CircleAlert, Clapperb
   Image, Layers, Menu, Palette, Plus, Settings as Gear, Sparkles, Upload, X } from 'lucide-react';
 import { accepted, request, upload } from './api.ts';
 import { Elapsed, JobProgress, Progress } from './progress.tsx';
+import { ExportPanel } from './export.tsx';
 import { SoundEditor } from './sound.tsx';
 import { MotionEditor } from './motion.tsx';
 import { Artwork, ArtworkLibrary } from './artwork.tsx';
@@ -13,7 +14,7 @@ import { Settings, useSettings } from './settings.tsx';
 import { formats, kinds, steps } from '../shared/model.ts';
 import type { Asset, Job, Project, Scene, State } from '../shared/model.ts';
 
-const initial:State={projects:[],scenes:[],assets:[],jobs:[],notices:[],unread:0,aiRoutes:{default:null,overrides:{}},aiLimits:[],creative:{},library:[],artLayers:[],motion:{},sound:{}};
+const initial:State={projects:[],scenes:[],assets:[],jobs:[],notices:[],unread:0,aiRoutes:{default:null,overrides:{}},aiLimits:[],creative:{},library:[],artLayers:[],motion:{},sound:{},exports:[]};
 const nav=[['Home',House],['Create Video',Sparkles],['Projects',Folder],['Assets',Image],['Series',Layers],['Settings',Gear]] as const;
 type Page=typeof nav[number][0]|'Workspace';
 type DialogType='jobs'|'notices'|'scene'|'rename'|null;
@@ -68,7 +69,7 @@ function JobRow({job,scene,project,open,full,cancel,retry}:{job:Job;scene:Scene|
       <small>{project?.title??scene?.title??'Scene'} · {job.route?.provider??'Local'} · <Elapsed job={job}/></small>
       {job.route&&<small>Requested: {job.route.model} · {job.route.reasoning}</small>}
       {job.state==='running'?<JobProgress job={job}/>:<span className={'tag '+job.state}>{job.stage}</span>}
-      {full&&<details><summary>Details</summary><p>{job.detail??(job.state==='completed'?(job.route?'The creative draft was saved.':'The local preview was saved.'):'No additional diagnostics.')}</p>{job.route&&<p>Reported model: {job.resultMeta?.actualModel??'Unknown'} · reasoning: {job.resultMeta?.actualReasoning??'Unknown'}</p>}
+      {full&&<details><summary>Details</summary><p>{job.detail??(job.state==='completed'?(job.route?'The creative draft was saved.':job.name.startsWith('Native')?'The verified MP4 was saved.':'The local asset was saved.'):'No additional diagnostics.')}</p>{job.route&&<p>Reported model: {job.resultMeta?.actualModel??'Unknown'} · reasoning: {job.resultMeta?.actualReasoning??'Unknown'}</p>}
         {job.resultMeta?.usage&&<p>Tokens: input {job.resultMeta.usage.input??'unknown'} · output {job.resultMeta.usage.output??'unknown'} · reasoning {job.resultMeta.usage.reasoning??'unknown'}</p>}
         <small>{date(job.updated)}</small></details>}
       {full&&open&&<button className="text-button" onClick={open}>{job.route?'Open project':'Open scene'} <ChevronRight size={14}/></button>}
@@ -140,7 +141,7 @@ export function Studio() {
   const activeRoute=activeAI?.route;
   const activeLabel=activeRoute&&activeAI?
     `${activeRoute.model} · ${activeRoute.reasoning} · ${activeAI.name} · ${activeAI.stage}`:
-    running.length?`Importing preview · ${running.length} active`:
+    running.length?`${running[0]?.name.startsWith('Native')?'Native export':'Local processing'} · ${running.length} active`:
     `Idle · ${ai?.model??'Model not set'} · ${ai?.reasoning??'Reasoning not set'}`;
   const busyScene=running.find(j=>j.scene_id===scene?.id);
   const shownJobs=focusedJob?[...state.jobs].sort((a,b)=>Number(b.id===focusedJob)-Number(a.id===focusedJob)):state.jobs;
@@ -294,7 +295,7 @@ export function Studio() {
               {transfer?.scene===scene?.id&&transfer&&<Progress label={transfer.done===transfer.total?'Saving imported asset':'Uploading selected preview'} done={transfer.done===transfer.total?null:transfer.done} total={transfer.total}/>}
             </div>
             {project.step<4?<button className="primary" disabled={!!pending||!online} onClick={()=>jump(project.step+1)}>{project.step===2?'Continue to Preview':'Continue to Export'} <ArrowRight size={17}/></button>:
-              <span className="muted">Native production export is a later phase.</span>}
+              <span className="muted">Render saved scenes below.</span>}
           </div>
           {scene&&project.step===2&&<Artwork key={scene.id+':'+(asset?.id??'empty')} scene={scene} asset={asset}
             library={state.library} layers={state.artLayers} job={busyScene} refresh={()=>refresh.current()}/>}
@@ -304,6 +305,8 @@ export function Studio() {
           {scene&&project.step===2&&<details className="motion-disclosure"><summary>Effects &amp; Sound</summary>
             <SoundEditor key={scene.id} scene={scene} saved={state.sound[scene.id]} seconds={state.motion[scene.id]?.spec.seconds??4}
               job={busyScene} refresh={()=>refresh.current()}/></details>}
+          {project.step>=3&&<ExportPanel key={project.id+':'+project.step} project={project} scenes={scenes} exports={state.exports}
+            globalBusy={!online||state.exports.some(e=>e.state==='running')} refresh={()=>refresh.current()} previewOnly={project.step===3}/>}
         </>}
       </section>}
 

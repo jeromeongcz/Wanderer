@@ -26,6 +26,9 @@
   },
   "private": true,
   "dependencies": {
+    "esbuild": "0.25.12",
+    "gsap": "3.13.0",
+    "hyperframes": "0.10.4",
     "lucide-react": "0.468.0",
     "react": "19.2.0",
     "react-dom": "19.2.0"
