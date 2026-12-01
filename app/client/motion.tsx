@@ -1,0 +1,156 @@
+import { useEffect, useRef, useState } from 'react';
+import { ArrowRight, Check, Play, Pause, Plus } from 'lucide-react';
+import { request } from './api.ts';
+import { Progress } from './progress.tsx';
+import { actions, bound, cameras, defaultTrack, entrances, inspectMotion, motionDefault } from '../shared/motion.ts';
+import { drawMotion } from '../shared/draw-motion.ts';
+import type { MotionRecord, MotionSpec, MotionTrack } from '../shared/motion.ts';
+import type { FrameAssets } from '../shared/draw-motion.ts';
+import type { ArtLayer, Asset, LibraryEntry, Project, Scene } from '../shared/model.ts';
+
+const loadImage=(id:string)=>new Promise<HTMLImageElement>((resolve,reject)=>{
+  const i=new Image();
+  i.onload=()=>resolve(i);i.onerror=()=>reject(new Error('A motion layer could not be decoded.'));
+  i.src='/api/assets/'+id;
+});
+const clampPosition=(n:number)=>Math.round(bound(n,.05,.95)*1000)/1000;
+
+export function MotionEditor({project,scene,asset,library,links,saved,refresh}:{
+  project:Project;scene:Scene;asset?:Asset;library:LibraryEntry[];links:ArtLayer[];saved?:MotionRecord;refresh:()=>void;
+}){
+  const [record,setRecord]=useState<MotionRecord>(saved??{version:0,spec:motionDefault,approved:null,stale:false});
+  const [spec,setSpec]=useState(record.spec);
+  const [trackId,setTrack]=useState(record.spec.tracks[0]?.id??'');
+  const [playing,play]=useState(false);
+  const [time,setTime]=useState(record.spec.seconds*.4);
+  const [busy,setBusy]=useState('');
+  const [error,setError]=useState('');
+  const [sceneError,setSceneError]=useState('');
+  const [assets,setAssets]=useState<FrameAssets>();
+  const canvas=useRef<HTMLCanvasElement>(null);
+  const clock=useRef(time);
+  const dragging=useRef<{pointer:number;dx:number;dy:number}|null>(null);
+  const byId=library.filter(x=>links.some(l=>l.scene_id===scene.id&&l.item_id===x.id)&&x.approved&&x.mime.startsWith('image/'));
+  const cast=byId.filter(x=>x.role==='Character');
+  const foreground=byId.filter(x=>x.role==='Foreground layer');
+  const fingerprint=JSON.stringify([asset?.id,cast.map(x=>x.id),foreground.map(x=>x.id)]);
+  const dims=project.format==='9:16'?[420,746]:project.format==='1:1'?[600,600]:[800,450];
+  const selected=spec.tracks.find(t=>t.id===trackId);
+  const basedOn=(saved&&saved.version>=record.version)?saved:record;
+  const changed=JSON.stringify(spec)!==JSON.stringify(basedOn.spec);
+  const conflict=!!saved&&saved.version>record.version;
+
+  useEffect(()=>{
+    let live=true;setAssets(undefined);setSceneError('');
+    const load=async()=>{
+      try{
+        const background=asset?.mime.startsWith('image/')?await loadImage(asset.id):undefined;
+        const subjects=new Map(await Promise.all(cast.map(async l=>[l.id,await loadImage(l.asset_id)] as const)));
+        const top=await Promise.all(foreground.map(l=>loadImage(l.asset_id)));
+        if(live)setAssets({background,subjects,foreground:top});
+      }catch(e){if(live)setSceneError(e instanceof Error?e.message:'A preview layer failed.');}
+    };
+    void load();return()=>{live=false;};
+  },[fingerprint]); // image bytes are immutable and keyed by their stored IDs
+
+  function at(t:number){clock.current=t;setTime(t);}
+  function frame(t:number){
+    const c=canvas.current?.getContext('2d');
+    if(c&&assets)drawMotion(c,c.canvas.width,c.canvas.height,spec,assets,t);
+  }
+  useEffect(()=>{
+    let handle=0,last=0;
+    frame(clock.current);
+    if(playing) {
+      const tick=(ms:number)=>{
+        if(last) {
+          const next=clock.current+(ms-last)/1000;
+          if(next>=spec.seconds){at(spec.seconds);frame(spec.seconds);play(false);return;}
+          at(next);frame(next);
+        }
+        last=ms;handle=requestAnimationFrame(tick);
+      };
+      handle=requestAnimationFrame(tick);
+    }
+    return()=>cancelAnimationFrame(handle);
+  },[assets,spec,playing]);
+  function updateTrack(id:string,patch:Partial<MotionTrack>){setSpec(old=>({...old,tracks:old.tracks.map(t=>t.id===id?{...t,...patch}:t)}));}
+  async function save(approve:boolean){
+    setBusy(approve?'Approving motion':'Saving motion');setError('');
+    try {
+      const r=await request<MotionRecord>('/scenes/'+scene.id+'/motion/'+(approve?'approve':'save'),{version:basedOn.version,spec});
+      setRecord(r);setSpec(r.spec);refresh();
+    }catch(e){setError(e instanceof Error?e.message:'Could not save motion.');}
+    finally{setBusy('');}
+  }
+  const reviews=inspectMotion(spec);
+  return <section className="panel motion-panel" aria-label="Shape the motion">
+    <div className="line"><div><h2>Shape the motion</h2><p className="muted">Animate linked character art or use the articulated koi rig. Drag a subject in the preview or use sliders.</p></div>
+      {basedOn.stale?<span className="tag limit">Scene assets changed · review again</span>:basedOn.approved&&!changed?<span className="tag completed"><Check size={14}/> Approved</span>:<span className="tag">Motion draft</span>}</div>
+    {asset?.mime.startsWith('video/')&&<p className="muted">Imported video stays in the main preview. Motion over video is not yet available in this editor.</p>}
+    {error&&<p role="alert" className="error">{error}</p>}
+    {busy&&<Progress label={busy}/>}
+    {!assets&&!sceneError&&<Progress label="Loading motion layers"/>}
+    {sceneError&&<p role="alert" className="error">{sceneError}</p>}
+    {conflict&&<div className="message">Another edit was saved. <button onClick={()=>{if(saved){setRecord(saved);setSpec(saved.spec);setTrack(saved.spec.tracks[0]?.id??'');at(saved.spec.seconds*.4);}}}>Load saved motion</button></div>}
+    <div className="motion-grid">
+      <div className="motion-viewer">
+        <canvas ref={canvas} width={dims[0]} height={dims[1]} aria-label="Motion canvas"
+          onPointerDown={e=>{
+            if(!selected)return;
+            play(false);const r=e.currentTarget.getBoundingClientRect();
+            const x=(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height;
+            dragging.current={pointer:e.pointerId,dx:x-selected.x,dy:y-selected.y};
+            e.currentTarget.setPointerCapture(e.pointerId);
+          }} onPointerMove={e=>{
+            if(!selected||dragging.current?.pointer!==e.pointerId)return;
+            const r=e.currentTarget.getBoundingClientRect();
+            updateTrack(selected.id,{x:clampPosition((e.clientX-r.left)/r.width-dragging.current.dx),
+              y:clampPosition((e.clientY-r.top)/r.height-dragging.current.dy)});
+          }} onPointerUp={()=>{dragging.current=null;}} onPointerCancel={()=>{dragging.current=null;}}/>
+        <div className="inline motion-transport">
+          <button aria-label={playing?'Pause motion':'Play motion'} onClick={()=>{
+            if(playing){play(false);return;}
+            if(clock.current>=spec.seconds-.03)at(0);play(true);
+          }}>{playing?<Pause size={17}/>:<Play size={17}/>}</button>
+          <input aria-label="Motion timeline" type="range" min={0} max={spec.seconds} step={1/30} value={time}
+            onChange={e=>{play(false);const t=Number(e.target.value);at(t);frame(t);}}/>
+          <small>{time.toFixed(2)} / {spec.seconds}s</small>
+        </div>
+      </div>
+      <fieldset className="form motion-settings" disabled={!!busy||conflict}>
+        <legend>Shot controls</legend>
+        <label>Duration (seconds)<input type="number" min={1} max={60} value={spec.seconds}
+          onChange={e=>{const seconds=bound(Math.round(Number(e.target.value)),1,60);setSpec({...spec,seconds});if(time>seconds)at(seconds);}}/></label>
+        <label>Camera<select value={spec.camera} onChange={e=>setSpec({...spec,camera:e.target.value as MotionSpec['camera']})}>{cameras.map(x=><option key={x}>{x}</option>)}</select></label>
+        <label>Subject track<select value={trackId} onChange={e=>setTrack(e.target.value)}>
+          {!spec.tracks.length&&<option value="">No tracks</option>}
+          {spec.tracks.map((t,i)=><option value={t.id} key={t.id}>{i+1} · {t.source==='koi'?'Articulated koi':cast.find(x=>x.id===t.source)?.title??'Missing layer'}</option>)}</select></label>
+        <button disabled={spec.tracks.length>=6} onClick={()=>{
+          const id=crypto.randomUUID();
+          setSpec({...spec,tracks:[...spec.tracks,{...defaultTrack,id,source:cast[0]?.id??'koi',intro:'Fade',outro:'Fade'}]});setTrack(id);
+        }}><Plus size={15}/> Add track</button>
+        {selected&&<>
+          <label>Subject source<select value={selected.source} onChange={e=>updateTrack(selected.id,{source:e.target.value})}>
+            <option value="koi">Articulated koi</option>{cast.map(c=><option key={c.id} value={c.id}>{c.title}</option>)}
+          </select></label>
+          <label>Action<select value={selected.action} onChange={e=>updateTrack(selected.id,{action:e.target.value as MotionTrack['action']})}>{actions.map(x=><option key={x}>{x}</option>)}</select></label>
+          {([['x','Horizontal',.05,.95,.005],['y','Vertical',.05,.95,.005],['size','Size',.06,.9,.01],
+            ['intensity','Intensity',0,2,.01],['speed','Speed',.25,3,.05]] as const).map(([key,label,min,max,step])=>
+            <label key={key}>{label} <small>{selected[key].toFixed(2)}</small><input type="range" value={selected[key]} min={min} max={max}
+              step={step} onChange={e=>updateTrack(selected.id,{[key]:Number(e.target.value)})}/></label>)}
+          {(['intro','outro'] as const).map(key=><label key={key}>{key==='intro'?'Entrance':'Exit'}<select value={selected[key]} onChange={e=>updateTrack(selected.id,{[key]:e.target.value as MotionTrack[typeof key]})}>
+            {entrances.map(x=><option key={x}>{x}</option>)}</select></label>)}
+          <button onClick={()=>{const tracks=spec.tracks.filter(t=>t.id!==selected.id);setSpec({...spec,tracks});setTrack(tracks[0]?.id??'');}}>Remove track</button>
+        </>}
+      </fieldset>
+    </div>
+    <details><summary>Motion checks</summary>
+      <p>Samples subject centers over the clip. Edge entrances and exits may be intentional; no pixel-level clipping or anatomy check.</p>
+      <ul className="art-links">{reviews.map((r,i)=><li key={r.track}>Track {i+1}: {r.visibleSamples}/{r.totalSamples} visible centers;
+        {r.midSafe?' estimated safe mid-shot':' check mid-shot framing'}; {r.loop?' ends near the start':' not a seamless loop'}.</li>)}</ul>
+    </details>
+    <div className="inline"><button disabled={!!busy||conflict||!changed} onClick={()=>void save(false)}>Save motion draft</button>
+      <button className="primary" disabled={!!busy||conflict||!assets} onClick={()=>void save(true)}>Approve motion <ArrowRight size={16}/></button></div>
+  </section>;
+}

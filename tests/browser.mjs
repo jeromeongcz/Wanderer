@@ -107,6 +107,20 @@ try {
   await page.getByText('1 approved',{exact:true}).waitFor();
   await page.goto(savedUrl);
   await page.getByText('2 of 2 scenes have a preview').waitFor();
+  await page.getByRole('button',{name:/The roots stir/}).click();
+  await page.locator('.motion-disclosure > summary').click();
+  const frame=page.getByLabel('Motion canvas',{exact:true});
+  await frame.waitFor();
+  await page.getByRole('button',{name:'Play motion'}).click();
+  await page.waitForFunction(()=>Number(document.querySelector('[aria-label="Motion timeline"]').value)>.35);
+  const before=await frame.evaluate(c=>c.toDataURL());
+  await page.getByRole('button',{name:'Pause motion'}).click();
+  await page.getByLabel('Motion timeline').focus();
+  await page.keyboard.press('End');
+  const after=await frame.evaluate(c=>c.toDataURL());
+  assert.notEqual(before,after);
+  await page.getByRole('button',{name:'Approve motion'}).click();
+  await page.getByRole('region',{name:'Shape the motion'}).getByText('Approved',{exact:true}).waitFor();
   await page.setViewportSize({width:390,height:844});
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await page.getByRole('button',{name:/Jobs \(0 active/}).click();
@@ -116,7 +130,7 @@ try {
   await page.getByRole('button',{name:'Continue to Export'}).click();
   await page.getByText('Native production export is a later phase.').waitFor();
   assert.deepEqual(crashes,[]);
-  console.log(`Browser checks passed: five steps, persisted ${sample?'MP4 playback/seek':'image preview'}, notifications, queue, theme, simulated AI route and active job, edited/approved storyboard, local raster and asset approval, mobile layout`);
+  console.log(`Browser checks passed: five steps, persisted ${sample?'MP4 playback/seek':'image preview'}, notifications, queue, theme, simulated AI route and active job, edited/approved storyboard, local raster and asset approval, playable motion preview, mobile layout`);
 }finally{
   await browser?.close();
   await server.close();

@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createStore } from './store.mjs';
+import { createMotion } from './motion.mjs';
 import { createArtwork } from './artwork/library.mjs';
 import { createCreative } from './creative/engine.mjs';
 import { formats, kinds } from '../shared/model.ts';
@@ -76,12 +77,14 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     randomUUID(),job,title,detail,Date.now());
   const creative=createCreative({store,publish,adapters:creativeAdapters});
   const artwork=createArtwork({store,media,publish});
+  const motion=createMotion({store,publish});
   const getJob = id => get('SELECT * FROM jobs WHERE id=?',id);
   const bootstrap = () => {
     const {jobs,notices,unread,...creativeState}=creative.stats();
     const artIds=artwork.jobIds();
     return ({
     ...creativeState,
+    motion:motion.list(),
     library:artwork.list(),artLayers:artwork.layers(),
     projects: all('SELECT * FROM projects ORDER BY updated DESC'),
     scenes: all('SELECT * FROM scenes ORDER BY created, rowid'),
@@ -221,6 +224,8 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       res.once('close',()=>{clearInterval(keep);streams.delete(res);});
       return;
     }
+    const moving=idRoute('scenes','/motion/(save|approve)').exec(p);
+    if(method==='POST'&&moving)return reply(res,200,motion.save(moving[1],await jsonBody(req),moving[2]==='approve'));
     const promote=idRoute('assets','/library').exec(p);
     if(method==='POST'&&promote)return reply(res,200,await artwork.promote(promote[1],await jsonBody(req)));
     const review=idRoute('library','/approve').exec(p);
