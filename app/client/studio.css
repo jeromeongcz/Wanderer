@@ -198,3 +198,10 @@ details{color:var(--muted);font-size:12px}summary{cursor:pointer;padding:3px 0;c
 .plan-json{font:12px/1.4 ui-monospace,monospace}
 .tag.limit{color:var(--warn)}
 .creative-planner a{color:var(--fg);text-decoration-color:var(--accent);text-underline-offset:3px}
+.artwork-panel{display:grid;gap:12px;margin:16px 0}
+.artwork-panel a{color:var(--fg);text-decoration-color:var(--accent);text-underline-offset:3px}
+.library-card,.art-links li{border:1px solid var(--border);border-radius:10px;padding:9px;overflow-wrap:anywhere}
+.library-card{background:var(--surface);display:grid;gap:6px}
+.library-thumb{height:120px;border-radius:6px;background:var(--bg);display:grid;place-items:center;overflow:hidden}
+.library-thumb img{width:100%;height:100%;object-fit:cover}
+.art-links{display:grid;gap:5px;padding:0}

@@ -3,7 +3,7 @@ Status: the local foundation and Creative Studio are implemented on feature bran
 - [ ] Phase 0 — Video engine and quality validation: four playable 1080p/30 native HyperFrames samples technically verified. Human approval of cinematic quality is pending.
 - [x] Phase 1 — Application foundation and UI (verified on feature branch; integration pending)
 - [ ] Phase 2 — Creative Studio (implemented and tested offline on feature branch; live providers not verified)
-- [ ] Phase 3 — Artwork and asset library
+- [ ] Phase 3 — Artwork and asset library (local/manual path verified; optional image provider and automatic extraction not implemented)
 - [ ] Phase 4 — Character animation
 - [ ] Phase 5 — Cinematic effects and audio
 - [ ] Phase 6 — Complete video production
@@ -30,3 +30,7 @@ Planning update: AI-PROVIDERS.md specifies three providers, free-only OpenRouter
 - Branch: `feature/creative-studio`, based on verified Phase 1 source. [Scope and verification](docs/PHASE-2.md).
 - Unified drafting, source review, storyboard approval, validated per-process routes, persistent progress/history, and safe rate-limit behavior.
 - 12 API tests and Chromium workflow checks passed. No live inference calls; OpenRouter verification deliberately rejected incomplete pricing metadata.
+
+## Phase 3 evidence
+- Branch: `feature/artwork-engine`. Local raster artwork and shared approval-gated asset library verified. [Scope and checks](docs/PHASE-3.md).
+- 15 API tests, typecheck, build and Chromium verification passed. Zero provider requests.

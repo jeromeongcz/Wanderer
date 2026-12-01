@@ -4,13 +4,14 @@ import { ArrowLeft, ArrowRight, Bell, Check, ChevronRight, CircleAlert, Clapperb
   Image, Layers, Menu, Palette, Plus, Settings as Gear, Sparkles, Upload, X } from 'lucide-react';
 import { accepted, request, upload } from './api.ts';
 import { Elapsed, JobProgress, Progress } from './progress.tsx';
+import { Artwork, ArtworkLibrary } from './artwork.tsx';
 import { AiSettings } from './ai-settings.tsx';
 import { CreativePlanner } from './creative.tsx';
 import { Settings, useSettings } from './settings.tsx';
 import { formats, kinds, steps } from '../shared/model.ts';
 import type { Asset, Job, Project, Scene, State } from '../shared/model.ts';
 
-const initial:State={projects:[],scenes:[],assets:[],jobs:[],notices:[],unread:0,aiRoutes:{default:null,overrides:{}},aiLimits:[],creative:{}};
+const initial:State={projects:[],scenes:[],assets:[],jobs:[],notices:[],unread:0,aiRoutes:{default:null,overrides:{}},aiLimits:[],creative:{},library:[],artLayers:[]};
 const nav=[['Home',House],['Create Video',Sparkles],['Projects',Folder],['Assets',Image],['Series',Layers],['Settings',Gear]] as const;
 type Page=typeof nav[number][0]|'Workspace';
 type DialogType='jobs'|'notices'|'scene'|'rename'|null;
@@ -71,7 +72,7 @@ function JobRow({job,scene,project,open,full,cancel,retry}:{job:Job;scene:Scene|
       {full&&open&&<button className="text-button" onClick={open}>{job.route?'Open project':'Open scene'} <ChevronRight size={14}/></button>}
     </div>
     {job.state==='running'?<button className="subtle" onClick={cancel}>Cancel</button>:
-      full&&!job.route&&['failed','interrupted','cancelled'].includes(job.state)?<button className="subtle" onClick={retry}>Retry</button>:null}
+      full&&!job.route&&!job.localArtwork&&['failed','interrupted','cancelled'].includes(job.state)?<button className="subtle" onClick={retry}>Retry</button>:null}
   </li>;
 }
 
@@ -231,7 +232,7 @@ export function Studio() {
       {page==='Projects'&&<section><div className="line"><h1>Projects</h1><button className="primary" onClick={()=>goto('Create Video')}><Plus size={17}/> Create Video</button></div>
         <div className="cards">{state.projects.map(p=><button className="panel project-card" key={p.id} onClick={()=>open(p)}><Clapperboard size={21}/><strong>{p.title}</strong><small>{p.kind} · {p.format}</small><small>Saved {date(p.updated)}</small></button>)}</div>
         {!state.projects.length&&<p className="muted">Your saved projects will appear here.</p>}</section>}
-      {page==='Assets'&&<section><h1>Assets</h1><p className="muted">Local preview files you’ve imported into scenes.</p>
+      {page==='Assets'&&<section><h1>Assets</h1><ArtworkLibrary entries={state.library} refresh={()=>refresh.current()}/><p className="muted">Local preview files you’ve imported into scenes.</p>
         <div className="cards">{state.assets.map(a=><button className="panel project-card" key={a.id} onClick={()=>openScene(state.scenes.find(s=>s.id===a.scene_id))}><Image size={21}/><strong>{a.name}</strong><small>{Math.ceil(a.bytes/1024)} KB</small></button>)}</div>
         {!state.assets.length&&<p className="muted">Import a preview under Visuals &amp; Animation to add your first asset.</p>}</section>}
       {page==='Series'&&<section className="panel form"><h1>Series</h1><p>The dedicated Series Studio is a later phase. You can already start a project with the Original series content type.</p><button onClick={()=>goto('Create Video')}>Create a project</button></section>}
@@ -293,6 +294,8 @@ export function Studio() {
             {project.step<4?<button className="primary" disabled={!!pending||!online} onClick={()=>jump(project.step+1)}>{project.step===2?'Continue to Preview':'Continue to Export'} <ArrowRight size={17}/></button>:
               <span className="muted">Native production export is a later phase.</span>}
           </div>
+          {scene&&project.step===2&&<Artwork key={scene.id+':'+(asset?.id??'empty')} scene={scene} asset={asset}
+            library={state.library} layers={state.artLayers} job={busyScene} refresh={()=>refresh.current()}/>}
         </>}
       </section>}
 
