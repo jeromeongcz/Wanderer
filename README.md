@@ -17,4 +17,18 @@ Support original short stories and series, magic and superpowers, folklore, myst
 - [Agent instructions](AGENTS.md)
 - [Progress](PROGRESS.md)
 
-Status: planning only. Remote access, server management and advanced security infrastructure are deferred; basic safe execution, persistence and recovery remain required. Wander Studio is independent.
+## Run the Phase 1 foundation
+
+Requires Node.js 24 or newer. Install and start from this repository:
+
+```sh
+npm ci
+npm run build
+npm run server
+```
+
+Open `http://127.0.0.1:4317`. For local UI development run `npm run server -- --dev` and, in another terminal, `npm run dev`, then open `http://127.0.0.1:5173`. Run one server per workspace. Projects, scenes, jobs, notifications, and original preview bytes live in the ignored `workspace/` directory (or `WANDERER_DATA_DIR` if set). Browser appearance and provider display defaults are stored on the current browser.
+
+Create a video project, save Creative Studio notes, add a scene in Visuals & Animation, and import a local JPG, PNG, WebP, MP4 or WebM (up to 128 MB). A supported video plays and seeks without regeneration. Read the [Phase 1 report](docs/PHASE-1.md) for verification and scope.
+
+The prototype is loopback-only. Remote service management and Tailscale are not part of this phase. Wander Studio is independent. Live AI routing, generation, final composition and export are later phases.

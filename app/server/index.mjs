@@ -1,0 +1,325 @@
+import { createServer } from 'node:http';
+import { createReadStream } from 'node:fs';
+import { mkdir, open, readdir, rename, rm, stat } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { extname, join, resolve, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createStore } from './store.mjs';
+import { formats, kinds } from '../shared/model.ts';
+
+const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+const idRoute = (base, tail = '') => new RegExp(`^/api/${base}/(${uuid})${tail}$`);
+const MAX = 128 * 1024 * 1024;
+const allowed = ['image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'video/webm'];
+const mainDir = fileURLToPath(new URL('../../', import.meta.url));
+const staticTypes = {'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8'};
+class Fault extends Error { constructor(status, message) { super(message); this.status = status; } }
+function required(value, limit, name) {
+  if (typeof value !== 'string' || !value.trim() || value.length > limit || /[\x00-\x1f]/.test(value))
+    throw new Fault(400, `Enter a valid ${name} (1–${limit} characters).`);
+  return value.trim();
+}
+function member(x, values, name) {
+  if (!values.includes(x)) throw new Fault(400, `Choose a supported ${name}.`);
+  return x;
+}
+function expect(row, name) {
+  if (!row) throw new Fault(404, `${name} not found.`);
+  return row;
+}
+async function jsonBody(req) {
+  if (req.headers['content-type'] !== 'application/json') throw new Fault(415, 'Expected JSON.');
+  if (Number(req.headers['content-length']) > 16_384) {req.resume();throw new Fault(413, 'Request is too large.');}
+  let bytes = 0;
+  const chunks = [];
+  // Hard limit before allocating the request body.
+  for await (const chunk of req) {
+    bytes += chunk.length;
+    if (bytes > 16_384) throw new Fault(413, 'Request is too large.');
+    chunks.push(chunk);
+  }
+  let body;
+  try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw new Fault(400, 'Invalid JSON.'); }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Fault(400, 'Expected a JSON object.');
+  return body;
+}
+function reply(res, status, value) {
+  res.writeHead(status, {'content-type':'application/json; charset=utf-8','cache-control':'no-store'});
+  res.end(JSON.stringify(value));
+}
+function validSignature(header, mime) {
+  return ({
+    'image/jpeg': () => header.length>=3 && header[0]===255 && header[1]===216 && header[2]===255,
+    'image/png': () => header.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])),
+    'image/webp': () => header.subarray(0,4).toString()==='RIFF' && header.subarray(8,12).toString()==='WEBP',
+    'video/mp4': () => header.subarray(4,8).toString()==='ftyp',
+    'video/webm': () => header.subarray(0,4).equals(Buffer.from([26,69,223,163])) && header.includes(Buffer.from('webm')),
+  })[mime]?.() ?? false;
+}
+
+export async function start({port=4317, dir=join(mainDir,'workspace'), development=false} = {}) {
+  const media = join(dir,'media');
+  await mkdir(media, {recursive:true, mode:0o700});
+  const store = createStore(join(dir,'wanderer.sqlite'));
+  const { get, all, run, tx } = store;
+  const streams = new Set();
+  const uploads = new Map();
+  const publish = () => {
+    for (const res of streams) {
+      if (res.writableLength > 65_536) res.end();
+      else res.write('event: change\ndata: {}\n\n');
+    }
+  };
+  const notice = (job, title, detail) => run('INSERT INTO notices VALUES (?,?,?,?,?,0)',
+    randomUUID(),job,title,detail,Date.now());
+  const getJob = id => get('SELECT * FROM jobs WHERE id=?',id);
+  const bootstrap = () => ({
+    projects: all('SELECT * FROM projects ORDER BY updated DESC'),
+    scenes: all('SELECT * FROM scenes ORDER BY created, rowid'),
+    assets: all('SELECT * FROM assets ORDER BY created DESC'),
+    jobs: all('SELECT * FROM jobs ORDER BY created DESC LIMIT 150'),
+    notices: all('SELECT * FROM notices ORDER BY created DESC LIMIT 100'),
+    unread: get('SELECT count(*) AS count FROM notices WHERE seen=0').count,
+  });
+  let addr;
+  let closing = false;
+  let ready = false;
+
+  async function receive(req,res,sceneId,url) {
+    const scene = expect(get('SELECT * FROM scenes WHERE id=?',sceneId),'Scene');
+    const mime = member(req.headers['content-type'],allowed,'media type');
+    const size = Number(req.headers['content-length']);
+    if (!Number.isSafeInteger(size) || size<16 || size>MAX) throw new Fault(413,'Choose a file from 16 bytes to 128 MB.');
+    let name;
+    try { name = decodeURIComponent(req.headers['x-file-name'] ?? ''); } catch { throw new Fault(400,'Invalid file name.'); }
+    name = required(name,200,'file name');
+    if (get("SELECT id FROM jobs WHERE scene_id=? AND state='running'",scene.id))
+      throw new Fault(409,'This scene already has an active import.');
+    const retry = url.searchParams.get('retry');
+    let job = randomUUID();
+    if (retry) {
+      const previous = expect(getJob(retry),'Job');
+      if (previous.scene_id!==scene.id || !['failed','cancelled','interrupted'].includes(previous.state) || previous.name!==name)
+        throw new Fault(409,'Retry requires the original file for this scene.');
+      job=retry;
+      run("UPDATE jobs SET state='running',stage='Receiving file',done=0,total=?,created=?,updated=?,detail=NULL WHERE id=?",size,Date.now(),Date.now(),job);
+    } else {
+      run('INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?,?,?)',job,scene.id,name,'running','Receiving file',0,size,Date.now(),Date.now(),null);
+    }
+    const active = { cancelled:false, req };
+    uploads.set(job,active);
+    publish();
+    const asset = randomUUID(), saved = join(media,asset);
+    const tmp = saved+'.part';
+    let fh, count=0, header=Buffer.alloc(0), checkpoint=0, committed=false;
+    try {
+      fh = await open(tmp,'wx',0o600);
+      for await (const chunk of req) {
+        if (active.cancelled) throw new Fault(409,'Import cancelled.');
+        count += chunk.length;
+        if (count > size) throw new Fault(400,'Received unexpected file size.');
+        if (header.length<256) header=Buffer.concat([header,chunk.subarray(0,256-header.length)]);
+        for (let at=0; at<chunk.length;) {
+          const {bytesWritten}=await fh.write(chunk,at,chunk.length-at);
+          if (!bytesWritten) throw new Error('Incomplete disk write');
+          at+=bytesWritten;
+        }
+        const now=Date.now();
+        if (now-checkpoint>175) {
+          run('UPDATE jobs SET done=?, updated=? WHERE id=?',count,now,job); publish(); checkpoint=now;
+        }
+      }
+      if (count!==size || !validSignature(header,mime)) throw new Fault(415,'File is incomplete or does not match the selected media type.');
+      run("UPDATE jobs SET stage='Saving asset', done=?, updated=? WHERE id=?",size,Date.now(),job); publish();
+      await fh.sync(); await fh.close(); fh=undefined;
+      await rename(tmp,saved);
+      if (active.cancelled) throw new Fault(409,'Import cancelled.');
+      tx(() => {
+        const now = Date.now();
+        run('INSERT INTO assets VALUES (?,?,?,?,?,?)',asset,scene.id,name,mime,size,now);
+        run('UPDATE scenes SET asset_id=? WHERE id=?',asset,scene.id);
+        run('UPDATE projects SET updated=? WHERE id=?',now,scene.project_id);
+        run("UPDATE jobs SET state='completed',stage='Saved',done=?,updated=? WHERE id=?",size,now,job);
+        notice(job,'Preview imported',`${name} is saved in ${scene.title}.`);
+      });
+      committed=true;
+      publish();
+      reply(res,201,{id:asset,job});
+    } catch (err) {
+      if (committed) throw err;
+      const state=active.cancelled?'cancelled':req.aborted?'interrupted':'failed';
+      const detail=active.cancelled?'Import cancelled. The previously saved preview was kept.'
+        :req.aborted?'Connection interrupted. Select the same file to retry.':
+          err instanceof Fault?err.message:'The file could not be saved. Check available disk space and try again.';
+      tx(() => {
+        run('UPDATE jobs SET state=?,stage=?,detail=?,updated=? WHERE id=?',state,'Import '+state,detail,Date.now(),job);
+        notice(job,'Import '+state,detail);
+      });
+      publish();
+      if (!res.destroyed) reply(res,state==='failed'?(err.status ?? 500):409,{error:detail,job});
+    } finally {
+      uploads.delete(job);
+      await fh?.close().catch(() => {});
+      await rm(tmp,{force:true}).catch(() => {});
+      if (!committed) await rm(saved,{force:true}).catch(() => {});
+    }
+  }
+
+  async function assetResponse(req,res,id) {
+    const a=expect(get('SELECT * FROM assets WHERE id=?',id),'Asset');
+    const file=join(media,a.id);
+    const {size}=await stat(file);
+    const baseHeaders={'content-type':a.mime,'accept-ranges':'bytes','cache-control':'private, max-age=3600'};
+    const range=req.headers.range;
+    let startByte=0,endByte=size-1;
+    if (range) {
+      const parsed=/^bytes=(\d*)-(\d*)$/.exec(range);
+      if (parsed?.[1]) {
+        startByte=Number(parsed[1]); endByte=parsed[2]?Math.min(Number(parsed[2]),size-1):size-1;
+      } else if (parsed?.[2]) startByte=Math.max(0,size-Number(parsed[2]));
+      if (!parsed || (!parsed[1]&&!parsed[2]) || startByte>=size || endByte<startByte) {
+        res.writeHead(416,{'content-range':`bytes */${size}`}); res.end(); return;
+      }
+    }
+    const rangeHeaders=range?{'content-range':`bytes ${startByte}-${endByte}/${size}`}:{};
+    res.writeHead(range?206:200,{...baseHeaders,...rangeHeaders,'content-length':endByte-startByte+1});
+    if(req.method==='HEAD') return res.end();
+    const fileStream=createReadStream(file,{start:startByte,end:endByte});
+    fileStream.once('error',()=>res.destroy());
+    res.once('close',()=>fileStream.destroy());
+    fileStream.pipe(res);
+  }
+
+  async function dispatch(req,res) {
+    if (!ready || closing) throw new Fault(503,'Studio is shutting down.');
+    if (![`127.0.0.1:${addr.port}`,`localhost:${addr.port}`].includes(req.headers.host))
+      throw new Fault(403,'Use the local Wanderer address.');
+    const url=new URL(req.url,'http://127.0.0.1');
+    const p=url.pathname;
+    const method=req.method;
+    if (method==='POST') {
+      const origin=req.headers.origin;
+      const origins=[`http://127.0.0.1:${addr.port}`,`http://localhost:${addr.port}`];
+      if (development) origins.push('http://127.0.0.1:5173','http://localhost:5173');
+      if (req.headers['x-wanderer']!=='1' || (origin && !origins.includes(origin))) throw new Fault(403,'Request is not from Wanderer.');
+    }
+    if (method==='GET'&&p==='/api/state') return reply(res,200,bootstrap());
+    if (method==='GET'&&p==='/api/events') {
+      res.writeHead(200,{'content-type':'text/event-stream','cache-control':'no-cache','connection':'keep-alive'});
+      res.write('event: change\ndata: {}\n\n');
+      streams.add(res);
+      const keep=setInterval(()=>res.write(': heartbeat\n\n'),15_000);
+      res.once('close',()=>{clearInterval(keep);streams.delete(res);});
+      return;
+    }
+    if (method==='POST'&&p==='/api/projects') {
+      const b=await jsonBody(req), id=randomUUID();
+      run('INSERT INTO projects VALUES (?,?,?,?,?,?,?)',id,required(b.title,100,'title'),
+        member(b.format,formats,'aspect ratio'),member(b.kind,kinds,'content type'),'',0,Date.now());
+      publish(); return reply(res,201,{id});
+    }
+    let match=idRoute('projects').exec(p);
+    if (method==='POST'&&match) {
+      const b=await jsonBody(req);
+      const project=expect(get('SELECT * FROM projects WHERE id=?',match[1]),'Project');
+      if (b.step!==undefined && (!Number.isInteger(b.step) || b.step<0 || b.step>4))
+        throw new Fault(400,'Invalid workflow step.');
+      if (b.premise!==undefined && (typeof b.premise!=='string'||b.premise.length>8000))
+        throw new Fault(400,'The production notes may not exceed 8,000 characters.');
+      run('UPDATE projects SET title=?,premise=?,step=?,updated=? WHERE id=?',
+        b.title===undefined?project.title:required(b.title,100,'title'),b.premise??project.premise,
+        b.step??project.step,Date.now(),project.id);
+      publish(); return reply(res,200,{id:project.id});
+    }
+    match=idRoute('projects','/scenes').exec(p);
+    if (method==='POST'&&match) {
+      const project=expect(get('SELECT id FROM projects WHERE id=?',match[1]),'Project');
+      const b=await jsonBody(req), id=randomUUID(), now=Date.now();
+      tx(()=>{
+        run('INSERT INTO scenes VALUES (?,?,?,?,?)',id,project.id,required(b.title,100,'scene title'),null,now);
+        run('UPDATE projects SET updated=? WHERE id=?',now,project.id);
+      });
+      publish(); return reply(res,201,{id});
+    }
+    match=idRoute('scenes','/import').exec(p);
+    if (method==='POST'&&match) return receive(req,res,match[1],url);
+    match=idRoute('jobs','/cancel').exec(p);
+    if (method==='POST'&&match) {
+      const active=uploads.get(match[1]);
+      if (!active || getJob(match[1])?.state!=='running') throw new Fault(409,'This import is no longer running.');
+      active.cancelled=true;
+      active.req.destroy();
+      return reply(res,202,{});
+    }
+    if (method==='POST' && p==='/api/notices/read') {
+      const b=await jsonBody(req);
+      if (b.id) run('UPDATE notices SET seen=1 WHERE id=?',b.id);
+      else run('UPDATE notices SET seen=1');
+      publish(); return reply(res,200,{});
+    }
+    match=idRoute('assets').exec(p);
+    if (['GET','HEAD'].includes(method)&&match) return assetResponse(req,res,match[1]);
+    if (p.startsWith('/api/') || method!=='GET') throw new Fault(404,'Not found.');
+    const dist=join(mainDir,'dist');
+    const file=p==='/'?join(dist,'index.html'):resolve(dist,'.'+p);
+    if (!file.startsWith(dist+sep) || !staticTypes[extname(file)]) throw new Fault(404,'Not found.');
+    const info=await stat(file).catch(()=>null);
+    if (!info?.isFile()) throw new Fault(404,'Run npm run build, or open the Vite development address.');
+    res.writeHead(200,{'content-type':staticTypes[extname(file)],'content-length':info.size,
+      'content-security-policy':"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'"});
+    const fileStream=createReadStream(file);
+    fileStream.once('error',()=>res.destroy());
+    res.once('close',()=>fileStream.destroy());
+    fileStream.pipe(res);
+  }
+  const server=createServer((req,res)=>{
+    res.setHeader('x-content-type-options','nosniff');
+    res.setHeader('referrer-policy','no-referrer');
+    dispatch(req,res).catch(err=>{
+      if (res.destroyed) return;
+      if (res.headersSent) { res.destroy(); return; }
+      if (!err.status) console.error('[Wanderer]',err.code ?? err.name);
+      reply(res,err.status ?? 500,{error: err.status?err.message:'Wanderer could not complete the request.'});
+    });
+  });
+  server.requestTimeout=5*60_000;
+  try {
+    await new Promise((ok,fail)=>{
+      server.once('error',fail);
+      server.listen(port,'127.0.0.1',()=>{server.removeListener('error',fail);addr=server.address();ok();});
+    });
+    tx(() => {
+      for (const job of all("SELECT id FROM jobs WHERE state='running'")) {
+        const detail = 'Wanderer stopped before the file was saved. Select the same file to retry this import.';
+        run("UPDATE jobs SET state='interrupted', stage='Interrupted', detail=?, updated=? WHERE id=?",detail,Date.now(),job.id);
+        notice(job.id,'Import interrupted',detail);
+      }
+    });
+    // Orphans can remain if the process died between file staging/rename and the SQLite commit.
+    for (const file of await readdir(media)) {
+      if (new RegExp(`^${uuid}\\.part$`).test(file) || (new RegExp(`^${uuid}$`).test(file) && !get('SELECT id FROM assets WHERE id=?',file)))
+        await rm(join(media,file),{force:true});
+    }
+    ready=true;
+  } catch (err) {
+    if (server.listening) await new Promise(ok=>server.close(ok));
+    store.close();
+    throw err;
+  }
+  return {
+    port:addr.port,
+    close: async () => {
+      closing=true;
+      for (const res of streams) res.end();
+      for (const active of uploads.values()) active.req.destroy();
+      await new Promise((ok,fail)=>server.close(err=>err?fail(err):ok()));
+      while (uploads.size) await new Promise(ok=>setTimeout(ok,10));
+      store.close();
+    },
+  };
+}
+if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
+  const server=await start({development:process.argv.includes('--dev'),dir:process.env.WANDERER_DATA_DIR || undefined});
+  console.log(`Wanderer listening on http://127.0.0.1:${server.port}`);
+  for (const signal of ['SIGTERM','SIGINT']) process.once(signal,()=>void server.close());
+}
