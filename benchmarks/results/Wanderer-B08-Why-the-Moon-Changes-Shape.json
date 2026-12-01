@@ -1,0 +1,28 @@
+{
+  "mode": "b08",
+  "filename": "Wanderer-B08-Why-the-Moon-Changes-Shape",
+  "result": {
+    "width": 1280,
+    "height": 720,
+    "seconds": 60,
+    "frames": 1440,
+    "audio": true,
+    "srt": false,
+    "bytes": 14583794,
+    "timelineVersion": 0,
+    "quality": {
+      "frameSamples": 240,
+      "nearBlackSamples": 0,
+      "longestNearBlackSeconds": 0,
+      "peakDb": -6.7,
+      "maxSilence": null,
+      "captionCount": 18,
+      "stagedDistinct": 18,
+      "assetReferences": 18,
+      "wallSeconds": 111.29,
+      "concerns": []
+    }
+  },
+  "imagesGeneratedByProvider": 0,
+  "textProviderRequests": 0
+}

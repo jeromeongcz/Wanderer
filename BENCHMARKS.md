@@ -1,5 +1,5 @@
 # Video benchmarks
-B01–B04 have playable native HyperFrames 1080p/30 samples, technically verified in [Phase 0](benchmarks/phase0/RESULTS.md). Human quality acceptance remains pending. B05–B08 are not yet implemented. Screenshots or descriptions alone do not count as benchmark outputs.
+B01–B04 have [verified native playable outputs](benchmarks/phase0/RESULTS.md). B06 has a verified 60-second 1080p/30 production-pipeline sample. B05, B07, and B08 have playable 720p/24 previews with [measured results](docs/PHASE-10.md); their full-resolution and human cinematic acceptance remain open. Screenshots are not benchmark substitutes.
 - B01 Swimming Koi, 3s: native HyperFrames, procedural motion, deterministic timing.
 - B02 Balete Watcher, 4s: dark folklore, detail, atmosphere, layers, lighting.
 - B03 Forbidden Spell, 6s: cinematic character, visible gesture, hair, magic.

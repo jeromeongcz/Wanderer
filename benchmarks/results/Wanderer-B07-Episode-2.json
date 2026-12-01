@@ -1,0 +1,28 @@
+{
+  "mode": "b07",
+  "filename": "Wanderer-B07-Episode-2",
+  "result": {
+    "width": 1280,
+    "height": 720,
+    "seconds": 15,
+    "frames": 360,
+    "audio": true,
+    "srt": false,
+    "bytes": 7292036,
+    "timelineVersion": 0,
+    "quality": {
+      "frameSamples": 60,
+      "nearBlackSamples": 0,
+      "longestNearBlackSeconds": 0,
+      "peakDb": -7.2,
+      "maxSilence": null,
+      "captionCount": 4,
+      "stagedDistinct": 3,
+      "assetReferences": 3,
+      "wallSeconds": 35.66,
+      "concerns": []
+    }
+  },
+  "imagesGeneratedByProvider": 0,
+  "textProviderRequests": 0
+}
