@@ -21,7 +21,7 @@ const samples = {
   Custom: [custom, 'Start with your own format.'],
 } satisfies Record<(typeof kinds)[number], [string, string]>;
 
-export function ContentTypeGallery() {
+export function ContentTypeGallery({value}:{value?:string}) {
   return <fieldset className="content-types" aria-describedby="content-type-hint">
     <legend>Content type</legend>
     <p id="content-type-hint">Pick a format to shape your project. The images are examples, not project artwork.</p>
@@ -29,7 +29,7 @@ export function ContentTypeGallery() {
       {kinds.map((kind, i)=>{
         const [image,description]=samples[kind];
         return <label key={kind} className="content-type-option">
-          <input className="content-type-radio" type="radio" name="kind" value={kind} defaultChecked={i===0}
+          <input className="content-type-radio" type="radio" name="kind" value={kind} defaultChecked={value?kind===value:i===0}
             aria-labelledby={`kind-title-${i}`} aria-describedby={`kind-description-${i}`}/>
           <span className="content-type-card">
             <span className="content-type-cover">

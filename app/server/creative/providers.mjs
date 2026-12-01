@@ -232,10 +232,21 @@ async function routerGenerate(fetcher,getKey,route,prompt,schema,maxOutput,signa
   return {result:result.message?.content,actualModel:response.model,actualReasoning:null,
     usage:usage(response.usage?.prompt_tokens,response.usage?.completion_tokens,response.usage?.completion_tokens_details?.reasoning_tokens)};
 }
+// Starts the provider's own browser sign-in (the CLI opens it). Wanderer never sees credentials.
+function startSignIn(bin,args,missing){
+  return new Promise((resolve,reject)=>{
+    const child=spawn(bin,args,{env:envBase(),shell:false,detached:true,stdio:'ignore'});
+    const timer=setTimeout(()=>{child.unref();resolve();},1500);
+    child.once('error',()=>{clearTimeout(timer);reject(unavailable(missing));});
+    child.once('exit',code=>{clearTimeout(timer);code===0?resolve():reject(unavailable('Sign-in did not start. Run it from a terminal instead.'));});
+  });
+}
 export function createProviders({fetcher=fetch,getKey=()=>process.env.OPENROUTER_API_KEY}={}){
   return {
-    Codex:{catalog:readCodexCatalog,generate:codexGenerate},
-    'Claude Code':{catalog:claudeCatalog,generate:claudeGenerate},
+    Codex:{catalog:readCodexCatalog,generate:codexGenerate,
+      signIn:()=>startSignIn('codex',['login'],'Install a supported Codex CLI first (the codex command was not found).')},
+    'Claude Code':{catalog:claudeCatalog,generate:claudeGenerate,
+      signIn:()=>startSignIn('claude',['auth','login'],'Install Claude Code first (the claude command was not found).')},
     'OpenRouter Free':{
       catalog:()=>routerCatalog(fetcher),
       connect:async()=>{
