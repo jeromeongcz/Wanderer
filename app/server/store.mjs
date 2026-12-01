@@ -39,5 +39,5 @@ export function createStore(file) {
     try { const result = fn(); db.exec('COMMIT'); return result; }
     catch (err) { db.exec('ROLLBACK'); throw err; }
   };
-  return { get, all, run, tx, close: () => db.close() };
+  return { get, all, run, tx, exec:sql=>db.exec(sql), close: () => db.close() };
 }
