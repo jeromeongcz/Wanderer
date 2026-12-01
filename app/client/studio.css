@@ -225,3 +225,6 @@ details{color:var(--muted);font-size:12px}summary{cursor:pointer;padding:3px 0;c
 .timeline-scene-button[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb,var(--surface) 83%,var(--accent))}
 .timeline-edit-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 @media(max-width:680px){.timeline-edit-grid{grid-template-columns:1fr}}
+.series-studio{display:grid;gap:12px}
+.series-studio h2 svg{vertical-align:-2px;color:var(--accent)}
+.series-studio .artwork-panel{margin:0}

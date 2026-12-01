@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, Bell, Check, ChevronRight, CircleAlert, Clapperb
   Image, Layers, Menu, Palette, Plus, Settings as Gear, Sparkles, Upload, X } from 'lucide-react';
 import { accepted, request, upload } from './api.ts';
 import { Elapsed, JobProgress, Progress } from './progress.tsx';
+import { SeriesStudio } from './series.tsx';
 import { TimelineEditor } from './timeline.tsx';
 import { ExportPanel } from './export.tsx';
 import { SoundEditor } from './sound.tsx';
@@ -15,7 +16,7 @@ import { Settings, useSettings } from './settings.tsx';
 import { formats, kinds, steps } from '../shared/model.ts';
 import type { Asset, Job, Project, Scene, State } from '../shared/model.ts';
 
-const initial:State={projects:[],scenes:[],assets:[],jobs:[],notices:[],unread:0,aiRoutes:{default:null,overrides:{}},aiLimits:[],creative:{},library:[],artLayers:[],motion:{},sound:{},exports:[],timelines:{}};
+const initial:State={projects:[],scenes:[],assets:[],jobs:[],notices:[],unread:0,aiRoutes:{default:null,overrides:{}},aiLimits:[],creative:{},library:[],artLayers:[],motion:{},sound:{},exports:[],timelines:{},series:[]};
 const nav=[['Home',House],['Create Video',Sparkles],['Projects',Folder],['Assets',Image],['Series',Layers],['Settings',Gear]] as const;
 type Page=typeof nav[number][0]|'Workspace';
 type DialogType='jobs'|'notices'|'scene'|'rename'|null;
@@ -251,7 +252,8 @@ export function Studio() {
       {page==='Assets'&&<section><h1>Assets</h1><ArtworkLibrary entries={state.library} refresh={()=>refresh.current()}/><p className="muted">Local preview files you’ve imported into scenes.</p>
         <div className="cards">{state.assets.map(a=><button className="panel project-card" key={a.id} onClick={()=>openScene(state.scenes.find(s=>s.id===a.scene_id))}><Image size={21}/><strong>{a.name}</strong><small>{Math.ceil(a.bytes/1024)} KB</small></button>)}</div>
         {!state.assets.length&&<p className="muted">Import a preview under Visuals &amp; Animation to add your first asset.</p>}</section>}
-      {page==='Series'&&<section className="panel form"><h1>Series</h1><p>The dedicated Series Studio is a later phase. You can already start a project with the Original series content type.</p><button onClick={()=>goto('Create Video')}>Create a project</button></section>}
+      {page==='Series'&&<SeriesStudio shows={state.series} projects={state.projects} library={state.library}
+        refresh={()=>refresh.current()} openProject={open} createProject={()=>goto('Create Video')}/>}
       {page==='Settings'&&<section><h1>Settings</h1><div className="segments settings-tabs"><button aria-pressed={setting==='appearance'} onClick={()=>setSetting('appearance')}>Appearance</button><button aria-pressed={setting==='ai'} onClick={()=>setSetting('ai')}>AI providers</button></div>
         {setting==='appearance'?<Settings look={look} change={setLook}/>: <AiSettings routes={state.aiRoutes} limited={state.aiLimits} refresh={()=>refresh.current()}/>}</section>}
 
@@ -266,6 +268,7 @@ export function Studio() {
         {project.step===0&&<section className="panel form"><span className="eyebrow">STEP 01</span><h2>Project setup</h2><p>{project.kind} · {project.format}</p><button className="primary" disabled={!!pending} onClick={()=>jump(1)}>Open Creative Studio <ArrowRight size={17}/></button></section>}
         {project.step===1&&<div className="creative-layout"><form key={project.id} className="panel form" onSubmit={e=>{e.preventDefault();update({premise:draft});}}>
           <span className="eyebrow">STEP 02</span><h2>Creative Studio</h2><p>Save the story idea or production notes for the unified creative brief.</p>
+          {state.series.some(s=>s.episodes.some(e=>e.project_id===project.id))&&<small>Series-linked: an explicit AI draft request includes selected Bible details and approved earlier episodes, never media files.</small>}
           <label>Story and production notes<textarea name="premise" maxLength={8000} rows={7} value={draft} onChange={e=>setNotes({project:project.id,value:e.target.value})} placeholder="A young witch hears her name whispered by an ancient tree…"/></label>
           <div className="inline"><button className="primary" disabled={!online||!!pending}>Save notes</button><button type="button" disabled={!online||!!pending} onClick={()=>jump(2)}>Continue to Visuals <ArrowRight size={17}/></button></div>
           {pending==='Saving project'&&<Progress label={pending}/>}

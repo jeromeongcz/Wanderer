@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createStore } from './store.mjs';
+import { createSeries } from './series.mjs';
 import { createTimeline } from './timeline.mjs';
 import { createExporter } from './export/engine.mjs';
 import { createSound } from './audio/engine.mjs';
@@ -81,7 +82,8 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
   };
   const notice = (job, title, detail) => run('INSERT INTO notices VALUES (?,?,?,?,?,0)',
     randomUUID(),job,title,detail,Date.now());
-  const creative=createCreative({store,publish,adapters:creativeAdapters});
+  const series=createSeries({store,publish});
+  const creative=createCreative({store,publish,adapters:creativeAdapters,seriesContext:series.contextForProject});
   const artwork=createArtwork({store,media,publish});
   const motion=createMotion({store,publish});
   const sound=createSound({store,media,publish});
@@ -93,7 +95,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     const artIds=artwork.jobIds(), soundIds=sound.jobIds(), exp=exporter.stats();
     return ({
     ...creativeState,
-    motion:motion.list(),sound:sound.list(),exports:exp.items,timelines:timeline.list(),
+    motion:motion.list(),sound:sound.list(),exports:exp.items,timelines:timeline.list(),series:series.listAll(),
     library:artwork.list(),artLayers:artwork.layers(),
     projects: all('SELECT * FROM projects ORDER BY updated DESC'),
     scenes: timeline.allScenes(),
@@ -240,6 +242,17 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       const keep=setInterval(()=>res.write(': heartbeat\n\n'),15_000);
       res.once('close',()=>{clearInterval(keep);streams.delete(res);});
       return;
+    }
+    if(method==='POST'&&p==='/api/series')return reply(res,201,series.add(await jsonBody(req)));
+    const shows=idRoute('series','/(save|episodes)').exec(p);
+    if(method==='POST'&&shows){
+      const [,id,op]=shows;const b=await jsonBody(req,op==='save'?45_000:16_384);
+      return reply(res,200,op==='save'?series.save(id,b):series.link(id,b));
+    }
+    const episode=idRoute('episodes','/(save|approve|check)').exec(p);
+    if(method==='POST'&&episode){
+      const [,id,op]=episode,b=await jsonBody(req,24_000);
+      return reply(res,200,op==='check'?series.report(id,b):series.episodeSave(id,b,op==='approve'));
     }
     const queueAction=idRoute('jobs','/native').exec(p);
     if(method==='POST'&&queueAction){const b=await jsonBody(req);return reply(res,200,await exporter.handle(queueAction[1],b.action));}

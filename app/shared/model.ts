@@ -1,3 +1,4 @@
+import type { Series } from './series.ts';
 import type { Timeline } from './timeline.ts';
 import type { ExportRecord } from './export.ts';
 import type { SceneSound } from './sound.ts';
@@ -14,4 +15,4 @@ export type Job = { id:string; scene_id:string|null; project_id?:string; process
 export type Notice = { id:string; job_id:string; title:string; detail:string; created:number; seen:0|1 };
 export type LibraryEntry = {id:string;asset_id:string;digest:string;role:string;title:string;license:string;tags:string[]; approved:number|null;parent_id:string|null;created:number; mime:string;bytes:number};
 export type ArtLayer = {scene_id:string;item_id:string};
-export type State = { projects:Project[]; scenes:Scene[]; assets:Asset[]; jobs:Job[]; notices:Notice[]; unread:number; aiRoutes:Routes; aiLimits:Provider[]; creative:Record<string,Creative>; library:LibraryEntry[]; artLayers:ArtLayer[]; motion:Record<string,MotionRecord>; sound:Record<string,SceneSound>; exports:ExportRecord[]; timelines:Record<string,Timeline> };
+export type State = { projects:Project[]; scenes:Scene[]; assets:Asset[]; jobs:Job[]; notices:Notice[]; unread:number; aiRoutes:Routes; aiLimits:Provider[]; creative:Record<string,Creative>; library:LibraryEntry[]; artLayers:ArtLayer[]; motion:Record<string,MotionRecord>; sound:Record<string,SceneSound>; exports:ExportRecord[]; timelines:Record<string,Timeline>;series:Series[] };
