@@ -29,11 +29,17 @@ export async function createExporter({store,dir,media,publish,motion,sound,creat
       options TEXT NOT NULL,fingerprint TEXT NOT NULL,done INTEGER,total INTEGER,
       created INTEGER NOT NULL,updated INTEGER NOT NULL,detail TEXT,result TEXT);
     CREATE UNIQUE INDEX IF NOT EXISTS one_export_job ON export_jobs(state) WHERE state='running';
+    CREATE TABLE IF NOT EXISTS export_plans(
+      job_id TEXT PRIMARY KEY REFERENCES export_jobs(id), manifest TEXT NOT NULL,
+      timeline_version INTEGER NOT NULL, priority INTEGER NOT NULL DEFAULT 0,
+      parent_id TEXT REFERENCES export_jobs(id)
+    );
     CREATE TABLE IF NOT EXISTS export_notices(
       id TEXT PRIMARY KEY,job_id TEXT NOT NULL REFERENCES export_jobs(id),title TEXT NOT NULL,detail TEXT NOT NULL,
       created INTEGER NOT NULL,seen INTEGER NOT NULL DEFAULT 0);
   `);
   const active=new Map();
+  let closing=false;
   const note=(job,title,detail)=>run('INSERT INTO export_notices VALUES (?,?,?,?,?,0)',randomUUID(),job,title,detail,Date.now());
   const baseAsset=id=>id?get('SELECT id,mime FROM assets WHERE id=?',id):null;
   const exportRow=id=>get('SELECT * FROM export_jobs WHERE id=?',id);
@@ -74,10 +80,30 @@ export async function createExporter({store,dir,media,publish,motion,sound,creat
       run('UPDATE export_jobs SET result=? WHERE id=?',JSON.stringify({...parse(cached.result),timelineVersion}),cached.id);
       publish();return {id:cached.id,reused:true};
     }
-    if(get("SELECT id FROM export_jobs WHERE state='running'"))throw err(409,'A native export is already running.');
-    const job=randomUUID(),controller=new AbortController(),now=Date.now();
-    run('INSERT INTO export_jobs VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',job,id,'running','Preparing export',JSON.stringify(opts),
-      fingerprint,null,null,now,now,null,null);
+    return enqueue(id,manifest,timelineVersion,fingerprint);
+  }
+  function enqueue(id,manifest,timelineVersion,fingerprint,parent=null,priority=0){
+    const duplicate=get("SELECT id FROM export_jobs WHERE project_id=? AND fingerprint=? AND state IN ('running','queued','paused')",id,fingerprint);
+    if(duplicate)throw err(409,'An identical export is already in the queue.');
+    if(get("SELECT COUNT(*) AS count FROM export_jobs WHERE state IN ('queued','paused','running')").count>=20)
+      throw err(409,'The native export queue is full (20 jobs).');
+    const job=randomUUID(),now=Date.now();
+    tx(()=>{
+      run('INSERT INTO export_jobs VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',job,id,'queued','Queued for native export',
+        JSON.stringify(manifest.options),fingerprint,null,null,now,now,null,null);
+      run('INSERT INTO export_plans VALUES (?,?,?,?,?)',job,JSON.stringify(manifest),timelineVersion,priority,parent);
+    });
+    publish();kick();
+    return {id:job,reused:false};
+  }
+  function kick(){
+    if(closing||active.size||get("SELECT id FROM export_jobs WHERE state='running'"))return;
+    const row=get(`SELECT j.id,p.manifest,p.timeline_version FROM export_jobs j JOIN export_plans p ON p.job_id=j.id
+      WHERE j.state='queued' ORDER BY p.priority DESC,j.created,j.rowid LIMIT 1`);
+    if(!row)return;
+    const job=row.id,manifest=parse(row.manifest),timelineVersion=row.timeline_version;
+    const controller=new AbortController();
+    run("UPDATE export_jobs SET state='running',stage='Preparing export',updated=? WHERE id=?",Date.now(),job);
     const task={controller,promise:null};
     active.set(job,task);publish();
     task.promise=(async()=>{
@@ -106,25 +132,48 @@ export async function createExporter({store,dir,media,publish,motion,sound,creat
         });
         finished=true;
       }catch(e){
-        const cancelled=controller.signal.aborted;
-        const detail=cancelled?'Export cancelled. Prior exports were kept.':e instanceof CreativeError?e.message:'Native export failed. Prior exports were kept.';
+        const stopped=controller.signal.aborted;
+        const state=stopped?(closing?'interrupted':'cancelled'):'failed';
+        const title=state==='interrupted'?'Export interrupted':state==='cancelled'?'Export cancelled':'Export failed';
+        const detail=state==='interrupted'?'Wanderer closed during export. Retry this saved job to render again.':
+          state==='cancelled'?'Export cancelled. Prior exports were kept.':e instanceof CreativeError?e.message:'Native export failed. Prior exports were kept.';
         tx(()=>{
-          run('UPDATE export_jobs SET state=?,stage=?,detail=?,updated=? WHERE id=?',cancelled?'cancelled':'failed',cancelled?'Cancelled':'Export failed',detail,Date.now(),job);
-          note(job,cancelled?'Export cancelled':'Export failed',detail);
+          run('UPDATE export_jobs SET state=?,stage=?,detail=?,updated=? WHERE id=?',state,title,detail,Date.now(),job);
+          note(job,title,detail);
         });
       }finally{
         if(!finished){await rm(final,{force:true}).catch(()=>{});await rm(subtitle,{force:true}).catch(()=>{});}
         if(lease)await rm(lease,{recursive:true,force:true}).catch(()=>{});
-        active.delete(job);publish();
+        active.delete(job);publish();kick();
       }
     })();
-    return {id:job,reused:false};
+  }
+  async function handle(id,action){
+    const row=exportRow(id);
+    const plan=get('SELECT * FROM export_plans WHERE job_id=?',id);
+    if(!row||!plan)throw err(404,'Saved native job not found.');
+    if(action==='retry'){
+      if(!['failed','interrupted','cancelled'].includes(row.state))throw err(409,'Only unsuccessful exports can be retried.');
+      const completed=get("SELECT id FROM export_jobs WHERE project_id=? AND fingerprint=? AND state='completed'",row.project_id,row.fingerprint);
+      if(completed&&await stat(join(output,completed.id+'.mp4')).catch(()=>null))return {id:completed.id,reused:true};
+      return enqueue(row.project_id,parse(plan.manifest),plan.timeline_version,row.fingerprint,id,plan.priority);
+    }
+    if(action==='pause'&&row.state==='queued')
+      run("UPDATE export_jobs SET state='paused',stage='Paused before render',updated=? WHERE id=?",Date.now(),id);
+    else if(action==='resume'&&row.state==='paused')
+      run("UPDATE export_jobs SET state='queued',stage='Queued for native export',updated=? WHERE id=?",Date.now(),id);
+    else if(action==='priority'&&['queued','paused'].includes(row.state))
+      run('UPDATE export_plans SET priority=(priority+1)%4 WHERE job_id=?',id);
+    else throw err(409,'This control is not supported for the current job state.');
+    publish();kick();return {id};
   }
   function stats(){
-    const items=all('SELECT * FROM export_jobs ORDER BY created DESC LIMIT 150').map(j=>({...j,options:parse(j.options),result:parse(j.result)}));
+    const items=all(`SELECT j.*,p.priority,p.parent_id,(p.job_id IS NOT NULL) AS saved_plan
+      FROM export_jobs j LEFT JOIN export_plans p ON p.job_id=j.id ORDER BY j.created DESC,j.rowid DESC LIMIT 150`)
+      .map(j=>({...j,options:parse(j.options),result:parse(j.result)}));
     return {
       items,
-      jobs:items.map(j=>({...j,scene_id:null,name:j.options.sceneId?'Native scene export':'Native project export',localArtwork:true})),
+      jobs:items.map(j=>({...j,scene_id:null,name:j.options.sceneId?'Native scene export':'Native project export',localArtwork:true,nativeExport:true})),
       notices:all('SELECT * FROM export_notices ORDER BY created DESC LIMIT 100'),
       unread:get('SELECT COUNT(*) AS count FROM export_notices WHERE seen=0').count,
     };
@@ -137,6 +186,8 @@ export async function createExporter({store,dir,media,publish,motion,sound,creat
         note(id,'Export interrupted',detail);
       }
     });
+    // A restart never quietly relaunches a saved export. Intake resumes explicitly.
+    run("UPDATE export_jobs SET state='paused',stage='Paused after restart',updated=? WHERE state='queued'",Date.now());
     for(const name of await readdir(working))if(/^[0-9a-f-]{36}-[A-Za-z0-9]{6}$/.test(name))await rm(join(working,name),{recursive:true,force:true});
     for(const name of await readdir(output)){
       const parsed=/^([0-9a-f-]{36})\.(mp4|srt)$/.exec(name);
@@ -148,8 +199,18 @@ export async function createExporter({store,dir,media,publish,motion,sound,creat
     if(row?.state!=='completed'||(ext==='srt'&&!parse(row.result)?.srt))throw err(404,'Export file not found.');
     return join(output,id+'.'+ext);
   }
-  return {stats,start,recover,file,
+  return {stats,start,recover,file,handle,
     mark(id){if(id)run('UPDATE export_notices SET seen=1 WHERE id=?',id);else run('UPDATE export_notices SET seen=1');},
-    cancel(id){const t=active.get(id);if(!t)return false;t.controller.abort();return true;},
-    async close(){const list=[...active.values()];for(const t of list)t.controller.abort();await Promise.allSettled(list.map(t=>t.promise));}};
+    cancel(id){
+      const t=active.get(id);
+      if(t){t.controller.abort();return true;}
+      const row=exportRow(id);
+      if(!row||!['queued','paused'].includes(row.state))return false;
+      tx(()=>{
+        run("UPDATE export_jobs SET state='cancelled',stage='Cancelled before render',updated=? WHERE id=?",Date.now(),id);
+        note(id,'Export cancelled','The queued render never started.');
+      });
+      publish();kick();return true;
+    },
+    async close(){closing=true;const list=[...active.values()];for(const t of list)t.controller.abort();await Promise.allSettled(list.map(t=>t.promise));}};
 }

@@ -65,7 +65,7 @@ function Preview({asset,format,trim=0,length}:{asset:Asset|undefined;format:stri
   </div>;
 }
 
-function JobRow({job,scene,project,open,full,cancel,retry}:{job:Job;scene:Scene|undefined;project:Project|undefined;open?:()=>void;full?:boolean;cancel:()=>void;retry:()=>void}) {
+function JobRow({job,scene,project,open,full,cancel,retry,manage}:{job:Job;scene:Scene|undefined;project:Project|undefined;open?:()=>void;full?:boolean;cancel:()=>void;retry:()=>void;manage:(action:string)=>void}) {
   return <li className="job-row">
     <div className="job-icon">{job.route?<Sparkles size={16}/>:<Upload size={16}/>}</div>
     <div className="job-content">
@@ -76,9 +76,14 @@ function JobRow({job,scene,project,open,full,cancel,retry}:{job:Job;scene:Scene|
       {full&&<details><summary>Details</summary><p>{job.detail??(job.state==='completed'?(job.route?'The creative draft was saved.':job.name.startsWith('Native')?'The verified MP4 was saved.':'The local asset was saved.'):'No additional diagnostics.')}</p>{job.route&&<p>Reported model: {job.resultMeta?.actualModel??'Unknown'} · reasoning: {job.resultMeta?.actualReasoning??'Unknown'}</p>}
         {job.resultMeta?.usage&&<p>Tokens: input {job.resultMeta.usage.input??'unknown'} · output {job.resultMeta.usage.output??'unknown'} · reasoning {job.resultMeta.usage.reasoning??'unknown'}</p>}
         <small>{date(job.updated)}</small></details>}
+      {full&&job.nativeExport&&['queued','paused'].includes(job.state)&&<div className="inline">
+        <button className="subtle" onClick={()=>manage(job.state==='queued'?'pause':'resume')}>{job.state==='queued'?'Pause before render':'Resume export'}</button>
+        <button className="subtle" onClick={()=>manage('priority')}>Cycle priority ({job.priority??0})</button></div>}
+      {full&&job.nativeExport&&!!job.saved_plan&&['failed','interrupted','cancelled'].includes(job.state)&&
+        <button className="subtle" onClick={()=>manage('retry')}>Retry saved export</button>}
       {full&&open&&<button className="text-button" onClick={open}>{job.route?'Open project':'Open scene'} <ChevronRight size={14}/></button>}
     </div>
-    {job.state==='running'?<button className="subtle" onClick={cancel}>Cancel</button>:
+    {(['queued','paused','running'].includes(job.state))?<button className="subtle" onClick={cancel}>Cancel</button>:
       full&&!job.route&&!job.localArtwork&&['failed','interrupted','cancelled'].includes(job.state)?<button className="subtle" onClick={retry}>Retry</button>:null}
   </li>;
 }
@@ -93,6 +98,7 @@ export function Studio() {
   const [notes,setNotes]=useState<{project:string;value:string}|null>(null);
   const [dialog,setDialog]=useState<DialogType>(null);
   const [focusedJob,setFocusedJob]=useState('');
+  const [jobFilter,setJobFilter]=useState('all');
   const [setting,setSetting]=useState<'appearance'|'ai'>('appearance');
   const [pending,setPending]=useState('');
   const [error,setError]=useState('');
@@ -148,7 +154,9 @@ export function Studio() {
     running.length?`${running[0]?.name.startsWith('Native')?'Native export':'Local processing'} · ${running.length} active`:
     `Idle · ${ai?.model??'Model not set'} · ${ai?.reasoning??'Reasoning not set'}`;
   const busyScene=running.find(j=>j.scene_id===scene?.id);
-  const shownJobs=focusedJob?[...state.jobs].sort((a,b)=>Number(b.id===focusedJob)-Number(a.id===focusedJob)):state.jobs;
+  const currentJobs=jobFilter==='all'?state.jobs:state.jobs.filter(j=>j.state===jobFilter);
+  const pendingNative=state.exports.filter(e=>e.state==='queued'||e.state==='paused').length;
+  const shownJobs=focusedJob?[...currentJobs].sort((a,b)=>Number(b.id===focusedJob)-Number(a.id===focusedJob)):currentJobs;
   const ready=scenes.filter(s=>!!s.asset_id).length;
   const online=connected&&!fetching;
   const goto=(p:Page)=>{
@@ -195,7 +203,8 @@ export function Studio() {
       const s=state.scenes.find(s=>s.id===j.scene_id), p=state.projects.find(p=>p.id===j.project_id);
       return <JobRow key={j.id} job={j} scene={s} project={p} full={full} open={p?()=>open(p):s?()=>openScene(s):undefined}
         cancel={()=>void action('Cancelling job',()=>request('/jobs/'+j.id+'/cancel',{}))}
-        retry={()=>choose(s,j.id)}/>;
+        retry={()=>choose(s,j.id)}
+        manage={op=>void action('Updating export queue',()=>request('/jobs/'+j.id+'/native',{action:op}))}/>;
     })}</ul>;
   }
 
@@ -313,12 +322,15 @@ export function Studio() {
           {project.step===3&&<TimelineEditor key={project.id} project={project} scenes={scenes} scene={scene} assets={state.assets}
             data={state.timelines[project.id]} select={setSelectedScene} refresh={()=>refresh.current()} editVisual={()=>jump(2)} openCreative={()=>jump(1)}/>}
           {project.step>=3&&<ExportPanel key={project.id+':'+project.step} project={project} scenes={scenes} exports={state.exports}
-            globalBusy={!online||state.exports.some(e=>e.state==='running')} refresh={()=>refresh.current()} timelineVersion={state.timelines[project.id]?.version} previewOnly={project.step===3}/>}
+            globalBusy={!online} refresh={()=>refresh.current()} timelineVersion={state.timelines[project.id]?.version} previewOnly={project.step===3}/>}
         </>}
       </section>}
 
       {dialog==='jobs'&&<Dialog title="Job Queue" close={()=>setDialog(null)}>
-        <p className="muted">Local import and creative-job history. Retry an import with its original file, or reopen Creative Studio to start another explicit attempt.</p>
+        <p className="muted">{running.length} active · {pendingNative} queued or paused native exports. Only not-yet-started exports can pause. Retry uses the saved inputs.</p>
+        <label className="inline">Filter state<select aria-label="Filter job state" value={jobFilter} onChange={e=>setJobFilter(e.target.value)}>
+          {['all','running','queued','paused','completed','failed','interrupted','cancelled','limit'].map(s=><option key={s} value={s}>{s}</option>)}
+        </select></label>
         {pending&&<Progress label={pending}/>}
         {shownJobs.length?jobRows(shownJobs,true):<p>No jobs yet.</p>}
         {error&&<p className="error" role="alert">{error}</p>}
@@ -329,7 +341,7 @@ export function Studio() {
         {!state.notices.length&&<p className="muted">You’re all caught up.</p>}
         <ul className="notices">{state.notices.map(n=><li key={n.id} className={n.seen?'':'unread'}>
           <details><summary><strong>{n.title}</strong> <small>{date(n.created)}</small></summary><p>{n.detail}</p></details>
-          <button className="text-button" onClick={()=>void action('Opening notification',()=>request('/notices/read',{id:n.id}),()=>{setFocusedJob(n.job_id);setDialog('jobs');})}>View job <ChevronRight size={15}/></button>
+          <button className="text-button" onClick={()=>void action('Opening notification',()=>request('/notices/read',{id:n.id}),()=>{setFocusedJob(n.job_id);setJobFilter('all');setDialog('jobs');})}>View job <ChevronRight size={15}/></button>
         </li>)}</ul>
       </Dialog>}
       {(dialog==='scene'||dialog==='rename')&&project&&<Dialog title={dialog==='scene'?'Add Scene':'Rename project'} close={()=>setDialog(null)}>

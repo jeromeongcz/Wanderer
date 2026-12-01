@@ -16,7 +16,14 @@ const creativeAdapters={Codex:{catalog:async()=>[{id:'fixture-model',label:'Fixt
   generate:async()=>{providerRequests++;await new Promise(r=>setTimeout(r,400));
     return {result:draft,actualModel:'fixture-model',usage:{input:210,output:300,reasoning:null}};
   }}};
-const server=await start({port:0,dir,creativeAdapters});
+const renderer=async(_snapshot,ctx)=>{
+  ctx.progress('Rendering native frames',1,4);
+  await new Promise((_,reject)=>{
+    if(ctx.signal.aborted)reject(Error('Cancelled'));
+    else ctx.signal.addEventListener('abort',()=>reject(Error('Cancelled')),{once:true});
+  });
+};
+const server=await start({port:0,dir,creativeAdapters,renderer});
 const url=`http://127.0.0.1:${server.port}`;
 const name='The Witch’s Awakening';
 const sceneName='The Balete Watcher';
@@ -143,8 +150,22 @@ try {
   await editor.getByText(/\(copy\)/).first().waitFor();
   await page.getByRole('button',{name:'Continue to Export'}).click();
   await page.getByRole('button',{name:'Render MP4'}).waitFor();
+  await page.getByRole('button',{name:'Render MP4'}).click();
+  await page.getByText('Native export added. See Jobs for live status.').waitFor();
+  await page.getByLabel('Export resolution').selectOption('720p');
+  await page.getByRole('button',{name:'Render MP4'}).click();
+  await page.getByText(/1 project export\(s\) queued or paused/).waitFor();
+  await page.getByRole('button',{name:/Jobs \(1 active/}).click();
+  await page.getByLabel('Filter job state').selectOption('queued');
+  await page.getByRole('button',{name:'Pause before render'}).click();
+  await page.getByLabel('Filter job state').selectOption('paused');
+  await page.getByRole('button',{name:'Resume export'}).waitFor();
+  await page.getByRole('button',{name:'Resume export'}).click();
+  await page.getByLabel('Filter job state').selectOption('queued');
+  await page.getByRole('button',{name:'Pause before render'}).waitFor();
+  await page.getByRole('dialog',{name:'Job Queue'}).getByRole('button',{name:'Cancel',exact:true}).click();
   assert.deepEqual(crashes,[]);
-  console.log(`Browser checks passed: five steps, persisted ${sample?'MP4 playback/seek':'image preview'}, notifications, queue, theme, simulated AI route and active job, edited/approved storyboard, local raster and asset approval, playable motion preview, local soundtrack and effects, non-destructive timeline history, mobile layout`);
+  console.log(`Browser checks passed: five steps, persisted ${sample?'MP4 playback/seek':'image preview'}, notifications, queue, theme, simulated AI route and active job, edited/approved storyboard, local raster and asset approval, playable motion preview, local soundtrack and effects, non-destructive timeline history, native queue controls, mobile layout`);
 }finally{
   await browser?.close();
   await server.close();
