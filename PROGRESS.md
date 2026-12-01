@@ -57,3 +57,7 @@ Planning update: AI-PROVIDERS.md specifies three providers, free-only OpenRouter
 - Branch: `feature/production-optimization`; includes all app phases and the exact Phase 0 fixtures. [Integrated benchmark and implementation report](docs/PHASE-10.md).
 - 30 application and 4 Phase 0 tests, TypeScript, build, Chromium; verified B05–B08 native playable outputs and local output diagnostics.
 - `main` and `develop` remain unchanged. Some feature and human-quality gates remain open; see linked results.
+
+## Create Video UI follow-up
+- Eight offline illustrated content-type cards replace the dropdown. Native radio controls preserve keyboard navigation, the default, and saved content type.
+- The Local workspace indicator and Jobs button now sit together in the header. Verified at desktop and at 320–390px, including touch selection, keyboard selection, project persistence and opening the queue. No live provider or image generation calls.
