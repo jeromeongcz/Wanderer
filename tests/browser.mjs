@@ -108,7 +108,7 @@ try {
   await page.goto(savedUrl);
   await page.getByText('2 of 2 scenes have a preview').waitFor();
   await page.getByRole('button',{name:/The roots stir/}).click();
-  await page.locator('.motion-disclosure > summary').click();
+  await page.locator('.motion-disclosure > summary').filter({hasText:'Shape the motion'}).click();
   const frame=page.getByLabel('Motion canvas',{exact:true});
   await frame.waitFor();
   await page.getByRole('button',{name:'Play motion'}).click();
@@ -121,6 +121,13 @@ try {
   assert.notEqual(before,after);
   await page.getByRole('button',{name:'Approve motion'}).click();
   await page.getByRole('region',{name:'Shape the motion'}).getByText('Approved',{exact:true}).waitFor();
+  await page.locator('.motion-disclosure > summary').filter({hasText:'Effects & Sound'}).click();
+  const sound=page.getByRole('region',{name:'Effects and sound'});
+  await sound.getByLabel('Effect preset',{exact:true}).selectOption('Rain');
+  await sound.getByRole('button',{name:'Save effects and mix'}).click();
+  await sound.getByText('Effects and mix saved. Play motion to audition.').waitFor();
+  await sound.getByRole('button',{name:'Create moonlit ambience'}).click();
+  await sound.getByLabel('Music / ambience',{exact:true}).waitFor();
   await page.setViewportSize({width:390,height:844});
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await page.getByRole('button',{name:/Jobs \(0 active/}).click();
@@ -130,7 +137,7 @@ try {
   await page.getByRole('button',{name:'Continue to Export'}).click();
   await page.getByText('Native production export is a later phase.').waitFor();
   assert.deepEqual(crashes,[]);
-  console.log(`Browser checks passed: five steps, persisted ${sample?'MP4 playback/seek':'image preview'}, notifications, queue, theme, simulated AI route and active job, edited/approved storyboard, local raster and asset approval, playable motion preview, mobile layout`);
+  console.log(`Browser checks passed: five steps, persisted ${sample?'MP4 playback/seek':'image preview'}, notifications, queue, theme, simulated AI route and active job, edited/approved storyboard, local raster and asset approval, playable motion preview, local soundtrack and effects, mobile layout`);
 }finally{
   await browser?.close();
   await server.close();

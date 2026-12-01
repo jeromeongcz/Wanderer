@@ -1,7 +1,9 @@
+import { drawEffects, drawSpeaker } from './draw-effects.ts';
+import type { SceneSound } from './sound.ts';
 import { pose, bound } from './motion.ts';
 import type { MotionSpec } from './motion.ts';
 type C=CanvasRenderingContext2D;
-export type FrameAssets={background?:CanvasImageSource;subjects:Map<string,CanvasImageSource>;foreground:CanvasImageSource[]};
+export type FrameAssets={background?:CanvasImageSource;subjects:Map<string,CanvasImageSource>;foreground:CanvasImageSource[];sound?:SceneSound};
 
 function paint(c:C,path:string,fill:CanvasGradient|string,stroke?:string,width=1){
   const p=new Path2D(path);c.fillStyle=fill;c.fill(p);
@@ -90,5 +92,6 @@ export function drawMotion(c:C,w:number,h:number,spec:MotionSpec,assets:FrameAss
     c.restore();
   }
   for(const layer of assets.foreground)cover(c,layer,w,h);
+  if(assets.sound){drawSpeaker(c,w,h,assets.sound,t);drawEffects(c,w,h,assets.sound,t);}
   c.restore();
 }

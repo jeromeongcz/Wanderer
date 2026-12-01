@@ -1,11 +1,11 @@
 # Development progress
-Status: local Phase 1–4 implementation and verification evidence is on feature branches. Individual phase reports record the remaining scope.
+Status: local Phase 1–5 implementation and verification evidence is on feature branches. Individual phase reports record the remaining scope.
 - [ ] Phase 0 — Video engine and quality validation
 - [x] Phase 1 — Application foundation and UI (verified on feature branch; integration pending)
 - [ ] Phase 2 — Creative Studio (implemented and tested offline on feature branch; live providers not verified)
 - [ ] Phase 3 — Artwork and asset library (local/manual path verified; optional image provider and automatic extraction not implemented)
 - [ ] Phase 4 — Character animation (editor and koi rig verified; general skeletal/anatomical motion pending)
-- [ ] Phase 5 — Cinematic effects and audio
+- [ ] Phase 5 — Cinematic effects and audio (local presets, mixing, and English lip sync verified; advanced and multilingual quality gates open)
 - [ ] Phase 6 — Complete video production
 - [ ] Phase 7 — Preview and refine
 - [ ] Phase 8 — Production management
@@ -32,3 +32,7 @@ Planning update: AI-PROVIDERS.md specifies three providers, free-only OpenRouter
 ## Phase 4 evidence
 - Branch: `feature/animation-engine`. [Motion editor and native playable benchmark](docs/PHASE-4.md).
 - 18 API tests, typecheck, production build, Chromium and native 1080p/30 validation passed. No provider calls.
+
+## Phase 5 evidence
+- Branch: `feature/effects-audio`. [Effects, sound and native Forest Voices benchmark](docs/PHASE-5.md).
+- 21 tests, typecheck, production build, Chromium and a decoded 1080p/30 native spoken clip. No creative provider calls.
