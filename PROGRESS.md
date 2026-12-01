@@ -1,10 +1,10 @@
 # Development progress
-Status: the local foundation and Creative Studio are implemented on feature branches. Phase 2 passed simulated-provider and browser checks; authenticated provider verification is still open.
+Status: local Phase 1–4 implementation and verification evidence is on feature branches. Individual phase reports record the remaining scope.
 - [ ] Phase 0 — Video engine and quality validation
 - [x] Phase 1 — Application foundation and UI (verified on feature branch; integration pending)
 - [ ] Phase 2 — Creative Studio (implemented and tested offline on feature branch; live providers not verified)
 - [ ] Phase 3 — Artwork and asset library (local/manual path verified; optional image provider and automatic extraction not implemented)
-- [ ] Phase 4 — Character animation
+- [ ] Phase 4 — Character animation (editor and koi rig verified; general skeletal/anatomical motion pending)
 - [ ] Phase 5 — Cinematic effects and audio
 - [ ] Phase 6 — Complete video production
 - [ ] Phase 7 — Preview and refine
@@ -28,3 +28,7 @@ Planning update: AI-PROVIDERS.md specifies three providers, free-only OpenRouter
 ## Phase 3 evidence
 - Branch: `feature/artwork-engine`. Local raster artwork and shared approval-gated asset library verified. [Scope and checks](docs/PHASE-3.md).
 - 15 API tests, typecheck, build and Chromium verification passed. Zero provider requests.
+
+## Phase 4 evidence
+- Branch: `feature/animation-engine`. [Motion editor and native playable benchmark](docs/PHASE-4.md).
+- 18 API tests, typecheck, production build, Chromium and native 1080p/30 validation passed. No provider calls.

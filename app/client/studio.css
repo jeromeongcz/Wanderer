@@ -205,3 +205,12 @@ details{color:var(--muted);font-size:12px}summary{cursor:pointer;padding:3px 0;c
 .library-thumb{height:120px;border-radius:6px;background:var(--bg);display:grid;place-items:center;overflow:hidden}
 .library-thumb img{width:100%;height:100%;object-fit:cover}
 .art-links{display:grid;gap:5px;padding:0}
+.motion-panel{display:grid;gap:12px}
+.motion-grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(205px,1fr);gap:12px}
+.motion-viewer{background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:8px;align-self:start}
+.motion-viewer canvas{width:100%;height:auto;max-height:65vh;object-fit:contain;border-radius:6px;touch-action:none;cursor:grab;display:block}
+.motion-transport{margin-top:8px}.motion-transport input{flex:1;accent-color:var(--accent)}
+.motion-settings{border:1px solid var(--border);border-radius:9px;min-width:0}
+.motion-settings input[type=range]{min-height:22px;width:100%;padding:0;accent-color:var(--accent)}
+.motion-disclosure>summary{font-size:14px;font-weight:650;border:1px solid var(--border);background:var(--surface);border-radius:9px;padding:8px 12px;margin-bottom:8px}
+@media(max-width:780px){.motion-grid{grid-template-columns:1fr}}
