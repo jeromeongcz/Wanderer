@@ -4,11 +4,13 @@ import { ArrowLeft, ArrowRight, Bell, Check, ChevronRight, CircleAlert, Clapperb
   Image, Layers, Menu, Palette, Plus, Settings as Gear, Sparkles, Upload, X } from 'lucide-react';
 import { accepted, request, upload } from './api.ts';
 import { Elapsed, JobProgress, Progress } from './progress.tsx';
+import { AiSettings } from './ai-settings.tsx';
+import { CreativePlanner } from './creative.tsx';
 import { Settings, useSettings } from './settings.tsx';
 import { formats, kinds, steps } from '../shared/model.ts';
 import type { Asset, Job, Project, Scene, State } from '../shared/model.ts';
 
-const initial:State={projects:[],scenes:[],assets:[],jobs:[],notices:[],unread:0};
+const initial:State={projects:[],scenes:[],assets:[],jobs:[],notices:[],unread:0,aiRoutes:{default:null,overrides:{}},aiLimits:[],creative:{}};
 const nav=[['Home',House],['Create Video',Sparkles],['Projects',Folder],['Assets',Image],['Series',Layers],['Settings',Gear]] as const;
 type Page=typeof nav[number][0]|'Workspace';
 type DialogType='jobs'|'notices'|'scene'|'rename'|null;
@@ -55,18 +57,21 @@ function Preview({asset,format}:{asset:Asset|undefined;format:string}){
   </div>;
 }
 
-function JobRow({job,scene,open,full,cancel,retry}:{job:Job;scene:Scene|undefined;open?:()=>void;full?:boolean;cancel:()=>void;retry:()=>void}) {
+function JobRow({job,scene,project,open,full,cancel,retry}:{job:Job;scene:Scene|undefined;project:Project|undefined;open?:()=>void;full?:boolean;cancel:()=>void;retry:()=>void}) {
   return <li className="job-row">
-    <div className="job-icon"><Upload size={16}/></div>
+    <div className="job-icon">{job.route?<Sparkles size={16}/>:<Upload size={16}/>}</div>
     <div className="job-content">
       <strong className="truncate" title={job.name}>{job.name}</strong>
-      <small>{scene?.title??'Scene'} · Local · <Elapsed job={job}/></small>
+      <small>{project?.title??scene?.title??'Scene'} · {job.route?.provider??'Local'} · <Elapsed job={job}/></small>
+      {job.route&&<small>Requested: {job.route.model} · {job.route.reasoning}</small>}
       {job.state==='running'?<JobProgress job={job}/>:<span className={'tag '+job.state}>{job.stage}</span>}
-      {full&&<details><summary>Details</summary><p>{job.detail??(job.state==='completed'?'The local preview was saved.':'No additional diagnostics.')}</p><small>{date(job.updated)}</small></details>}
-      {full&&open&&<button className="text-button" onClick={open}>Open scene <ChevronRight size={14}/></button>}
+      {full&&<details><summary>Details</summary><p>{job.detail??(job.state==='completed'?(job.route?'The creative draft was saved.':'The local preview was saved.'):'No additional diagnostics.')}</p>{job.route&&<p>Reported model: {job.resultMeta?.actualModel??'Unknown'} · reasoning: {job.resultMeta?.actualReasoning??'Unknown'}</p>}
+        {job.resultMeta?.usage&&<p>Tokens: input {job.resultMeta.usage.input??'unknown'} · output {job.resultMeta.usage.output??'unknown'} · reasoning {job.resultMeta.usage.reasoning??'unknown'}</p>}
+        <small>{date(job.updated)}</small></details>}
+      {full&&open&&<button className="text-button" onClick={open}>{job.route?'Open project':'Open scene'} <ChevronRight size={14}/></button>}
     </div>
     {job.state==='running'?<button className="subtle" onClick={cancel}>Cancel</button>:
-      full&&['failed','interrupted','cancelled'].includes(job.state)?<button className="subtle" onClick={retry}>Retry</button>:null}
+      full&&!job.route&&['failed','interrupted','cancelled'].includes(job.state)?<button className="subtle" onClick={retry}>Retry</button>:null}
   </li>;
 }
 
@@ -89,7 +94,8 @@ export function Studio() {
   const file=useRef<HTMLInputElement>(null);
   const target=useRef<{scene:string;retry?:string}|null>(null);
   const refresh=useRef(()=>{});
-  const {look,setLook,ai,setAi}=useSettings();
+  const {look,setLook}=useSettings();
+  const ai=state.aiRoutes.default;
 
   useEffect(()=>{
     let alive=true, working=false, again=false;
@@ -126,7 +132,13 @@ export function Studio() {
   const asset=state.assets.find(a=>a.id===scene?.asset_id);
   const byScene=(s:Scene)=>state.assets.find(a=>a.id===s.asset_id);
   const running=state.jobs.filter(j=>j.state==='running');
-  const projectJobs=state.jobs.filter(j=>scenes.some(s=>s.id===j.scene_id));
+  const projectJobs=state.jobs.filter(j=>j.project_id===project?.id||scenes.some(s=>s.id===j.scene_id));
+  const activeAI=running.find(j=>j.route);
+  const activeRoute=activeAI?.route;
+  const activeLabel=activeRoute&&activeAI?
+    `${activeRoute.model} · ${activeRoute.reasoning} · ${activeAI.name} · ${activeAI.stage}`:
+    running.length?`Importing preview · ${running.length} active`:
+    `Idle · ${ai?.model??'Model not set'} · ${ai?.reasoning??'Reasoning not set'}`;
   const busyScene=running.find(j=>j.scene_id===scene?.id);
   const shownJobs=focusedJob?[...state.jobs].sort((a,b)=>Number(b.id===focusedJob)-Number(a.id===focusedJob)):state.jobs;
   const ready=scenes.filter(s=>!!s.asset_id).length;
@@ -172,9 +184,9 @@ export function Studio() {
   }
   function jobRows(jobs:Job[], full=false) {
     return <ul className="jobs">{jobs.map(j=>{
-      const s=state.scenes.find(s=>s.id===j.scene_id);
-      return <JobRow key={j.id} job={j} scene={s} full={full} open={s?()=>openScene(s):undefined}
-        cancel={()=>void action('Cancelling import',()=>request('/jobs/'+j.id+'/cancel',{}))}
+      const s=state.scenes.find(s=>s.id===j.scene_id), p=state.projects.find(p=>p.id===j.project_id);
+      return <JobRow key={j.id} job={j} scene={s} project={p} full={full} open={p?()=>open(p):s?()=>openScene(s):undefined}
+        cancel={()=>void action('Cancelling job',()=>request('/jobs/'+j.id+'/cancel',{}))}
         retry={()=>choose(s,j.id)}/>;
     })}</ul>;
   }
@@ -186,9 +198,9 @@ export function Studio() {
       <div className="header-actions">
         {pending?<span className="header-busy"><Progress label={pending}/></span>:running.length===1&&running[0]&&<span className="header-busy"><JobProgress job={running[0]}/></span>}
         <button className="ai-chip" onClick={()=>{if(running.length){setFocusedJob('');setDialog('jobs');}else{goto('Settings');setSetting('ai');}}}
-          title={running.length?'View local jobs':'Open AI provider display settings'}>
+          title={activeLabel}>
           <span className={'status-dot'+(running.length?' active':'')}/>
-          <span className="ai-content"><strong>{running.length?'Local':ai.provider}</strong><small title={running.length?'Local import':`Idle · ${ai.model||'Model not set'} · ${ai.reasoning||'Reasoning not set'}`}>{running.length?`Importing preview · ${running.length} active`:`Idle · ${ai.model||'Model not set'} · ${ai.reasoning||'Reasoning not set'}`}</small></span>
+          <span className="ai-content"><strong>{activeRoute?.provider??(running.length?'Local':ai?.provider??'Not configured')}{running.length>1?` · ${running.length} jobs`:''}</strong><small title={activeLabel}>{activeLabel}{activeAI&&<> · <Elapsed job={activeAI}/></>}</small></span>
         </button>
         <button className="icon" aria-label="Appearance" title="Appearance" onClick={()=>{goto('Settings');setSetting('appearance');}}><Palette size={18}/></button>
         <button className="icon notification" aria-label={`Notifications (${state.unread} unread)`} onClick={()=>setDialog('notices')}><Bell size={18}/>{state.unread>0&&<span>{Math.min(state.unread,99)}</span>}</button>
@@ -224,7 +236,7 @@ export function Studio() {
         {!state.assets.length&&<p className="muted">Import a preview under Visuals &amp; Animation to add your first asset.</p>}</section>}
       {page==='Series'&&<section className="panel form"><h1>Series</h1><p>The dedicated Series Studio is a later phase. You can already start a project with the Original series content type.</p><button onClick={()=>goto('Create Video')}>Create a project</button></section>}
       {page==='Settings'&&<section><h1>Settings</h1><div className="segments settings-tabs"><button aria-pressed={setting==='appearance'} onClick={()=>setSetting('appearance')}>Appearance</button><button aria-pressed={setting==='ai'} onClick={()=>setSetting('ai')}>AI providers</button></div>
-        <Settings look={look} change={setLook} ai={ai} changeAI={setAi} section={setting}/></section>}
+        {setting==='appearance'?<Settings look={look} change={setLook}/>: <AiSettings routes={state.aiRoutes} limited={state.aiLimits} refresh={()=>refresh.current()}/>}</section>}
 
       {page==='Workspace'&&!project&&online&&!pending&&<section className="panel form"><h1>Opening project</h1><p>If this project was not saved on this device, choose another one from Projects.</p><button onClick={()=>goto('Projects')}>All projects</button></section>}
       {page==='Workspace'&&project&&<section className="work">
@@ -235,12 +247,16 @@ export function Studio() {
         </div>
         <nav className="stepper" aria-label="Production steps">{steps.map((name,i)=><button key={name} aria-current={i===project.step?'step':undefined} disabled={!!pending||!online} onClick={()=>jump(i)}><b>{i!==project.step&&(i===0||(i===1&&project.premise.trim()))?<Check size={14}/>:i+1}</b><span>{name}</span></button>)}</nav>
         {project.step===0&&<section className="panel form"><span className="eyebrow">STEP 01</span><h2>Project setup</h2><p>{project.kind} · {project.format}</p><button className="primary" disabled={!!pending} onClick={()=>jump(1)}>Open Creative Studio <ArrowRight size={17}/></button></section>}
-        {project.step===1&&<form key={project.id} className="panel form" onSubmit={e=>{e.preventDefault();update({premise:draft});}}>
-          <span className="eyebrow">STEP 02</span><h2>Creative Studio</h2><p>Save the story idea or production notes. AI planning is not connected yet.</p>
+        {project.step===1&&<div className="creative-layout"><form key={project.id} className="panel form" onSubmit={e=>{e.preventDefault();update({premise:draft});}}>
+          <span className="eyebrow">STEP 02</span><h2>Creative Studio</h2><p>Save the story idea or production notes for the unified creative brief.</p>
           <label>Story and production notes<textarea name="premise" maxLength={8000} rows={7} value={draft} onChange={e=>setNotes({project:project.id,value:e.target.value})} placeholder="A young witch hears her name whispered by an ancient tree…"/></label>
           <div className="inline"><button className="primary" disabled={!online||!!pending}>Save notes</button><button type="button" disabled={!online||!!pending} onClick={()=>jump(2)}>Continue to Visuals <ArrowRight size={17}/></button></div>
           {pending==='Saving project'&&<Progress label={pending}/>}
-        </form>}
+        </form>
+        <CreativePlanner key={project.id} project={project} document={state.creative[project.id]} routes={state.aiRoutes}
+          limits={state.aiLimits} active={activeAI?.project_id===project.id?activeAI:undefined}
+          online={online} dirtyNotes={dirty} refresh={()=>refresh.current()} openAI={()=>{goto('Settings');setSetting('ai');}}/>
+        </div>}
         {project.step>=2&&<>
           <div className="production">
             <section className="viewer" aria-label="Scene preview">
@@ -281,7 +297,7 @@ export function Studio() {
       </section>}
 
       {dialog==='jobs'&&<Dialog title="Job Queue" close={()=>setDialog(null)}>
-        <p className="muted">Local import history. An interrupted or failed import can be retried with the original file.</p>
+        <p className="muted">Local import and creative-job history. Retry an import with its original file, or reopen Creative Studio to start another explicit attempt.</p>
         {pending&&<Progress label={pending}/>}
         {shownJobs.length?jobRows(shownJobs,true):<p>No jobs yet.</p>}
         {error&&<p className="error" role="alert">{error}</p>}

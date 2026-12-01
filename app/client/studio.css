@@ -185,3 +185,16 @@ details{color:var(--muted);font-size:12px}summary{cursor:pointer;padding:3px 0;c
 }
 .saved.unsaved{color:var(--warn)}
 .message>.progress{flex:1}
+.creative-layout{display:grid;gap:12px}
+.creative-planner{max-width:960px}
+.creative-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:12px}
+.ai-fields,.source-row,.creative-fields{min-width:0;border:1px solid var(--border);border-radius:10px;padding:12px}
+.ai-fields select{max-width:min(100%,480px)}
+.creative-fields legend,.source-row legend{font-weight:650;color:var(--muted)}
+.provider-card{border:1px solid var(--border);border-radius:10px;padding:12px;display:grid;gap:7px}
+.provider-card small{display:block;overflow-wrap:anywhere}
+.source-row{margin:9px 0}
+.checkline,.form label.checkline{display:flex;align-items:center;gap:7px}
+.plan-json{font:12px/1.4 ui-monospace,monospace}
+.tag.limit{color:var(--warn)}
+.creative-planner a{color:var(--fg);text-decoration-color:var(--accent);text-underline-offset:3px}

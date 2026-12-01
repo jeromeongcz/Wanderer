@@ -1,8 +1,8 @@
 # Development progress
-Status: the Phase 1 application foundation is implemented and verified on its feature branch. See the phase reports for what is available; the full production workflow is not yet implemented.
+Status: the local foundation and Creative Studio are implemented on feature branches. Phase 2 passed simulated-provider and browser checks; authenticated provider verification is still open.
 - [ ] Phase 0 — Video engine and quality validation
 - [x] Phase 1 — Application foundation and UI (verified on feature branch; integration pending)
-- [ ] Phase 2 — Creative Studio
+- [ ] Phase 2 — Creative Studio (implemented and tested offline on feature branch; live providers not verified)
 - [ ] Phase 3 — Artwork and asset library
 - [ ] Phase 4 — Character animation
 - [ ] Phase 5 — Cinematic effects and audio
@@ -19,3 +19,8 @@ Status: the Phase 1 application foundation is implemented and verified on its fe
 - Phase 2 and later phases were not started.
 
 Planning update: AI-PROVIDERS.md specifies three providers, free-only OpenRouter, per-process model/reasoning and persistent active-provider header. Implementation and live capability verification remain pending.
+
+## Phase 2 evidence
+- Branch: `feature/creative-studio`, based on verified Phase 1 source. [Scope and verification](docs/PHASE-2.md).
+- Unified drafting, source review, storyboard approval, validated per-process routes, persistent progress/history, and safe rate-limit behavior.
+- 12 API tests and Chromium workflow checks passed. No live inference calls; OpenRouter verification deliberately rejected incomplete pricing metadata.

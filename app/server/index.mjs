@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createStore } from './store.mjs';
+import { createCreative } from './creative/engine.mjs';
 import { formats, kinds } from '../shared/model.ts';
 
 const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -27,15 +28,15 @@ function expect(row, name) {
   if (!row) throw new Fault(404, `${name} not found.`);
   return row;
 }
-async function jsonBody(req) {
+async function jsonBody(req,max=16_384) {
   if (req.headers['content-type'] !== 'application/json') throw new Fault(415, 'Expected JSON.');
-  if (Number(req.headers['content-length']) > 16_384) {req.resume();throw new Fault(413, 'Request is too large.');}
+  if (Number(req.headers['content-length']) > max) {req.resume();throw new Fault(413, 'Request is too large.');}
   let bytes = 0;
   const chunks = [];
   // Hard limit before allocating the request body.
   for await (const chunk of req) {
     bytes += chunk.length;
-    if (bytes > 16_384) throw new Fault(413, 'Request is too large.');
+    if (bytes > max) throw new Fault(413, 'Request is too large.');
     chunks.push(chunk);
   }
   let body;
@@ -57,7 +58,7 @@ function validSignature(header, mime) {
   })[mime]?.() ?? false;
 }
 
-export async function start({port=4317, dir=join(mainDir,'workspace'), development=false} = {}) {
+export async function start({port=4317, dir=join(mainDir,'workspace'), development=false, creativeAdapters} = {}) {
   const media = join(dir,'media');
   await mkdir(media, {recursive:true, mode:0o700});
   const store = createStore(join(dir,'wanderer.sqlite'));
@@ -72,15 +73,19 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
   };
   const notice = (job, title, detail) => run('INSERT INTO notices VALUES (?,?,?,?,?,0)',
     randomUUID(),job,title,detail,Date.now());
+  const creative=createCreative({store,publish,adapters:creativeAdapters});
   const getJob = id => get('SELECT * FROM jobs WHERE id=?',id);
-  const bootstrap = () => ({
+  const bootstrap = () => {
+    const {jobs,notices,unread,...creativeState}=creative.stats();
+    return ({
+    ...creativeState,
     projects: all('SELECT * FROM projects ORDER BY updated DESC'),
     scenes: all('SELECT * FROM scenes ORDER BY created, rowid'),
     assets: all('SELECT * FROM assets ORDER BY created DESC'),
-    jobs: all('SELECT * FROM jobs ORDER BY created DESC LIMIT 150'),
-    notices: all('SELECT * FROM notices ORDER BY created DESC LIMIT 100'),
-    unread: get('SELECT count(*) AS count FROM notices WHERE seen=0').count,
-  });
+    jobs: [...jobs,...all('SELECT * FROM jobs ORDER BY created DESC LIMIT 150')].sort((a,b)=>b.created-a.created),
+    notices: [...notices,...all('SELECT * FROM notices ORDER BY created DESC LIMIT 100')].sort((a,b)=>b.created-a.created),
+    unread: unread+get('SELECT count(*) AS count FROM notices WHERE seen=0').count,
+  });};
   let addr;
   let closing = false;
   let ready = false;
@@ -212,6 +217,20 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       res.once('close',()=>{clearInterval(keep);streams.delete(res);});
       return;
     }
+    if(method==='POST'&&p==='/api/ai/catalog'){
+      const b=await jsonBody(req);
+      return reply(res,200,{models:await creative.catalog(b.provider,true,b.test===true)});
+    }
+    if(method==='POST'&&p==='/api/ai/routes')return reply(res,200,await creative.saveRoutes(await jsonBody(req)));
+    if(method==='POST'&&p==='/api/ai/clear-limit'){
+      const b=await jsonBody(req);creative.clearLimit(b.provider);return reply(res,200,{});
+    }
+    const planning=idRoute('projects','/creative/(config|draft|generate|approve|unlock)').exec(p);
+    if(method==='POST'&&planning){
+      const [,id,op]=planning;const b=await jsonBody(req,op==='draft'?110_000:16_384);
+      const map={config:'saveConfig',draft:'saveDraft',generate:'generate',approve:'approve',unlock:'unlock'};
+      return reply(res,op==='generate'?202:200,await creative[map[op]](id,b));
+    }
     if (method==='POST'&&p==='/api/projects') {
       const b=await jsonBody(req), id=randomUUID();
       run('INSERT INTO projects VALUES (?,?,?,?,?,?,?)',id,required(b.title,100,'title'),
@@ -245,6 +264,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     if (method==='POST'&&match) return receive(req,res,match[1],url);
     match=idRoute('jobs','/cancel').exec(p);
     if (method==='POST'&&match) {
+      if(creative.cancel(match[1])) return reply(res,202,{});
       const active=uploads.get(match[1]);
       if (!active || getJob(match[1])?.state!=='running') throw new Fault(409,'This import is no longer running.');
       active.cancelled=true;
@@ -255,6 +275,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       const b=await jsonBody(req);
       if (b.id) run('UPDATE notices SET seen=1 WHERE id=?',b.id);
       else run('UPDATE notices SET seen=1');
+      creative.mark(b.id);
       publish(); return reply(res,200,{});
     }
     match=idRoute('assets').exec(p);
@@ -300,6 +321,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       if (new RegExp(`^${uuid}\\.part$`).test(file) || (new RegExp(`^${uuid}$`).test(file) && !get('SELECT id FROM assets WHERE id=?',file)))
         await rm(join(media,file),{force:true});
     }
+    creative.recover();
     ready=true;
   } catch (err) {
     if (server.listening) await new Promise(ok=>server.close(ok));
@@ -313,6 +335,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       for (const res of streams) res.end();
       for (const active of uploads.values()) active.req.destroy();
       await new Promise((ok,fail)=>server.close(err=>err?fail(err):ok()));
+      await creative.close();
       while (uploads.size) await new Promise(ok=>setTimeout(ok,10));
       store.close();
     },

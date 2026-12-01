@@ -1,0 +1,247 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { CreativeError, providers, createProviders } from './providers.mjs';
+import { buildPrompt, configDefault, factualKinds, planSchema, processes, sceneSchema, settingsInput, validatePlan, validateScene } from './schema.mjs';
+
+const error=(status,message,code)=>new CreativeError(status,message,code);
+const parse=(v, fallback=null)=>v?JSON.parse(v):fallback;
+const stringify=JSON.stringify;
+const hash=obj=>createHash('sha256').update(stringify(obj)).digest('hex');
+const processNames=new Map(processes);
+const emptyRoutes={default:null,overrides:{}};
+const now=Date.now;
+const isObject=x=>!!x&&typeof x==='object'&&!Array.isArray(x);
+const exactRoute=(catalog,value)=>{
+  if(!isObject(value)||!providers.includes(value.provider)||typeof value.model!=='string'||typeof value.reasoning!=='string')
+    throw error(400,'Select a provider, model and supported reasoning.');
+  const offered=catalog.find(m=>m.id===value.model);
+  if(!offered?.reasoning.includes(value.reasoning))throw error(400,'Selected model or reasoning is not available in the provider catalog.');
+  return {provider:value.provider,model:value.model,reasoning:value.reasoning};
+};
+export function routeFor(routes,process){return routes.overrides[process]??routes.default;}
+
+export function createCreative({store,publish,adapters=createProviders()}){
+  const {get,all,run,tx}=store;
+  store.exec(`
+    CREATE TABLE IF NOT EXISTS creative_plans (
+      project_id TEXT PRIMARY KEY REFERENCES projects(id),
+      config TEXT NOT NULL, draft TEXT, approved INTEGER, version INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS creative_links (
+      project_id TEXT NOT NULL REFERENCES projects(id),
+      position INTEGER NOT NULL, scene_id TEXT NOT NULL UNIQUE REFERENCES scenes(id),
+      PRIMARY KEY(project_id,position)
+    );
+    CREATE TABLE IF NOT EXISTS creative_routes (id INTEGER PRIMARY KEY CHECK(id=1), prefs TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS creative_limits (provider TEXT PRIMARY KEY, created INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS creative_cache (
+      key TEXT PRIMARY KEY, result TEXT NOT NULL, created INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS creative_jobs (
+      id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), process TEXT NOT NULL,
+      scene_position INTEGER, state TEXT NOT NULL, stage TEXT NOT NULL, route TEXT NOT NULL,
+      result_meta TEXT, created INTEGER NOT NULL, updated INTEGER NOT NULL, detail TEXT
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS one_creative_job ON creative_jobs(state) WHERE state='running';
+    CREATE TABLE IF NOT EXISTS creative_notices (
+      id TEXT PRIMARY KEY, job_id TEXT NOT NULL REFERENCES creative_jobs(id),
+      title TEXT NOT NULL, detail TEXT NOT NULL, created INTEGER NOT NULL, seen INTEGER NOT NULL DEFAULT 0
+    );
+  `);
+  const catalogs=new Map();
+  const probes=new Map();
+  const active=new Map();
+  const notice=(job,title,detail)=>run('INSERT INTO creative_notices VALUES (?,?,?,?,?,0)',randomUUID(),job,title,detail,now());
+  const projectBy=id=>{
+    const p=get('SELECT * FROM projects WHERE id=?',id);
+    if(!p)throw error(404,'Project not found.');
+    return p;
+  };
+  const routes=()=>parse(get('SELECT prefs FROM creative_routes WHERE id=1')?.prefs,emptyRoutes);
+  const read=id=>{
+    const row=get('SELECT * FROM creative_plans WHERE project_id=?',id);
+    return row?{config:parse(row.config),draft:parse(row.draft),approved:row.approved,version:row.version}:
+      {config:configDefault,draft:null,approved:null,version:0};
+  };
+  function persist(id,c){
+    run(`INSERT INTO creative_plans VALUES (?,?,?,?,?)
+      ON CONFLICT(project_id) DO UPDATE SET config=excluded.config,draft=excluded.draft,approved=excluded.approved,version=excluded.version`,
+      id,stringify(c.config),c.draft?stringify(c.draft):null,c.approved,c.version);
+    run('UPDATE projects SET updated=? WHERE id=?',now(),id);
+  }
+  const conflict=()=>error(409,'This plan changed in another action. Reload before saving.');
+  function requireVersion(body,c){
+    if(body.version!==c.version)throw conflict();
+  }
+  function stats(){
+    return {
+      aiRoutes:routes(),aiLimits:all('SELECT provider FROM creative_limits').map(x=>x.provider),
+      creative: Object.fromEntries(all('SELECT project_id FROM creative_plans').map(x=>[x.project_id,read(x.project_id)])),
+      jobs:all('SELECT * FROM creative_jobs ORDER BY created DESC LIMIT 150').map(j=>({
+        id:j.id,scene_id:null,project_id:j.project_id,name:processNames.get(j.process)||'Creative Studio',
+        process:j.process,state:j.state,stage:j.stage,done:null,total:null,created:j.created,updated:j.updated,detail:j.detail,
+        route:parse(j.route),resultMeta:parse(j.result_meta),
+      })),
+      notices:all('SELECT * FROM creative_notices ORDER BY created DESC LIMIT 100'),
+      unread:get('SELECT count(*) AS count FROM creative_notices WHERE seen=0').count,
+    };
+  }
+  async function catalog(provider,renew=false,connect=false){
+    if(!providers.includes(provider))throw error(400,'Unknown provider.');
+    const cached=catalogs.get(provider);
+    if(!renew&&!connect&&cached&&cached.until>now())return cached.models;
+    if(probes.has(provider)&&!connect)return probes.get(provider);
+    const task=(async()=>{
+      if(connect)await adapters[provider].connect?.();
+      const models=await adapters[provider].catalog();
+      if(!Array.isArray(models)||!models.length)throw error(503,'No compatible models were reported by this provider.');
+      catalogs.set(provider,{models,until:now()+5*60_000});
+      return models;
+    })();
+    if(!connect)probes.set(provider,task);
+    try{return await task;}
+    finally{if(!connect&&probes.get(provider)===task)probes.delete(provider);}
+  }
+  async function saveRoutes(body){
+    if(!isObject(body.overrides)||Object.keys(body.overrides).length>processes.length)throw error(400,'Invalid routing overrides.');
+    const validate=async value=>{
+      if(!isObject(value)||!providers.includes(value.provider))throw error(400,'Select a provider.');
+      return exactRoute(await catalog(value.provider),value);
+    };
+    const next={default:body.default===null?null:await validate(body.default),overrides:{}};
+    for(const [process,route] of Object.entries(body.overrides)){
+      if(!processNames.has(process))throw error(400,'Unknown AI process.');
+      next.overrides[process]=await validate(route);
+    }
+    run(`INSERT INTO creative_routes VALUES (1,?) ON CONFLICT(id) DO UPDATE SET prefs=excluded.prefs`,stringify(next));
+    publish();return next;
+  }
+  function saveConfig(id,body){
+    projectBy(id);
+    const c=read(id);requireVersion(body,c);
+    if(c.approved)throw error(409,'Unlock the approved plan before changing its brief.');
+    const config=settingsInput(body.config);
+    // Keep prior draft visible even if a duration or source edit requires revalidation.
+    persist(id,{...c,config,version:c.version+1});
+    publish();return read(id);
+  }
+  function saveDraft(id,body){
+    const p=projectBy(id), c=read(id);requireVersion(body,c);
+    if(c.approved)throw error(409,'Unlock the approved plan before editing.');
+    const draft=validatePlan(body.draft,c.config,p.kind);
+    persist(id,{...c,draft,version:c.version+1});publish();return read(id);
+  }
+  function approve(id,body){
+    const p=projectBy(id),c=read(id);requireVersion(body,c);
+    if(c.approved)return c;
+    if(!c.draft)throw error(400,'Save a valid draft before approval.');
+    const draft=validatePlan(c.draft,c.config,p.kind);
+    if(factualKinds.has(p.kind)&&body.confirmSources!==true)
+      throw error(400,'Confirm that the script and storyboard are supported by the cited research.');
+    tx(()=>{
+      persist(id,{...c,draft,approved:now(),version:c.version+1});
+      for(let i=0;i<draft.scenes.length;i++){
+        const existing=get('SELECT scene_id FROM creative_links WHERE project_id=? AND position=?',id,i);
+        if(existing){
+          const old=get('SELECT title,asset_id FROM scenes WHERE id=?',existing.scene_id);
+          if(!old.asset_id||old.title===draft.scenes[i].title){
+            run('UPDATE scenes SET title=? WHERE id=?',draft.scenes[i].title,existing.scene_id);continue;
+          }
+          run('DELETE FROM creative_links WHERE project_id=? AND position=?',id,i);
+        }
+        const scene=randomUUID();
+        run('INSERT INTO scenes VALUES (?,?,?,?,?)',scene,id,draft.scenes[i].title,null,now());
+        run('INSERT INTO creative_links VALUES (?,?,?)',id,i,scene);
+      }
+    });
+    publish();return read(id);
+  }
+  function unlock(id,body){
+    projectBy(id);
+    const c=read(id);requireVersion(body,c);
+    if(c.approved){persist(id,{...c,approved:null,version:c.version+1});publish();}
+    return read(id);
+  }
+  async function generate(id,body){
+    const p=projectBy(id),c=read(id);requireVersion(body,c);
+    if(c.approved)throw error(409,'Unlock the approved plan before making a new draft.');
+    if(c.config.mode==='Manual')throw error(409,'Manual mode does not call an AI provider. Edit or import a draft locally.');
+    const scene=body.scene??null;
+    if(scene!==null&&(!Number.isSafeInteger(scene)||scene<0||!c.draft?.scenes[scene]))throw error(400,'Choose a scene to refine.');
+    if(scene!==null)validatePlan(c.draft,c.config,p.kind);
+    const change=scene!==null&&typeof body.change==='string'?body.change.trim().slice(0,500):null;
+    if(scene!==null&&!change)throw error(400,'Describe the change for the selected scene.');
+    const process=scene===null?'plan':'scene';
+    const route=routeFor(routes(),process);
+    if(!route)throw error(400,'Choose and save a default AI route or a process override first.');
+    if(get("SELECT id FROM creative_jobs WHERE state='running'"))throw error(409,'Another creative job is already running.');
+    const prompt=buildPrompt(p,c.config,scene===null?null:c.draft,scene,change);
+    if(Buffer.byteLength(prompt)>28_000)throw error(400,'Shorten the creative brief and source evidence before generation.');
+    const key=hash(['creative-v1',route,prompt,c.config.outputBudget]);
+    const cached=get('SELECT result FROM creative_cache WHERE key=?',key);
+    if(cached&&body.force!==true){
+      const raw=parse(cached.result);
+      const draft=scene===null?validatePlan(raw,c.config,p.kind):validateScene(raw,c.draft,scene,c.config,p.kind);
+      persist(id,{...c,draft,version:c.version+1});publish();return {cached:true};
+    }
+    const locked=get('SELECT provider FROM creative_limits WHERE provider=?',route.provider);
+    if(locked&&body.confirmLimit!==true)throw error(429,'Provider is paused after a usage limit. Explicitly confirm a new attempt in Settings.');
+    const job=randomUUID(),controller=new AbortController();
+    tx(()=>{
+      if(locked)run('DELETE FROM creative_limits WHERE provider=?',route.provider);
+      run('INSERT INTO creative_jobs VALUES (?,?,?,?,?,?,?,?,?,?,?)',job,id,process,scene,'running','Checking provider',
+        stringify(route),null,now(),now(),null);
+    });
+    const state={controller,promise:null};
+    active.set(job,state);publish();
+    state.promise=(async()=>{
+      let resultMeta=null;
+      const update=(stage)=>{run('UPDATE creative_jobs SET stage=?,updated=? WHERE id=?',stage,now(),job);publish();};
+      try{
+        exactRoute(await catalog(route.provider),route);
+        controller.signal.throwIfAborted();
+        update('Waiting for '+route.provider);
+        const result=await adapters[route.provider].generate(route,prompt,scene===null?planSchema:sceneSchema,
+          c.config.outputBudget,controller.signal);
+        controller.signal.throwIfAborted();
+        resultMeta={actualModel:result.actualModel??null,actualReasoning:result.actualReasoning??null,usage:result.usage??null};
+        update('Validating result');
+        const draft=scene===null?validatePlan(result.result,c.config,p.kind):
+          validateScene(result.result,c.draft,scene,c.config,p.kind);
+        const latest=read(id),current=projectBy(id);
+        if(latest.version!==c.version||current.premise!==p.premise||current.title!==p.title||latest.approved)
+          throw error(409,'Project changed while the provider was working. The current plan was preserved.');
+        tx(()=>{
+          persist(id,{...c,draft,version:c.version+1});
+          run('INSERT OR REPLACE INTO creative_cache VALUES (?,?,?)',key,stringify(scene===null?draft:draft.scenes[scene]),now());
+          run("UPDATE creative_jobs SET state='completed',stage='Draft saved',result_meta=?,updated=? WHERE id=?",stringify(resultMeta),now(),job);
+          notice(job,'Creative draft ready','Review the new draft in Creative Studio before approving.');
+        });
+      }catch(e){
+        const status=controller.signal.aborted?'cancelled':e.code==='limit'?'limit':'failed';
+        const detail=status==='cancelled'?'Creative job cancelled. The saved plan was kept.':e instanceof CreativeError?e.message:'The provider attempt failed. No fallback or automatic retry was used.';
+        tx(()=>{
+          if(status==='limit')run('INSERT OR REPLACE INTO creative_limits VALUES (?,?)',route.provider,now());
+          run('UPDATE creative_jobs SET state=?,stage=?,detail=?,result_meta=?,updated=? WHERE id=?',status,
+            status==='limit'?'Usage limit reached':status==='cancelled'?'Cancelled':'Draft not saved',detail,resultMeta?stringify(resultMeta):null,now(),job);
+          notice(job,status==='limit'?'Provider limit reached':status==='cancelled'?'Creative job cancelled':'Creative job failed',detail);
+        });
+      }finally{active.delete(job);publish();}
+    })();
+    return {id:job,cached:false};
+  }
+  function recover(){
+    tx(()=>{
+      for(const {id} of all("SELECT id FROM creative_jobs WHERE state='running'")){
+        const detail='The server stopped while this job was running. The saved plan was kept. Check provider usage before manually retrying.';
+        run("UPDATE creative_jobs SET state='interrupted',stage='Interrupted',detail=?,updated=? WHERE id=?",detail,now(),id);
+        notice(id,'Creative job interrupted',detail);
+      }
+    });
+  }
+  return {stats,read,catalog,saveRoutes,saveConfig,saveDraft,generate,approve,unlock,recover,
+    clearLimit(provider){if(!providers.includes(provider))throw error(400,'Unknown provider.');run('DELETE FROM creative_limits WHERE provider=?',provider);publish();},
+    mark(id){if(id)run('UPDATE creative_notices SET seen=1 WHERE id=?',id);else run('UPDATE creative_notices SET seen=1');},
+    cancel(job){const s=active.get(job);if(!s)return false;s.controller.abort();return true;},
+    async close(){const jobs=[...active.values()];for(const s of jobs)s.controller.abort();await Promise.allSettled(jobs.map(s=>s.promise));},
+  };
+}
