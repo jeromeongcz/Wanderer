@@ -15,3 +15,6 @@ Large playback, scene timeline, reorder/trim/duration, replace art, motion/inten
 720p/1080p, 24/30fps, MP4, standard/high/maximum, aspect ratio, embedded/SRT/off captions, mixed/separate audio, thumbnail and publishing metadata. Initial target 1080p30. No AI calls for export unless creative changes requested.
 ## Series
 Series Bible: characters/relationships/appearance, powers/limitations/progression, magic rules/consequences, geography/history/cultures, factions, creatures, artifacts, chronology, season/character arcs, unresolved conflicts, visual identity and voices/themes. Retrieve relevant context, detect conflicts, update canon after approval, reuse assets across episodes.
+
+## AI routing
+Resolve provider/model/reasoning per actual AI process using global defaults and overrides; unified creative plan remains one call unless explicitly split. Local rendering, effects, TTS and deterministic corrections do not invoke AI. See AI-PROVIDERS.md.

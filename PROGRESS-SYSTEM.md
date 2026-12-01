@@ -32,3 +32,5 @@ States: queued, running, paused, awaiting approval/import, limit reached, comple
 - [ ] PRG-27 Interrupted-job restoration
 - [ ] PRG-28 Dependency-aware progress
 Acceptance: no long-running feature complete without visible progress, meaningful status, error handling and completion feedback.
+
+PRG-16 extension: include actual execution provider/model/reasoning and process in all AI job events and persistent header; distinguish configured defaults, requested model and reported actual model; local jobs show Local, unavailable metadata shows Unknown. Multiple active jobs expand individually. No additional AI calls for status.
