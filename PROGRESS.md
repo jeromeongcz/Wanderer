@@ -1,5 +1,5 @@
 # Development progress
-Status: local Phase 1–8 implementation and verification evidence is on feature branches. Individual phase reports record the remaining scope.
+Status: local Phase 1–9 implementation and verification evidence is on feature branches. Individual phase reports record the remaining scope.
 - [ ] Phase 0 — Video engine and quality validation
 - [x] Phase 1 — Application foundation and UI (verified on feature branch; integration pending)
 - [ ] Phase 2 — Creative Studio (implemented and tested offline on feature branch; live providers not verified)
@@ -48,3 +48,7 @@ Planning update: AI-PROVIDERS.md specifies three providers, free-only OpenRouter
 ## Phase 8 evidence
 - Branch: `feature/production-management`. [Production queue and recovery](docs/PHASE-8.md).
 - 26 API/logic tests and Chromium queue controls passed. No live provider requests.
+
+## Phase 9 evidence
+- Branch: `feature/series-studio`. [Series Bible, episode canon and continuity](docs/PHASE-9.md).
+- 28 targeted tests and browser validation passed. No live provider requests.

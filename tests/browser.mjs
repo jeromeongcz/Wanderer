@@ -164,8 +164,17 @@ try {
   await page.getByLabel('Filter job state').selectOption('queued');
   await page.getByRole('button',{name:'Pause before render'}).waitFor();
   await page.getByRole('dialog',{name:'Job Queue'}).getByRole('button',{name:'Cancel',exact:true}).click();
+  await page.keyboard.press('Escape');
+  await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Series',exact:true}).click();
+  await page.getByLabel('New series title').fill('The Watchers');
+  await page.getByRole('button',{name:'Create series'}).click();
+  await page.getByLabel('Series premise').fill('A keeper watches over the forest.');
+  await page.getByRole('button',{name:'Save Bible'}).click();
+  await page.getByText('Series Bible saved.').waitFor();
+  await page.getByRole('button',{name:'Episodes',exact:true}).click();
+  await page.getByRole('button',{name:'Create an Original series project'}).waitFor();
   assert.deepEqual(crashes,[]);
-  console.log(`Browser checks passed: five steps, persisted ${sample?'MP4 playback/seek':'image preview'}, notifications, queue, theme, simulated AI route and active job, edited/approved storyboard, local raster and asset approval, playable motion preview, local soundtrack and effects, non-destructive timeline history, native queue controls, mobile layout`);
+  console.log(`Browser checks passed: five steps, persisted ${sample?'MP4 playback/seek':'image preview'}, notifications, queue, theme, simulated AI route and active job, edited/approved storyboard, local raster and asset approval, playable motion preview, local soundtrack and effects, non-destructive timeline history, native queue controls, Series Bible, mobile layout`);
 }finally{
   await browser?.close();
   await server.close();

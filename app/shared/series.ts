@@ -1,0 +1,10 @@
+export type Fact={key:string;value:string};
+export type SeriesCharacter={name:string;appearance:string;voice:string;powers:string;limits:string;relationships:string};
+export type Bible={premise:string;visualStyle:string;world:string;seasonArc:string;unresolved:string;characters:SeriesCharacter[];
+  facts:Fact[];assetIds:string[]};
+export type Episode={id:string;series_id:string;project_id:string;season:number;number:number;title:string;outline:string;
+  proposed:Fact[];approved:number|null;version:number;created:number};
+export type Conflict={key:string;current:string;proposed:string};
+export type UsageSummary={jobs:number;reported:number;input:number|null;output:number|null};
+export type Series={id:string;title:string;bible:Bible;version:number;updated:number;episodes:Episode[];usage:UsageSummary};
+export const blankBible:Bible={premise:'',visualStyle:'',world:'',seasonArc:'',unresolved:'',characters:[],facts:[],assetIds:[]};

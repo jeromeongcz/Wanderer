@@ -19,7 +19,7 @@ const exactRoute=(catalog,value)=>{
 };
 export function routeFor(routes,process){return routes.overrides[process]??routes.default;}
 
-export function createCreative({store,publish,adapters=createProviders()}){
+export function createCreative({store,publish,adapters=createProviders(),seriesContext=()=>null}){
   const {get,all,run,tx}=store;
   store.exec(`
     CREATE TABLE IF NOT EXISTS creative_plans (
@@ -174,7 +174,8 @@ export function createCreative({store,publish,adapters=createProviders()}){
     const route=routeFor(routes(),process);
     if(!route)throw error(400,'Choose and save a default AI route or a process override first.');
     if(get("SELECT id FROM creative_jobs WHERE state='running'"))throw error(409,'Another creative job is already running.');
-    const prompt=buildPrompt(p,c.config,scene===null?null:c.draft,scene,change);
+    const continuity=seriesContext(p);
+    const prompt=buildPrompt(p,c.config,scene===null?null:c.draft,scene,change,continuity);
     if(Buffer.byteLength(prompt)>28_000)throw error(400,'Shorten the creative brief and source evidence before generation.');
     const key=hash(['creative-v1',route,prompt,c.config.outputBudget]);
     const cached=get('SELECT result FROM creative_cache WHERE key=?',key);
@@ -208,7 +209,7 @@ export function createCreative({store,publish,adapters=createProviders()}){
         const draft=scene===null?validatePlan(result.result,c.config,p.kind):
           validateScene(result.result,c.draft,scene,c.config,p.kind);
         const latest=read(id),current=projectBy(id);
-        if(latest.version!==c.version||current.premise!==p.premise||current.title!==p.title||latest.approved)
+        if(latest.version!==c.version||current.premise!==p.premise||current.title!==p.title||latest.approved||seriesContext(current)!==continuity)
           throw error(409,'Project changed while the provider was working. The current plan was preserved.');
         tx(()=>{
           persist(id,{...c,draft,version:c.version+1});
