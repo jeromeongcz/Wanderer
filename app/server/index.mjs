@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createStore } from './store.mjs';
+import { createTimeline } from './timeline.mjs';
 import { createExporter } from './export/engine.mjs';
 import { createSound } from './audio/engine.mjs';
 import { slots } from '../shared/sound.ts';
@@ -84,17 +85,18 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
   const artwork=createArtwork({store,media,publish});
   const motion=createMotion({store,publish});
   const sound=createSound({store,media,publish});
-  const exporter=await createExporter({store,dir,media,publish,motion,sound,creative,renderer});
+  const timeline=createTimeline({store,publish});
+  const exporter=await createExporter({store,dir,media,publish,motion,sound,creative,timeline,renderer});
   const getJob = id => get('SELECT * FROM jobs WHERE id=?',id);
   const bootstrap = () => {
     const {jobs,notices,unread,...creativeState}=creative.stats();
     const artIds=artwork.jobIds(), soundIds=sound.jobIds(), exp=exporter.stats();
     return ({
     ...creativeState,
-    motion:motion.list(),sound:sound.list(),exports:exp.items,
+    motion:motion.list(),sound:sound.list(),exports:exp.items,timelines:timeline.list(),
     library:artwork.list(),artLayers:artwork.layers(),
     projects: all('SELECT * FROM projects ORDER BY updated DESC'),
-    scenes: all('SELECT * FROM scenes ORDER BY created, rowid'),
+    scenes: timeline.allScenes(),
     assets: all('SELECT * FROM assets ORDER BY created DESC'),
     jobs: [...jobs,...exp.jobs,...all('SELECT * FROM jobs ORDER BY created DESC LIMIT 150').map(j=>({...j,localArtwork:artIds.has(j.id)||soundIds.has(j.id)}))].sort((a,b)=>b.created-a.created),
     notices: [...notices,...exp.notices,...all('SELECT * FROM notices ORDER BY created DESC LIMIT 100')].sort((a,b)=>b.created-a.created),
@@ -239,6 +241,8 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       res.once('close',()=>{clearInterval(keep);streams.delete(res);});
       return;
     }
+    const edit=idRoute('projects','/timeline').exec(p);
+    if(method==='POST'&&edit)return reply(res,200,timeline.perform(edit[1],await jsonBody(req)));
     const render=idRoute('projects','/export').exec(p);
     if(method==='POST'&&render)return reply(res,202,await exporter.start(render[1],await jsonBody(req)));
     const exported=idRoute('exports','/(mp4|srt)').exec(p);

@@ -2,5 +2,5 @@ export type ExportOptions={resolution:'720p'|'1080p';fps:24|30;quality:'draft'|'
   captions:'off'|'embedded'|'srt';transition:'Cut'|'Dip to black';sceneId:string|null};
 export type ExportRecord={id:string;project_id:string;state:'running'|'completed'|'failed'|'interrupted'|'cancelled';stage:string;
   options:ExportOptions;done:number|null;total:number|null;created:number;updated:number;detail:string|null;
-  result:{width:number;height:number;seconds:number;frames:number;audio:boolean;srt:boolean;bytes:number}|null};
+  result:{width:number;height:number;seconds:number;frames:number;audio:boolean;srt:boolean;bytes:number;timelineVersion?:number}|null};
 export const defaultExport:ExportOptions={resolution:'1080p',fps:30,quality:'looks',captions:'embedded',transition:'Cut',sceneId:null};

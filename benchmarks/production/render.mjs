@@ -9,8 +9,10 @@ import { motionDefault } from '../../app/shared/motion.ts';
 
 const input=process.env.WANDERER_TEST_VIDEO;
 const plate=process.env.WANDERER_ART_PLATE;
-if(!input||!plate)throw new Error('Set paths to the existing Phase 0 Balete Watcher MP4 and JPG.');
-const out=resolve(process.argv[2]??'workspace/benchmarks/Wanderer-The-Forest-Remembers.mp4');
+const trimmed=process.argv.includes('--trim');
+if(!input||(!plate&&!trimmed))throw new Error('Set paths to the existing Phase 0 Balete Watcher MP4 and JPG.');
+const dest=process.argv.slice(2).find(x=>x!=='--trim');
+const out=resolve(dest??(trimmed?'workspace/benchmarks/Wanderer-Trimmed-Scene.mp4':'workspace/benchmarks/Wanderer-The-Forest-Remembers.mp4'));
 const dir=await mkdtemp(join(tmpdir(),'wanderer-production-demo-'));
 const server=await start({port:0,dir});
 const origin='http://127.0.0.1:'+server.port;
@@ -39,11 +41,13 @@ async function wait(id){
 try{
   const project=await call('/projects',{title:'The Forest Remembers',kind:'Folklore',format:'16:9'});
   const scenes=[];
-  for(const title of ['The lantern','A light on the river','The forest speaks']){
+  for(const title of trimmed?['The lantern']:['The lantern','A light on the river','The forest speaks']){
     scenes.push(await call('/projects/'+project.id+'/scenes',{title}));
   }
   const [first,second,third]=scenes.map(x=>'/scenes/'+x.id);
   await call(first+'/import',await readFile(input),'video/mp4','Balete Watcher.mp4');
+  if(trimmed)await call('/projects/'+project.id+'/timeline',{op:'edit',version:0,sceneId:scenes[0].id,title:'Trimmed Lantern',trimIn:.75,duration:1.75});
+  else {
   await wait((await call(second+'/artwork/generate',{preset:'Mist on the River',seed:138})).id);
   await call(second+'/motion/approve',{version:0,spec:{...motionDefault,tracks:motionDefault.tracks.map(t=>({...t,y:.79}))}});
   await call(third+'/import',await readFile(plate),'image/jpeg','Balete plate.jpg');
@@ -52,7 +56,8 @@ try{
     color:'#dea9ff',voiceOffset:.28,duration:5}});
   await wait((await call(third+'/sound/synthesize',{slot:'voice',text:'The river carried one light home. The forest remembered.'})).id);
   await wait((await call(third+'/sound/synthesize',{slot:'bed',seconds:5})).id);
-  const options={...defaultExport,transition:'Dip to black'};
+  }
+  const options=trimmed?{...defaultExport,resolution:'720p',fps:24,sceneId:scenes[0].id}:{...defaultExport,transition:'Dip to black'};
   const before=performance.now();
   const result=await call('/projects/'+project.id+'/export',options);
   assert.equal(result.reused,false);
