@@ -1,0 +1,25 @@
+# Master Development Roadmap V1
+All requirements are proposed, not implemented. Output first; no mandatory SVG or paid API. See linked documents for detailed workflow, UI, progress and acceptance criteria.
+
+## Phases
+- [ ] 0 — feature/quality-validation: native HyperFrames, deterministic procedural scene, cinematic raster artwork, visible character movement, talking character/lip sync, render performance and measured AI/image usage. Gate: actual playable short samples.
+- [ ] 1 — feature/app-foundation: application shell, five-step workflow, simplified UI, universal themes, project saving, notifications, centralized universal progress and basic job state. Integrate progress into every subsequent action.
+- [ ] 2 — feature/creative-studio: Codex/Claude Code supported integrations, content/genre selection, original stories, factual research with sources, unified script/storyboard, characters/environments, structured scene specifications.
+- [ ] 3 — feature/artwork-engine: raster import, ChatGPT prompt/import workflow, procedural art, optional image provider, reference/expression/action sheets, reusable library, budgets.
+- [ ] 4 — feature/animation-engine: layered raster preparation, breathing/blinking, head/face/hand motion, hair/clothing, framing/parallax, reusable presets, smooth transitions, walking/running, spellcasting, transformations, multiple-character interaction, intro/outro, intensity/speed, environmental interaction and motion inspection.
+- [ ] 5 — feature/effects-audio: magic/elemental effects, environment motion, cinematic lighting, local narration/dialogue, lip sync, music/SFX, captions and audio mixing.
+- [ ] 6 — feature/video-production: native HyperFrames compositions, multi-scene assembly, transitions, synchronization, automatic/guided/manual modes, individual scene renders, 1080p MP4.
+- [ ] 7 — feature/scene-editor: full/scene playback, drag/drop ordering, trimming, artwork/motion/dialogue/effects/camera corrections, add/duplicate/delete, natural-language refinement, selective regeneration, undo/redo and versions.
+- [ ] 8 — feature/production-management: complete notifications, persistent queue, accurate progress, pause/resume/cancel where supported, priority, targeted retry, usage, interrupted-job recovery. Basic progress starts in phase 1.
+- [ ] 9 — feature/series-studio: editable Series Bible, universe, season/episode plans, recurring identities/voices, powers and progression, world rules, continuity conflicts, approved canon updates, relevant context retrieval, cross-episode assets and usage.
+- [ ] 10 — feature/production-optimization: complete benchmarks, compare Wander Studio at equivalent quality, improve motion/art consistency, optimize AI/image usage and rendering, validate full workflow.
+
+## Cross-cutting scope
+Creative plan: research, story structure, script/narration/dialogue, storyboard, character and environment design, art/motion/camera/audio direction, editing, selective regeneration and approval.
+Artwork: PNG/JPEG/WebP, transparent assets, background/foreground layers, reference/expression/action sheets, local extraction and optional background removal, prompt generation, optional provider, selective regeneration, consistency, approval/versioning and usage budgets.
+Assets: shared library of characters, environments, expressions, motion, effects, 3D models, voices, music, SFX, camera, transitions and templates; search/tags, previews, versions, cross-project reuse, license metadata, duplicate detection, import/export.
+Audio: local TTS, narrator and multiple persistent character voices, dialogue timing, lip sync, emotional speech where supported, music/SFX/ambience, ducking, normalization, captions, manual import and selective regeneration.
+AI: capability detection, model/reasoning selection, per-process switcher, token/image budgets, usage where available, structured output, caching, single agent, no silent fallback, provider-limit handling.
+Video: deterministic timing, scene composition, assembly, transitions, audio/caption sync, preview/render consistency, cached scene rendering, progress/cancel, MP4 and integrity validation.
+MVP: native render, five-step UI/themes/progress/notifications, both supported creative providers, unified planning, raster import and viable art source, reusable assets, natural movement, effects, dialogue/lip sync, preview/edit/selective regeneration, complete 60-second benchmark.
+Deferred: remote access/Tailscale, server management/startup/monitoring, advanced authentication/security audits/backups, native mobile, cloud rendering, collaboration, automatic publishing, full multitrack editor, advanced 3D combat, GPU-heavy image generation, 4K/60fps optimization. Basic safe execution, credential protection, saving and recovery remain mandatory.
