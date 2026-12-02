@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import type { Draft, Shot } from '../shared/creative.ts';
-import { artFields, assetKinds, cameraMoves, capabilities, motionFields, newId, newScene, newShot, referenceUses, resolvedStyle, scriptFields, shotFields, speakingSeconds, subjectActions, timedShots, wordCount } from '../shared/creative-v2.ts';
+import { artFields, assetKinds, cameraMoves, capabilities, motionFields, newId, newScene, newShot, resolvedStyle, scriptFields, shotFields, speakingSeconds, subjectActions, timedShots, wordCount } from '../shared/creative-v2.ts';
 import type { DirectionFields, PlanScene, ShotSpec, SubjectMotion } from '../shared/creative-v2.ts';
 import type { LibraryEntry } from '../shared/model.ts';
 
@@ -56,6 +56,7 @@ export function ScriptDetails({draft,change,disabled,dialogueOn,refine}:{draft:D
         {confirm===i&&<div className="message"><p>Remove this scene from the draft? Production files are kept.</p><button type="button" onClick={()=>{change({...draft,scenes:draft.scenes.filter((_,j)=>j!==i)});setConfirm(null);}}>Confirm removal</button><button type="button" onClick={()=>setConfirm(null)}>Keep scene</button></div>}
         {data&&<div className="direction-grid"><label>Scene objective<input maxLength={600} value={data.objective} onChange={e=>edit(i,{production:{...data,objective:e.target.value}})}/></label>
           <label>Emotional beat<input maxLength={400} value={data.emotion} onChange={e=>edit(i,{production:{...data,emotion:e.target.value}})}/></label></div>}
+        <label>Story beat<textarea maxLength={600} value={s.beat} onChange={e=>edit(i,{beat:e.target.value})}/></label>
         <label>Narration<textarea maxLength={1200} value={s.narration} onChange={e=>{setSelection(null);edit(i,{narration:e.target.value});}} onSelect={e=>{
           const {selectionStart:start,selectionEnd:end}=e.currentTarget;
           setSelection(data&&end>start?{sceneId:data.id,start,end,text:s.narration.slice(start,end)}:null);

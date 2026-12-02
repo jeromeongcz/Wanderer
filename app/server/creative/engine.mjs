@@ -2,7 +2,7 @@ import { inspectProduction } from '../../shared/creative-review.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { guardVisual, targetedRefinement, validateProduction } from './production.mjs';
 import { CreativeError, providers, createProviders } from './providers.mjs';
-import { buildPrompt, buildSourcePrompt, validateSuggestedSources, sourcesSchema, configDefault, factualKinds, planSchema, processes, sceneSchema, settingsInput, validatePlan, validateScene } from './schema.mjs';
+import { buildPrompt, buildSourcePrompt, decodePlan, validateSuggestedSources, sourcesSchema, configDefault, factualKinds, planSchema, processes, sceneSchema, settingsInput, validatePlan, validateScene } from './schema.mjs';
 
 const error=(status,message,code)=>new CreativeError(status,message,code);
 const parse=(v, fallback=null)=>v?JSON.parse(v):fallback;
@@ -72,13 +72,13 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
   };
   const routes=()=>parse(get('SELECT prefs FROM creative_routes WHERE id=1')?.prefs,emptyRoutes);
   const links=id=>Object.fromEntries(all('SELECT position,scene_id FROM creative_links WHERE project_id=?',id).map(x=>[x.position,x.scene_id]));
-  const validation=(id,extra={})=>({production:true,namespace:id,sceneLinks:links(id),...extra});
+  const validation=(id,extra={})=>({production:true,namespace:id,...extra});
   const read=id=>{
     const row=get('SELECT * FROM creative_plans WHERE project_id=?',id);
     const draft=parse(row?.draft);
-    const baseline=get('SELECT draft FROM creative_history WHERE project_id=? AND approved IS NOT NULL ORDER BY version DESC LIMIT 1',id);
+    const baseline=row?get('SELECT draft FROM creative_history WHERE project_id=? AND approved IS NOT NULL AND version<? ORDER BY version DESC LIMIT 1',id,row.version):null;
     const existingSceneAssets=Object.fromEntries(all('SELECT k.plan_id FROM creative_scene_keys k JOIN scenes s ON s.id=k.scene_id WHERE k.project_id=? AND s.asset_id IS NOT NULL',id).map(x=>[x.plan_id,true]));
-    return row?{config:parse(row.config),draft:draft&&!draft.schemaVersion?validateProduction(draft,draft,validation(id)):draft,approved:row.approved,version:row.version,approvedVersion:row.approved?row.version:null,previousApproved:row.approved?null:parse(baseline?.draft),existingSceneAssets,
+    return row?{config:parse(row.config),draft:draft&&!draft.schemaVersion?validateProduction(draft,draft,validation(id,{sceneLinks:links(id)})):draft,approved:row.approved,version:row.version,approvedVersion:row.approved?row.version:null,previousApproved:parse(baseline?.draft),existingSceneAssets,
       history:all('SELECT version,created,approved IS NOT NULL AS approved FROM creative_history WHERE project_id=? ORDER BY version DESC LIMIT 30',id).map(x=>({...x,approved:!!x.approved}))}:
       {config:configDefault,draft:null,approved:null,version:0};
   };
@@ -174,7 +174,24 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     if(!Number.isSafeInteger(body.restoreVersion))throw error(400,'Select a saved version.');
     const row=get('SELECT draft FROM creative_history WHERE project_id=? AND version=?',id,body.restoreVersion);
     if(!row)throw error(404,'Saved plan version not found.');
-    return saveDraft(id,{version:body.version,draft:parse(row.draft)});
+    const prior=parse(row.draft);
+    const scope=body.scope;
+    if(!scope)return saveDraft(id,{version:body.version,draft:prior});
+    if(!c.draft||!['characters','environments','props','artDirection'].includes(scope.key))throw error(400,'Choose a visual specification.');
+    const draft=structuredClone(c.draft);
+    if(scope.key==='artDirection'){
+      if(!prior.artDirection)throw error(404,'Project style was not present in that version.');
+      draft.artDirection={...prior.artDirection,approved:false,locked:false};
+    }else{
+      const meta=value=>value.identity??value;
+      const former=(prior[scope.key]??[]).find(x=>meta(x).id===scope.id);
+      const target=(draft[scope.key]??[]).find(x=>meta(x).id===scope.id);
+      if(!former||!target)throw error(404,'This identity was not present in both versions.');
+      // Restore guidance and description without renaming references in existing scenes.
+      if(target.identity){target.identity={...former.identity,approved:false,locked:false};target.description=former.description;}
+      else Object.assign(target,former,{name:target.name,approved:false,locked:false});
+    }
+    return saveDraft(id,{version:body.version,draft});
   }
   function approve(id,body){
     const p=projectBy(id),c=read(id);requireVersion(body,c);
@@ -190,15 +207,20 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     tx(()=>{
       persist(id,{...c,draft,approved:now(),version:c.version+1});
       if(body.continue===true)run('UPDATE projects SET step=1 WHERE id=?',id);
+      const previous=c.previousApproved?.scenes??[];
+      if(previous.length&&JSON.stringify(previous.map(s=>[s.production.id,s.seconds]))!==JSON.stringify(draft.scenes.map(s=>[s.production.id,s.seconds])))
+        run('DELETE FROM compose_approvals WHERE project_id=?',id);
       run('DELETE FROM creative_links WHERE project_id=?',id);
       run('UPDATE creative_scene_keys SET present=0 WHERE project_id=?',id);
       for(const [i,planned] of draft.scenes.entries()){
         const planId=planned.production.id;
         const mapping=get('SELECT scene_id FROM creative_scene_keys WHERE project_id=? AND plan_id=?',id,planId);
-        const owned=get('SELECT id FROM scenes WHERE project_id=? AND id=?',id,planId);
-        const scene=mapping?.scene_id??owned?.id??randomUUID();
-        if(mapping||owned)run('UPDATE scenes SET title=? WHERE id=? AND project_id=?',planned.title,scene,id);
-        else run('INSERT INTO scenes VALUES (?,?,?,?,?)',scene,id,planned.title,null,now());
+        const scene=mapping?.scene_id??randomUUID();
+        if(mapping){
+          run('UPDATE scenes SET title=? WHERE id=? AND project_id=?',planned.title,scene,id);
+          const old=previous.find(x=>x.production.id===planId);
+          if(old&&old.seconds!==planned.seconds)run("UPDATE scene_motion SET fingerprint='creative-duration-changed' WHERE scene_id=? AND approved IS NOT NULL",scene);
+        }else run('INSERT INTO scenes VALUES (?,?,?,?,?)',scene,id,planned.title,null,now());
         run('INSERT INTO creative_scene_keys VALUES (?,?,?,1) ON CONFLICT(project_id,plan_id) DO UPDATE SET present=1',id,planId,scene);
         run('INSERT INTO creative_links VALUES (?,?,?)',id,i,scene);
       }
@@ -230,12 +252,13 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     if(scene!==null)validatePlan(c.draft,c.config,p.kind,false,validation(id));
     // An empty change means "AI decides what to improve"; a typed change means "AI follows my instruction".
     const change=scene!==null&&typeof body.change==='string'?body.change.trim().slice(0,500):null;
+    const referToExisting=body.includeExisting===true||(expectedFingerprint===null&&body.force===true);
     const process=target?.process??(sourcesMode?'research':scene===null?'plan':'scene');
     const route=routeFor(routes(),process);
     if(!route)throw error(400,'Choose and save a default AI route or a process override first.');
     if(get("SELECT id FROM creative_jobs WHERE state='running'"))throw error(409,'Another creative job is already running.');
     const continuity=seriesContext(p);
-    const prompt=target?.prompt??(sourcesMode?buildSourcePrompt(p,c.config):buildPrompt(p,c.config,scene===null?null:c.draft,scene,change,continuity,scene===null&&body.force?c.draft:null));
+    const prompt=target?.prompt??(sourcesMode?buildSourcePrompt(p,c.config):buildPrompt(p,c.config,scene===null?null:c.draft,scene,change,continuity,scene===null&&referToExisting?c.draft:null));
     if(Buffer.byteLength(prompt)>28_000)throw error(400,'Shorten the creative brief and source evidence before generation.');
     const key=hash(['creative-production-v2',id,route,prompt]);
     if(expectedFingerprint&&expectedFingerprint!==key)throw error(409,'The brief, provider route or target changed. Start a new request from Creative Studio.');
@@ -252,7 +275,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
       if(locked)run('DELETE FROM creative_limits WHERE provider=?',route.provider);
       run('INSERT INTO creative_jobs VALUES (?,?,?,?,?,?,?,?,?,?,?)',job,id,process,scene,'running','Checking provider',
         stringify(route),null,now(),now(),null);
-      run('INSERT INTO creative_job_inputs VALUES (?,?,?)',job,stringify({version:c.version,...(target?{target:target.payload}:sourcesMode?{sources:true}:scene!==null?{scene,change}:{})}),key);
+      run('INSERT INTO creative_job_inputs VALUES (?,?,?)',job,stringify({version:c.version,includeExisting:referToExisting,...(target?{target:target.payload}:sourcesMode?{sources:true}:scene!==null?{scene,change}:{})}),key);
     });
     const state={controller,promise:null};
     active.set(job,state);publish();
@@ -280,8 +303,14 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
           });
           return;
         }
-        const parsed=typeof result.result==='string'&&target?parse(result.result):result.result;
-        const draft=target?guardVisual(c.draft,target.apply(parsed),true):scene===null?guardVisual(c.draft,validatePlan(result.result,c.config,p.kind,true,validation(id,{ai:true})),true):
+        let parsed=result.result;
+        if(typeof parsed==='string'&&target){
+          if(parsed.length>100_000)throw error(400,'The refinement is too large.');
+          try{parsed=parse(parsed);}catch{throw error(400,'The provider did not return a structured refinement.');}
+        }
+        const rawPlan=scene===null&&!target?decodePlan(parsed):null;
+        const partial=!!rawPlan&&rawPlan.schemaVersion===undefined;
+        const draft=target?guardVisual(c.draft,target.apply(parsed),true):scene===null?guardVisual(c.draft,validatePlan(rawPlan,c.config,p.kind,true,validation(id,{ai:true,baseline:c.draft,requireV2:!partial})),true):
           validateScene(result.result,c.draft,scene,c.config,p.kind);
         const latest=read(id),current=projectBy(id);
         if(latest.version!==c.version||current.premise!==p.premise||current.title!==p.title||current.kind!==p.kind||current.format!==p.format||latest.approved||seriesContext(current)!==continuity)
@@ -290,7 +319,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
           persist(id,{...c,draft,version:c.version+1});
           run('INSERT OR REPLACE INTO creative_cache VALUES (?,?,?)',key,stringify(target?parsed:scene===null?draft:draft.scenes[scene]),now());
           run("UPDATE creative_jobs SET state='completed',stage='Draft saved',result_meta=?,updated=? WHERE id=?",stringify(resultMeta),now(),job);
-          notice(job,'Creative draft ready','Review the new draft in Creative Studio before approving.');
+          notice(job,'Creative draft ready',partial?'Recovered a valid legacy script and storyboard. Review and complete the missing V2 production guidance before approval.':'Review the new draft in Creative Studio before approving.');
         });
       }catch(e){
         const status=controller.signal.aborted?'cancelled':e.code==='limit'?'limit':'failed';
@@ -307,6 +336,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
   }
   function recover(){
     tx(()=>{
+      for(const {project_id:id} of all('SELECT DISTINCT project_id FROM creative_links'))seedSceneKeys(id,read(id));
       for(const {id} of all("SELECT id FROM creative_jobs WHERE state='running'")){
         const detail='The server stopped while this job was running. The saved plan was kept. Check provider usage before manually retrying.';
         run("UPDATE creative_jobs SET state='interrupted',stage='Interrupted',detail=?,updated=? WHERE id=?",detail,now(),id);

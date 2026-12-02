@@ -8,6 +8,7 @@ Support original short stories and series, magic and superpowers, folklore, myst
 
 ## Planning documents
 - [Roadmap](ROADMAP.md)
+- [Creative Studio V2](ROADMAP-CREATIVE-STUDIO-V2.md)
 - [AI Provider Switcher](AI-PROVIDERS.md)
 - [Architecture](ARCHITECTURE.md)
 - [Workflow](WORKFLOW.md)

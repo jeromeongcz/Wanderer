@@ -70,7 +70,7 @@ export function validateShot(raw,cast,props){
     reuseIds:ids(v.reuseIds??[],'reusable asset'),style:asFields(v.style,artFields,'shot override')};
 }
 const distinct=(values,label)=>{if(new Set(values).size!==values.length)bad('Duplicate '+label+' IDs.');};
-export function validateProduction(raw,plan,{namespace='legacy',sceneLinks=[],ai=false,requireV2=false,allowTimingMismatch=false}={}){
+export function validateProduction(raw,plan,{namespace='legacy',sceneLinks=[],baseline=null,ai=false,requireV2=false,allowTimingMismatch=false}={}){
   if(raw.schemaVersion!==undefined&&raw.schemaVersion!==2)bad('Unsupported creative plan schema version.');
   if(requireV2&&raw.schemaVersion!==2)bad('The provider did not return a V2 production plan.');
   const upgrade=(profiles,source,kind)=>profiles.map((p,i)=>({...p,identity:source[i]?.identity?identity(source[i].identity,kind,ai):freshIdentity(kind,p.name,namespace)}));
@@ -81,14 +81,15 @@ export function validateProduction(raw,plan,{namespace='legacy',sceneLinks=[],ai
     const legacy=raw.scenes[i].production==null;
     if(requireV2&&legacy)bad('Missing shot plan for '+s.title+'.');
     const cast=s.characters.map(name=>characters.find(c=>c.name===name).identity.id);
-    const id=sceneLinks[i]??fallbackId(namespace,'scene:'+i);
+    const matches=baseline?.scenes.filter(x=>x.title===s.title)??[];
+    const id=matches.length===1&&matches[0]?.production?.id?matches[0].production.id:sceneLinks[i]??fallbackId(namespace,'scene:'+i+':'+s.title);
     const v=legacy?{id,objective:s.beat,emotion:'',shots:[{
       id:fallbackId(id,'shot:0'),title:'Main shot',seconds:s.seconds,characterIds:cast,camera:'Static',
       fields:{Objective:s.beat,Framing:s.shot,'Image generation instructions':s.art,'Ambient audio':s.audio,Transition:s.transition},
     }]}:obj(raw.scenes[i].production,'scene production');
     const shots=list(v.shots,24,'shots',x=>validateShot(x,cast,props.map(p=>p.id)),1);
     if(!allowTimingMismatch&&shots.reduce((a,b)=>a+b.seconds,0)!==s.seconds)bad('Shot lengths must add up to the scene duration for '+s.title+'.');
-    return {...s,production:{id:ident(v.id,'scene'),objective:text(v.objective??'',600,'scene objective'),emotion:text(v.emotion??'',400,'scene emotion'),
+    return {...s,production:{id:ident(ai&&matches.length===1&&matches[0]?.production?.id?matches[0].production.id:v.id,'scene'),objective:text(v.objective??'',600,'scene objective'),emotion:text(v.emotion??'',400,'scene emotion'),
       style:asFields(v.style,artFields,'scene override'),shots}};
   });
   distinct(scenes.map(s=>s.production.id),'scene');

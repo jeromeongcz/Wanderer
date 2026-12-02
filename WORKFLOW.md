@@ -6,12 +6,13 @@ A separate project initialization screen: **Project title** (optional), **Aspect
 Modes (Workflow mode in the brief): Automatic, Guided (approval gates), Manual. Genres, styles, language (English/Filipino/Cebuano/Taglish), quality, length and dialogue/caption toggles live in the Creative Studio brief.
 
 ## 1 Creative Studio
-Research, brainstorm, plan and decide what to make. One unified creative-plan request (one provider call) returns script, storyboard and scene specifications; sections are never regenerated one request at a time unless the user explicitly refines a scene.
-- **Research & Ideas**: production brief (genre, style, length, language, quality, mode, budget), story notes/ideas, research sources with a manual “I checked this source” gate (required for factual videos).
-- **Script Writing**: the unified *Generate plan* card (route and limits shown), plan title, logline/hook, story arc, per-scene story beat and narration; manual drafts and manual editing.
-- **Scene Planning**: scene selector; camera/shot, art direction and visual style, animation/motion, transition, audio direction, seconds, environment; advanced structured draft (characters, environments, dialogue, reorder); *Refine just this scene* sends only that scene.
-- **Review & Approval**: the whole plan, per-scene shortcuts back to Script/Scene Planning, factual-claims confirmation, **Approve plan** / unlock. Approval is required before scenes appear in Visuals & Animation.
-Output: approved plan, script, storyboard and scene specifications.
+One confirmed **Generate Creative Plan** request returns a versioned script, storyboard, art direction, identities, per-shot movement, audio and asset instructions. The plan is editable without AI. Targeted AI refinement uses only the selected narration, scene, shot or visual specification.
+- **Research & Ideas**: production brief, reusable presets, saved concept, optional AI source suggestions and manually checked references.
+- **Script Writing**: story progression, scene narration and dialogue, speech timing estimates, scene operations, undo/redo and saved plan history.
+- **Scene & Shot Planning**: scene-level specifications and editable shot lists, cumulative timing, composition, cast and props, camera/effects/audio, motion and asset requirements. Legacy single-shot scenes are represented as an existing Main shot.
+- **Visual Identity**: character, environment and prop bibles, project art direction, references, locks and targeted historical restore. Scene and shot overrides inherit unchanged style properties.
+- **Review & Approval**: production readiness, asset dependencies, local resource estimates and version-specific approval. **Approve & Continue to Visuals** is server-gated.
+Output: approved pre-production instructions. The existing downstream renderer is scene-based and does not execute V2 shot directions automatically. See the [V2 roadmap and evidence](ROADMAP-CREATIVE-STUDIO-V2.md).
 
 ## 2 Visuals & Animation
 Scene navigator, large preview, then six internal workspaces (same scene selection throughout):

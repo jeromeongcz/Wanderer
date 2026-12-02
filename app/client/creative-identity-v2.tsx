@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { Draft, Profile } from '../shared/creative.ts';
 import { artFields, emptyVisual, identityFields, newIdentity, referenceUses } from '../shared/creative-v2.ts';
-import type { IdentityKind, Prop, VisualSpec } from '../shared/creative-v2.ts';
+import type { IdentityKind, PlanHistory, Prop, VisualSpec } from '../shared/creative-v2.ts';
 import type { LibraryEntry } from '../shared/model.ts';
 import { Fields, ReusePicker, Selection } from './creative-story-v2.tsx';
 import type { RefineTarget } from './creative-story-v2.tsx';
@@ -23,7 +23,17 @@ function VisualControls({spec,change,requestRefine}:{spec:VisualSpec;change:(pat
     </>}
   </div>;
 }
-export function VisualIdentity({draft,change,library,disabled,refine}:{draft:Draft;change:(next:Draft)=>void;library:LibraryEntry[];disabled:boolean;refine:(x:RefineTarget)=>void}){
+type VisualKey='characters'|'environments'|'props'|'artDirection';
+function VisualHistory({history,restore,locked}:{history:PlanHistory[];restore:(v:number)=>void;locked:boolean}){
+  return <details className="soft-details"><summary>Restore visual guidance from a saved version</summary>
+    <small>Only this specification is restored. A version must contain the same identity ID. Unlock and save first if the specification is locked.</small>
+    <label>Restore from<select value="" disabled={locked} onChange={e=>dispatchRestore(e.target.value,restore)}>
+      <option disabled value="">Choose saved version</option>{history.map(v=><option value={v.version} key={v.version}>Version {v.version}{v.approved?' (approved snapshot)':''}</option>)}
+    </select></label>
+  </details>;
+}
+const dispatchRestore=(value:string,restore:(v:number)=>void)=>{if(value)restore(Number(value));};
+export function VisualIdentity({draft,change,library,disabled,refine,history,restore}:{draft:Draft;change:(next:Draft)=>void;library:LibraryEntry[];disabled:boolean;refine:(x:RefineTarget)=>void;history:PlanHistory[];restore:(v:number,key:VisualKey,id?:string)=>void}){
   const [confirm,setConfirm]=useState('');
   const [instruction,setInstruction]=useState('');
   const art=draft.artDirection??emptyVisual();
@@ -66,6 +76,7 @@ export function VisualIdentity({draft,change,library,disabled,refine}:{draft:Dra
               <details className="soft-details"><summary>Future reference conditioning</summary><Selection label="Planning metadata only" options={referenceUses.map(id=>({id,name:id}))} value={spec.referenceUses} onChange={uses=>update(kind,i,p=>'id' in p?{...p,referenceUses:uses}:{...p,identity:{...spec,referenceUses:uses}})}/></details>
             </fieldset>
             <VisualControls spec={spec} change={editSpec} requestRefine={()=>refine({type:'identity',kind,id:spec.id,instruction})}/>
+            {!!history.length&&<VisualHistory history={history} restore={v=>restore(v,key,spec.id)} locked={spec.locked}/> }
             <small>Stable ID: {spec.id}</small>
             {dependencies.length?<ul>{dependencies.map((d,j)=><li key={j}>{d.title}{d.shots.length?' · '+d.shots.join(', '):''}</li>)}</ul>:<p className="muted">Not linked to a scene.</p>}
             {!dependencies.length&&!spec.locked&&<button type="button" onClick={()=>setConfirm(spec.id)}>Remove {kind}</button>}
@@ -80,6 +91,7 @@ export function VisualIdentity({draft,change,library,disabled,refine}:{draft:Dra
       <p className="muted">Scenes and shots inherit this style unless they explicitly override a property.</p>
       <VisualFields spec={art} keys={artFields} library={library} change={artDirection=>change({...draft,artDirection})}/>
       <VisualControls spec={art} change={patch=>change({...draft,artDirection:{...art,...patch}})} requestRefine={()=>refine({type:'identity',kind:'style',id:'project-style',instruction})}/>
+      {!!history.length&&<VisualHistory history={history} restore={v=>restore(v,'artDirection')} locked={art.locked}/> }
       <label>Continuity rules<textarea rows={4} maxLength={1800} value={draft.continuity??''} onChange={e=>change({...draft,continuity:e.target.value})}/></label>
     </section>
   </fieldset>;

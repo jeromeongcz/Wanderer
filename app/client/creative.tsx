@@ -211,12 +211,7 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
             <label className="story-card"><span className="story-label"><Route size={14}/> Story arc <small>conflict, progression, climax, ending</small></span><textarea value={draft.storyArc} maxLength={1300} rows={3} onChange={e=>setDraft({...draft,storyArc:e.target.value})}/></label>
           </div>
         </div>
-        <ol className="script-cards">{draft.scenes.map((s,i)=><li className="script-card" key={i}>
-          <div className="card-head"><span className="num">{i+1}</span><strong>{s.title}</strong><span className="chip"><Clock3 size={12}/> {s.seconds}s</span></div>
-          <div className="script-pair">
-            <label><span className="story-label">Story beat</span><textarea rows={3} value={s.beat} onChange={e=>shotPatch({beat:e.target.value},i)}/></label>
-          </div>
-        </li>)}</ol>
+
       </fieldset>}
       {draft&&<ScriptDetails draft={draft} change={setDraft} disabled={disabled||locked||stale} dialogueOn={config.dialogue} refine={refineTarget}/>}
 
@@ -244,7 +239,7 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
             </label>)}</div>}
           </>}
           <details className="soft-details"><summary>Characters, environments, dialogue and scene list (advanced)</summary>
-            <p className="muted">Edit the structured draft to change casts, environments, dialogue lines or add/reorder scenes. Reuse the same character and environment names across scenes to keep continuity. The server checks references and timing before saving.</p>
+            <p className="muted">Advanced JSON import/edit of this same draft. Prefer the scene, shot and identity editors above for stable references and timing.</p>
             {editJson===null?<button type="button" onClick={()=>setEditJson(JSON.stringify(draft,null,2))}>Edit structured draft</button>:
               <label>Structured draft JSON<textarea className="plan-json" rows={12} value={editJson} onChange={e=>setEditJson(e.target.value)}/></label>}
           </details>
@@ -258,7 +253,10 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
         </form>}
       </>}
     </div>
-    <div hidden={tab!=='identity'} className="form">{draft?<VisualIdentity draft={draft} change={setDraft} library={library} disabled={disabled||locked||stale} refine={refineTarget}/>:needDraft}</div>
+    <div hidden={tab!=='identity'} className="form">{draft?<VisualIdentity draft={draft} change={setDraft} library={library} disabled={disabled||locked||stale} refine={refineTarget} history={persisted.history??[]} restore={(restoreVersion,key,id)=>{
+      if(draftDirty||configDirty){setError('Save or undo your unsaved changes before restoring visual guidance.');return;}
+      void send('restore','Restoring visual specification',{version:seenVersion,restoreVersion,scope:{key,id}});
+    }}/>:needDraft}</div>
     <div hidden={tab!=='review'} className="form">
       {!draft?needDraft:<>
         <section className="review-hero">

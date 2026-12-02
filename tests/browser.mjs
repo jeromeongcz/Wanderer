@@ -11,7 +11,7 @@ const scene={title:'The roots stir',seconds:30,beat:'The roots wake.',narration:
   characters:[],environment:'Forest',shot:'Wide shot',art:'Fog and green moonlight',motion:'Swaying leaves',
   transition:'Cut',audio:'Wind',sourceIds:[]};
 const draft={title:'The Watcher',logline:'A traveler meets the tree.',storyArc:'She listens, then follows the wind.',
-  characters:[],environments:[{name:'Forest',description:'An old forest.'}],scenes:[scene]};
+  characters:[],environments:[{name:'Forest',description:'An old forest.'}],scenes:[{...scene,title:'The Balete Watcher',seconds:15},{...scene,seconds:15}]};
 const creativeAdapters={Codex:{catalog:async()=>[{id:'fixture-model',label:'Fixture model',reasoning:['default','low']}],
   generate:async()=>{providerRequests++;await new Promise(r=>setTimeout(r,400));
     return {result:draft,actualModel:'fixture-model',usage:{input:210,output:300,reasoning:null}};
@@ -153,7 +153,24 @@ try {
   await page.getByRole('tab',{name:'Script Writing'}).click();
   await page.getByLabel('Logline').fill('A traveler follows the watcher.');
   await page.getByRole('button',{name:'Save Script Draft',exact:true}).click();
-  await page.getByRole('tab',{name:'Review & Approval'}).click();
+  const cs=page.getByRole('tablist',{name:'Creative Studio sections'});
+  assert.equal(await cs.getByRole('tab').count(),5);
+  await cs.getByRole('tab',{name:/Scene & Shot Planning/}).click();
+  await page.getByRole('button',{name:'Split shot',exact:true}).click();
+  await page.getByLabel('Shot title',{exact:true}).nth(1).fill('Following view');
+  await page.getByRole('button',{name:'Undo draft edit'}).click();
+  await page.getByRole('button',{name:'Redo draft edit'}).click();
+  assert.equal(await page.getByLabel('Shot title',{exact:true}).nth(1).inputValue(),'Following view');
+  await page.getByRole('button',{name:'Save Scene Draft'}).click();
+  await cs.getByRole('tab',{name:/Visual Identity/}).click();
+  await page.getByRole('heading',{name:'Project Art Direction'}).waitFor();
+  await page.getByLabel('Continuity rules').fill('Keep the lantern warm.');
+  await page.getByRole('button',{name:'Save Visual Identity'}).click();
+  await page.setViewportSize({width:390,height:844});
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),390);
+  await cs.getByRole('tab',{name:'Review & Approval'}).click();
+  await page.getByRole('region',{name:'Production readiness'}).getByText('30s · 2 scenes · 3 shots',{exact:true}).waitFor();
+  await page.setViewportSize({width:1440,height:900});
   await page.getByRole('button',{name:'Approve plan',exact:true}).click();
   await page.getByText('Plan approved. Scenes are available in Visuals & Animation.').waitFor();
   assert.equal(providerRequests,1);

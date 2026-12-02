@@ -14,7 +14,7 @@ const signature=(v:Record<string,string>)=>JSON.stringify(Object.entries(v).sort
 const eligible=(l:LibraryEntry)=>l.approved!=null&&l.mime.startsWith('image/');
 const supportedAssets=new Set(['foreground','background','other']);
 const nativeActions=new Set(['Idle','Breathing','Walking','Running','Gestures','Talking']);
-const supportedCameras=new Set(['Static','Pan','Zoom']);
+const supportedCameras=new Set(['Static']);
 const cut=(s:string)=>s.slice(0,125);
 function listRequirements({draft,library,requirements=[],existingSceneAssets={}}:Inputs){
   const available=new Map(library.filter(eligible).map(x=>[x.id,x]));
@@ -114,7 +114,7 @@ export function inspectProduction(input:Inputs){
   for(const a of assets){
     const earlier=old.get(a.id);
     const changed=earlier?.some(x=>x.uses.some(u=>a.uses.some(v=>v.shotId===u.shotId)))&&!earlier?.some(x=>x.fingerprint===a.fingerprint);
-    if(a.status!=='Unsupported'&&changed&&(a.status==='Existing'||a.status==='Reusable'))a.status='Outdated';
+    if(a.status!=='Unsupported'&&changed&&(a.status==='Existing'||a.status==='Reusable'||earlier?.some(x=>x.compatible.length)))a.status='Outdated';
     else if(a.status==='Existing'&&a.uses.length>1)a.status='Reusable';
     if(a.status==='Unsupported')add('Unsupported','scenes',a.title+' requires a capability not supplied by the current local image workflow.',a.uses[0]?.sceneId);
   }

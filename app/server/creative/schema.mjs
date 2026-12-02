@@ -80,6 +80,7 @@ function parsed(raw){
   if(raw.length>600_000)throw bad('Provider plan is too large.');
   try{return JSON.parse(raw);}catch{throw bad('Expected one structured JSON result.');}
 }
+export const decodePlan=parsed;
 export function validatePlan(raw,config,kind,enforceCount=false,options={}){
   const v=object(parsed(raw));
   const characters=roster(v.characters,'character',options.workInProgress);
