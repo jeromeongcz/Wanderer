@@ -111,3 +111,4 @@ The five Creative Studio workspaces now share a single versioned production plan
 - Installed Flite dialogue voices can be selected per line and reused; prepared mouths can follow phoneme timing for generated dialogue.
 - Multiple prepared mouths can now follow separate generated speakers in the same shot. Verified both character mouths in the actual native export; older one-mouth setups remain compatible.
 - Imported WAV and MP3 dialogue can drive prepared mouths after one local volume analysis in Jobs. Verified in browser and in a five-second native export with a trimmed MP3 and a second, separately generated speaker. No phoneme recognition for imports or external provider calls.
+- A layered walk preset now creates synchronized editable body/limb tracks in Character Animation without replacing authored tracks. Verified 90 tests, mobile browser save and a native 720p video. It requires prepared body and leg artwork and does not add skeletal IK.

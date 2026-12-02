@@ -13,6 +13,7 @@ import {defaultTimeline,defaultClip,defaultKey,neutral,composePose,inspectAnimat
 import {defaultSound,hasMouthTiming,speechMouthAt} from '../app/shared/sound.ts';
 import {runSpeech,synthAmbience} from '../app/server/audio/engine.mjs';
 import {activityFromPcm} from '../app/server/audio/activity.mjs';
+import {applyLayeredWalk,walkBlocker} from '../app/shared/layered-walk.ts';
 import {validateAnimationV2} from '../app/server/animation-v2.mjs';
 
 const track=(target,end,patch)=>({id:'track-'+target,target,name:'Fixture '+target,locked:false,hidden:false,
@@ -121,6 +122,26 @@ test('one shot evaluates two independent mouth bindings and stages both hidden f
   const legacy=validateAnimationV2({...doc,character:{attachments:[],poses:[],lipSync:mouths[0]}},4,art);
   assert.deepEqual(legacy.character.lipSync,mouths[0]);
 });
+test('layered walk adds an opposite-phase gait without touching existing animation',()=>{
+  const layer=(id,kind='Character')=>({...draftLayer(id,id,kind),id});
+  const art={layers:['body','left','right','arm','other'].map(id=>layer(id))};
+  const rig={body:'body',leftLeg:'left',rightLeg:'right',rightArm:'arm'};
+  const doc={...defaultTimeline(3.3),tracks:[track('other',3.3,{x:.02})],character:{attachments:[],poses:[]}};
+  const raw=applyLayeredWalk(doc,art,rig,1,1);
+  const saved=validateAnimationV2(raw,3.3,art,doc);
+  assert.equal(raw.tracks[0],doc.tracks[0]);
+  assert.deepEqual(saved.character.attachments,[{child:'left',parent:'body'},{child:'right',parent:'body'},{child:'arm',parent:'body'}]);
+  const [,left,right]=composePose(art,saved,0).layers;
+  assert.equal(left.rotation,-24);assert.equal(right.rotation,24);
+  const [,swappedLeft,swappedRight]=composePose(art,saved,.55).layers;
+  assert.ok(swappedLeft.rotation>20&&swappedRight.rotation<-20);
+  const points=t=>composePose(art,saved,t).layers.slice(0,4).map(l=>[l.x,l.y,l.rotation].map(n=>Math.abs(n)<1e-8?0:n));
+  assert.deepEqual(points(0),points(1.1),'the next cycle starts at the same pose');
+  assert.match(walkBlocker(saved,art,rig),/already has motion/);
+  assert.match(walkBlocker(doc,art,{...rig,rightLeg:'left'}),/different layer/);
+  assert.throws(()=>applyLayeredWalk(doc,art,rig,0,1),/pace/);
+  assert.match(walkBlocker({...doc,character:{attachments:[{child:'left',parent:'other'}],poses:[]}},art,rig),/different parent/);
+});
 test('camera presets produce keyframes; seeded effect look uses validated local time and easing',()=>{
   const art={layers:[draftLayer('bg','Moonlit ridge','Background')]};
   const fx={id:'f',effect:'Fog',start:1,end:4,seed:11,intensity:0,speed:1,angle:0,opacity:0,color:'#ddddff',plane:'front',
@@ -216,6 +237,19 @@ test('layered shot reapproval and actual export queue manifest',async t=>{
     }));
     layers.push({...layers[4],id:crypto.randomUUID(),assetId:other,title:'Sun spirit',x:.66},
       {...layers[5],id:crypto.randomUUID(),title:'Sun closed mouth',x:.66});
+    for(const [index,title] of ['Walker far leg','Walker near leg'].entries()){
+      const asset=await upload(title+'.png',sprite((x,y)=>{
+        const shading=index===0?.74:1;
+        if(ellipse(x,y,76,105,39,17))return [151*shading,97*shading,55*shading,255];
+        if(y>=7&&y<104&&Math.abs(x-(57+(y-7)/21))<20-(y-7)/20)
+          return [229*shading,146*shading,69*shading,255];
+        return [0,0,0,0];
+      }));
+      layers.push({...draftLayer(asset,title,'Character'),x:index===0?.625:.69,y:.635,width:.095,height:.31,anchorX:.45,anchorY:.07,depth:.37});
+    }
+    // Legs render behind the overlapping lower body, not on top of the face.
+    const legs=layers.splice(10,2);
+    layers.splice(8,0,...legs);
   }
   const a=await req(path+'/visual-composition',{op:'save',version:0,shot,doc:{layers}});
   assert.equal(a.status,200,JSON.stringify(a.data));
@@ -322,13 +356,16 @@ test('layered shot reapproval and actual export queue manifest',async t=>{
     const unmatched=await req(animation,{op:'save',shot,version,visualVersion:a.data.version,doc});
     assert.equal(unmatched.status,200,JSON.stringify(unmatched.data));version=unmatched.data.version;
     assert.match((await approve()).data.error,/needs speech timing/);
-    doc.character.mouths=[{...doc.character.lipSync,speaker:'Guide'},{target:layers[9].id,open:layers[6].id,round:layers[7].id,speaker:'Traveler'}];
+    doc.character.mouths=[{...doc.character.lipSync,speaker:'Guide'},{target:layers[11].id,open:layers[6].id,round:layers[7].id,speaker:'Traveler'}];
     delete doc.character.lipSync;
-    doc.character.attachments.push({child:layers[9].id,parent:layers[8].id});
-    doc.tracks.push(track(layers[8].id,seconds,{rotation:-7,x:-.021}));
-    const linked=await req(animation,{op:'save',shot,version,visualVersion:a.data.version,doc});
+    doc.character.attachments.push({child:layers[11].id,parent:layers[10].id});
+    const walking=applyLayeredWalk(doc,{layers},{body:layers[10].id,leftLeg:layers[8].id,rightLeg:layers[9].id},1,1);
+    const linked=await req(animation,{op:'save',shot,version,visualVersion:a.data.version,doc:walking});
     assert.equal(linked.status,200,JSON.stringify(linked.data));version=linked.data.version;
     assert.deepEqual(linked.data.doc.character.mouths.map(m=>m.speaker),['Guide','Traveler']);
+    assert.equal(linked.data.doc.tracks.filter(t=>t.name.startsWith('Walk')).length,3);
+    const legRange=inspectAnimation({layers},linked.data.doc).find(l=>l.id===layers[8].id);
+    assert.ok(legRange.rotation>40);
     assert.ok(linked.data.sound.dialoguePhonemes[dialogue[1].asset_id].length);
     assert.equal(linked.data.sound.dialoguePhonemes[imported],undefined);
     assert.match(linked.data.sound.dialogueActivity[imported],/[1-9a-f]/);

@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {request} from './api.ts';
 import {useDialoguePlayback} from './dialogue-playback.ts';
+import {LayeredWalk} from './layered-walk.tsx';
 import {Progress} from './progress.tsx';
 import {animationAssetIds,applyPreset,boundaries,cameraPreset,cameraPresets,clamp,defaultClip,defaultKey,drawAnimationV2,easings,effectLookAt,effectsV2,inspectAnimation,maxMouthBindings,mouthBindings,neutral,presetsV2,transformsAt} from '../shared/animation-v2.ts';
 import type {AnimationRecord,AnimationSpec,CharacterSetup,Clip,Effect,Keyframe,LipSync,Track,Transform} from '../shared/animation-v2.ts';
@@ -221,6 +222,7 @@ export function AnimationV2Editor({sceneId,shot,format,view,visible,audioVersion
     <div hidden>{result.voice&&<audio ref={voice} src={src(result.voice)} preload={audioOn?'metadata':'none'}/>}
       {result.bed&&<audio ref={bed} src={src(result.bed)} preload={audioOn?'metadata':'none'}/>}
       {result.effect&&<audio ref={fx} src={src(result.effect)} preload={audioOn?'metadata':'none'}/>}</div>
+    {view==='character'&&<LayeredWalk doc={doc} art={record.composition} apply={edit}/>}
     {view==='character'&&<fieldset className="form"><legend>Layer attachments and pose changes</legend>
       {!actor?<p>Add a visible character, prop, or other subject layer in Scene Builder first.</p>:<>
         <label>Character or object layer<select aria-label="Character or object layer" value={actor.id} onChange={e=>setSubject(e.target.value)}>{actorLayers.map(l=><option key={l.id} value={l.id}>{l.title}</option>)}</select></label>

@@ -70,7 +70,7 @@ try{
   await builder.getByRole('button',{name:'Duplicate layer'}).click();
   await builder.getByLabel('Layer name').fill('Foliage pose source');
   await builder.getByRole('checkbox',{name:'Visible',exact:true}).uncheck();
-  for(const title of ['Guide mouth','Traveler mouth','Test open-mouth image']){
+  for(const title of ['Guide mouth','Traveler mouth','Test open-mouth image','Walk body art','Walk left leg art','Walk right leg art']){
     await builder.getByLabel('Add approved asset').selectOption(entry.id);
     await builder.getByLabel('Layer name').fill(title);
     await builder.getByLabel('Layer category').selectOption('Character');
@@ -106,6 +106,14 @@ try{
   await animations.getByRole('tab',{name:'Character Animation'}).click();
   await motion.getByLabel('Set pose at frame').selectOption({label:'Foliage pose source'});
   await motion.getByRole('button',{name:/Remove pose change at/}).waitFor();
+  await motion.getByText('Layered walk preset',{exact:true}).click();
+  await motion.getByLabel('Walk body',{exact:true}).selectOption({label:'Walk body art'});
+  await motion.getByLabel('Walk left leg',{exact:true}).selectOption({label:'Walk left leg art'});
+  await motion.getByLabel('Walk right leg',{exact:true}).selectOption({label:'Walk right leg art'});
+  await motion.getByRole('button',{name:'Add layered walk',exact:true}).click();
+  await motion.getByText('Walk added.',{exact:false}).waitFor();
+  assert.ok(await motion.getByRole('button',{name:'Add layered walk',exact:true}).isDisabled());
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),390);
   await animations.getByRole('tab',{name:'Camera & Effects'}).click();
   await motion.getByRole('button',{name:'Apply camera preset'}).click();
   await motion.getByRole('button',{name:'2D Camera',exact:true}).waitFor();
@@ -175,6 +183,7 @@ try{
     await motion.getByText('Animation saved.',{exact:true}).waitFor();
     const stored=await call('/scenes/'+scene.id+'/animation-v2?shot='+p.shots[0].id);
     assert.deepEqual(stored.doc.character.mouths.map(m=>m.speaker),['Guide','Speaker 2']);
+    assert.equal(stored.doc.tracks.filter(t=>t.name.startsWith('Walk')).length,3);
 
   }else{
     await page.getByText('No supported local English voices were found.',{exact:false}).waitFor();
