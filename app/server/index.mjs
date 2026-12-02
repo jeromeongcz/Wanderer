@@ -338,11 +338,13 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     const seqRoute=idRoute('projects','/sequences').exec(p);
     if(method==='GET'&&seqRoute)return reply(res,200,sequences.inspect(seqRoute[1]));
     if(method==='POST'&&seqRoute)return reply(res,202,await sequences.generate(seqRoute[1],await jsonBody(req)));
-    const seqAction=idRoute('projects','/sequences/(prepare|approve-frames|audio|voice|preview|approve-shots|adjust-motion|attach-layer)').exec(p);
+    const seqAction=idRoute('projects','/sequences/(prepare|approve-frames|audio|voice|preview|approve-shots|adjust-motion|attach-layer|landmarks|disable-mouth)').exec(p);
     if(method==='POST'&&seqAction){
       const body=await jsonBody(req);
       if(seqAction[2]==='approve-shots')return reply(res,200,sequences.approveShots(seqAction[1],body));
       if(seqAction[2]==='adjust-motion')return reply(res,200,sequences.adjustMotion(seqAction[1],body));
+      if(seqAction[2]==='landmarks')return reply(res,202,sequences.analyzeLandmarks(seqAction[1],body));
+      if(seqAction[2]==='disable-mouth')return reply(res,200,sequences.disableMouth(seqAction[1],body));
       if(seqAction[2]==='attach-layer')return reply(res,200,sequences.attachLayer(seqAction[1],body));
       if(seqAction[2]==='preview')return reply(res,200,sequences.preview(seqAction[1],body));
       if(seqAction[2]==='voice')return reply(res,200,sequences.setVoice(seqAction[1],body));

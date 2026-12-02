@@ -1,3 +1,4 @@
+import {describeConsistency,detectLandmarks,trackPoints} from './landmarks.mjs';
 import {wantsSequences} from '../../shared/sequences.ts';
 import {audioKey,buildAudio,bindMouth,mixTracks,localVoices} from './audio.mjs';
 import {compileShots} from './assemble.mjs';
@@ -45,6 +46,10 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     CREATE TABLE IF NOT EXISTS sequence_timing_overrides(
       project_id TEXT NOT NULL REFERENCES projects(id), sequence_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
       start REAL NOT NULL, end REAL NOT NULL, PRIMARY KEY(project_id,sequence_id,fingerprint)
+    );
+    CREATE TABLE IF NOT EXISTS sequence_landmarks(
+      project_id TEXT NOT NULL REFERENCES projects(id), sequence_id TEXT NOT NULL, version TEXT NOT NULL,
+      result TEXT NOT NULL, auto_mouth INTEGER NOT NULL, PRIMARY KEY(project_id,sequence_id)
     );
     CREATE TABLE IF NOT EXISTS sequence_attachments(
       project_id TEXT NOT NULL REFERENCES projects(id), sequence_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
@@ -100,16 +105,85 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
         return parent&&prior.fingerprint===hash([seq,parent])?[[seq.id,attachment]]:[];
       });
     }));
-    return {project,draft,plan,shots,byKey,bindings,budget,byVersion,config,adjustments,attachments};
+    const loaded={project,draft,plan,shots,byKey,bindings,budget,byVersion,config,adjustments,attachments};
+    const saved=all('SELECT * FROM sequence_landmarks WHERE project_id=?',id);
+    loaded.landmarks=new Map(saved.map(row=>{
+      const frames=currentFrames(loaded,row.sequence_id);
+      const current=frames&&frameSignature(frames)===row.version;
+      return [row.sequence_id,{frames:current?JSON.parse(row.result):null,autoMouth:!!row.auto_mouth}];
+    }));
+    return loaded;
+  }
+  function currentFrames(loaded,sequenceId){
+    const keys=loaded.plan.sequences.find(s=>s.sequenceId===sequenceId)?.assets;
+    if(!keys?.length)return null;
+    const frames=keys.map(key=>{
+      const b=loaded.bindings.get(key);
+      return b?.approved?loaded.byVersion.get(key+':'+b.original_id):null;
+    });
+    return frames.every(Boolean)?frames:null;
+  }
+  const frameSignature=frames=>hash(frames.map(f=>[f.asset_id,f.geometry,f.digest]));
+  function analyzeLandmarks(id,body){
+    const loaded=load(id);
+    const shot=loaded.shots.find(q=>q.sequences.some(s=>s.id===body?.sequenceId&&s.kind==='character'));
+    if(!shot?.localSceneId)throw err(400,'Select one character sequence.');
+    if(body.enableMouth===true&&!shot.sequences.some(s=>s.kind==='dialogue'&&s.subjectId===shot.sequences.find(x=>x.id===body.sequenceId).subjectId))
+      throw err(400,'Add a timed dialogue sequence for this character first.');
+    const frames=currentFrames(loaded,body.sequenceId);
+    if(!frames)throw err(409,'Prepare and approve each frame of the selected character sequence first.');
+    const job=randomUUID(),version=frameSignature(frames),sceneId=shot.localSceneId;
+    if(!lock.acquire('sequence-landmarks',job))throw err(409,'Wait for the active media job to finish.');
+    try{run('INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?,?,?)',job,sceneId,'Analyze sequence landmarks','running','Analyzing approved artwork locally',null,null,Date.now(),Date.now(),null);}
+    catch(e){lock.release(job);throw e;}
+    const controller=new AbortController(),task={controller,promise:null};
+    active.set(job,task);publish();
+    const beat=setInterval(()=>lock.beat(job),10_000);beat.unref?.();
+    task.promise=(async()=>{
+      try{
+        const result=await detectLandmarks(frames.map(f=>({path:join(media,f.asset_id),crop:f.geometry})),controller.signal);
+        const found=result.some(r=>r.face||r.hands.left||r.hands.right||Object.keys(r.pose).length);
+        if(!found||body.enableMouth===true&&!result.some(r=>r.face))throw err(422,'No usable landmarks were found. Try a larger, clearer character view or keep the manual anchors.');
+        const latest=currentFrames(load(id),body.sequenceId);
+        if(!latest||frameSignature(latest)!==version)throw err(409,'Approved frames changed during analysis. The new result was not saved.');
+        const keep=loaded.landmarks.get(body.sequenceId)?.autoMouth&&result.some(r=>r.face);
+        tx(()=>{
+          run(`INSERT INTO sequence_landmarks VALUES (?,?,?,?,?) ON CONFLICT(project_id,sequence_id) DO UPDATE SET
+            version=excluded.version,result=excluded.result,auto_mouth=excluded.auto_mouth`,id,body.sequenceId,version,JSON.stringify(result),body.enableMouth===true||keep?1:0);
+          run("UPDATE jobs SET state='completed',stage='Landmarks ready',updated=? WHERE id=?",Date.now(),job);
+          run('INSERT INTO notices VALUES (?,?,?,?,?,0)',randomUUID(),job,'Sequence landmarks ready','Inspect the results before approving animation.',Date.now());
+        });
+        invalidate(id);
+      }catch(e){
+        const cancelled=controller.signal.aborted,detail=cancelled?'Cancelled. Previous analysis was kept.':e instanceof CreativeError?e.message:'Local landmark analysis did not finish.';
+        run('UPDATE jobs SET state=?,stage=?,detail=?,updated=? WHERE id=?',cancelled?'cancelled':'failed',cancelled?'Cancelled':'Landmarks unavailable',detail,Date.now(),job);
+      }finally{clearInterval(beat);lock.release(job);active.delete(job);publish();exporter?.kick?.();}
+    })();
+    return {id:job};
+  }
+  function disableMouth(id,body){
+    const loaded=load(id);
+    if(!loaded.landmarks.has(body?.sequenceId))throw err(404,'No automatic mouth artwork is active for that sequence.');
+    if(lock.holder()?.kind==='sequence-landmarks')throw err(409,'Wait for landmark analysis to finish.');
+    run('UPDATE sequence_landmarks SET auto_mouth=0 WHERE project_id=? AND sequence_id=?',id,body.sequenceId);
+    invalidate(id);publish();return {sequenceId:body.sequenceId};
   }
   function inspect(id){
-    const {plan,shots,byKey,bindings,budget,byVersion,adjustments,attachments}=load(id);
+    const loaded=load(id);
+    const {plan,shots,byKey,bindings,budget,byVersion,adjustments,attachments,landmarks}=loaded;
+    const characters=shots.flatMap(q=>q.sequences.filter(s=>s.kind==='character'));
+    const landmarkReport=Object.fromEntries(characters.flatMap(s=>{
+      const row=landmarks.get(s.id);
+      if(!row)return [];
+      const peers=characters.filter(x=>x.id!==s.id&&x.subjectId===s.subjectId).map(x=>landmarks.get(x.id)?.frames).filter(Boolean);
+      return [[s.id,{autoMouth:row.autoMouth,stale:!row.frames,...(row.frames?describeConsistency(row.frames,peers):{})}]];
+    }));
     const audio=audioRows(id,{shots,config:creative.read(id).config},{}).map(({seq,shot,saved,voice})=>({id:seq.id,title:seq.name,shotId:shot.id,hasAudio:!!saved,kind:seq.kind,voice}));
     const approvals=approvalStatus(id);
     const missing=plan.assets.filter(x=>!bindings.has(x.fingerprint)&&!byKey.has(x.fingerprint)).length;
     const measured=[...byKey.values()].flatMap(x=>x.slice(0,1)).map(x=>x.seconds).filter(n=>Number.isFinite(n)&&n>1);
     const useMs=measured.length>=3,mean=useMs?measured.reduce((a,b)=>a+b,0)/measured.length:180;
-    return {...plan,summary:{...plan.summary,missing,estimatedSeconds:missing*mean,estimate:useMs?'recent mean for this project':'planning fallback'},shots,audio,approvals,attachments:Object.fromEntries(attachments),adjustments:Object.fromEntries(adjustments),budget:Number.isFinite(budget)?budget:null,assets:plan.assets.map(x=>({...x,candidates:(byKey.get(x.fingerprint)??[]).map(c=>({...c,prepared:byVersion.get(x.fingerprint+':'+c.id)??null})),binding:bindings.get(x.fingerprint)??null}))};
+    return {...plan,summary:{...plan.summary,missing,estimatedSeconds:missing*mean,estimate:useMs?'recent mean for this project':'planning fallback'},shots,audio,approvals,landmarks:landmarkReport,attachments:Object.fromEntries(attachments),adjustments:Object.fromEntries(adjustments),budget:Number.isFinite(budget)?budget:null,assets:plan.assets.map(x=>({...x,candidates:(byKey.get(x.fingerprint)??[]).map(c=>({...c,prepared:byVersion.get(x.fingerprint+':'+c.id)??null})),binding:bindings.get(x.fingerprint)??null}))};
   }
   function frameDestination(id,fingerprint){
     const {plan,shots}=load(id);
@@ -323,7 +397,17 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     return {id:job};
   }
   function compile(id,scope={},loaded=load(id)){
-    const shots=compileShots(loaded.draft,loaded.plan,alphaVersions(loaded),{...scope,allowAudio:true,adjustments:loaded.adjustments,attachments:loaded.attachments});
+    const attachments=new Map(loaded.attachments);
+    const selected=loaded.shots.filter(q=>(!scope.shotId||q.id===scope.shotId)&&(!scope.sceneId||q.sceneId===scope.sceneId));
+    for(const q of selected)for(const s of q.sequences){
+      const attachment=attachments.get(s.id);
+      if(!attachment?.track)continue;
+      const frames=loaded.landmarks.get(attachment.parent)?.frames;
+      const poses=frames&&trackPoints(frames,attachment.track);
+      if(!poses?.some(Boolean))throw err(409,'Reanalyze the approved parent frames for '+s.name+' or switch to manual anchors.');
+      attachments.set(s.id,{...attachment,poses});
+    }
+    const shots=compileShots(loaded.draft,loaded.plan,alphaVersions(loaded),{...scope,allowAudio:true,adjustments:loaded.adjustments,attachments});
     const audio=audioRows(id,loaded,scope);
     return shots.map(shot=>{
       const rows=audio.filter(a=>a.shot.id===shot.id);
@@ -333,7 +417,14 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
         return {id:seq.id,kind:seq.kind,subjectId:seq.subjectId,src:saved.asset_id,start:seq.start,duration:saved.duration,phones,visemes,captions};
       });
       const cues=loaded.config.captions===false?[]:raw.flatMap(a=>a.captions.map(c=>({start:Math.min(a.start+a.duration,a.start+c.start),end:Math.min(a.start+a.duration,a.start+c.end),text:c.text}))).filter(c=>c.end>c.start);
-      return {...bindMouth(shot,raw),audio:mixTracks(raw).map(({phones:_p,visemes:_v,captions:_c,...x})=>x),cues};
+      const tracked={...shot,layers:shot.layers.map(l=>{
+        const result=loaded.landmarks.get(l.id);
+        if(!result?.autoMouth)return l;
+        if(!result.frames)throw err(409,'Reanalyze the approved character frames or disable automatic mouth artwork for '+shot.title+'.');
+        const existing=shot.layers.filter(x=>x.kind==='mouth'&&x.subjectId===l.subjectId);
+        return {...l,autoMouthFrames:result.frames.map(r=>r.face),autoMouthExcluded:existing.map(x=>[x.start,x.end])};
+      })};
+      return {...bindMouth(tracked,raw),audio:mixTracks(raw).map(({phones:_p,visemes:_v,captions:_c,...x})=>x),cues};
     });
   }
   const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -392,21 +483,24 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     invalidate(id);publish();return {sequenceId:seq.id,speed,intensity};
   }
   function attachLayer(id,body){
-    const {shots,adjustments}=load(id),shot=shots.find(q=>q.sequences.some(s=>s.id===body?.sequenceId));
+    const {shots,adjustments,landmarks}=load(id),shot=shots.find(q=>q.sequences.some(s=>s.id===body?.sequenceId));
     const seq=shot?.sequences.find(s=>s.id===body.sequenceId);
     if(!seq||!['object','face','expression','mouth'].includes(seq.kind)||!['static','frames'].includes(seq.method))throw err(400,'Select a prepared expression, mouth, face or prop layer.');
     if(body.parent==='')run('DELETE FROM sequence_attachments WHERE project_id=? AND sequence_id=?',id,seq.id);
     else{
       const parent=shot.sequences.find(s=>s.id===body.parent&&s.kind==='character'&&['static','frames'].includes(s.method));
       const coord=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=1;
-      const {x,y,scale,poses=[]}=body;
+      const {x,y,scale,poses=[],track=''}=body;
+      const allowed=seq.kind==='object'?['','left-hand','right-hand']:seq.kind==='mouth'?['','mouth']:['','face'];
+      if(!allowed.includes(track)||track&&!(landmarks.get(parent?.id)?.frames&&trackPoints(landmarks.get(parent.id).frames,track).some(Boolean)))
+        throw err(409,'Analyze approved parent frames with the required face or hand model before choosing automatic tracking.');
       if(!parent||seq.kind!=='object'&&seq.subjectId!==parent.subjectId||(adjustments.get(seq.id)?.start??seq.start)<(adjustments.get(parent.id)?.start??parent.start)||(adjustments.get(seq.id)?.end??seq.end)>(adjustments.get(parent.id)?.end??parent.end)||
         !coord(x)||!coord(y)||typeof scale!=='number'||!Number.isFinite(scale)||scale<.01||scale>1||
         !Array.isArray(poses)||poses.length>24||poses.some(p=>p!==null&&(!p||!coord(p.x)||!coord(p.y))))
         throw err(400,'Use a compatible parent covering the overlay playback time, normalized anchors from 0 to 1, and a scale from .01 to 1.');
       tx(()=>{run('DELETE FROM sequence_attachments WHERE project_id=? AND sequence_id=?',id,seq.id);
       run(`INSERT INTO sequence_attachments VALUES (?,?,?,?) ON CONFLICT(project_id,sequence_id,fingerprint) DO UPDATE SET settings=excluded.settings`,
-        id,seq.id,hash([seq,parent]),JSON.stringify({parent:parent.id,x,y,scale,poses}));});
+        id,seq.id,hash([seq,parent]),JSON.stringify({parent:parent.id,x,y,scale,poses,...(track?{track}:{})}));});
     }
     invalidate(id);publish();return {sequenceId:seq.id};
   }
@@ -468,5 +562,5 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
   }
   function cancel(id){const job=active.get(id);if(!job)return false;job.controller.abort();return true;}
   async function close(){const tasks=[...active.values()];for(const x of tasks)x.controller.abort();await Promise.allSettled(tasks.map(x=>x.promise));}
-  return {load,inspect,generate,frameDestination,prepare,approveFrames,prepareAudio,setVoice,compile,has,approvalStatus,approveShots,preview,adjustMotion,attachLayer,approveComposition,revokeComposition,exportSnapshot,exportVersion,cancel,close,isSequencePlan};
+  return {load,inspect,generate,frameDestination,prepare,approveFrames,prepareAudio,setVoice,compile,has,approvalStatus,approveShots,preview,adjustMotion,attachLayer,analyzeLandmarks,disableMouth,approveComposition,revokeComposition,exportSnapshot,exportVersion,cancel,close,isSequencePlan};
 }

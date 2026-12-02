@@ -12,7 +12,7 @@ type Frame={fingerprint:string;role:string;alpha:boolean;prompt:string;negative:
 type Shot={id:string;sceneId:string;localSceneId:string|null;sceneTitle:string;title:string;seconds:number;sequences:Sequence[]};
 type Decision={id:string;sceneId:string;approved:boolean;ready:boolean;reason?:string};
 type Sheet={shots:Shot[];assets:Frame[];summary:{unsupported:number;missing:number;estimatedSeconds:number;estimate:string;exceedsBudget:boolean};budget:number|null;
-  attachments:Record<string,Attachment>;adjustments:Record<string,{speed:number;intensity:number;start?:number;end?:number}>;audio:{id:string;title:string;shotId:string;hasAudio:boolean;kind:string;voice:string}[];approvals:{visuals:boolean;compose:boolean;shots:Decision[]}};
+  landmarks:Record<string,{stale:boolean;autoMouth:boolean;frames?:number;faces?:number;hands?:number;poses?:number;comparisons?:number;observations?:{frame:number|null;message:string}[]}>;attachments:Record<string,Attachment>;adjustments:Record<string,{speed:number;intensity:number;start?:number;end?:number}>;audio:{id:string;title:string;shotId:string;hasAudio:boolean;kind:string;voice:string}[];approvals:{visuals:boolean;compose:boolean;shots:Decision[]}};
 type Preview={seconds:number;shots:(SequenceShot&{playStart:number;playEnd:number;title:string;cues:{start:number;end:number;text:string}[];audio:{src:string;start:number;duration:number;offset:number;gain:number}[]})[]};
 type Scope={sceneId?:string;shotId?:string;sequenceId?:string;frame?:number};
 const media=(id:string)=>'/api/assets/'+encodeURIComponent(id);
@@ -88,7 +88,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
   const [scene,setScene]=useState(''),[shot,setShot]=useState(''),[sequence,setSequence]=useState('');
   const [preview,setPreview]=useState<Preview|null>(null),[upload,setUpload]=useState<{done:number;total:number}|null>(null);
   const sceneIds=new Set(scenes.map(s=>s.id));
-  const relevant=jobs.filter(j=>j.scene_id&&sceneIds.has(j.scene_id)&&/Sequence visuals|Prepare sequence/.test(j.name));
+  const relevant=jobs.filter(j=>j.scene_id&&sceneIds.has(j.scene_id)&&/Sequence visuals|Prepare sequence|Analyze sequence/.test(j.name));
   const active=relevant.find(j=>j.state==='running');
   const current=relevant[0];
   const jobsKey=relevant.slice(0,4).map(j=>[j.id,j.state]).join('|');
@@ -105,6 +105,8 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
   const displayAudio=sheet?.audio.filter(a=>scopedShots.some(q=>q.id===a.shotId)&&(!sequence||sequence===a.id))??[];
   const selectedMotion=scopedShots.flatMap(q=>q.sequences).find(s=>s.id===sequence&&['frames','procedural'].includes(s.method));
   const chosenShot=scopedShots.find(q=>q.sequences.some(s=>s.id===sequence));
+  const character=chosenShot?.sequences.find(s=>s.id===sequence&&s.kind==='character');
+  const report=sheet?.landmarks[sequence];
   const selectedLayer=chosenShot?.sequences.find(s=>s.id===sequence&&['mouth','face','expression','object'].includes(s.kind)&&['frames','static'].includes(s.method));
   const compatibleParents=chosenShot?.sequences.filter(s=>selectedLayer&&s.kind==='character'&&['frames','static'].includes(s.method)&&
     (selectedLayer.kind==='object'||s.subjectId===selectedLayer.subjectId)&&s.start<=selectedLayer.start&&s.end>=selectedLayer.end)??[];
@@ -156,6 +158,15 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
         </>}
         {tab==='Generate Visuals'&&<button type="button" className="primary" disabled={busy||!missing} onClick={()=>generate(scope,missing)}>Generate missing frames</button>}
         {tab==='Prepare Assets'&&<button type="button" className="primary" disabled={busy||!rows.some(a=>a.candidates.length&&!a.candidates[0]?.prepared)} onClick={()=>void act('Preparing frames','/prepare',scope)}>Prepare generated frames</button>}
+        {tab==='Review Artwork'&&character&&<div className="form">
+          <button type="button" disabled={busy} onClick={()=>void act('Analyzing character continuity','/landmarks',{sequenceId:sequence})}>Analyze approved frames locally</button>
+          {report?.stale&&<p>Approved frames changed. Run the analysis again.</p>}
+          {report&&!report.stale&&<>
+            <p>Landmarks in {report.frames} frames: {report.faces} faces, {report.hands} with hand landmarks, and {report.poses} with pose landmarks. Compared with {report.comparisons} face samples from other analyzed shots.</p>
+            {!!report.observations?.length&&<ul>{report.observations.map((o,i)=><li key={i}>{o.frame===null?'Across shots':`Frame ${o.frame}`}: {o.message}</li>)}</ul>}
+            <small>These are continuity hints, not proof of identity consistency.</small>
+          </>}
+        </div>}
         {tab==='Review Artwork'&&sequence&&<details><summary>Frame consistency check</summary>
           {(()=>{
             const compared=rows.map(row=>row.candidates.find(c=>c.id===row.binding?.original_id&&c.prepared)?.prepared??row.candidates.find(c=>c.prepared)?.prepared).filter(x=>x!==null&&x!==undefined);
@@ -222,6 +233,17 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
             <button type="button" disabled={busy} onClick={()=>void act('Resetting motion adjustment','/adjust-motion',{sequenceId:selectedMotion.id,speed:1,intensity:1})}>Reset</button></div>
         </form>}
 
+        {character&&<details><summary>Automatic face and hand tracking</summary>
+          <p>Uses optional installed local landmark models. Analyze approved character frames before tracking overlays.</p>
+          <div className="inline">
+            <button type="button" disabled={busy} onClick={()=>void act('Analyzing character landmarks','/landmarks',{sequenceId:sequence})}>Analyze character landmarks</button>
+            {chosenShot?.sequences.some(s=>s.kind==='dialogue'&&s.subjectId===character.subjectId)&&
+              <button type="button" disabled={busy} onClick={()=>void act('Generating aligned mouth artwork','/landmarks',{sequenceId:sequence,enableMouth:true})}>Generate tracked mouth artwork</button>}
+            {report?.autoMouth&&<button type="button" disabled={busy} onClick={()=>void act('Disabling generated mouth artwork','/disable-mouth',{sequenceId:sequence})}>Disable generated mouth artwork</button>}
+          </div>
+          {report?.stale?<p>Tracking is stale. Analyze the current approved frames again.</p>:report&&
+            <p>{report.faces} face detections, {report.hands} frames with tracked hands. {report.autoMouth?'Generated mouth artwork is enabled; prepare phoneme-timed dialogue and review it in preview.':''}</p>}
+        </details>}
         {selectedLayer&&compatibleParents.length>0&&<details><summary>Attach this layer to a character</summary>
           <form className="form" key={sequence+':'+JSON.stringify(attachment??null)} onSubmit={e=>{
             e.preventDefault();const f=new FormData(e.currentTarget);
@@ -230,9 +252,13 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
               const v=line.split(',').map(x=>x.trim());
               return {x:v.length===2&&v[0]?Number(v[0]):NaN,y:v.length===2&&v[1]?Number(v[1]):NaN};
             });
-            void act('Saving layer attachment','/attach-layer',{sequenceId:sequence,parent:f.get('parent'),x:Number(f.get('x')),y:Number(f.get('y')),scale:Number(f.get('scale')),poses});
+            void act('Saving layer attachment','/attach-layer',{sequenceId:sequence,parent:f.get('parent'),x:Number(f.get('x')),y:Number(f.get('y')),scale:Number(f.get('scale')),track:f.get('track'),poses});
           }}>
             <label>Parent character<select name="parent" defaultValue={attachment?.parent??compatibleParents[0]?.id}>{compatibleParents.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
+            <label>Anchor source<select name="track" defaultValue={attachment?.track??''}><option value="">Manual anchors</option>
+              {selectedLayer.kind==='object'?<><option value="left-hand">Tracked left hand</option><option value="right-hand">Tracked right hand</option></>:
+                <option value={selectedLayer.kind==='mouth'?'mouth':'face'}>{selectedLayer.kind==='mouth'?'Tracked mouth':'Tracked face'}</option>}
+            </select></label>
             <label>Anchor left to right<input name="x" type="range" min={0} max={1} step={.01} defaultValue={attachment?.x??.5}/></label>
             <label>Anchor top to bottom<input name="y" type="range" min={0} max={1} step={.01} defaultValue={attachment?.y??.24}/></label>
             <label>Size relative to character<input name="scale" type="range" min={.01} max={1} step={.01} defaultValue={attachment?.scale??.12}/></label>

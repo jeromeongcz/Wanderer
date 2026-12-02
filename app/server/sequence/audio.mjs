@@ -59,9 +59,10 @@ const mouth=(phone)=>/^(pau|sil|m|b|p)$/.test(phone)?0:/^(ao|ow|uw|uh|w|oy|er)$/
 const viseme=label=>/[AX]/.test(label)?0:/[EF]/.test(label)?2:1;
 export function bindMouth(shot,tracks){
   return {...shot,layers:shot.layers.map(l=>{
-    if(l.kind!=='mouth'||l.frames.length!==3)return l;
+    const auto=Array.isArray(l.autoMouthFrames);
+    if(!auto&&(l.kind!=='mouth'||l.frames.length!==3))return l;
     const lines=tracks.filter(x=>x.kind==='dialogue'&&x.subjectId===l.subjectId&&(x.visemes?.length||x.phones?.length));
     const mouthCues=lines.flatMap(x=>(x.visemes?.length?x.visemes:x.phones).map(([a,b,p])=>({start:x.start+a,end:Math.min(x.start+x.duration,x.start+b),frame:x.visemes?.length?viseme(p):mouth(p)})).filter(c=>c.end>c.start));
-    return mouthCues.length?{...l,mouthCues}:l;
+    return mouthCues.length?(auto?{...l,autoMouthCues:mouthCues}:{...l,mouthCues}):l;
   })};
 }

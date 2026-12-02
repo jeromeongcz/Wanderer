@@ -1,7 +1,9 @@
 export type Crop={x:number;y:number;width:number;height:number;w:number;h:number};
 export type PreparedFrame={src:string;duration:number;crop:Crop;digest:string};
-export type Attachment={parent:string;x:number;y:number;scale:number;poses:({x:number;y:number}|null)[]};
-export type Layer={id:string;kind:string;subjectId:string;start:number;end:number;speed:number;phase:number;loop:boolean;hold:boolean;frames:PreparedFrame[];z:number;index:number;count:number;zoom:number;scroll:number;travel:number;fit:'cover'|'subject'|'close-up'|'overlay';attach?:Attachment;mouthCues?:{start:number;end:number;frame:number}[]};
+type Cue={start:number;end:number;frame:number};
+type MouthPatch={mouth:[number,number];width:number;opening:number;angle:number;skin:[number,number,number];lip:[number,number,number]};
+export type Attachment={parent:string;track?:'face'|'mouth'|'left-hand'|'right-hand';x:number;y:number;scale:number;poses:({x:number;y:number}|null)[]};
+export type Layer={id:string;kind:string;subjectId:string;start:number;end:number;speed:number;phase:number;loop:boolean;hold:boolean;frames:PreparedFrame[];z:number;index:number;count:number;zoom:number;scroll:number;travel:number;fit:'cover'|'subject'|'close-up'|'overlay';attach?:Attachment;mouthCues?:Cue[];autoMouthFrames?:(MouthPatch|null)[];autoMouthExcluded?:[number,number][];autoMouthCues?:Cue[]};
 export type Effect={start:number;end:number;kind:'fog'|'rain'|'snow'|'embers'|'wind'|'water'|'fire'|'shadow'|'light';intensity:number};
 export type SequenceShot={id:string;seconds:number;start:number;end:number;layers:Layer[];camera:{pan:number;tilt:number;zoom:number;shake:number;focus?:number;start:number;end:number};effects:Effect[]};
 export function sequenceFrame(layer:Layer,time:number):PreparedFrame|null{
@@ -17,6 +19,26 @@ export function sequenceFrame(layer:Layer,time:number):PreparedFrame|null{
 }
 const limit=(x:number,min:number,max:number)=>Math.min(max,Math.max(min,x));
 const wrap=(x:number,w:number)=>((x%w)+w)%w;
+/** Rasterize a tracked three-pose mouth patch directly into the shared preview and export canvas. */
+function drawMouthPatch(ctx:CanvasRenderingContext2D,patch:MouthPatch,cue:number,x:number,y:number,w:number,h:number){
+  const width=w*patch.width;
+  if(width<1)return;
+  const radius=width*.78;
+  const opening=Math.min(width*.75,h*patch.opening);
+  const patchHeight=Math.max(width*.38,opening*.88);
+  ctx.save();
+  ctx.translate(x+w*patch.mouth[0],y+h*patch.mouth[1]);ctx.rotate(patch.angle);
+  const rgb=patch.skin.join(','),fill=ctx.createRadialGradient(0,0,.64,0,0,1);
+  fill.addColorStop(0,'rgba('+rgb+',1)');fill.addColorStop(1,'rgba('+rgb+',0)');
+  ctx.save();ctx.scale(radius,patchHeight);ctx.fillStyle=fill;ctx.fillRect(-1,-1,2,2);ctx.restore();
+  const mouthHalf=width*(cue===2?.27:.47),height=width*(cue===0?.046:cue===1?.19:.31);
+  ctx.fillStyle='rgb('+patch.lip.map((c,i)=>Math.round(c*.66+(patch.skin[i]??0)*.12)).join(',')+')';
+  ctx.beginPath();ctx.ellipse(0,0,mouthHalf,height,0,0,Math.PI*2);ctx.fill();
+  if(cue!==0){
+    ctx.fillStyle='rgba(37,14,18,.8)';ctx.beginPath();ctx.ellipse(0,height*.09,mouthHalf*.83,height*.71,0,0,Math.PI*2);ctx.fill();
+  }
+  ctx.restore();
+}
 export function drawSequence(ctx:CanvasRenderingContext2D,w:number,h:number,shot:SequenceShot,images:ReadonlyMap<string,CanvasImageSource>,time:number){
   ctx.fillStyle='#101922';ctx.fillRect(0,0,w,h);
   const cam=shot.camera;
@@ -31,7 +53,9 @@ export function drawSequence(ctx:CanvasRenderingContext2D,w:number,h:number,shot
     if(l.attach){
       const parent=placements.get(l.attach.parent);
       if(!parent)continue;
-      const anchor=l.attach.poses[parent.index]??l.attach;
+      const tracked=l.attach.poses[parent.index];
+      if(l.attach.track&&!tracked)continue;
+      const anchor=tracked??l.attach;
       const height=parent.height*l.attach.scale,width=height*g.width/g.height;
       ctx.drawImage(image,g.x,g.y,g.width,g.height,parent.x+parent.width*anchor.x-width/2,parent.y+parent.height*anchor.y-height/2,width,height);
     }else if(l.fit==='cover'){
@@ -53,8 +77,11 @@ export function drawSequence(ctx:CanvasRenderingContext2D,w:number,h:number,shot
       const x=w*slot-width/2+(progress-.5)*w*l.travel-limit(pan,-w*.12,w*.12);
       const anchor=l.fit==='close-up'?h*.07:(l.fit==='overlay'?h*.70:h*.88)-height;
       const y=anchor-limit(tilt,-h*.07,h*.07);
-      placements.set(l.id,{x,y,width,height,index:l.frames.indexOf(f)});
+      const index=l.frames.indexOf(f);
+      placements.set(l.id,{x,y,width,height,index});
       ctx.drawImage(image,g.x,g.y,g.width,g.height,x,y,width,height);
+      const patch=l.autoMouthFrames?.[index],cue=l.autoMouthCues?.find(c=>c.start<=time&&time<c.end);
+      if(patch&&cue&&!l.autoMouthExcluded?.some(([a,b])=>time>=a&&time<b))drawMouthPatch(ctx,patch,cue.frame,x,y,width,height);
     }
   }
   for(const e of shot.effects){
