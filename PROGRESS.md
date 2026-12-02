@@ -100,3 +100,7 @@ Planning update: AI-PROVIDERS.md specifies three providers, free-only OpenRouter
 
 ## Creative Studio V2
 The five Creative Studio workspaces now share a single versioned production plan. Development was limited to Creative Studio and compatibility adapters. See [CS-01 through CS-12 and verification](ROADMAP-CREATIVE-STUDIO-V2.md). The release branch is `feature/creative-studio-v2`; main was not changed by this work. Live provider acceptance and shot-level production execution remain outside this verified integration.
+
+## Automated sequence production V3
+
+See [the V3 roadmap](ROADMAP-PROMPT-DRIVEN-PRODUCTION.md) for the retained baseline, branch sequence and Forest Journey review gate.
