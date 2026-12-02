@@ -801,4 +801,27 @@ dialog.big-image{width:min(92vw,900px);padding:14px;text-align:center}
 .ac-adopt[open] .ac-pool{margin-top:8px;padding:10px;border:1px solid var(--border);border-radius:12px;background:var(--bg);max-width:min(560px,80vw)}
 .ac-model select{min-height:38px}
 @media(max-width:760px){.ac-body{grid-template-columns:1fr}.ac-preview{aspect-ratio:4/3;max-height:260px}}
-.ac-adopt[open]{flex:1 1 100%}
+
+/* asset card 2, polish */
+.asset-card2{box-shadow:0 14px 34px -26px #000;transition:box-shadow .2s,border-color .2s}
+.asset-card2:hover{border-color:color-mix(in srgb,var(--accent) 55%,var(--border));box-shadow:0 18px 40px -24px var(--accent)}
+.ac-head{padding:12px 16px;background:linear-gradient(100deg,color-mix(in srgb,var(--accent) 18%,transparent),transparent 70%)}
+.ac-head .asset-group-icon{width:30px;height:30px;border-radius:10px}
+.ac-body{grid-template-columns:270px minmax(0,1fr);gap:22px;padding:16px}
+.ac-preview{border-radius:16px;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 25%,transparent),0 12px 30px -18px #000}
+.ac-preview:not(:disabled):hover{transform:translateY(-1px)}
+.ac-side{gap:14px}
+.ac-section{display:grid;gap:9px;padding:12px 14px;border:1px solid var(--border);border-radius:14px;background:color-mix(in srgb,var(--bg) 40%,transparent)}
+.ac-section h4{margin:0;display:flex;align-items:center;gap:8px;font-size:11px;font-weight:750;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.ac-desc{margin:0;line-height:1.5}.ac-none{margin:0}
+.ac-thumb{width:74px;height:98px;border-radius:12px}
+.ac-thumb.on{border-color:var(--accent);box-shadow:0 6px 16px -8px var(--accent)}
+.ac-tick{position:absolute;right:4px;top:4px;display:grid;place-items:center;width:18px;height:18px;border-radius:50%;background:var(--good);color:#06130c}
+.ac-alpha{position:absolute;left:4px;bottom:4px;padding:1px 5px;border-radius:6px;font-size:9px;font-weight:800;background:#000a;color:#fff}
+.ac-controls{align-items:center;gap:8px}
+.ac-adopt{position:relative;display:inline-block;flex:0 0 auto}
+.ac-adopt summary{min-height:40px}
+.ac-adopt[open]{flex:1 1 100%;order:5}
+.ac-adopt[open] .ac-pool{margin-top:8px;padding:10px;border:1px solid var(--border);border-radius:12px;background:var(--bg)}
+.ac-settings .ac-controls{gap:14px}
+@media(max-width:760px){.ac-body{grid-template-columns:1fr}}
