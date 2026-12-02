@@ -109,3 +109,4 @@ The five Creative Studio workspaces now share a single versioned production plan
 - Voice & Audio adds local, non-destructive per-slot trims, start alignment, mute, and on-demand waveforms. Captions and prepared mouth shapes follow the same source clock in previews and native HyperFrames export.
 - Voice & Audio also supports a separate timed dialogue lane that preserves narration and source recordings. Speaker labels and editable captions pass into the native export; live multiple-voice synthesis and imported-dialogue lip sync remain open.
 - Installed Flite dialogue voices can be selected per line and reused; one prepared mouth per shot can follow phoneme timing for a chosen generated dialogue speaker. Imported recordings remain manual.
+- Multiple prepared mouths can now follow separate generated speakers in the same shot. Verified both character mouths in the actual native export; older one-mouth setups remain compatible.

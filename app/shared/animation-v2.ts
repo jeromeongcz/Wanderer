@@ -19,7 +19,9 @@ export type Attachment={child:string;parent:string};
 export type PoseCue={time:number;source:string};
 export type PoseTrack={target:string;cues:PoseCue[]};
 export type LipSync={target:string;open:string;round?:string;speaker?:string};
-export type CharacterSetup={attachments:Attachment[];poses:PoseTrack[];lipSync?:LipSync};
+export type CharacterSetup={attachments:Attachment[];poses:PoseTrack[];lipSync?:LipSync;mouths?:LipSync[]};
+export const maxMouthBindings=16;
+export const mouthBindings=(setup?:CharacterSetup)=>setup?.mouths??(setup?.lipSync?[setup.lipSync]:[]);
 type SpeechFrame={sound?:SceneSound;time:number};
 export type AnimationSpec={seconds:number;fps:24|30;tracks:Track[];effects:Effect[];character?:CharacterSetup};
 export type AnimationRecord={doc:AnimationSpec;version:number;composition:Composition;visualVersion:number;artApproved:boolean;approvedVersion:number|null;stale:boolean;
@@ -80,7 +82,7 @@ export function poseTrack(track:Track|undefined,t:number):Transform{
 }
 export function animationAssetIds(doc:Composition,animation?:AnimationSpec|null){
   const setup=animation?.character,used=new Set(setup?.poses.flatMap(p=>p.cues.map(c=>c.source)));
-  if(setup?.lipSync){used.add(setup.lipSync.open);if(setup.lipSync.round)used.add(setup.lipSync.round);}
+  for(const lip of mouthBindings(setup)){used.add(lip.open);if(lip.round)used.add(lip.round);}
   return [...new Set(doc.layers.filter(l=>l.visible||used.has(l.id)).map(l=>l.assetId))];
 }
 export function composePose(doc:Composition,animation:AnimationSpec,t:number,aspect=1,solo?:string,speech?:SpeechFrame):Composition{
@@ -89,15 +91,21 @@ export function composePose(doc:Composition,animation:AnimationSpec,t:number,asp
   const byId=new Map(doc.layers.map(l=>[l.id,l]));
   const parents=new Map(animation.character?.attachments.map(a=>[a.child,a.parent]));
   const poses=new Map(animation.character?.poses.map(p=>[p.target,p.cues]));
-  const lip=animation.character?.lipSync;
-  const mouth=lip&&speech?speechMouthAt(speech.sound,speech.time,lip.speaker):null;
+  const mouths=new Map(mouthBindings(animation.character).map(lip=>[lip.target,lip]));
+  const speechShapes=new Map<string|undefined,ReturnType<typeof speechMouthAt>>();
+  const mouthFor=(speaker?:string)=>{
+    if(!speech)return undefined;
+    if(!speechShapes.has(speaker))speechShapes.set(speaker,speechMouthAt(speech.sound,speech.time,speaker));
+    return speechShapes.get(speaker);
+  };
   const cache=new Map<string,{layer:Layer;factor:number;angle:number;alpha:number;shown:boolean}>();
   const evaluate=(base:Layer,seen=new Set<string>()):NonNullable<ReturnType<typeof cache.get>>=>{
     const saved=cache.get(base.id);if(saved)return saved;
     const move=poseTrack(active.get(base.id),t);
     let choice:PoseCue|undefined;
     for(const cue of poses.get(base.id)??[]){if(cue.time>t+1e-8)break;choice=cue;}
-    const sourceId=lip?.target===base.id&&mouth?(mouth.open<.22?base.id:mouth.width<.79?lip.round??lip.open:lip.open):choice?.source;
+    const lip=mouths.get(base.id),mouth=lip?mouthFor(lip.speaker):undefined;
+    const sourceId=lip&&mouth?(mouth.open<.22?base.id:mouth.width<.79?lip.round??lip.open:lip.open):choice?.source;
     const source=sourceId?byId.get(sourceId):undefined;
     const original={...base,assetId:source?.assetId??base.assetId,crop:source?source.crop:base.crop};
     const entry={layer:{...original,x:base.x+move.x,y:base.y+move.y},factor:move.scale,

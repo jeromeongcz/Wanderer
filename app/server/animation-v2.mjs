@@ -1,7 +1,7 @@
 import {dialogueLength,hasMouthTiming} from '../shared/sound.ts';
 import {createHash} from 'node:crypto';
 import {CreativeError} from './creative/providers.mjs';
-import {boundaries,defaultTimeline,easings,effectsV2,inspectAnimation,neutral} from '../shared/animation-v2.ts';
+import {boundaries,defaultTimeline,easings,effectsV2,inspectAnimation,maxMouthBindings,mouthBindings,neutral} from '../shared/animation-v2.ts';
 const fail=(status,message)=>{throw new CreativeError(status,message);};
 const invalid=field=>fail(400,'Invalid '+field+'.');
 const chosen=(x,allowed,field)=>allowed.includes(x)?x:invalid(field);
@@ -94,22 +94,26 @@ export function validateAnimationV2(raw,seconds,composition,previous=null){
     });
     if(new Set(poses.map(p=>p.target)).size!==poses.length)invalid('duplicate pose track');
     if(poses.reduce((n,p)=>n+p.cues.length,0)>256)invalid('pose cue budget');
-    let lipSync;
-    if(c.lipSync!==undefined){
-      const target=layers.get(c.lipSync?.target);
-      const checkSource=id=>{
-        const source=layers.get(id);
+    function mouth(raw){
+      const target=layers.get(raw?.target);
+      if(!canAttach(target)||target.kind!=='Character')invalid('lip-sync target; choose a visible character mouth layer');
+      const checkSource=sourceId=>{
+        const source=layers.get(sourceId);
         if(!source||source.visible||source.kind!==target.kind||source.identityId!==target.identityId)invalid('lip-sync source; choose a hidden mouth image of the same kind and identity');
         return source.id;
       };
-      if(!canAttach(target)||target.kind!=='Character')invalid('lip-sync target; choose a visible character mouth layer');
-      const open=checkSource(c.lipSync.open),round=c.lipSync.round===undefined?undefined:checkSource(c.lipSync.round);
+      const open=checkSource(raw.open),round=raw.round===undefined?undefined:checkSource(raw.round);
       if(round===open)invalid('distinct open and rounded mouth images');
       if(poses.some(p=>p.target===target.id))invalid('remove manual pose cues from the lip-sync mouth layer first');
-      const speaker=c.lipSync.speaker===undefined?undefined:text(c.lipSync.speaker,'dialogue speaker');
-      lipSync={target:target.id,open,...(round?{round}:{}),...(speaker?{speaker}:{})};
+      const speaker=raw.speaker===undefined?undefined:text(raw.speaker,'dialogue speaker');
+      return {target:target.id,open,...(round?{round}:{}),...(speaker?{speaker}:{})};
     }
-    if(attachments.length||poses.length||lipSync)character={attachments,poses,...(lipSync?{lipSync}:{})};
+    if(c.lipSync!==undefined&&c.mouths!==undefined)invalid('conflicting lip-sync formats');
+    const lipSync=c.lipSync===undefined?undefined:mouth(c.lipSync);
+    const mouths=c.mouths===undefined?[]:array(c.mouths,maxMouthBindings,'mouth bindings').map(mouth);
+    if(new Set(mouths.map(m=>m.target)).size!==mouths.length)invalid('duplicate mouth target');
+    if(attachments.length||poses.length||lipSync||mouths.length)
+      character={attachments,poses,...(lipSync?{lipSync}:{}),...(mouths.length?{mouths}:{})};
   }
   return {seconds,fps:chosen(raw.fps,[24,30],'frame rate'),tracks,effects,...(character?{character}:{})};
 }
@@ -166,8 +170,8 @@ export function createAnimationV2({store,creative,visualProduction,sound,publish
       validateAnimationV2(before.doc,c.seconds,before.composition);
       if(c.sceneAudio.dialogue?.some(clip=>clip.start+dialogueLength(clip)>(c.plan?.seconds??c.seconds)+.01))
         fail(409,'A dialogue clip extends past the end of this scene. Shorten it or move it earlier in Voice & Audio.');
-      if(before.doc.character?.lipSync&&!hasMouthTiming(c.sceneAudio,before.doc.character.lipSync.speaker))
-        fail(409,'Lip sync needs speech timing. Generate local narration or a dialogue clip for the selected speaker.');
+      const unlinked=mouthBindings(before.doc.character).find(m=>!hasMouthTiming(c.sceneAudio,m.speaker));
+      if(unlinked)fail(409,'Lip sync needs speech timing for '+(unlinked.speaker??'local narration')+'. Generate the source or unlink that mouth.');
       if(!inspectAnimation(before.composition,before.doc).some(x=>x.visible>0))fail(409,'All artwork is hidden or outside the frame.');
       if(body.confirm!==true)fail(400,'Confirm the visual and timing review before approving.');
       run('UPDATE animation_head_v2 SET approved_version=?,signature=? WHERE scene_id=? AND shot_id=?',before.version,c.sig,scene,shot);

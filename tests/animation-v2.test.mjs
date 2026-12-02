@@ -85,6 +85,24 @@ test('mouth sprites follow only the selected generated speaker and trimmed sourc
   assert.equal(frame(.8),'closed');
   assert.equal(frame(2.13),'closed','another speaker must not trigger this mouth');
 });
+test('one shot evaluates two independent mouth bindings and stages both hidden forms',()=>{
+  const layer=(id,visible)=>({...draftLayer(id,id,'Character'),id,visible});
+  const art={layers:[layer('guide',true),layer('traveler',true),layer('guide-open',false),layer('traveler-open',false),layer('unused',false)]};
+  const mouths=[{target:'guide',open:'guide-open',speaker:'Guide'},{target:'traveler',open:'traveler-open',speaker:'Traveler'}];
+  const doc=validateAnimationV2({...defaultTimeline(4),character:{attachments:[],poses:[],mouths}},4,art);
+  const clip={id:'clip',asset_id:'voice',speaker:'Guide',caption:'Up.',start:1,sourceIn:.2,sourceOut:.6,gain:1};
+  const sound={spec:defaultSound,tracks:[],dialogue:[clip,{...clip,speaker:'Traveler',start:2}],
+    dialoguePhonemes:{voice:[[0,.23,'pau'],[.23,.45,'aa'],[.45,.65,'pau']]}};
+  const frame=time=>composePose(art,doc,time,1,undefined,{sound,time}).layers.slice(0,2).map(x=>x.assetId);
+  assert.deepEqual(frame(1.13),['guide-open','traveler']);
+  assert.deepEqual(frame(2.13),['guide','traveler-open']);
+  assert.deepEqual(frame(3),['guide','traveler']);
+  assert.deepEqual(animationAssetIds(art,doc),['guide','traveler','guide-open','traveler-open']);
+  assert.throws(()=>validateAnimationV2({...doc,character:{...doc.character,mouths:[mouths[0],mouths[0]]}},4,art),/duplicate mouth target/);
+  assert.throws(()=>validateAnimationV2({...doc,character:{...doc.character,lipSync:mouths[0]}},4,art),/conflicting lip-sync formats/);
+  const legacy=validateAnimationV2({...doc,character:{attachments:[],poses:[],lipSync:mouths[0]}},4,art);
+  assert.deepEqual(legacy.character.lipSync,mouths[0]);
+});
 test('camera presets produce keyframes; seeded effect look uses validated local time and easing',()=>{
   const art={layers:[draftLayer('bg','Moonlit ridge','Background')]};
   const fx={id:'f',effect:'Fog',start:1,end:4,seed:11,intensity:0,speed:1,angle:0,opacity:0,color:'#ddddff',plane:'front',
@@ -170,8 +188,16 @@ test('layered shot reapproval and actual export queue manifest',async t=>{
     const front=[headArt,await mouthArt('closed',40,5),await mouthArt('open',37,24),await mouthArt('rounded',22,28)];
     for(const [i,asset] of front.entries()){
       const base=draftLayer(asset,['Moon spirit','Closed mouth','Open mouth','Rounded mouth'][i],'Character');
-      layers.push({...base,x:.53,y:i===0?.51:.556,width:i===0?.23:.092,height:i===0?.40:.14,visible:i<2,depth:.38});
+      layers.push({...base,x:.34,y:i===0?.51:.556,width:i===0?.23:.092,height:i===0?.40:.14,visible:i<2,depth:.38});
     }
+    const other=await upload('sun-spirit.png',sprite((x,y)=>{
+      if(!ellipse(x,y,64,65,59,59))return [0,0,0,0];
+      if(ellipse(x,y,48,51,5,8)||ellipse(x,y,80,51,5,8))return [85,39,13,255];
+      const v=Math.max(0,1-Math.hypot((x-47)/100,(y-38)/100));
+      return [180+v*54,105+v*105,51+v*89,255];
+    }));
+    layers.push({...layers[4],id:crypto.randomUUID(),assetId:other,title:'Sun spirit',x:.66},
+      {...layers[5],id:crypto.randomUUID(),title:'Sun closed mouth',x:.66});
   }
   const a=await req(path+'/visual-composition',{op:'save',version:0,shot,doc:{layers}});
   assert.equal(a.status,200,JSON.stringify(a.data));
@@ -266,10 +292,13 @@ test('layered shot reapproval and actual export queue manifest',async t=>{
     const unmatched=await req(animation,{op:'save',shot,version,visualVersion:a.data.version,doc});
     assert.equal(unmatched.status,200,JSON.stringify(unmatched.data));version=unmatched.data.version;
     assert.match((await approve()).data.error,/needs speech timing/);
-    doc.character.lipSync.speaker='Traveler';
+    doc.character.mouths=[{...doc.character.lipSync,speaker:'Guide'},{target:layers[9].id,open:layers[6].id,round:layers[7].id,speaker:'Traveler'}];
+    delete doc.character.lipSync;
+    doc.character.attachments.push({child:layers[9].id,parent:layers[8].id});
+    doc.tracks.push(track(layers[8].id,seconds,{rotation:-7,x:-.021}));
     const linked=await req(animation,{op:'save',shot,version,visualVersion:a.data.version,doc});
     assert.equal(linked.status,200,JSON.stringify(linked.data));version=linked.data.version;
-    assert.equal(linked.data.doc.character.lipSync.speaker,'Traveler');
+    assert.deepEqual(linked.data.doc.character.mouths.map(m=>m.speaker),['Guide','Traveler']);
     assert.ok(linked.data.sound.dialoguePhonemes[dialogue[1].asset_id].length);
     assert.equal(prev.data.doc.character.lipSync.speaker,undefined);
   }

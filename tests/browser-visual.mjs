@@ -70,6 +70,13 @@ try{
   await builder.getByRole('button',{name:'Duplicate layer'}).click();
   await builder.getByLabel('Layer name').fill('Foliage pose source');
   await builder.getByRole('checkbox',{name:'Visible',exact:true}).uncheck();
+  for(const title of ['Guide mouth','Traveler mouth','Test open-mouth image']){
+    await builder.getByLabel('Add approved asset').selectOption(entry.id);
+    await builder.getByLabel('Layer name').fill(title);
+    await builder.getByLabel('Layer category').selectOption('Character');
+    await builder.getByLabel('Scale',{exact:true}).fill('.2');
+    if(title==='Test open-mouth image')await builder.getByRole('checkbox',{name:'Visible',exact:true}).uncheck();
+  }
   await builder.getByRole('button',{name:'Save composition'}).click();
   await builder.getByText('Composition saved.',{exact:true}).waitFor();
   const edited=await canvas.evaluate(c=>c.toDataURL());
@@ -152,6 +159,21 @@ try{
     const audio=page.getByLabel('Audition selected dialogue recording',{exact:true});
     await audio.evaluate(el=>{el.muted=true;return el.play();});
     await audio.evaluate(el=>el.pause());
+    await animations.getByRole('tab',{name:'Character Animation'}).click();
+    const actor=motion.getByLabel('Character or object layer',{exact:true});
+    await actor.selectOption({label:'Guide mouth'});
+    await motion.getByText('Prepared mouth lip sync',{exact:true}).click();
+    await motion.getByLabel('Open-mouth image',{exact:true}).selectOption({label:'Test open-mouth image'});
+    await motion.getByLabel('Lip-sync source',{exact:true}).selectOption('Speaker 2');
+    await actor.selectOption({label:'Traveler mouth'});
+    await motion.getByLabel('Open-mouth image',{exact:true}).selectOption({label:'Test open-mouth image'});
+    await motion.getByLabel('Lip-sync source',{exact:true}).selectOption('Speaker 2');
+    await motion.getByText(/2 of 16 mouths linked/).waitFor();
+    await motion.getByRole('button',{name:'Save animation version'}).click();
+    await motion.getByText('Animation saved.',{exact:true}).waitFor();
+    const stored=await call('/scenes/'+scene.id+'/animation-v2?shot='+p.shots[0].id);
+    assert.equal(stored.doc.character.mouths.length,2);
+
   }else{
     await page.getByText('No supported local English voices were found.',{exact:false}).waitFor();
   }
