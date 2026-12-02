@@ -33,7 +33,7 @@ function checkSampling(s,name){
  * One generation at a time, shared with video rendering through the heavy-job lock. Results are saved as drafts;
  * nothing replaces a scene picture or enters the library until the user chooses it.
  */
-export function createImageGen({store,media,publish,lock,exporter=null,clientOptions={},recoverTimeoutMs=3000}){
+export function createImageGen({store,media,publish,lock,requirements=null,exporter=null,clientOptions={},recoverTimeoutMs=3000}){
   const {get,all,run,tx}=store;
   store.exec(`
     CREATE TABLE IF NOT EXISTS imagegen_settings (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL);
@@ -46,6 +46,8 @@ export function createImageGen({store,media,publish,lock,exporter=null,clientOpt
       state TEXT NOT NULL, meta TEXT NOT NULL, created INTEGER NOT NULL
     );
   `);
+  // Results can belong to a requirement in the project's asset list (added after the first release; idempotent).
+  if(!all('PRAGMA table_info(imagegen_results)').some(c=>c.name==='requirement_id'))store.exec('ALTER TABLE imagegen_results ADD COLUMN requirement_id TEXT');
   const active=new Map();
   let closing=false;
   const jobIds=()=>new Set(all('SELECT job_id FROM imagegen_jobs').map(x=>x.job_id));
@@ -141,89 +143,160 @@ export function createImageGen({store,media,publish,lock,exporter=null,clientOpt
     const seed=body.seed===undefined||body.seed===null?randomInt(1,2**32):number(body.seed,0,2**32-1,'Seed',true);
     const sampling=checkSampling({...s.models[model],...(body.sampling??{})},models[model].label);
     const [width,height]=dimensions(quality,project.format,kind);
-    return {scene,project,req:{model,kind,quality,positive,negative,count,seed,width,height,...sampling}};
+    return {scene,project,item:{sceneId:scene.id,requirementId:null,name:null,model,kind,quality,positive,negative,count,seed,width,height,...sampling}};
+  }
+
+  // ---- the project's asset list: batch planning ----
+  const hasImages=r=>!!r.chosen_asset_id||!!get("SELECT id FROM imagegen_results WHERE requirement_id=? AND state!='discarded'",r.id);
+  function requirementPrompt(r,model,project){
+    const link=get('SELECT position FROM creative_links WHERE scene_id=?',r.scenes[0]);
+    const plan=get('SELECT * FROM creative_plans WHERE project_id=?',r.project_id);
+    const draft=plan?.draft?JSON.parse(plan.draft):null;
+    const config=plan?.config?JSON.parse(plan.config):{};
+    const shot=link&&draft?.scenes[link.position];
+    const built=buildPrompts(model,{kind:r.kind,environment:r.description||r.name,object:r.description||r.name,art:shot?.art??'',shot:'',
+      characters:r.kind==='character'?[{name:r.name,description:r.description||r.name}]:[],style:config.style??''});
+    return {positive:r.prompt??built.positive,negative:r.negative??built.negative};
+  }
+  function itemFor(r,{quality,count,project,s}){
+    const model=r.model??s.roleDefaults[r.kind];
+    const scenes=all('SELECT id FROM scenes WHERE project_id=? ORDER BY created,rowid',project.id).map(x=>x.id);
+    const sceneId=r.scenes.find(id=>scenes.includes(id))??scenes[0];
+    if(!sceneId)throw err(409,'Add a scene first. Generated images are saved to a scene.','no_scene');
+    const [width,height]=dimensions(quality,project.format,r.kind);
+    return {sceneId,requirementId:r.id,name:r.name,model,kind:r.kind,quality,count,seed:randomInt(1,2**32),width,height,
+      ...requirementPrompt(r,model,project),...checkSampling(s.models[model],models[model].label)};
+  }
+  /** What a batch would generate: items grouped by model (so each ~7 GB checkpoint loads once), the image count and a measured time estimate. */
+  function planBatch(projectId,body){
+    const project=get('SELECT * FROM projects WHERE id=?',projectId);
+    if(!project)throw err(404,'Project not found.');
+    if(!requirements)throw err(501,'The asset list is not available.');
+    const s=settings();
+    const quality=body.quality===undefined?s.quality:body.quality;
+    if(!qualities.includes(quality))throw err(400,'Choose Draft or High quality.');
+    const count=body.count===undefined?1:number(body.count,1,3,'Candidates per asset',true);
+    const rows=requirements.list().filter(r=>r.project_id===projectId);
+    let chosen;
+    if(body.scope==='selected'){
+      if(!Array.isArray(body.requirementIds)||!body.requirementIds.length||body.requirementIds.length>40)throw err(400,'Choose which assets to generate.');
+      chosen=body.requirementIds.map(id=>rows.find(r=>r.id===id)??(()=>{throw err(404,'Asset not found.');})());
+    }else if(body.scope==='scene'){
+      if(typeof body.sceneId!=='string')throw err(400,'Choose a scene.');
+      chosen=rows.filter(r=>r.scenes.includes(body.sceneId)&&!hasImages(r)&&(r.required||body.includeOptional===true));
+    }else if(body.scope==='missing'||body.scope===undefined){
+      chosen=rows.filter(r=>!hasImages(r)&&(r.required||body.includeOptional===true));
+    }else throw err(400,'Choose selected, scene or missing assets.');
+    if(!chosen.length)throw err(409,'Nothing to generate: every asset already has images.','nothing');
+    const items=chosen.map(r=>itemFor(r,{quality,count,project,s})).sort((a,b)=>modelIds.indexOf(a.model)-modelIds.indexOf(b.model));
+    const byModel={};for(const i of items)byModel[i.model]=(byModel[i.model]??0)+i.count;
+    const avg=averages();
+    const known=Object.keys(byModel).every(m=>avg[`${m}:${quality}`]!==undefined);
+    const estimateSeconds=known?Object.entries(byModel).reduce((sum,[m,n])=>sum+n*avg[`${m}:${quality}`],0):null;
+    return {items,images:items.reduce((n,i)=>n+i.count,0),byModel,swaps:Math.max(0,Object.keys(byModel).length-1),estimateSeconds,quality,
+      assets:items.map(i=>({requirementId:i.requirementId,name:i.name,kind:i.kind,model:i.model,count:i.count}))};
   }
 
   function setProgress(job,total,done,stage){
     run('UPDATE jobs SET done=?,total=?,stage=?,updated=? WHERE id=?',done,total,stage,Date.now(),job);lock.beat(job);publish();
   }
-  async function saveImage({job,scene,req,index,promptId,bytes,seconds,version}){
+  async function saveImage({job,item,index,promptId,bytes,seconds,version}){
     let info;
-    try{info=validatePng(bytes,{expect:{width:req.width,height:req.height}});}
+    try{info=validatePng(bytes,{expect:{width:item.width,height:item.height}});}
     catch(e){if(e instanceof ImageError)throw err(502,`ComfyUI returned an image that failed validation: ${e.message}`,'bad_image');throw e;}
+    const {scene}=projectOf(item.sceneId);
     const key=randomUUID(),file=join(media,key),staged=file+'.part';
     const fd=await open(staged,'wx',0o600);
     try{await fd.writeFile(bytes);await fd.sync();}finally{await fd.close();}
     await rename(staged,file);
-    const seed=req.seed+index,label=models[req.model].label;
-    const meta={model:req.model,label,kind:req.kind,quality:req.quality,seed,width:info.width,height:info.height,steps:req.steps,cfg:req.cfg,
-      sampler:req.sampler,scheduler:req.scheduler,positive:req.positive,negative:req.negative,seconds,promptId,comfyVersion:version,alpha:info.alpha,
-      flags:req.kind==='character'&&!info.alpha?['Has a background (not transparent)']:[],
+    const seed=item.seed+index,label=models[item.model].label;
+    const meta={model:item.model,label,kind:item.kind,quality:item.quality,seed,width:info.width,height:info.height,steps:item.steps,cfg:item.cfg,
+      sampler:item.sampler,scheduler:item.scheduler,positive:item.positive,negative:item.negative,seconds,promptId,comfyVersion:version,alpha:info.alpha,
+      name:item.name,flags:item.kind==='character'&&!info.alpha?['Has a background (not transparent)']:[],
       rights:`Generated locally with ${label}. Check the model license before publishing.`};
     try{
       tx(()=>{
         const now=Date.now();
-        run('INSERT INTO assets VALUES (?,?,?,?,?,?)',key,scene.id,`${label} ${info.width}×${info.height} seed ${seed}.png`,'image/png',bytes.length,now);
-        run("INSERT INTO imagegen_results VALUES (?,?,?,?,'candidate',?,?)",key,job,scene.id,scene.project_id,JSON.stringify(meta),now);
+        run('INSERT INTO assets VALUES (?,?,?,?,?,?)',key,scene.id,`${item.name??label} ${info.width}×${info.height} seed ${seed}.png`,'image/png',bytes.length,now);
+        run("INSERT INTO imagegen_results (id,job_id,scene_id,project_id,state,meta,created,requirement_id) VALUES (?,?,?,?,'candidate',?,?,?)",
+          key,job,scene.id,scene.project_id,JSON.stringify(meta),now,item.requirementId);
         run('UPDATE projects SET updated=? WHERE id=?',now,scene.project_id);
+        if(item.requirementId)requirements?.setError(item.requirementId,null);
       });
     }catch(e){await rm(file,{force:true}).catch(()=>{});throw e;}
     return key;
   }
+  // Failures of one image (a bad render, a rejected workflow) are recorded on that asset and the batch carries on.
+  // Losing the connection, cancelling or shutting down always stops the whole batch.
+  const itemFailure=e=>e instanceof ImageError||(e instanceof ImageGenError&&['failed','no_image','bad_image','job_lost','image_gone','rejected'].includes(e.code));
 
-  async function runJob(job,sceneId,req,{resume=null,comfy=client(),version='unknown'}={}){
+  async function runJob(job,req,{resume=null,comfy=client(),version='unknown'}={}){
     const controller=new AbortController(),task={controller,promise:null,promptId:null};
     active.set(job,task);
-    const {scene}=projectOf(sceneId);
     const clientId=get('SELECT client_id FROM imagegen_jobs WHERE job_id=?',job).client_id;
-    const total=req.count*req.steps;
+    // One flat list of images: each asset in turn, its candidates one after another.
+    const tasks=req.items.flatMap(item=>Array.from({length:item.count},(_,c)=>({item,c})));
+    const total=tasks.reduce((n,x)=>n+x.item.steps,0);
     const beat=setInterval(()=>lock.beat(job),15_000);
-    let saved=0;
+    let saved=0;const failures=[];
     task.promise=(async()=>{
       try{
-        for(let i=resume?.index??0;i<req.count;i++){
+        let offset=tasks.slice(0,resume?.index??0).reduce((n,x)=>n+x.item.steps,0);
+        for(let i=resume?.index??0;i<tasks.length;i++){
           controller.signal.throwIfAborted();
-          const promptId=resume&&i===resume.index?resume.promptId:randomUUID();
+          const {item,c}=tasks[i];
+          const resumed=!!(resume&&i===resume.index);
+          const promptId=resumed?resume.promptId:randomUUID();
           task.promptId=promptId;
           run('UPDATE imagegen_jobs SET current_index=?,prompt_id=? WHERE job_id=?',i,promptId,job);
-          const label=`Image ${i+1} of ${req.count} · ${models[req.model].label}`;
+          const label=`Image ${i+1} of ${tasks.length} · ${item.name?item.name+' · ':''}${models[item.model].label}`;
           const started=Date.now();
-          // The progress channel opens first so no early step is missed; it follows this one image.
-          const listener=comfy.listen({promptId,clientId,onProgress:(value,max)=>
-            setProgress(job,total,i*req.steps+Math.min(req.steps,Math.round(value/max*req.steps)),`${label} · step ${value} of ${max}`)});
-          let outcome;
           try{
-            await listener.opened;
-            if(!(resume&&i===resume.index)){
-              const workflow=buildWorkflow({checkpoint:req.checkpoint,positive:req.positive,negative:req.negative,width:req.width,height:req.height,
-                seed:req.seed+i,steps:req.steps,cfg:req.cfg,sampler:req.sampler,scheduler:req.scheduler});
-              setProgress(job,total,i*req.steps,`${label} · queued in ComfyUI`);
-              await submitSafely({comfy,workflow,promptId,clientId,signal:controller.signal});
-            }
-            setProgress(job,total,i*req.steps,`${label} · sampling`);
-            outcome=await watchSafely({comfy,promptId,clientId,signal:controller.signal,listener});
-          }finally{listener.close();}
-          if(outcome.status==='cancelled')throw controller.signal.reason??err(409,'The image was cancelled in ComfyUI.','cancelled');
-          if(outcome.status!=='completed')throw err(502,`ComfyUI could not generate the image${outcome.error?`: ${String(outcome.error).slice(0,160)}`:'.'}`,'failed');
-          setProgress(job,total,(i+1)*req.steps,`${label} · saving`);
-          const {images,error}=await comfy.result(promptId);
-          if(!images.length)throw err(502,error?`ComfyUI reported an error: ${String(error).slice(0,160)}`:'ComfyUI finished without an image.','no_image');
-          // PreviewImage output lives in ComfyUI's temp folder, so it is fetched and persisted right away.
-          const bytes=await comfy.fetchImage(images[0]);
-          await saveImage({job,scene,req,index:i,promptId,bytes,seconds:Math.round((Date.now()-started)/1000),version});
-          saved++;
-          if(resume)break;
+            // The progress channel opens first so no early step is missed; it follows this one image.
+            const listener=comfy.listen({promptId,clientId,onProgress:(value,max)=>
+              setProgress(job,total,offset+Math.min(item.steps,Math.round(value/max*item.steps)),`${label} · step ${value} of ${max}`)});
+            let outcome;
+            try{
+              await listener.opened;
+              if(!resumed){
+                const workflow=buildWorkflow({checkpoint:item.checkpoint,positive:item.positive,negative:item.negative,width:item.width,height:item.height,
+                  seed:item.seed+c,steps:item.steps,cfg:item.cfg,sampler:item.sampler,scheduler:item.scheduler});
+                setProgress(job,total,offset,`${label} · queued in ComfyUI`);
+                await submitSafely({comfy,workflow,promptId,clientId,signal:controller.signal});
+              }
+              setProgress(job,total,offset,`${label} · sampling`);
+              outcome=await watchSafely({comfy,promptId,clientId,signal:controller.signal,listener});
+            }finally{listener.close();}
+            if(outcome.status==='cancelled')throw controller.signal.reason??err(409,'The image was cancelled in ComfyUI.','cancelled');
+            if(outcome.status!=='completed')throw err(502,`ComfyUI could not generate the image${outcome.error?`: ${String(outcome.error).slice(0,160)}`:'.'}`,'failed');
+            setProgress(job,total,offset+item.steps,`${label} · saving`);
+            const {images,error}=await comfy.result(promptId);
+            if(!images.length)throw err(502,error?`ComfyUI reported an error: ${String(error).slice(0,160)}`:'ComfyUI finished without an image.','no_image');
+            // PreviewImage output lives in ComfyUI's temp folder, so it is fetched and persisted right away.
+            const bytes=await comfy.fetchImage(images[0]);
+            await saveImage({job,item,index:c,promptId,bytes,seconds:Math.round((Date.now()-started)/1000),version});
+            saved++;
+          }catch(e){
+            if(!itemFailure(e)||controller.signal.aborted||closing)throw e;
+            failures.push({name:item.name,message:e.message});
+            if(item.requirementId)requirements?.setError(item.requirementId,e.message);
+          }
+          offset+=item.steps;
+          if(resumed)break;
         }
+        if(!saved&&failures.length)throw err(502,failures[0].message,'failed');
         const now=Date.now();
+        const note=failures.length?`${saved} saved, ${failures.length} failed: ${failures.slice(0,2).map(f=>`${f.name??'image'} (${f.message})`).join('; ')}`:
+          resume&&saved<tasks.length?`Resumed after a restart. ${saved} of ${tasks.length} images were saved; start again for the rest.`:null;
         tx(()=>{
-          run("UPDATE jobs SET state='completed',stage='Saved',done=total,updated=?,detail=? WHERE id=?",now,
-            resume&&saved<req.count?`Resumed after a restart. ${saved} of ${req.count} images were saved; start again for the rest.`:null,job);
-          notice(job,'Local image ready',`${saved} image${saved===1?'':'s'} saved as drafts for ${scene.title}. Use one in the scene or save it to the library.`);
+          run("UPDATE jobs SET state='completed',stage='Saved',done=total,updated=?,detail=? WHERE id=?",now,note,job);
+          notice(job,'Local images ready',`${saved} image${saved===1?'':'s'} saved as drafts${failures.length?`, ${failures.length} failed`:''}. Choose the ones to keep.`);
         });
       }catch(e){
         if(closing)return; // graceful shutdown: leave the job running so it can be reattached on restart
         const stopped=controller.signal.aborted;
-        let detail=stopped?'Cancelled. Images already saved were kept.':e instanceof ImageGenError||e instanceof ImageError?e.message:'Image generation failed. Nothing was replaced.';
+        let detail=stopped?(saved?`Cancelled. ${saved} image${saved===1?'':'s'} already saved ${saved===1?'was':'were'} kept.`:'Cancelled. Nothing was changed.'):
+          e instanceof ImageGenError||e instanceof ImageError?e.message:'Image generation failed. Nothing was replaced.';
         if(stopped&&task.promptId){
           const r=await comfy.cancel(task.promptId).catch(()=>({confirmed:false}));
           if(!r.confirmed)detail='Cancelled in Wanderer, but ComfyUI may still be finishing this image. Cancel it in ComfyUI if needed.';
@@ -268,38 +341,54 @@ export function createImageGen({store,media,publish,lock,exporter=null,clientOpt
     }
   }
 
-  async function generate(sceneId,body){
-    const {scene,project,req}=parse(sceneId,body);
+  /** Common start for one image or a whole batch: checks ComfyUI and the models, takes the heavy-job lock, records the job and runs it. */
+  async function startJob(items,{name}){
     const comfy=client();
     let health,found;
     try{health=await comfy.health();found=await comfy.checkpoints();}
     catch(e){throw e instanceof ImageGenError?e:err(503,'ComfyUI is not reachable.','unreachable');}
-    const checkpoint=found[req.model];
-    if(!checkpoint)throw err(409,`${models[req.model].label} is not installed in ComfyUI. Wanderer never downloads models automatically.`,'no_model');
+    for(const item of items){
+      item.checkpoint=found[item.model];
+      if(!item.checkpoint)throw err(409,`${models[item.model].label} is not installed in ComfyUI. Wanderer never downloads models automatically.`,'no_model');
+    }
     if(get("SELECT job_id FROM imagegen_jobs j JOIN jobs x ON x.id=j.job_id WHERE x.state='running'"))
-      throw err(409,'An image is already being generated. Wait for it to finish or cancel it.','busy');
-    if(get("SELECT id FROM jobs WHERE scene_id=? AND state='running'",scene.id))throw err(409,'This scene already has an active media job.','busy');
+      throw err(409,'Images are already being generated. Wait for them to finish or cancel.','busy');
+    const sceneId=items[0].sceneId;
+    if(get("SELECT id FROM jobs WHERE scene_id=? AND state='running'",sceneId))throw err(409,'This scene already has an active media job.','busy');
     const job=randomUUID();
     if(!lock.acquire('imagegen',job)){
       const who=lock.holder();
       throw err(409,who?.kind==='export'?'A video render is running. Image generation waits so the Mac is not overloaded.':'Another heavy job is running. Try again when it finishes.','busy');
     }
-    const full={...req,checkpoint};
+    const total=items.reduce((n,i)=>n+i.count*i.steps,0);
     try{
       tx(()=>{
-        run('INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?,?,?)',job,scene.id,`Local image · ${models[req.model].label}`,'running','Starting ComfyUI job',0,req.count*req.steps,Date.now(),Date.now(),null);
-        run('INSERT INTO imagegen_jobs VALUES (?,?,0,NULL,?)',job,JSON.stringify(full),randomUUID());
+        run('INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?,?,?)',job,sceneId,name,'running','Starting ComfyUI job',0,total,Date.now(),Date.now(),null);
+        run('INSERT INTO imagegen_jobs VALUES (?,?,0,NULL,?)',job,JSON.stringify({items}),randomUUID());
       });
     }catch(e){lock.release(job);throw e;}
     publish();
-    void runJob(job,scene.id,full,{comfy,version:health.version});
-    return {id:job,seed:req.seed};
+    void runJob(job,{items},{comfy,version:health.version});
+    return {id:job};
+  }
+  async function generate(sceneId,body){
+    const {item}=parse(sceneId,body);
+    const started=await startJob([item],{name:`Local image · ${models[item.model].label}`});
+    return {...started,seed:item.seed};
+  }
+  /** Generate several assets in one job. More than three images needs an explicit confirmation (it keeps the Mac busy for a long time). */
+  async function batch(projectId,body){
+    const plan=planBatch(projectId,body);
+    if(plan.images>3&&body.confirm!==true)
+      throw err(409,`This will generate ${plan.images} images${plan.estimateSeconds?` (about ${Math.max(1,Math.round(plan.estimateSeconds/60))} minutes)`:''} and keep this Mac busy. Confirm to continue.`,'confirm_required');
+    const started=await startJob(plan.items,{name:`Local images · ${plan.assets.length} asset${plan.assets.length===1?'':'s'}`});
+    return {...started,images:plan.images,estimateSeconds:plan.estimateSeconds};
   }
 
   /** Restart recovery: reattach to a job ComfyUI is still running (or already finished); otherwise mark it interrupted. */
   async function recover(){
     lock.releaseKind('imagegen');
-    const rows=all("SELECT j.job_id,j.request,j.current_index,j.prompt_id,x.scene_id FROM imagegen_jobs j JOIN jobs x ON x.id=j.job_id WHERE x.state='running'");
+    const rows=all("SELECT j.job_id,j.request,j.current_index,j.prompt_id FROM imagegen_jobs j JOIN jobs x ON x.id=j.job_id WHERE x.state='running'");
     for(const row of rows){
       const interrupt=detail=>tx(()=>{
         run("UPDATE jobs SET state='interrupted',stage='Interrupted',detail=?,updated=? WHERE id=?",detail,Date.now(),row.job_id);
@@ -311,7 +400,7 @@ export function createImageGen({store,media,publish,lock,exporter=null,clientOpt
         const state=await comfy.job(row.prompt_id);
         if(['completed','in_progress','pending'].includes(state)&&lock.acquire('imagegen',row.job_id)){
           const health=await comfy.health();
-          void runJob(row.job_id,row.scene_id,JSON.parse(row.request),{resume:{index:row.current_index,promptId:row.prompt_id},comfy:client(),version:health.version});
+          void runJob(row.job_id,JSON.parse(row.request),{resume:{index:row.current_index,promptId:row.prompt_id},comfy:client(),version:health.version});
           continue;
         }
       }catch{/* ComfyUI is not reachable: fall through */}
@@ -336,7 +425,7 @@ export function createImageGen({store,media,publish,lock,exporter=null,clientOpt
     run("UPDATE imagegen_results SET state='discarded' WHERE id=?",r.id);
     publish();return {id:r.id};
   }
-  return {status,saveSettings,settings,prompt,generate,recover,use,discard,results,jobIds,
+  return {status,saveSettings,settings,prompt,generate,batch,planBatch,recover,use,discard,results,jobIds,
     cancel(id){const t=active.get(id);if(!t)return false;t.controller.abort(err(409,'Cancelled.','cancelled'));return true;},
     async close(){closing=true;const tasks=[...active.values()];for(const t of tasks)t.controller.abort();await Promise.allSettled(tasks.map(t=>t.promise));},
   };

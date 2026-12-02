@@ -23,7 +23,7 @@ import { ContentTypeGallery } from './content-type-gallery.tsx';
 import { formats, gateMessages, kinds, steps } from '../shared/model.ts';
 import type { Asset, Job, Project, Scene, State } from '../shared/model.ts';
 
-const initial:State={projects:[],scenes:[],assets:[],jobs:[],notices:[],unread:0,aiRoutes:{default:null,overrides:{}},aiLimits:[],creative:{},library:[],artLayers:[],motion:{},sound:{},exports:[],timelines:{},publish:{},gates:{},imagegen:{settings:{url:'http://127.0.0.1:8188',quality:'draft',roleDefaults:{background:'sdxl',character:'animagine',object:'sdxl'},models:{sdxl:{steps:25,cfg:6,sampler:'dpmpp_2m',scheduler:'karras'},animagine:{steps:28,cfg:5,sampler:'euler_ancestral',scheduler:'normal'}}},results:[]},series:[]};
+const initial:State={projects:[],scenes:[],assets:[],jobs:[],notices:[],unread:0,aiRoutes:{default:null,overrides:{}},aiLimits:[],creative:{},library:[],artLayers:[],motion:{},sound:{},exports:[],timelines:{},publish:{},gates:{},imagegen:{settings:{url:'http://127.0.0.1:8188',quality:'draft',roleDefaults:{background:'sdxl',character:'animagine',object:'sdxl'},models:{sdxl:{steps:25,cfg:6,sampler:'dpmpp_2m',scheduler:'karras'},animagine:{steps:28,cfg:5,sampler:'euler_ancestral',scheduler:'normal'}}},results:[],requirements:[]},series:[]};
 const nav=[['Home',House],['Create Video',Sparkles],['Projects',Folder],['Assets',Image],['Series',Layers],['Settings',Gear]] as const;
 type Page=typeof nav[number][0]|'Workspace';
 type DialogType='jobs'|'notices'|'scene'|'rename'|null;
@@ -394,7 +394,7 @@ export function Studio() {
             {scene&&<>
               <div hidden={vtab!=='visuals'}><Artwork key={scene.id+':'+(asset?.id??'empty')} scene={scene} asset={asset}
                 library={state.library} layers={state.artLayers} job={busyScene} refresh={()=>refresh.current()}
-                format={project.format} imagegen={state.imagegen} jobs={state.jobs}/></div>
+                format={project.format} imagegen={state.imagegen} jobs={state.jobs} scenes={scenes}/></div>
               <div hidden={vtab!=='motion'}><MotionEditor key={scene.id} project={project} scene={scene} asset={asset} library={state.library} links={state.artLayers}
                 saved={state.motion[scene.id]} sound={state.sound[scene.id]} refresh={()=>refresh.current()}/></div>
               <div hidden={vtab!=='character'}><CharacterAnimation openTab={setVtab}/></div>

@@ -21,3 +21,14 @@ export function AiConfirmDialog({ask,onCancel,onConfirm}:{ask:AiAsk;onCancel:()=
       <button className="primary" onClick={onConfirm}><Sparkles size={15}/> Yes, use AI</button></div>
   </dialog>;
 }
+
+/** Confirmation before a long local job (several images keep the Mac busy). No tokens are involved; the cost is time. */
+export function ComputeConfirmDialog({title,lines,confirm,onCancel,onConfirm}:{title:string;lines:string[];confirm:string;onCancel:()=>void;onConfirm:()=>void}){
+  const ref=useRef<HTMLDialogElement>(null);
+  useEffect(()=>{const el=ref.current;el?.showModal();return()=>el?.close();},[]);
+  return <dialog ref={ref} className="ai-confirm" aria-labelledby="compute-confirm-title" onCancel={e=>{e.preventDefault();onCancel();}}>
+    <div className="dialog-title"><h2 id="compute-confirm-title">{title}</h2><button className="icon" aria-label="Close" onClick={onCancel}><X/></button></div>
+    <ul className="ai-confirm-list">{lines.map(l=><li key={l}>{l}</li>)}</ul>
+    <div className="inline ai-confirm-actions"><button autoFocus onClick={onCancel}>Cancel</button><button className="primary" onClick={onConfirm}>{confirm}</button></div>
+  </dialog>;
+}

@@ -37,3 +37,9 @@ Asset requirements per scene, generating asset groups or "all missing assets", m
 
 ## Tests
 `tests/imagegen.test.mjs` runs against a mock ComfyUI (HTTP plus a minimal WebSocket server): loopback validation, PNG validation, workflow validation, prompt styles, the heavy-job lock, status, progress, draft saving and metadata, both models, targeted cancel, duplicate prevention, restart reattach, unreachable server, invalid images and refusal cases. Live checks against the installed ComfyUI are recorded in PROGRESS.md.
+
+## Milestone 2: asset list and batches
+- **Assets needed** (Generate Visuals tab) lists one background per environment and one character per cast member in the plan; you can add, edit, mark optional, or remove assets. Sync from plan keeps your edits.
+- Generate missing, this scene, or one asset. Images are grouped by model so each checkpoint loads once. Batches over 3 images show the count, estimated time and a confirmation; no tokens are used.
+- A failed image is shown on its asset and retried individually; the rest of the batch continues. Cancel keeps finished images.
+- Approving a character image saves it to the library and links it to every scene using that character. Backgrounds are approved without replacing a scene picture.
