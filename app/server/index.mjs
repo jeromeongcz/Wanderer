@@ -1,3 +1,4 @@
+import { createAnimationV2 } from './animation-v2.mjs';
 import { createServer } from 'node:http';
 import { createReadStream } from 'node:fs';
 import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
@@ -102,9 +103,10 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
   const publishKits=createPublish({store,publish});
   const requirements=createRequirements({store,publish,artwork});
   const visualProduction=createVisualProduction({store,publish,creative,artwork,requirements});
-  const gates=createGates({store,publish,creative,motion,timeline,visualProduction});
+  const animationV2=createAnimationV2({store,publish,creative,visualProduction,sound});
+  const gates=createGates({store,publish,creative,motion,timeline,visualProduction,animationV2});
   const heavyLock=createHeavyLock({store});
-  const exporter=await createExporter({store,dir,media,publish,motion,sound,creative,timeline,renderer,lock:heavyLock});
+  const exporter=await createExporter({store,dir,media,publish,motion,sound,creative,timeline,animationV2,renderer,lock:heavyLock});
   const imagegen=createImageGen({store,media,publish,lock:heavyLock,requirements,exporter,clientOptions:imagegenClient});
   const getJob = id => get('SELECT * FROM jobs WHERE id=?',id);
   const bootstrap = () => {
@@ -319,6 +321,12 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       if(body.op==='assign')return reply(res,200,visualProduction.assign(id,body));
       if(body.op==='sync')return reply(res,200,visualProduction.sync(id,body));
       throw new Fault(400,'Choose an asset action.');
+    }
+    const animation=idRoute('scenes','/animation-v2').exec(p);
+    if(animation&&method==='GET')return reply(res,200,animationV2.read(animation[1],url.searchParams.get('shot')??'scene'));
+    if(animation&&method==='POST'){
+      const b=await jsonBody(req,256_000);
+      return reply(res,200,animationV2.save(animation[1],b.shot??'scene',b));
     }
     const composition=idRoute('scenes','/visual-composition').exec(p);
     if(composition&&method==='GET'){

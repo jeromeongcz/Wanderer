@@ -18,7 +18,7 @@ export function optionsInput(raw){
 }
 const parse=(x)=>x?JSON.parse(x):null;
 
-export async function createExporter({store,dir,media,publish,motion,sound,creative,timeline,renderer=renderNative,lock=null}){
+export async function createExporter({store,dir,media,publish,motion,sound,creative,timeline,animationV2,renderer=renderNative,lock=null}){
   const {get,all,run,tx}=store;
   const output=join(dir,'exports'),working=join(dir,'native-render');
   await mkdir(output,{recursive:true,mode:0o700});
@@ -52,10 +52,11 @@ export async function createExporter({store,dir,media,publish,motion,sound,creat
     const plan=creative.read(id);
     const shots=plan.approved?plan.draft?.scenes:[];
     const scenes=selected.map(scene=>{
+      const layered=animationV2?.intervals(scene.id)??null;
       const asset=baseAsset(scene.asset_id), m=motion.read(scene.id), video=asset?.mime.startsWith('video/');
-      if(m.stale&&!video)throw err(409,`Review the scene’s motion again before exporting: ${scene.title}`);
+      if(!layered&&m.stale&&!video)throw err(409,`Review the scene’s motion again before exporting: ${scene.title}`);
       const applied=m.approved&&!video?m.spec:{...motionDefault,camera:'Locked',tracks:[]};
-      if(!asset&&!applied.tracks.length)throw err(422,`Add a picture, a clip or approved motion for ${scene.title} before export.`);
+      if(!layered&&!asset&&!applied.tracks.length)throw err(422,`Add a picture, a clip or approved motion for ${scene.title} before export.`);
       const link=get('SELECT position FROM creative_links WHERE scene_id=?',scene.id);
       const planned=link?shots?.[link.position]?.seconds:null;
       const fixedLength=scene.duration!==null||!!planned||(!video&&!!m.approved);
@@ -66,7 +67,10 @@ export async function createExporter({store,dir,media,publish,motion,sound,creat
         .map(l=>({id:l.id,role:l.role,asset:{id:l.asset_id,mime:l.mime}}));
       const soundData=sound.read(scene.id);
       const tracks=soundData.tracks.map(t=>({...t,asset:baseAsset(t.asset_id)}));
-      return {id:scene.id,asset,layers,seconds,fixedLength,mediaStart:video?scene.trim_in:0,motion:applied,sound:{spec:soundData.spec,tracks}};
+      if(layered&&(scene.trim_in||Math.abs(layered.reduce((n,q)=>n+q.doc.seconds,0)-seconds)>1e-6))
+        throw err(409,'Restore the planned duration before exporting layered motion. Legacy trim does not change saved keyframes.');
+      return {id:scene.id,asset:layered?null:asset,layers:layered?[]:layers,seconds,fixedLength,mediaStart:video?scene.trim_in:0,motion:applied,
+        ...(layered?{layered:layered.map(q=>({...q,assets:Object.fromEntries(q.composition.layers.map(l=>[l.assetId,baseAsset(l.assetId)]))}))}:{}),sound:{spec:soundData.spec,tracks}};
     });
     return {format:project.format,options:opts,scenes};
   }

@@ -96,7 +96,7 @@ export function createVisualProduction({store,publish,creative,artwork,requireme
     const total=report.filter(r=>r.category!=='reference'&&r.status!=='Unsupported');
     const shotStatus={};
     if(withStatus)for(const h of all('SELECT h.* FROM visual_composition_heads h JOIN scenes s ON s.id=h.scene_id WHERE s.project_id=?',pid)){
-      try{const current=read(h.scene_id,h.shot_id,{report,plan,p});shotStatus[h.scene_id+':'+h.shot_id]={approved:current.approvedVersion===current.version&&!current.stale,stale:current.stale};}
+      try{const current=read(h.scene_id,h.shot_id,{report,plan,p});shotStatus[h.scene_id+':'+h.shot_id]={approved:current.approvedVersion===current.version&&!current.stale,stale:current.stale,version:current.version};}
       catch(e){if(e.status!==404)throw e;}
     }
     return {approved:!!plan,rows:report,status:{completed:total.filter(r=>r.assignedId||r.inherited).length,total:total.length},library:libraryMeta,

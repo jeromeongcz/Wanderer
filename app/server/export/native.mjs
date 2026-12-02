@@ -131,6 +131,14 @@ export async function renderNative(snapshot,{dir,media,signal,progress}){
         if(layer.role==='Character'||layer.role==='Object')shot.cast.push({id:layer.id,src});
       }
     }
+    if(s.layered){
+      shot.layered=[];
+      for(const [j,q] of s.layered.entries()){
+        const sources={};
+        for(const [k,[id,a]] of Object.entries(q.assets).entries())sources[id]=await stage(a,prefix+'-shot'+j+'-image'+k);
+        shot.layered.push({doc:q.doc,composition:q.composition,sources});
+      }
+    }
     if(shot.sound){
       for(const [j,t] of shot.sound.tracks.entries()){
         t.src=await stage(t.asset,prefix+'-audio'+j);
@@ -157,6 +165,7 @@ export async function renderNative(snapshot,{dir,media,signal,progress}){
   }
   progress('Packaging native HyperFrames');
   const {outputFiles}=await build({stdin:{resolveDir:root,loader:'ts',contents:`
+    import {drawAnimationV2} from './app/shared/animation-v2.ts';
     import {drawMotion} from './app/shared/draw-motion.ts';
     import {drawEffects} from './app/shared/draw-effects.ts';
     import type {FrameAssets} from './app/shared/draw-motion.ts';
@@ -175,7 +184,10 @@ export async function renderNative(snapshot,{dir,media,signal,progress}){
       if(s.art.background)out.background=await read(s.art.background);
       for(const x of s.cast)out.subjects.set(x.id,await read(x.src));
       for(const x of s.foreground)out.foreground.push(await read(x));
-      return out;
+      const layerImages=new Map<string,HTMLImageElement>();
+      for(const q of s.layered??[])for(const [id,src] of Object.entries(q.sources))
+        layerImages.set(id,await read(src as string));
+      return {out,layerImages};
     }));
     const clock={t:0};
     function frame(){
@@ -183,7 +195,12 @@ export async function renderNative(snapshot,{dir,media,signal,progress}){
       const index=Math.max(0,sceneData.findLastIndex(s=>t+1e-7>=s.start));
       const s=sceneData[index],q=t-s.start;
       ctx.clearRect(0,0,${w},${h});
-      if(s.kind==='raster')drawMotion(ctx,${w},${h},s.motion,loaded[index]!,q);
+      if(s.layered){
+        let remaining=q,shot=s.layered.at(-1)!;
+        for(const item of s.layered){shot=item;if(remaining<item.doc.seconds)break;remaining-=item.doc.seconds;}
+        drawAnimationV2(ctx,shot.composition,shot.doc,loaded[index]!.layerImages,${w},${h},remaining);
+        drawEffects(ctx,${w},${h},s.sound,q);
+      }else if(s.kind==='raster')drawMotion(ctx,${w},${h},s.motion,loaded[index]!.out,q);
       else drawEffects(ctx,${w},${h},s.sound,q);
       if(${JSON.stringify(snapshot.options.transition)}==='Dip to black'){
         const length=Math.min(.22,s.seconds/3);
