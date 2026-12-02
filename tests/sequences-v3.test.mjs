@@ -68,3 +68,20 @@ test('assembly preserves gait phase across adjacent compatible shots with frame-
   assert.equal(assembleShots(copy,prepared)[1].layers.find(x=>x.kind==='character').phase,0);
   assert.throws(()=>assembleShots(p,{}),/Missing prepared frames/);
 });
+
+import {compileShots} from '../app/server/sequence/assemble.mjs';
+import {sequenceFrame} from '../app/shared/sequence-frame.ts';
+test('generic compilation rejects missing frames, keeps a selected shot independent, and shares deterministic seeking',()=>{
+  const p=verify(forestPlan());
+  for(const q of p.scenes[0].production.shots)q.sequences=q.sequences.filter(s=>s.method!=='layered');
+  const plan=planAssets(p);
+  assert.throws(()=>compileShots(p,plan,new Map(),{allowAudio:true}),/Approve missing artwork/);
+  const frames=new Map(plan.assets.map((x,i)=>[x.fingerprint,{assetId:'picture-'+i,digest:x.fingerprint,geometry:{x:0,y:0,width:80,height:80,w:80,h:80}}]));
+  const [wide,close]=compileShots(p,plan,frames,{allowAudio:true});
+  assert.equal(close.start,5);
+  assert.equal(wide.layers.find(x=>x.kind==='character').zoom,.69);
+  assert.equal(close.layers.find(x=>x.kind==='character').phase,5);
+  assert.ok(sequenceFrame(close.layers.find(x=>x.kind==='character'),1).src.startsWith('picture-'));
+  assert.equal(wide.effects[0].kind,'fog');
+  assert.equal(compileShots(p,plan,frames,{shotId:close.id,allowAudio:true}).length,1);
+});
