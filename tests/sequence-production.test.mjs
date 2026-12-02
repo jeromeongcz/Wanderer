@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {app,mockComfy,job,until} from './helpers/imagegen-fixtures.mjs';
 import {forestPlan} from '../benchmarks/sequence-v3/plan.mjs';
+import {describeFrame} from '../app/server/sequence/prepare.mjs';
+import {encodePng} from '../app/server/imagegen/matte.mjs';
 import {configDefault} from '../app/server/creative/schema.mjs';
 
 async function project(f){
@@ -17,6 +19,13 @@ async function project(f){
 
 test('approved sequence uses existing local image jobs; target exactly one frame and keep unfinished work',async t=>{
   const mock=await mockComfy();t.after(()=>mock.close());
+  mock.state.makeImage=(width,height,index)=>{
+    const rgba=Buffer.alloc(width*height*4);
+    for(let y=height/4|0;y<height*.8;y++)for(let x=width/3|0;x<width*.65;x++){
+      const i=(y*width+x)*4;rgba[i]=90+index;rgba[i+1]=170;rgba[i+2]=210;rgba[i+3]=255;
+    }
+    return encodePng({width,height,rgba});
+  };
   const f=await app(t,{mock});
   const {base,draft,approve}=await project(f);
   assert.equal((await f.get(base+'/sequences')).status,409);
@@ -34,6 +43,16 @@ test('approved sequence uses existing local image jobs; target exactly one frame
   assert.equal(after.uses.length,2);
   assert.equal(after.uses[1].frame,2);
   assert.equal(mock.state.submissions,1);
+  const scoped={fingerprint:after.fingerprint,candidateId:after.candidates[0].id};
+  assert.equal((await f.post(base+'/sequences/approve-frames',scoped)).status,409);
+  const prep=await f.post(base+'/sequences/prepare',scoped);
+  assert.equal(prep.status,202,JSON.stringify(prep.body));
+  await until(async()=>(await job(f,prep.body.id))?.state==='completed');
+  assert.equal((await f.post(base+'/sequences/approve-frames',scoped)).status,200);
+  const bound=(await f.get(base+'/sequences')).body.assets.find(a=>a.fingerprint===scoped.fingerprint);
+  assert.ok(bound.binding.approved);
+  assert.ok(bound.candidates[0].prepared.geometry.width<bound.candidates[0].prepared.geometry.w);
+  assert.equal(mock.state.submissions,1,'preparing and approving a frame do not invoke ComfyUI');
   assert.equal((await f.post(base+'/sequences',request)).status,409,'an existing candidate prevents needless regeneration');
   const replace=await f.post(base+'/sequences',{...request,replace:true,confirm:true});
   assert.equal(replace.status,202);

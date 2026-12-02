@@ -105,7 +105,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
   const exporter=await createExporter({store,dir,media,publish,motion,sound,creative,timeline,renderer,lock:heavyLock});
   const requirements=createRequirements({store,publish,artwork});
   const imagegen=createImageGen({store,media,publish,lock:heavyLock,requirements,exporter,clientOptions:imagegenClient});
-  const sequences=createSequenceProduction({store,creative,imagegen,publish});
+  const sequences=createSequenceProduction({store,creative,imagegen,publish,media,lock:heavyLock,exporter});
   const getJob = id => get('SELECT * FROM jobs WHERE id=?',id);
   const bootstrap = () => {
     const {jobs,notices,unread,...creativeState}=creative.stats();
@@ -325,6 +325,12 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     const seqRoute=idRoute('projects','/sequences').exec(p);
     if(method==='GET'&&seqRoute)return reply(res,200,sequences.inspect(seqRoute[1]));
     if(method==='POST'&&seqRoute)return reply(res,202,await sequences.generate(seqRoute[1],await jsonBody(req)));
+    const seqAction=idRoute('projects','/sequences/(prepare|approve-frames)').exec(p);
+    if(method==='POST'&&seqAction){
+      const body=await jsonBody(req);
+      return seqAction[2]==='prepare'?reply(res,202,sequences.prepare(seqAction[1],body)):reply(res,200,sequences.approveFrames(seqAction[1],body));
+    }
+
     const planning=idRoute('projects','/creative/(config|draft|generate|approve|unlock|restore)').exec(p);
     if(method==='POST'&&planning){
       const [,id,op]=planning;const b=await jsonBody(req,op==='draft'?650_000:40_000);
@@ -416,7 +422,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     if(method==='POST'&&match)return reply(res,202,await creative.retry(match[1],await jsonBody(req)));
     match=idRoute('jobs','/cancel').exec(p);
     if (method==='POST'&&match) {
-      if(creative.cancel(match[1])||artwork.cancel(match[1])||sound.cancel(match[1])||imagegen.cancel(match[1])||exporter.cancel(match[1])) return reply(res,202,{});
+      if(sequences.cancel(match[1])||creative.cancel(match[1])||artwork.cancel(match[1])||sound.cancel(match[1])||imagegen.cancel(match[1])||exporter.cancel(match[1])) return reply(res,202,{});
       const active=uploads.get(match[1]);
       if (!active || getJob(match[1])?.state!=='running') throw new Fault(409,'This import is no longer running.');
       active.cancelled=true;
@@ -490,7 +496,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       for (const res of streams) res.end();
       for (const active of uploads.values()) active.req.destroy();
       await new Promise((ok,fail)=>server.close(err=>err?fail(err):ok()));
-      await Promise.all([creative.close(),artwork.close(),sound.close(),imagegen.close(),exporter.close()]);
+      await Promise.all([creative.close(),artwork.close(),sound.close(),imagegen.close(),sequences.close(),exporter.close()]);
       while (uploads.size) await new Promise(ok=>setTimeout(ok,10));
       store.close();
     },
