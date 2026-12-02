@@ -16,7 +16,18 @@ export function soundSpec(raw){
     typeof raw.captions!=='boolean'||typeof raw.speaker!=='boolean'||typeof raw.ducking!=='boolean'||
     !['voiceGain','bedGain','effectGain'].every(k=>check(raw[k],0,1))||
     raw.voiceGain+raw.bedGain+raw.effectGain>1.00001)throw err(400,'Use valid effect and volume controls. The gains must add up to 100% or less.');
-  return Object.fromEntries(Object.keys(defaultSound).map(k=>[k,raw[k]]));
+  const cfg=Object.fromEntries(Object.keys(defaultSound).map(k=>[k,raw[k]]));
+  if(raw.timing!==undefined){
+    if(!raw.timing||typeof raw.timing!=='object'||Array.isArray(raw.timing)||Object.keys(raw.timing).some(k=>!slots.includes(k)))
+      throw err(400,'Choose timing for a supported audio track.');
+    const rows=Object.entries(raw.timing).map(([slot,v])=>{
+      if(!v||!check(v.at,0,60)||!check(v.in,0,600)||!(v.out===null||check(v.out,v.in+.03,600))||typeof v.muted!=='boolean')
+        throw err(400,'Check the scene start time and audio trim points.');
+      return [slot,{at:slot==='voice'?0:v.at,in:v.in,out:v.out,muted:v.muted}];
+    });
+    if(rows.length)cfg.timing=Object.fromEntries(rows);
+  }
+  return cfg;
 }
 const sine=(f,t)=>Math.sin(f*t*2*Math.PI);
 export function synthAmbience(duration,seed=43){
@@ -104,6 +115,11 @@ export function createSound({store,media,publish}){
     const c=read(id);
     if(b.version!==c.version)throw err(409,'Sound settings changed. Reopen the scene before saving.');
     const cfg=soundSpec(b.spec);
+    for(const track of c.tracks){
+      const trim=cfg.timing?.[track.slot];
+      if(trim&&track.duration!=null&&(trim.in>=track.duration||trim.out!=null&&trim.out>track.duration+.001))
+        throw err(400,'The '+track.slot+' trim exceeds its source audio length.');
+    }
     run(`INSERT INTO scene_sound VALUES (?,?,?) ON CONFLICT(scene_id) DO UPDATE SET spec=excluded.spec,version=excluded.version`,
       id,JSON.stringify(cfg),c.version+1);
     publish();return read(id);

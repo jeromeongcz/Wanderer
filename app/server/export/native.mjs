@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { CreativeError } from '../creative/providers.mjs';
 import { qcArgs, qualityReport } from './quality.mjs';
+import { sceneCaptions } from '../../shared/sound.ts';
 import { nativeAudio } from '../audio/native-track.mjs';
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'../../..');
@@ -75,9 +76,9 @@ export function subtitleFile(timeline){
   for(const s of timeline){
     const snd=s.sound,voice=snd?.tracks.find(t=>t.slot==='voice');
     if(!snd?.spec.captions||!voice)continue;
-    for(const c of voice.captions){
-      const start=Math.min(s.seconds,Math.max(0,c.start+snd.spec.voiceOffset));
-      const end=Math.min(s.seconds,Math.max(start,c.end+snd.spec.voiceOffset));
+    for(const c of sceneCaptions(snd.spec,voice)){
+      const start=Math.min(s.seconds,Math.max(0,c.start));
+      const end=Math.min(s.seconds,Math.max(start,c.end));
       const text=c.text.replace(/[<>\r\n]/g,' ').trim();
       if(text&&end-start>.025)cues.push({start:s.start+start,end:s.start+end,text});
     }
@@ -149,6 +150,9 @@ export async function renderNative(snapshot,{dir,media,signal,progress}){
           if(!base||!Number.isFinite(d)||d<=0)throw fail('An attached audio track is unreadable.');
           t.duration=d;
         }
+        const trim=shot.sound.spec.timing?.[t.slot];
+        if(trim&&!trim.muted&&(trim.in>=t.duration||trim.out!=null&&trim.out>t.duration+.01))
+          throw fail('An audio trim exceeds its source file. Review the scene audio timing and retry.');
         delete t.asset;
       }
     }

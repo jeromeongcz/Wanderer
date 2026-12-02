@@ -198,6 +198,11 @@ test('layered shot reapproval and actual export queue manifest',async t=>{
   assert.equal((await req(animation+'?shot='+shot)).data.stale,true);
   assert.equal((await approve()).status,200);
   assert.equal((await state()).gates[id].visuals,true);
+  const timing=await req(path+'/sound/save',{version:changed.data.version,spec:{...changed.data.spec,voiceOffset:.5,
+    timing:{voice:{at:0,in:.25,out:Math.min(voice.duration??1.1,1.1),muted:false}}}});
+  assert.equal(timing.status,200,JSON.stringify(timing.data));
+  assert.equal((await req(animation+'?shot='+shot)).data.stale,true);
+  assert.equal((await approve()).status,200);
   const options={resolution:'720p',fps:24,quality:'draft',captions:'srt',transition:'Cut',sceneId:s.id};
   const run=await req(base+'/export',options);assert.equal(run.status,202,JSON.stringify(run.data));
   if(output){
@@ -206,7 +211,7 @@ test('layered shot reapproval and actual export queue manifest',async t=>{
     assert.equal(result.result.seconds,3);
     assert.equal(result.result.audio,true);
     const subtitles=await fetch(root+'/exports/'+result.id+'/srt');assert.equal(subtitles.status,200);
-    const srt=await subtitles.text();assert.match(srt,/00:00:00,100 -->/);assert.match(srt,/The valley is still/);
+    const srt=await subtitles.text();assert.match(srt,/00:00:00,500 --> 00:00:01,350/);assert.match(srt,/The valley is still/);
     await writeFile(output+'.srt',srt);
     const mp4=await fetch(root+'/exports/'+result.id+'/mp4');assert.equal(mp4.status,200);
     await writeFile(output,Buffer.from(await mp4.arrayBuffer()));

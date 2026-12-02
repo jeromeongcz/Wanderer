@@ -114,6 +114,13 @@ try{
   await page.getByRole('button',{name:'Import voice'}).click();
   await (await chooser).setFiles({name:'voice-fixture.wav',mimeType:'audio/wav',buffer:synthAmbience(2)});
   await page.getByText('Sound track imported.',{exact:true}).waitFor();
+  await page.getByText('Trim and align audio tracks',{exact:true}).click();
+  await page.getByRole('button',{name:'Show waveform'}).click();
+  await page.getByRole('img',{name:/Audio waveform/}).waitFor();
+  await page.getByLabel('Trim in (seconds)',{exact:true}).fill('.2');
+  await page.getByLabel('Trim out (seconds)',{exact:true}).fill('1.5');
+  await page.getByRole('button',{name:'Save effects and mix'}).click();
+  await page.getByText('Effects and mix saved. Play motion to audition.',{exact:true}).waitFor();
   await page.getByText('Edit captions',{exact:true}).click();
   await page.getByRole('button',{name:'Add caption'}).click();
   await page.getByLabel('Caption 1',{exact:true}).fill('The night settles.');

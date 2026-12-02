@@ -3,16 +3,37 @@ export const slots=['voice','bed','effect'] as const;
 export type Slot=typeof slots[number];
 export type Phone=[number,number,string];
 export type Caption={start:number;end:number;text:string};
+export type AudioTiming={at:number;in:number;out:number|null;muted:boolean};
+export const defaultAudioTiming:AudioTiming={at:0,in:0,out:null,muted:false};
 export type SoundSpec={effect:typeof effects[number];color:string;strength:number;speed:number;scale:number;
   x:number;y:number;start:number;duration:number;captions:boolean;speaker:boolean;voiceGain:number;bedGain:number;effectGain:number;
-  voiceOffset:number;ducking:boolean};
+  voiceOffset:number;ducking:boolean;timing?:Partial<Record<Slot,AudioTiming>>};
 export type SoundTrack={id:string;slot:Slot;asset_id:string;duration:number|null;phones:Phone[];captions:Caption[];text:string|null};
 export type SceneSound={spec:SoundSpec;tracks:SoundTrack[];version:number};
 export const defaultSound:SoundSpec={effect:'None',color:'#ceaeff',strength:.55,speed:1,scale:1,
   x:.5,y:.5,start:0,duration:60,captions:true,speaker:false,voiceGain:.62,bedGain:.27,effectGain:.11,voiceOffset:0,ducking:true};
+export function audioWindow(spec:SoundSpec,slot:Slot,duration?:number|null){
+  const edit=spec.timing?.[slot]??defaultAudioTiming;
+  const start=slot==='voice'?spec.voiceOffset:edit.at;
+  const end=Math.min(edit.out??Infinity,duration??Infinity);
+  return {start,in:edit.in,out:end,length:Math.max(0,end-edit.in),muted:edit.muted};
+}
+export function audioSourceTime(spec:SoundSpec,slot:Slot,sceneTime:number,duration?:number|null):number|null{
+  const w=audioWindow(spec,slot,duration);
+  const dt=sceneTime-w.start;
+  return !w.muted&&dt>=0&&dt<w.length?w.in+dt:null;
+}
+export function sceneCaptions(spec:SoundSpec,voice:SoundTrack|undefined):Caption[]{
+  if(!voice||!spec.captions)return [];
+  const w=audioWindow(spec,'voice',voice.duration);
+  if(w.muted)return [];
+  return voice.captions.flatMap(c=>{
+    const start=Math.max(c.start,w.in),end=Math.min(c.end,w.out);
+    return end-start>.025?[{start:w.start+start-w.in,end:w.start+end-w.in,text:c.text}]:[];
+  });
+}
 export function duckByVoice(src:SoundSpec,voice:SoundTrack|undefined,t:number){
-  if(src.ducking&&voice?.duration!=null&&t>=src.voiceOffset&&t<src.voiceOffset+voice.duration)return .36;
-  return 1;
+  return src.ducking&&voice&&(voice.duration!=null||src.timing?.voice?.out!=null)&&audioSourceTime(src,'voice',t,voice.duration)!==null?.36:1;
 }
 function shape(phone:string){
   if(/^(pau|sil|h#|m|p|b)$/.test(phone))return [0,1] as const;

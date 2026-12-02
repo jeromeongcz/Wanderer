@@ -106,3 +106,4 @@ The five Creative Studio workspaces now share a single versioned production plan
 - Animation now supports prepared layered attachments, pose/expression swaps, local Flite mouth sprites and manual timed caption editing. Tested with native HyperFrames video, real local audio, and an SRT cue. No model calls.
 - See [the Visuals & Animation V2 roadmap](ROADMAP-VISUALS-ANIMATION-V2.md) for evidence, unimplemented items and outstanding M1/ComfyUI verification.
 - Animation follow-up also adds deterministic 2D camera presets and effect keyframes, and skips hidden artwork not used by pose or mouth cues in preview and native rendering.
+- Voice & Audio adds local, non-destructive per-slot trims, start alignment, mute, and on-demand waveforms. Captions and prepared mouth shapes follow the same source clock in previews and native HyperFrames export.

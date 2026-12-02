@@ -4,7 +4,8 @@ import {Progress} from './progress.tsx';
 import {animationAssetIds,applyPreset,boundaries,cameraPreset,cameraPresets,clamp,defaultClip,defaultKey,drawAnimationV2,easings,effectLookAt,effectsV2,inspectAnimation,neutral,presetsV2,transformsAt} from '../shared/animation-v2.ts';
 import type {AnimationRecord,AnimationSpec,CharacterSetup,Clip,Effect,Keyframe,Track,Transform} from '../shared/animation-v2.ts';
 import {frameSize} from '../shared/visual-production.ts';
-import type {SceneSound} from '../shared/sound.ts';
+import {audioSourceTime,duckByVoice,sceneCaptions} from '../shared/sound.ts';
+import type {SceneSound,Slot} from '../shared/sound.ts';
 import {drawEffects} from '../shared/draw-effects.ts';
 const src=(id:string)=>'/api/assets/'+encodeURIComponent(id);
 const fmt=(n:number)=>Math.round(n*100)/100;
@@ -88,16 +89,21 @@ export function AnimationV2Editor({sceneId,shot,format,view,visible,audioVersion
     drawEffects(ctx,w,h,record.sound,frame/fps+record.sceneOffset);
   },[record,doc,decoded,frame,fps,w,h,visible,showOriginal,solo,track?.target]);
   useEffect(()=>{
-    const apply=(player:HTMLAudioElement|null,q:number,gain:number)=>{
+    const sceneTime=time+(record?.sceneOffset??0),sound=record?.sound;
+    const voiceSource=sound?.tracks.find(t=>t.slot==='voice');
+    const duration=voice.current?.duration;
+    const known=voiceSource&&voiceSource.duration===null&&Number.isFinite(duration)?{...voiceSource,duration:duration!}:voiceSource;
+    const apply=(player:HTMLAudioElement|null,slot:Slot,gain:number)=>{
       if(!player)return;
-      if(!visible||!playing||!audioOn||q<0||player.duration>0&&q>player.duration){player.pause();return;}
-      if(Number.isFinite(player.duration)&&Math.abs(player.currentTime-q)>.15)player.currentTime=q;
+      const q=sound?audioSourceTime(sound.spec,slot,sceneTime,Number.isFinite(player.duration)?player.duration:undefined):null;
+      if(!visible||!playing||!audioOn||q===null){player.pause();return;}
+      if(player.readyState>=1&&Math.abs(player.currentTime-q)>.15)player.currentTime=q;
       player.volume=clamp(gain);if(player.paused)void player.play().catch(()=>{});
     };
-    const sceneTime=time+(record?.sceneOffset??0),q=sceneTime-result.offset,trackVoice=voice.current;
-    const hasVoice=!!result.voice&&q>=0&&(!Number.isFinite(trackVoice?.duration)||q<(trackVoice?.duration??0));
-    apply(voice.current,q,result.voiceGain);apply(bed.current,sceneTime,result.bedGain*(hasVoice?result.ducking:1));apply(fx.current,sceneTime,result.effectGain);
-  },[result,time,playing,audioOn,visible,record?.sceneOffset]);
+    apply(voice.current,'voice',result.voiceGain);
+    apply(bed.current,'bed',result.bedGain*(sound?duckByVoice(sound.spec,known,sceneTime):1));
+    apply(fx.current,'effect',result.effectGain);
+  },[result,time,playing,audioOn,visible,record?.sceneOffset,record?.sound]);
   function edit(value:AnimationSpec){
     if(!doc)return;invalidatePreview?.();setPast(v=>[...v.slice(-29),doc]);setFuture([]);setDoc(value);setMessage('');setConfirm(false);setCameraConfirm(false);
   }
@@ -161,8 +167,8 @@ export function AnimationV2Editor({sceneId,shot,format,view,visible,audioVersion
   const mouthSources=actor?.kind==='Character'?record.composition.layers.filter(l=>!l.visible&&l.kind===actor.kind&&l.identityId===actor.identityId):[];
   const recordedVoice=record.sound?.tracks.find(t=>t.slot==='voice');
   const havePhonemes=!!recordedVoice?.phones.length;
-  const captionCount=record.sound?.spec.captions?(recordedVoice?.captions??[]).filter(c=>
-    c.end+result.offset>record.sceneOffset&&c.start+result.offset<record.sceneOffset+seconds).length:0;
+  const captionCount=record.sound?sceneCaptions(record.sound.spec,recordedVoice).filter(c=>
+    c.end>record.sceneOffset&&c.start<record.sceneOffset+seconds).length:0;
   const candidates=actorLayers.filter(l=>{
     if(!actor||l.id===actor.id||l.identityId&&actor.identityId&&l.identityId!==actor.identityId&&actor.kind!=='Object')return false;
     let node:string|undefined=l.id;
