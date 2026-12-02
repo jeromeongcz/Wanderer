@@ -215,6 +215,16 @@ test('a character on a wide project is still generated portrait',async t=>{
   assert.deepEqual([bg.body.width,bg.body.height],[1024,576]);
 });
 
+test('the picture shape can be chosen, and the size follows it',async t=>{
+  const f=await app(t);const {scene}=await sceneFor(f,'16:9');
+  const size=async body=>{const p=await f.post(`/scenes/${scene}/imagegen/prompt`,body);return [p.body.width,p.body.height];};
+  assert.deepEqual(await size({kind:'background',shape:'portrait'}),[576,1024]);
+  assert.deepEqual(await size({kind:'background',shape:'square',quality:'high'}),[1024,1024]);
+  assert.deepEqual(await size({kind:'character',shape:'landscape',quality:'high'}),[1344,768],'an explicit shape overrides the type');
+  assert.deepEqual(await size({kind:'character',shape:'auto'}),[576,1024]);
+  assert.equal((await f.post(`/scenes/${scene}/imagegen/prompt`,{shape:'wide'})).status,400);
+});
+
 test('prompts are prepared locally from the plan and the project size',async t=>{
   const f=await app(t);
   const {project,scene}=await sceneFor(f,'9:16');

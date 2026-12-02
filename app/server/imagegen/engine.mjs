@@ -132,7 +132,8 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     const shot=link&&draft?.scenes[link.position];
     const cast=shot?.characters.map(n=>draft.characters.find(c=>c.name===n)).filter(Boolean)??[];
     const setting=draft?.environments.find(e=>e.name===shot?.environment);
-    const [width,height]=dimensions(quality,project.format,kind);
+    let width,height;
+    try{[width,height]=dimensions(quality,project.format,kind,body.shape??'auto');}catch(e){throw err(400,e.message);}
     const text=buildPrompts(model,{kind,art:shot?.art??'',shot:shot?.shot??'',environment:setting?.description??project.premise??scene.title,
       characters:cast.length?cast:[{name:scene.title,description:scene.title}],style:config.style??''});
     return {model,kind,quality,width,height,...text};
@@ -153,7 +154,8 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     const count=body.count===undefined?1:number(body.count,1,4,'Image count',true);
     const seed=body.seed===undefined||body.seed===null?randomInt(1,2**32):number(body.seed,0,2**32-1,'Seed',true);
     const sampling=checkSampling({...s.models[model],...(body.sampling??{})},models[model].label);
-    const [width,height]=dimensions(quality,project.format,kind);
+    let width,height;
+    try{[width,height]=dimensions(quality,project.format,kind,body.shape??'auto');}catch(e){throw err(400,e.message);}
     return {scene,project,item:{sceneId:scene.id,requirementId:null,name:null,model,kind,quality,positive,negative,count,seed,width,height,...sampling}};
   }
 

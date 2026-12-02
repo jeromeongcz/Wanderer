@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Check, Dices, ImageIcon, RefreshCw, Trash2 } from 'lucide-react';
+import { Check, Dices, ImageIcon, Mountain, Package, RefreshCw, Trash2, User } from 'lucide-react';
 import { request } from './api.ts';
 import { Elapsed, Progress } from './progress.tsx';
 import type { ImageGenResult, ImageGenSettings, ImageGenStatus, ImageModel, Job, LibraryEntry, Scene } from '../shared/model.ts';
@@ -7,11 +7,12 @@ import type { ImageGenResult, ImageGenSettings, ImageGenStatus, ImageModel, Job,
 const samplers=['dpmpp_2m','euler_ancestral','euler'];
 const schedulers=['karras','normal'];
 // Backgrounds follow the project's shape; characters are portrait and objects square because they become separate layers.
-const sizeText=(quality:string,format:string,kind:string)=>{
-  const shape=kind==='character'?'tall':kind==='object'?'square':format==='16:9'?'wide':format==='9:16'?'tall':'square';
-  const [w,h]=quality==='high'?(shape==='wide'?[1344,768]:shape==='tall'?[768,1344]:[1024,1024]):(shape==='wide'?[1024,576]:shape==='tall'?[576,1024]:[768,768]);
-  return `${w}×${h}`;
-};
+type Shape='auto'|'landscape'|'portrait'|'square';
+const shapeOf=(format:string,kind:string,shape:Shape)=>shape!=='auto'?shape:kind==='character'?'portrait':kind==='object'?'square':format==='16:9'?'landscape':format==='9:16'?'portrait':'square';
+const dims=(quality:string,s:'landscape'|'portrait'|'square'):[number,number]=>quality==='high'?(s==='landscape'?[1344,768]:s==='portrait'?[768,1344]:[1024,1024]):(s==='landscape'?[1024,576]:s==='portrait'?[576,1024]:[768,768]);
+const sizeText=(quality:string,format:string,kind:string,shape:Shape='auto')=>{const [w,h]=dims(quality,shapeOf(format,kind,shape));return `${w}×${h}`;};
+const kindChoices=[['background','Background','A place or scene',Mountain],['character','Character','One figure, portrait',User],['object','Object','A prop, square',Package]] as const;
+const shapeChoices=[['auto','Automatic','Follows the type'],['landscape','Landscape','16:9'],['portrait','Portrait','9:16'],['square','Square','1:1']] as const;
 const gb=(bytes?:number|null)=>bytes?`${(bytes/1073741824).toFixed(1)} GB`:'unknown';
 const mins=(seconds:number)=>seconds>=90?`${Math.round(seconds/60)} min`:`${seconds} s`;
 export const roles=['Background','Character','Foreground layer','Reference sheet','Expression sheet','Action sheet','Other'];
@@ -111,6 +112,8 @@ export function LocalImagePanel({scene,format,settings,results,jobs,library,refr
   const [positive,setPositive]=useState('');
   const [negative,setNegative]=useState('');
   const [quality,setQuality]=useState<'draft'|'high'>(settings.quality);
+  const [shape,setShape]=useState<Shape>('auto');
+  const [edited,setEdited]=useState(false);
   const [seed,setSeed]=useState('');
   const [count,setCount]=useState(1);
   const [sampling,setSampling]=useState(settings.models[settings.roleDefaults.background]);
@@ -129,14 +132,21 @@ export function LocalImagePanel({scene,format,settings,results,jobs,library,refr
   };
   const prepare=()=>run('Preparing prompt',async()=>{
     const p=await request<{positive:string;negative:string}>(`/scenes/${scene.id}/imagegen/prompt`,{kind,model,quality});
-    setPositive(p.positive);setNegative(p.negative);setFeedback('Prompt prepared from your plan. Edit it before generating.');
+    setPositive(p.positive);setNegative(p.negative);setEdited(false);setFeedback('Prompt rebuilt from your plan.');
   });
-  const generate=(over:Partial<{seed:number|null;positive:string;negative:string;model:ImageModel;kind:string;quality:string;sampling:unknown}>={})=>run('Starting local generation',async()=>{
-    const body={kind,model,positive,negative,quality,count,sampling,seed:seed.trim()===''?null:Number(seed),...over};
+  // The prompt fills itself from the plan, and follows the scene, type and model until you edit it by hand.
+  useEffect(()=>{
+    if(edited)return;
+    let live=true;
+    request<{positive:string;negative:string}>(`/scenes/${scene.id}/imagegen/prompt`,{kind,model}).then(p=>{if(live){setPositive(p.positive);setNegative(p.negative);}}).catch(()=>{});
+    return()=>{live=false;};
+  },[scene.id,kind,model,edited]);
+  const generate=(over:Partial<{seed:number|null;positive:string;negative:string;model:ImageModel;kind:string;quality:string;sampling:unknown;shape:string}>={})=>run('Starting local generation',async()=>{
+    const body={kind,model,positive,negative,quality,shape,count,sampling,seed:seed.trim()===''?null:Number(seed),...over};
     await request(`/scenes/${scene.id}/imagegen/generate`,body);
     setFeedback('Generating locally. Progress is shown below and in Jobs.');
   });
-  const regenerate=(r:ImageGenResult)=>generate({seed:null,positive:r.meta.positive,negative:r.meta.negative,model:r.meta.model,kind:r.meta.kind,quality:r.meta.quality,
+  const regenerate=(r:ImageGenResult)=>generate({seed:null,positive:r.meta.positive,negative:r.meta.negative,model:r.meta.model,kind:r.meta.kind,quality:r.meta.quality,shape:r.meta.width>r.meta.height?'landscape':r.meta.width<r.meta.height?'portrait':'square',
     sampling:{steps:r.meta.steps,cfg:r.meta.cfg,sampler:r.meta.sampler,scheduler:r.meta.scheduler}});
   const libraryOf=(r:ImageGenResult)=>library.find(l=>l.asset_id===r.id);
   const saveToLibrary=()=>saving&&run('Saving to library',async()=>{
@@ -145,7 +155,7 @@ export function LocalImagePanel({scene,format,settings,results,jobs,library,refr
     setSaving(null);setFeedback('Saved as a library draft. Approve it here or in Assets.');
   });
   return <div className="form local-image">
-    <div className="line"><div><strong>Local AI image</strong><p className="muted">Runs on your computer with ComfyUI. No tokens, no cost.</p></div>
+    <div className="line"><div><strong>Generate with ComfyUI</strong><p className="muted">Runs on your computer. No tokens, no cost. Nothing replaces your scene picture until you choose it.</p></div>
       <span className={'pill '+(status?.connection.ok?'good':status?'bad':'neutral')}>{status?.connection.ok?'ComfyUI connected':status?'ComfyUI not reachable':'Checking…'}</span></div>
     {status&&!status.connection.ok&&<p className="message error">{status.connection.error} Set the address in Settings → Image Generation.</p>}
     {active&&<div className="provider-card imagegen-active">
@@ -153,20 +163,35 @@ export function LocalImagePanel({scene,format,settings,results,jobs,library,refr
       <Progress label={active.stage} done={active.done} total={active.total}/>
       <div className="inline"><button className="subtle" onClick={()=>void run('Cancelling',async()=>{await request(`/jobs/${active.id}/cancel`,{});})}>Cancel</button></div></div>}
     <fieldset className="form" disabled={!!busy||!!active}>
-      <div className="creative-fields">
-        <label>What is it?<select value={kind} onChange={e=>pick(e.target.value as typeof kind,settings.roleDefaults[e.target.value as typeof kind])}>
-          <option value="background">Background / scene</option><option value="character">Character</option><option value="object">Object / prop</option></select></label>
-        <label>Model<select value={model} onChange={e=>pick(kind,e.target.value as ImageModel)}>
-          <option value="sdxl">Stable Diffusion XL: backgrounds, objects</option><option value="animagine">Animagine XL: anime characters</option></select></label>
-        <label>Quality<select value={quality} onChange={e=>setQuality(e.target.value as typeof quality)}>
-          <option value="draft">Draft · {sizeText('draft',format,kind)}</option><option value="high">High · {sizeText('high',format,kind)}</option></select></label>
-        <label>Images<select value={count} onChange={e=>setCount(Number(e.target.value))}>{[1,2,3,4].map(n=><option key={n} value={n}>{n}</option>)}</select></label>
-        <label>Seed <small className="muted">(blank = random)</small><div className="inline"><input type="number" min={0} value={seed} onChange={e=>setSeed(e.target.value)} placeholder="random"/>
-          <button type="button" aria-label="Random seed" title="Random seed" onClick={()=>setSeed(String(Math.floor(Math.random()*4_000_000_000)))}><Dices size={15}/></button></div></label>
+      <div className="scenepic">
+        <div className="scenepic-controls">
+          <div className="field-block"><span className="field-label">What are you making?</span>
+            <div className="choice-cards" role="group" aria-label="What are you making?">{kindChoices.map(([key,name,hint,Icon])=>
+              <button type="button" key={key} className="choice-card" aria-pressed={kind===key} onClick={()=>pick(key,settings.roleDefaults[key])}>
+                <Icon size={18}/><span><strong>{name}</strong><small>{hint}</small></span></button>)}</div></div>
+          <div className="field-block"><span className="field-label">Picture shape</span>
+            <div className="choice-cards four" role="group" aria-label="Picture shape">{shapeChoices.map(([key,name,hint])=>
+              <button type="button" key={key} className="choice-card compact" aria-pressed={shape===key} onClick={()=>setShape(key)}>
+                <span><strong>{name}</strong><small>{key==='auto'?`${hint} · project is ${format}`:hint}</small></span></button>)}</div></div>
+          <div className="field-block"><span className="field-label">Quality</span>
+            <div className="choice-cards" role="group" aria-label="Quality">{(['draft','high'] as const).map(q=>
+              <button type="button" key={q} className="choice-card compact" aria-pressed={quality===q} onClick={()=>setQuality(q)}>
+                <span><strong>{q==='draft'?'Draft':'High'}</strong><small>{sizeText(q,format,kind,shape)} · {q==='draft'?'faster':'slower, larger'}</small></span></button>)}</div></div>
+          <div className="creative-fields">
+            <label>Model<select value={model} onChange={e=>pick(kind,e.target.value as ImageModel)}>
+              <option value="sdxl">Stable Diffusion XL: backgrounds, objects</option><option value="animagine">Animagine XL: anime characters</option></select></label>
+            <label>Images<select value={count} onChange={e=>setCount(Number(e.target.value))}>{[1,2,3,4].map(n=><option key={n} value={n}>{n}</option>)}</select></label>
+            <label>Seed <small className="muted">(blank = random)</small><div className="inline"><input type="number" min={0} value={seed} onChange={e=>setSeed(e.target.value)} placeholder="random"/>
+              <button type="button" aria-label="Random seed" title="Random seed" onClick={()=>setSeed(String(Math.floor(Math.random()*4_000_000_000)))}><Dices size={15}/></button></div></label>
+          </div>
+        </div>
+        <figure className="scenepic-frame" aria-label="Output size preview">
+          <div className="frame" style={{aspectRatio:dims(quality,shapeOf(format,kind,shape)).join(' / ')}}><ImageIcon size={26}/></div>
+          <figcaption><strong>{sizeText(quality,format,kind,shape)}</strong><small>{shapeOf(format,kind,shape)} · {quality}</small></figcaption></figure>
       </div>
-      <div className="inline"><button type="button" onClick={()=>void prepare()}>Prepare prompt from plan</button><small className="muted">Built locally from your scene, no AI request.</small></div>
-      <label>Positive prompt<textarea rows={3} maxLength={4000} value={positive} onChange={e=>setPositive(e.target.value)} placeholder={model==='animagine'?'masterpiece, best quality, 1person, solo, …':'A cinematic moonlit ridge, mist in the valley, …'}/></label>
-      <label>Negative prompt<textarea rows={2} maxLength={4000} value={negative} onChange={e=>setNegative(e.target.value)}/></label>
+      <div className="inline"><button type="button" onClick={()=>void prepare()}>Rebuild from plan</button><small className="muted">{edited?'You edited the prompt, so it will not change on its own.':'Filled automatically from your scene. No AI request.'}</small></div>
+      <label>Positive prompt<textarea rows={4} maxLength={4000} value={positive} onChange={e=>{setPositive(e.target.value);setEdited(true);}} placeholder={model==='animagine'?'masterpiece, best quality, 1person, solo, …':'A cinematic moonlit ridge, mist in the valley, …'}/></label>
+      <label>Negative prompt<textarea rows={2} maxLength={4000} value={negative} onChange={e=>{setNegative(e.target.value);setEdited(true);}}/></label>
       <details className="soft-details"><summary>Sampling settings (advanced)</summary>
         <div className="sampling-grid">
           <label>Steps<input type="number" min={1} max={60} value={sampling.steps} onChange={e=>setSampling({...sampling,steps:Number(e.target.value)})}/></label>

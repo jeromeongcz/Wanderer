@@ -19,9 +19,12 @@ export const sizes={
 };
 export const orientationOf=format=>format==='9:16'?'portrait':format==='1:1'?'square':'landscape';
 /** Backgrounds follow the project's shape. Characters are portrait and objects square, since they become separate layers. */
-export function dimensions(quality,format,kind='background'){
+export const shapes=['auto','landscape','portrait','square'];
+export function dimensions(quality,format,kind='background',shape='auto'){
   const row=sizes[quality];
   if(!row)throw new Error('Choose Draft or High quality.');
+  if(!shapes.includes(shape))throw new Error('Choose a valid picture shape.');
+  if(shape!=='auto')return row[shape];
   return row[kind==='character'?'portrait':kind==='object'?'square':orientationOf(format)];
 }
 
