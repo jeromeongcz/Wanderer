@@ -96,7 +96,8 @@ test('scene overrides refine only one scene; approval preserves manually created
   await f.wait(r.body.id,'completed');
   const c=(await f.getState()).creative[id];
   assert.equal(c.draft.scenes[0].title,'New opening');
-  assert.deepEqual(c.draft.scenes[1],fakeDraft().scenes[1]);
+  const {production,...legacy}=c.draft.scenes[1];
+  assert.ok(production.id);assert.deepEqual(legacy,fakeDraft().scenes[1]);
   assert.equal(calls.length,1);assert.equal(calls[0].provider,'Claude Code');
   assert.match(calls[0].prompt,/Emphasize the shadows/);
   assert.equal((await f.c(id,'approve',{version:2})).code,200);
@@ -136,6 +137,7 @@ test('limits persist, no fallback or automatic retry; existing draft survives in
   }));
   const id=await f.project();
   await f.c(id,'draft',{version:0,draft:fakeDraft()});
+  const savedPlan=(await f.getState()).creative[id].draft;
   await f.post('/ai/routes',{default:codex,overrides:{}});
   const r=await f.c(id,'generate',{version:1});
   await f.wait(r.body.id,'limit');
@@ -147,7 +149,7 @@ test('limits persist, no fallback or automatic retry; existing draft survives in
   assert.equal(attempts,1);
   const again=await f.c(id,'generate',{version:1});
   await f.wait(again.body.id,'failed');
-  assert.deepEqual((await f.getState()).creative[id].draft,fakeDraft());
+  assert.deepEqual((await f.getState()).creative[id].draft,savedPlan);
 });
 
 test('cancel and concurrent edits never overwrite the current draft',async(t)=>{

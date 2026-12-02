@@ -1,0 +1,180 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {DatabaseSync} from 'node:sqlite';
+import {start} from '../app/server/index.mjs';
+import {settingsInput,validatePlan,configDefault} from '../app/server/creative/schema.mjs';
+import {inspectProduction} from '../app/shared/creative-review.ts';
+import {newIdentity,newScene,newShot,emptyVisual,briefPreset,timedShots} from '../app/shared/creative-v2.ts';
+
+function plan(){
+  const mira=newIdentity(),forest=newIdentity(),lantern=newIdentity();
+  const a=newScene(15),b=newScene(15);
+  return {schemaVersion:2,title:'Moonlit lantern',logline:'Mira crosses a grove.',storyArc:'She leaves the lights and looks back.',script:{Setup:'A sudden gust',Resolution:'A quiet goodbye'},continuity:'Keep the lantern orange.',
+    characters:[{name:'Mira',description:'Green coat',identity:{...mira,fields:{Clothing:'Travel coat'}}}],
+    environments:[{name:'Forest',description:'A cedar grove',identity:forest}],props:[{...lantern,name:'Lantern',description:'Orange glass'}],
+    artDirection:{...emptyVisual(),fields:{'Art style':'Painted','Color palette':'Amber'}},
+    scenes:[a,b].map((production,i)=>({title:['Entrance','Departure'][i],seconds:15,beat:'Mira crosses the grove.',narration:'Quietly she walks into the trees.',dialogue:[],characters:['Mira'],environment:'Forest',shot:'Wide view',art:'Amber',motion:'Swaying foliage',transition:'Cut',audio:'Wind',sourceIds:[],
+      production:{...production,shots:[{...newShot(4,'Wide'),characterIds:[mira.id],objectIds:[lantern.id],fields:{Framing:'Establishing shot'}},
+        {...newShot(11,'Close'),characterIds:[mira.id],fields:{Framing:'Close-up'},style:i===1?{'Color palette':'Blue'}:{}}]}}))};
+}
+const routes={default:{provider:'Codex',model:'fixture',reasoning:'default'},overrides:{script:{provider:'Claude Code',model:'fixture',reasoning:'low'}}};
+const model={id:'fixture',label:'Local test fixture',reasoning:['default','low']};
+async function setup(t,generate,dir){
+  const workspace=dir??await mkdtemp(join(tmpdir(),'creative-v2-'));
+  const adapter={catalog:async()=>[model],generate};let server=await start({port:0,dir:workspace,creativeAdapters:{Codex:adapter,'Claude Code':adapter}});
+  t.after(async()=>{await server.close();await rm(workspace,{recursive:true,force:true});});
+  const call=async(path,body)=>{
+    const r=await fetch(`http://127.0.0.1:${server.port}/api`+path,body===undefined?undefined:{method:'POST',headers:{'x-wanderer':'1','content-type':'application/json'},body:JSON.stringify(body)});
+    return {status:r.status,body:await r.json()};
+  };
+  const project=(kind='Folklore')=>call('/projects',{title:'Mira',kind,format:'16:9',premise:'Follow Mira through an ancient grove.'});
+  const doc=(id,op,body)=>call('/projects/'+id+'/creative/'+op,body);
+  const state=()=>call('/state').then(x=>x.body);
+  const wait=async(jobId,status)=>{
+    if(!jobId)assert.fail('Expected a job ID');
+    for(let i=0;i<100;i++){const j=(await state()).jobs.find(x=>x.id===jobId);if(j?.state===status)return j;if(j&&['failed','cancelled','completed'].includes(j.state))assert.fail(JSON.stringify(j));await new Promise(r=>setTimeout(r,10));}
+    assert.fail('Job did not reach '+status);
+  };
+  return {call,project,doc,state,wait,workspace,restart:async()=>{await server.close();server=await start({port:0,dir:workspace,creativeAdapters:{Codex:adapter,'Claude Code':adapter}});}};
+}
+
+test('V2 plan validates stable identities, summed shot lengths, timed motion and schemas',()=>{
+  const p=plan(),opts={production:true,requireV2:true};
+  const clean=validatePlan(p,configDefault,'Folklore',true,opts);
+  assert.strictEqual(clean.schemaVersion,2);
+  assert.strictEqual(clean.characters[0].identity.id,p.characters[0].identity.id);
+  assert.deepEqual(timedShots(clean.scenes[0].production.shots).map(x=>[x.start,x.end]),[[0,4],[4,15]]);
+  const wrong=structuredClone(p);wrong.scenes[0].production.shots[0].seconds=1;
+  assert.throws(()=>validatePlan(wrong,configDefault,'Folklore',true,opts),/Shot lengths/);
+  const unknown=structuredClone(p);unknown.scenes[0].production.shots[0].characterIds=['invented'];
+  assert.throws(()=>validatePlan(unknown,configDefault,'Folklore',true,opts),/Unknown shot character/);
+  const dup=structuredClone(p);dup.scenes[1].production.id=dup.scenes[0].production.id;
+  assert.throws(()=>validatePlan(dup,configDefault,'Folklore',true,opts),/Duplicate scene/);
+  const config=settingsInput({...configDefault,details:briefPreset('series')});
+  assert.equal(config.details.fields['Ending type'],'Cliffhanger');
+});
+
+test('planning estimates, style overrides and selective invalidation are deterministic',()=>{
+  const previous=plan(), next=structuredClone(previous);
+  const library=[{id:'ref',mime:'image/png',title:'Existing forest',role:'Background',approved:100,bytes:1536}];
+  previous.environments[0].identity.referenceIds=['ref'];next.environments[0].identity.referenceIds=['ref'];
+  next.artDirection.fields['Color palette']='Purple';
+  next.scenes[0].production.shots[0].assets=[{kind:'depth map',name:'Forest depth'}];
+  const result=inspectProduction({draft:next,previous,config:{...configDefault,details:{research:'disabled',fields:{'Asset generation budget':'0'}}},kind:'Folklore',concept:'Premise',library});
+  const shotIds=result.assets.filter(a=>a.category==='background'&&a.status==='Outdated').flatMap(a=>a.uses.map(x=>x.shotId));
+  assert.ok(!shotIds.includes(next.scenes[1].production.shots[1].id),'explicit palette override shields this shot');
+  assert.ok(shotIds.includes(next.scenes[0].production.shots[0].id));
+  assert.equal(result.time,result.newImages*180);
+  assert.ok(result.issues.some(x=>x.severity==='Warning'&&x.text.includes('budget')));
+  assert.ok(result.issues.some(x=>x.severity==='Unsupported'&&x.text.includes('Forest depth')));
+  assert.ok(result.assets.some(x=>x.status==='Existing'&&x.compatible.includes('ref')));
+});
+
+test('manual edit/history, stable mapping, and server approval checks are zero-provider operations',async t=>{
+  let calls=0;const x=await setup(t,async()=>{calls++;throw Error('no provider needed');});
+  const id=(await x.project()).body.id;
+  const saved=await x.doc(id,'config',{version:0,config:{...configDefault,details:briefPreset('story')}});
+  assert.equal(saved.body.config.details.fields['Ending type'],'Meaningful resolution');
+  const original=plan();original.scenes[0].production.shots[0].seconds=3;
+  let d=await x.doc(id,'draft',{version:1,draft:original});
+  assert.equal(d.status,200,JSON.stringify(d.body));
+  assert.equal((await x.doc(id,'approve',{version:2,continue:true})).status,400);
+  assert.equal((await x.call('/projects/'+id,{step:1})).status,409);
+  original.scenes[0].production.shots[0].seconds=4;
+  d=await x.doc(id,'draft',{version:2,draft:original});assert.equal(d.status,200);
+  const first=await x.doc(id,'approve',{version:3,continue:true});assert.equal(first.status,200,JSON.stringify(first.body));
+  assert.equal(first.body.approvedVersion,4);
+  const prior=(await x.state()).scenes.filter(s=>s.project_id===id);
+  assert.equal((await x.state()).projects.find(p=>p.id===id).step,1);
+  assert.equal((await x.call('/projects/'+id,{kind:'Facts & discoveries'})).status,409);
+  const unlocked=await x.doc(id,'unlock',{version:4});assert.equal(unlocked.status,200);
+  const reversed=structuredClone(unlocked.body.draft);reversed.scenes.reverse();
+  d=await x.doc(id,'draft',{version:5,draft:reversed});assert.equal(d.status,200);
+  assert.equal((await x.doc(id,'approve',{version:6})).status,200);
+  assert.deepEqual((await x.state()).scenes.filter(s=>s.project_id===id).map(s=>s.id),prior.map(s=>s.id).reverse());
+  const next=await x.doc(id,'unlock',{version:7});assert.equal(next.status,200);
+  const restore=await x.doc(id,'restore',{version:8,restoreVersion:3});assert.equal(restore.status,200,JSON.stringify(restore.body));
+  assert.equal(restore.body.draft.scenes[0].title,'Entrance');assert.equal(restore.body.approved,null);
+  assert.equal(calls,0);
+});
+
+test('one unified plan, targeted narration/shot, and explicit stale-safe retry use the existing Jobs queue',async t=>{
+  const calls=[];let fail=false;const full=plan();
+  const x=await setup(t,async(route,prompt,schema)=>{
+    calls.push({route,prompt,schema});
+    if(fail){fail=false;throw Error('provider disconnected');}
+    return {result:schema.properties.text?{text:'Softly'}:schema.properties.characterIds?{...full.scenes[0].production.shots[0],title:'Reframed'}:full};
+  });
+  const id=(await x.project()).body.id;
+  assert.equal((await x.call('/ai/routes',routes)).status,200);
+  let job=(await x.doc(id,'generate',{version:0})).body.id;
+  await x.wait(job,'completed');
+  let d=(await x.state()).creative[id];
+  assert.equal(calls.length,1);assert.equal(calls[0].schema.properties.schemaVersion.enum[0],2);
+  const scene=d.draft.scenes[0], target={type:'text',sceneId:scene.production.id,start:0,end:7,instruction:'Make the opening gentle.'};
+  fail=true;
+  job=(await x.doc(id,'generate',{version:d.version,target})).body.id;
+  await x.wait(job,'failed');
+  assert.deepEqual((await x.state()).creative[id].draft,d.draft);
+  assert.equal((await x.call('/jobs/'+job+'/creative-retry',{})).status,400);
+  await x.restart();
+  const retry=await x.call('/jobs/'+job+'/creative-retry',{confirm:true});assert.equal(retry.status,202,JSON.stringify(retry.body));
+  await x.wait(retry.body.id,'completed');
+  const edited=(await x.state()).creative[id];
+  assert.equal(edited.draft.scenes[0].narration,'Softly she walks into the trees.');
+  assert.deepEqual(edited.draft.scenes[1],d.draft.scenes[1]);
+  assert.equal(calls[2].route.provider,'Claude Code');
+  assert.ok(!calls[2].prompt.includes('Departure'));
+  assert.equal((await x.call('/jobs/'+job+'/creative-retry',{confirm:true})).status,409);
+  const shot=scene.production.shots[0];
+  job=(await x.doc(id,'generate',{version:edited.version,target:{type:'shot',sceneId:scene.production.id,shotId:shot.id,instruction:'Improve composition'}})).body.id;
+  await x.wait(job,'completed');
+  d=(await x.state()).creative[id];
+  assert.equal(d.draft.scenes[0].production.shots[0].title,'Reframed');
+  assert.equal(d.draft.scenes[0].production.shots[0].id,shot.id);
+  assert.equal(d.draft.scenes[0].production.shots[0].seconds,shot.seconds);
+  assert.deepEqual(d.draft.scenes[0].production.shots[1],scene.production.shots[1]);
+});
+
+test('legacy approved production links migrate idempotently without losing imported scene media',async t=>{
+  const x=await setup(t,async()=>{throw Error('no provider expected');});
+  const id=(await x.project()).body.id;
+  const raw=plan();delete raw.schemaVersion;delete raw.props;delete raw.artDirection;delete raw.script;delete raw.continuity;
+  raw.scenes.forEach(s=>delete s.production);
+  raw.characters.forEach(s=>delete s.identity);raw.environments.forEach(s=>delete s.identity);
+  const d=await x.doc(id,'draft',{version:0,draft:raw});assert.equal(d.status,200);
+  assert.equal((await x.doc(id,'approve',{version:1})).status,200);
+  const actual=(await x.state()).scenes.filter(s=>s.project_id===id);
+  const db=new DatabaseSync(join(x.workspace,'wanderer.sqlite'));
+  try{
+    db.prepare('UPDATE creative_plans SET draft=? WHERE project_id=?').run(JSON.stringify(raw),id);
+    db.prepare('INSERT INTO assets (id,scene_id,name,mime,bytes,created) VALUES (?,?,?,?,?,?)').run('legacy-art',actual[0].id,'legacy.png','image/png',123,1);
+    db.prepare('UPDATE scenes SET asset_id=? WHERE id=?').run('legacy-art',actual[0].id);
+    db.prepare('DELETE FROM creative_scene_keys WHERE project_id=?').run(id);
+    db.prepare('DELETE FROM creative_history WHERE project_id=?').run(id);
+  }finally{db.close();}
+  await x.restart();
+  const upgraded=(await x.state()).creative[id];
+  assert.equal(upgraded.approvedVersion,2);
+  assert.equal(upgraded.draft.scenes[0].production.id,actual[0].id);
+  assert.equal(upgraded.draft.scenes[0].production.shots.length,1);
+  assert.equal((await x.state()).scenes.find(s=>s.id===actual[0].id).asset_id,'legacy-art');
+  await x.restart();
+  assert.deepEqual((await x.state()).creative[id].draft,upgraded.draft);
+});
+
+test('locked identity and art direction cannot be overwritten in a single save',async t=>{
+  const x=await setup(t,async()=>{throw Error('no provider expected');});const id=(await x.project()).body.id;
+  let d=await x.doc(id,'draft',{version:0,draft:plan()});assert.equal(d.status,200);
+  d.body.draft.characters[0].identity.approved=true;d.body.draft.characters[0].identity.locked=true;
+  d.body.draft.artDirection.approved=true;d.body.draft.artDirection.locked=true;
+  d=await x.doc(id,'draft',{version:1,draft:d.body.draft});assert.equal(d.status,200);
+  const modified=structuredClone(d.body.draft);
+  modified.characters[0].description='Changed design';modified.characters[0].identity.locked=false;
+  assert.equal((await x.doc(id,'draft',{version:2,draft:modified})).status,400);
+  d.body.draft.artDirection.fields['Color palette']='Red';
+  assert.equal((await x.doc(id,'draft',{version:2,draft:d.body.draft})).status,400);
+});

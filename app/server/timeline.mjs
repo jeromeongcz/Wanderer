@@ -21,14 +21,15 @@ export function createTimeline({store,publish}){
       project_id TEXT NOT NULL REFERENCES projects(id), scene_id TEXT NOT NULL REFERENCES scenes(id), PRIMARY KEY(project_id,scene_id)
     );
   `);
-  const scenes=id=>all('SELECT * FROM scenes WHERE project_id=? ORDER BY created,rowid',id);
+  const scenes=id=>all('SELECT s.* FROM scenes s LEFT JOIN creative_links c ON c.scene_id=s.id LEFT JOIN creative_scene_keys k ON k.scene_id=s.id WHERE s.project_id=? AND (k.present IS NULL OR k.present=1) ORDER BY c.position IS NOT NULL,c.position,s.created,s.rowid',id);
   const defaults=s=>({id:s.id,title:null,duration:null,trimIn:0});
   const position=id=>get('SELECT * FROM timeline_cursor WHERE project_id=?',id);
   const revision=(id,seq)=>get('SELECT * FROM timeline_history WHERE project_id=? AND seq=?',id,seq);
   function read(id){
     const known=scenes(id),pos=position(id);
     if(!pos)return {version:0,cursor:0,entries:known.map(defaults),history:[]};
-    const stored=JSON.parse(revision(id,pos.cursor).document);
+    const active=new Set(known.map(s=>s.id));
+    const stored=JSON.parse(revision(id,pos.cursor).document).filter(e=>active.has(e.id));
     const managed=new Set(all('SELECT scene_id FROM timeline_managed WHERE project_id=?',id).map(x=>x.scene_id));
     const entries=[...stored,...known.filter(x=>!managed.has(x.id)&&!stored.some(s=>s.id===x.id)).map(defaults)];
     const history=all('SELECT seq,label,created FROM timeline_history WHERE project_id=? ORDER BY seq DESC LIMIT 100',id);

@@ -1,0 +1,138 @@
+import type { CreativeConfig,Draft } from './creative.ts';
+import { factualKinds } from './creative.ts';
+import type { ImageGenRequirement,ImageGenResult,LibraryEntry } from './model.ts';
+import { resolvedStyle,speakingSeconds } from './creative-v2.ts';
+
+export type Area='research'|'script'|'scenes'|'identity'|'review';
+export type Issue={severity:'Blocking'|'Warning'|'Info'|'Unsupported';area:Area;text:string;sceneId?:string};
+export type RequirementStatus='Existing'|'Reusable'|'Required'|'Variation'|'Outdated'|'Unsupported';
+type Usage={sceneId:string;shotId:string};
+export type Requirement={id:string;category:string;title:string;uses:Usage[];compatible:string[];status:RequirementStatus;fingerprint:string};
+type Inputs={draft:Draft;previous?:Draft|null;config:CreativeConfig;kind:string;concept:string;library:LibraryEntry[];requirements?:ImageGenRequirement[];images?:ImageGenResult[];existingSceneAssets?:Record<string,boolean>};
+const norm=(s:string)=>s.trim().toLowerCase();
+const signature=(v:Record<string,string>)=>JSON.stringify(Object.entries(v).sort(([a],[b])=>a.localeCompare(b)));
+const eligible=(l:LibraryEntry)=>l.approved!=null&&l.mime.startsWith('image/');
+const supportedAssets=new Set(['foreground','background','other']);
+const nativeActions=new Set(['Idle','Breathing','Walking','Running','Gestures','Talking']);
+const supportedCameras=new Set(['Static']);
+const cut=(s:string)=>s.slice(0,125);
+function listRequirements({draft,library,requirements=[],existingSceneAssets={}}:Inputs){
+  const available=new Map(library.filter(eligible).map(x=>[x.id,x]));
+  const byName=new Map(requirements.filter(r=>r.library_id&&available.has(r.library_id)).map(r=>[r.key,r.library_id!]));
+  const known=new Map<string,Requirement>();
+  const add=(id:string,category:string,title:string,use:Usage,fingerprint:string,base:RequirementStatus,refs:string[]=[])=>{
+    const key=JSON.stringify([id,fingerprint]);
+    const prev=known.get(key);
+    if(prev){if(!prev.uses.some(x=>x.shotId===use.shotId))prev.uses.push(use);return;}
+    known.set(key,{id,category,title,uses:[use],fingerprint,status:base,compatible:[...new Set(refs.filter(x=>available.has(x)))]});
+  };
+  for(const scene of draft.scenes){
+    const p=scene.production;if(!p)continue;
+    for(const q of p.shots){
+      const use={sceneId:p.id,shotId:q.id};
+      const style=signature(resolvedStyle(draft.artDirection?.fields??{},p.style,q.style));
+      const all=[
+        ...draft.environments.filter(x=>x.name===scene.environment).map(x=>({kind:'background',name:x.name,description:x.description,meta:x.identity})),
+        ...draft.characters.filter(x=>x.identity&&q.characterIds.includes(x.identity.id)).map(x=>({kind:'character',name:x.name,description:x.description,meta:x.identity})),
+        ...(draft.props??[]).filter(x=>q.objectIds.includes(x.id)).map(x=>({kind:'object',name:x.name,description:x.description,meta:x})),
+      ];
+      for(const x of all){
+        if(!x.meta)continue;
+        const adopted=byName.get(x.kind+':'+norm(x.name));
+        const compatible=x.meta.referenceIds.filter(id=>{
+          const role=available.get(id)?.role;
+          return x.kind==='character'?role==='Character':x.kind==='object'?role==='Object':role==='Background';
+        });
+        // Reference imagery is only potential reuse. An explicitly adopted asset is stronger evidence.
+        add(x.meta.id,x.kind,x.name,use,JSON.stringify([x.name,x.description,signature(x.meta.fields),style]),
+          adopted||compatible.length||(x.kind==='background'&&existingSceneAssets[p.id])?'Existing':'Required',adopted?[adopted,...compatible]:compatible);
+        for(const [key,category] of [['Required poses','pose'],['Required expressions','expression'],['Clothing variations','clothing'],['Required variations','other'],['Time of day variations','background'],['Weather variations','background']] as const){
+          for(const value of (x.meta.fields[key]??'').split(/[;,\n]/).map(v=>v.trim()).filter(Boolean).slice(0,12)){
+            add(x.meta.id+':'+category+':'+norm(value),category,cut(x.name+' · '+value),use,JSON.stringify([x.description,signature(x.meta.fields),style]),'Variation');
+          }
+        }
+      }
+      for(const a of q.assets)add('shot:'+q.id+':'+a.kind+':'+norm(a.name),a.kind,a.name,use,style,supportedAssets.has(a.kind)?'Required':'Unsupported');
+      for(const id of q.reuseIds){
+        const present=available.get(id);
+        add('reuse:'+id,'library',present?.title??'Unavailable library asset',use,'',present?'Existing':'Outdated',[id]);
+      }
+    }
+  }
+  return [...known.values()];
+}
+export function inspectProduction(input:Inputs){
+  const {draft,config,kind,concept,library,images=[]}=input;
+  const issues:Issue[]=[];
+  const add=(severity:Issue['severity'],area:Area,text:string,sceneId?:string)=>issues.push({severity,area,text,...(sceneId?{sceneId}:{})});
+  const fact=factualKinds.has(kind);
+  if(!concept.trim())add('Info','research','Add a concept in Research & Ideas so the next collaborator understands the brief.');
+  if(!draft.logline.trim()||!draft.storyArc.trim())add('Blocking','script','Write a hook and story arc.');
+  const seconds=draft.scenes.reduce((n,s)=>n+s.seconds,0);
+  if(seconds!==config.duration)add('Blocking','scenes','Scene timing totals '+seconds+'s; the brief targets '+config.duration+'s.');
+  if(!Object.keys(draft.artDirection?.fields??{}).length)add('Warning','identity','Project art direction is empty. Set a baseline to make the shots visually consistent.');
+  if(!draft.continuity?.trim())add('Info','identity','No explicit continuity rules are saved. Add rules if identities or story details must carry across shots.');
+  const available=new Set(library.filter(eligible).map(x=>x.id));
+  const ids=new Set<string>();
+  for(const item of [...draft.characters,...draft.environments,...(draft.props??[])]){
+    const meta='id' in item?item:item.identity;
+    if(!meta||ids.has(meta.id))add('Blocking','identity','Resolve missing or duplicate identity IDs.');
+    if(meta)ids.add(meta.id);
+    if(!item.description.trim())add('Blocking','identity','Describe '+item.name+' before approving.');
+    if(meta?.referenceIds.some(x=>!available.has(x)))add('Blocking','identity','Replace an unavailable reference for '+item.name+'.');
+  }
+  if(draft.artDirection?.referenceIds.some(x=>!available.has(x)))add('Blocking','identity','Replace an unavailable style reference.');
+  const refSources=new Set(config.sources.filter(x=>x.verified).map(x=>x.id));
+  let shots=0;
+  for(const scene of draft.scenes){
+    const id=scene.production?.id,tag=scene.title+': ';
+    const picks=scene.production?.shots??[];
+    shots+=picks.length;
+    if(!scene.beat||!scene.shot||!scene.art||!scene.motion||!scene.transition||!scene.audio)add('Blocking','scenes',tag+'finish the production directions and story beat.',id);
+    if(!scene.narration&&!scene.dialogue.length)add(fact?'Blocking':'Info','script',tag+(fact?'add factual narration or dialogue.':'no spoken script; leave blank if the shot is intentionally silent.'),id);
+    const speech=speakingSeconds([scene.narration,...scene.dialogue.map(x=>x.line)].join(' '));
+    if(speech>scene.seconds)add('Warning','script',tag+'estimated speech lasts '+speech+'s for '+scene.seconds+'s of picture.',id);
+    if(fact&&(!scene.sourceIds.length||scene.sourceIds.some(x=>!refSources.has(x))))add('Blocking','scenes',tag+'cite a reviewed source.',id);
+    if(!picks.length||picks.reduce((n,q)=>n+q.seconds,0)!==scene.seconds)add('Blocking','scenes',tag+'shot lengths must equal scene duration.',id);
+    for(const q of picks){
+      if(q.reuseIds.some(x=>!available.has(x)))add('Blocking','scenes',tag+q.title+' has an unavailable reusable asset.',id);
+      if(!config.dialogue&&q.dialogue.length)add('Blocking','script',tag+'remove shot dialogue or enable dialogue in the brief.',id);
+      if(speakingSeconds([q.fields.Narration??'',...q.dialogue.map(x=>x.line)].join(' '))>q.seconds)add('Warning','scenes',tag+q.title+' has more estimated speech than screen time.',id);
+      if(!supportedCameras.has(q.camera))add('Unsupported','scenes',tag+q.title+' requests '+q.camera+'; the current camera presets do not directly execute it.',id);
+      for(const m of q.motions){
+        if(!['Flat-image transformation','Procedural animation'].includes(m.capability)||!nativeActions.has(m.action)||m.action==='Talking')
+          add('Unsupported','scenes',tag+q.title+' · '+m.action+' / '+m.capability+' is not generally executable. Plan a local substitute or use imported motion.',id);
+        if(m.entranceSeconds>m.start||m.end<m.start||m.exitSeconds+m.end>q.seconds)add('Blocking','scenes',tag+q.title+' has motion outside its time range.',id);
+      }
+      if(q.fields['Environmental motion'])add('Info','scenes',tag+q.title+' environmental direction is a production note. Use supported effects or imported media later.',id);
+    }
+  }
+  const assets=listRequirements(input);
+  const previous=input.previous?listRequirements({...input,draft:input.previous}):[];
+  const old=new Map<string,Requirement[]>();
+  for(const a of previous)old.set(a.id,[...(old.get(a.id)??[]),a]);
+  for(const a of assets){
+    const earlier=old.get(a.id);
+    const changed=earlier?.some(x=>x.uses.some(u=>a.uses.some(v=>v.shotId===u.shotId)))&&!earlier?.some(x=>x.fingerprint===a.fingerprint);
+    if(a.status!=='Unsupported'&&changed&&(a.status==='Existing'||a.status==='Reusable'||earlier?.some(x=>x.compatible.length)))a.status='Outdated';
+    else if(a.status==='Existing'&&a.uses.length>1)a.status='Reusable';
+    if(a.status==='Unsupported')add('Unsupported','scenes',a.title+' requires a capability not supplied by the current local image workflow.',a.uses[0]?.sceneId);
+  }
+  const newImages=assets.filter(x=>['Required','Variation','Outdated'].includes(x.status)).length;
+  const reusable=assets.filter(x=>x.status==='Reusable').length;
+  const existing=assets.filter(x=>x.status==='Existing').length;
+  const countSaved=assets.reduce((n,x)=>n+(x.status==='Existing'||x.status==='Reusable'?x.uses.length:Math.max(0,x.uses.length-1)),0);
+  const observations=images.filter(i=>i.meta.quality==='draft'&&i.meta.seconds>0&&Number.isFinite(i.meta.seconds)).slice(0,12);
+  const typical=observations.length?Math.round(observations.reduce((n,i)=>n+i.meta.seconds,0)/observations.length):180;
+  const time=newImages*typical,settings=config.details?.fields??{};
+  for(const [key,value,unit] of [
+    ['Asset generation budget',newImages,'new images'],['Maximum unique assets',assets.length,'unique assets'],
+    ['Local generation time preference',Math.ceil(time/60),'estimated minutes'],['Character count preference',draft.characters.length,'characters'],
+  ] as const){
+    if(settings[key]&&Number(settings[key])<value)add('Warning','research',key+' exceeded: '+value+' '+unit+' planned.');
+  }
+  return {issues,assets,seconds,shots,newImages,existing,reusable,time,timeSaved:countSaved*typical,measured:observations.length,
+    storageBytes:assets.flatMap(a=>a.compatible).filter((v,i,a)=>a.indexOf(v)===i).reduce((n,id)=>n+(library.find(x=>x.id===id)?.bytes??0),0),
+    complexity:settings['Production complexity']||(assets.length>15||shots>14?'High':assets.length>6||shots>6?'Moderate':'Low'),
+    poses:assets.filter(a=>a.category==='pose').length,expressions:assets.filter(a=>a.category==='expression').length};
+}
