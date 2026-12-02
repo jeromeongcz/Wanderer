@@ -19,11 +19,14 @@ export function AssetsNeededPanel({projectId,scenes,scene,settings,requirements,
   const [busy,setBusy]=useState('');
   const [status,setStatus]=useState<ImageGenStatus|null>(null);
   const [confirm,setConfirm]=useState<{plan:BatchPlan;body:Record<string,unknown>}|null>(null);
+  const [picked,setPicked]=useState<string[]>([]);
   const [adding,setAdding]=useState<{kind:string;name:string;description:string}|null>(null);
   const [big,setBig]=useState<ImageGenResult|null>(null);
   const active=jobs.find(j=>j.state==='running'&&j.name.startsWith('Local image')&&scenes.some(s=>s.id===j.scene_id));
   useEffect(()=>{request<ImageGenStatus>('/imagegen/status').then(setStatus).catch(()=>setStatus(null));},[results.length]);
   const visible=scope==='scene'?mine.filter(r=>r.scenes.includes(scene.id)):mine;
+  const pickedHere=picked.filter(id=>mine.some(r=>r.id===id));
+  const toggle=(id:string)=>setPicked(p=>p.includes(id)?p.filter(x=>x!==id):[...p,id]);
   const imagesOf=(r:ImageGenRequirement)=>results.filter(x=>x.requirement_id===r.id);
   const has=(r:ImageGenRequirement)=>!!r.chosen_asset_id||imagesOf(r).length>0;
   const counts={required:visible.filter(r=>r.required).length,optional:visible.filter(r=>!r.required).length,withImages:visible.filter(has).length,
@@ -52,8 +55,11 @@ export function AssetsNeededPanel({projectId,scenes,scene,settings,requirements,
         <button disabled={!!busy} onClick={()=>setAdding({kind:'object',name:'',description:''})}><Plus size={15}/> Add asset</button>
         <select aria-label="Candidates per asset" title="Candidates per asset" value={count} onChange={e=>setCount(Number(e.target.value))}>{[1,2,3].map(n=><option key={n} value={n}>{n} candidate{n>1?'s':''}</option>)}</select>
         <button className="primary" disabled={!!busy||!!active||!status?.connection.ok||!counts.missing} onClick={()=>void generate(scope==='scene'?sceneBody:{scope:'missing',count})}>
-          <ImageIcon size={15}/> Generate missing{counts.missing?` (${counts.missing})`:''}</button></div>
+          <ImageIcon size={15}/> Generate missing{counts.missing?` (${counts.missing})`:''}</button>
+        <button className="primary" disabled={!!busy||!!active||!status?.connection.ok||!pickedHere.length} onClick={()=>void generate({scope:'selected',requirementIds:pickedHere,count}).then(()=>setPicked([]))}>
+          <ImageIcon size={15}/> Generate selected{pickedHere.length?` (${pickedHere.length})`:''}</button></div>
     </div>
+    {visible.length>0&&<label className="checkline asset-pickall"><input type="checkbox" checked={visible.length>0&&visible.every(r=>picked.includes(r.id))} onChange={e=>setPicked(e.target.checked?[...new Set([...picked,...visible.map(r=>r.id)])]:picked.filter(id=>!visible.some(r=>r.id===id)))}/> Select all shown{pickedHere.length?` · ${pickedHere.length} selected`:''}</label>}
     {visible.length>0&&<p className="muted asset-summary"><strong>{visible.length}</strong> assets · {counts.required} required · {counts.withImages} with images · {counts.approved} approved · <span className={counts.missing?'warn-text':''}>{counts.missing} missing</span></p>}
     {active&&<div className="provider-card imagegen-active"><div className="line"><strong>{active.name}</strong><small>Elapsed <Elapsed job={active}/></small></div>
       <Progress label={active.stage} done={active.done} total={active.total}/>
@@ -71,7 +77,7 @@ export function AssetsNeededPanel({projectId,scenes,scene,settings,requirements,
       if(!rows.length)return null;
       const KindIcon=kindIcons[kind];
       return <section key={kind} className="asset-group"><h3 className="asset-group-title"><span className="asset-group-icon"><KindIcon size={16}/></span>{kindNames[kind]}<span className="chip">{rows.length}</span></h3>
-        {rows.map(r=><AssetCard key={r.id} r={r} scenes={scenes} settings={settings} images={imagesOf(r)} library={library} busy={!!busy||!!active} count={count} run={run} generate={generate} setFeedback={setFeedback} setBig={setBig}/>)}</section>;
+        {rows.map(r=><AssetCard key={r.id} picked={picked.includes(r.id)} toggle={()=>toggle(r.id)} r={r} scenes={scenes} settings={settings} images={imagesOf(r)} library={library} busy={!!busy||!!active} count={count} run={run} generate={generate} setFeedback={setFeedback} setBig={setBig}/>)}</section>;
     })}
     {confirm&&<ComputeConfirmDialog title={`Generate ${confirm.plan.images} images?`}
       lines={[`${confirm.plan.assets.length} assets, ${confirm.plan.images} images, one at a time on this Mac.`,
@@ -85,7 +91,7 @@ export function AssetsNeededPanel({projectId,scenes,scene,settings,requirements,
   </div>;
 }
 
-function AssetCard({r,scenes,settings,images,library,busy,count,run,generate,setFeedback,setBig}:{r:ImageGenRequirement;scenes:Scene[];settings:ImageGenSettings;images:ImageGenResult[];library:LibraryEntry[];
+function AssetCard({picked,toggle,r,scenes,settings,images,library,busy,count,run,generate,setFeedback,setBig}:{picked:boolean;toggle:()=>void;r:ImageGenRequirement;scenes:Scene[];settings:ImageGenSettings;images:ImageGenResult[];library:LibraryEntry[];
   busy:boolean;count:number;run:(label:string,fn:()=>Promise<void>)=>Promise<void>;generate:(b:Record<string,unknown>)=>Promise<void>;setFeedback:(s:string)=>void;setBig:(r:ImageGenResult|null)=>void}){
   const [open,setOpen]=useState(false);
   const [desc,setDesc]=useState(r.description);
@@ -109,7 +115,7 @@ function AssetCard({r,scenes,settings,images,library,busy,count,run,generate,set
       {shown?<img src={'/api/assets/'+shown.id} alt="" loading="lazy"/>:<span className="asset-empty"><ImageIcon size={28}/><small>No image yet</small></span>}
       {r.chosen_asset_id&&<span className="asset-badge"><Check size={12}/> Approved</span>}</button>
     <div className="asset-main">
-      <div className="line"><strong>{r.name}</strong>{status}</div>
+      <div className="line"><label className="checkline asset-pick"><input type="checkbox" checked={picked} onChange={toggle} aria-label={`Select ${r.name}`}/> <strong>{r.name}</strong></label>{status}</div>
       <small className="muted">{r.description||'No description'}</small>
       <small className="muted">Used in: {r.scenes.length?r.scenes.map(id=>scenes.find(s=>s.id===id)?.title??'scene').join(', '):'no scene yet'}</small>
       {r.last_error&&<small className="warn-text">Last attempt failed: {r.last_error}</small>}

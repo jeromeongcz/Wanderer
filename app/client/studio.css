@@ -761,3 +761,6 @@ dialog.big-image img{max-width:100%;max-height:78vh;border-radius:10px}
 @keyframes bar-sweep{from{background-position:-40% 0}to{background-position:140% 0}}
 .plan-bar-status strong{font-variant-numeric:tabular-nums}
 @media(prefers-reduced-motion:reduce){.plan-bar.working.indeterminate::before{animation:none;background:color-mix(in srgb,var(--accent) 25%,transparent)}}
+
+.asset-pickall{width:fit-content}
+.asset-pick{display:inline-flex;align-items:center;gap:8px}
