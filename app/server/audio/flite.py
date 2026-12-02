@@ -9,7 +9,9 @@ import wave
 TEXT = sys.stdin.read(700).strip()
 if not TEXT or len(TEXT) > 600:
     raise ValueError("Enter 1–600 characters")
-VOICE = "cmu_us_slt"
+VOICE = sys.argv[2] if len(sys.argv) > 2 else "cmu_us_slt"
+if VOICE not in {"cmu_us_slt", "cmu_us_kal", "cmu_us_awb", "cmu_us_rms"}:
+    raise ValueError("Unsupported local Flite voice")
 
 
 def bind(lib, name, out, *args):
@@ -51,7 +53,7 @@ def main(folder):
         if not phones or abs(phones[-1][1] - seconds) > 0.08:
             raise RuntimeError("Phone timestamps do not match the audio")
         (folder / "speech.json").write_text(json.dumps(
-            {"text": TEXT, "voice": "Flite SLT English", "seconds": seconds, "phones": phones},
+            {"text": TEXT, "voice": VOICE, "seconds": seconds, "phones": phones},
             indent=2) + "\n")
     finally:
         bind(lib, "delete_utterance", None, pointer)(utterance)

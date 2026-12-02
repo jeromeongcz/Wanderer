@@ -1,3 +1,4 @@
+import {phoneticTiming} from '../audio/phonetic.mjs';
 import {createHash} from 'node:crypto';
 import {captionCues,synthAmbience,runSpeech} from '../audio/engine.mjs';
 import {probe} from '../export/native.mjs';
@@ -5,8 +6,10 @@ import {CreativeError} from '../creative/providers.mjs';
 
 const err=(status,message)=>new CreativeError(status,message);
 const speechKinds=new Set(['narration','dialogue']);
-export const audioKey=(seq,language)=>createHash('sha256').update(JSON.stringify(['seq-audio-v1',seq.kind,seq.subjectId,seq.description,seq.action,seq.end-seq.start,language])).digest('hex');
-export async function buildAudio(seq,language,{input=null,signal}={}){
+export const localVoices=['cmu_us_slt','cmu_us_kal','cmu_us_awb','cmu_us_rms'];
+export const audioKey=(seq,language,voice=localVoices[0])=>createHash('sha256').update(JSON.stringify(['seq-audio-v1',
+  seq.kind,seq.subjectId,seq.description,seq.action,seq.end-seq.start,language,...(voice===localVoices[0]?[]:[voice])])).digest('hex');
+export async function buildAudio(seq,language,{input=null,mime=null,analyse=false,voice=localVoices[0],signal}={}){
   const seconds=seq.end-seq.start, line=seq.description, spoken=speechKinds.has(seq.kind);
   let data;
   if(input){
@@ -16,9 +19,13 @@ export async function buildAudio(seq,language,{input=null,signal}={}){
     if(!Number.isFinite(duration)||duration<=0)throw err(422,'The selected audio has no valid duration.');
     data={duration:Math.min(seconds,duration),phones:[],captions:spoken?captionCues(line,Math.min(seconds,duration),[]):[]};
     if(spoken&&duration>seconds+1/24)throw err(422,'The recording exceeds its planned speaking interval. Adjust its timing before approval.');
+    if(analyse){
+      if(seq.kind!=='dialogue')throw err(400,'Choose a character dialogue recording for phonetic analysis.');
+      data.visemes=await phoneticTiming(input,mime,duration,signal);
+    }
   }else if(spoken){
     if(language!=='English')throw err(409,'Local speech uses English Flite. Assign an imported recording for '+language+'.');
-    data=await runSpeech(line,signal);
+    data=await runSpeech(line,signal,voice);
     if(data.duration>seconds+1/24)throw err(422,'Speech for '+seq.name+' exceeds its planned timing. Shorten the line or extend the sequence.');
   }else if(seq.kind==='ambience'&&/wind|forest|air|ambient/i.test(line)){
     if(seconds>120)throw err(409,'Limit local ambience to 120 seconds per sequence.');
@@ -49,11 +56,12 @@ export function mixTracks(tracks){
   return output;
 }
 const mouth=(phone)=>/^(pau|sil|m|b|p)$/.test(phone)?0:/^(ao|ow|uw|uh|w|oy|er)$/.test(phone)?2:1;
+const viseme=label=>/[AX]/.test(label)?0:/[EF]/.test(label)?2:1;
 export function bindMouth(shot,tracks){
   return {...shot,layers:shot.layers.map(l=>{
     if(l.kind!=='mouth'||l.frames.length!==3)return l;
-    const lines=tracks.filter(x=>x.kind==='dialogue'&&x.subjectId===l.subjectId&&x.phones.length);
-    const mouthCues=lines.flatMap(x=>x.phones.map(([a,b,p])=>({start:x.start+a,end:x.start+b,frame:mouth(p)})));
+    const lines=tracks.filter(x=>x.kind==='dialogue'&&x.subjectId===l.subjectId&&(x.visemes?.length||x.phones?.length));
+    const mouthCues=lines.flatMap(x=>(x.visemes?.length?x.visemes:x.phones).map(([a,b,p])=>({start:x.start+a,end:Math.min(x.start+x.duration,x.start+b),frame:x.visemes?.length?viseme(p):mouth(p)})).filter(c=>c.end>c.start));
     return mouthCues.length?{...l,mouthCues}:l;
   })};
 }

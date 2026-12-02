@@ -12,7 +12,7 @@ type Frame={fingerprint:string;role:string;alpha:boolean;prompt:string;negative:
 type Shot={id:string;sceneId:string;localSceneId:string|null;sceneTitle:string;title:string;seconds:number;sequences:Sequence[]};
 type Decision={id:string;sceneId:string;approved:boolean;ready:boolean;reason?:string};
 type Sheet={shots:Shot[];assets:Frame[];summary:{unsupported:number;missing:number;estimatedSeconds:number;estimate:string;exceedsBudget:boolean};budget:number|null;
-  adjustments:Record<string,{speed:number;intensity:number}>;audio:{id:string;title:string;shotId:string;hasAudio:boolean}[];approvals:{visuals:boolean;compose:boolean;shots:Decision[]}};
+  adjustments:Record<string,{speed:number;intensity:number}>;audio:{id:string;title:string;shotId:string;hasAudio:boolean;kind:string;voice:string}[];approvals:{visuals:boolean;compose:boolean;shots:Decision[]}};
 type Preview={seconds:number;shots:(SequenceShot&{playStart:number;playEnd:number;title:string;cues:{start:number;end:number;text:string}[];audio:{src:string;start:number;duration:number;offset:number;gain:number}[]})[]};
 type Scope={sceneId?:string;shotId?:string;sequenceId?:string;frame?:number};
 const media=(id:string)=>'/api/assets/'+encodeURIComponent(id);
@@ -192,8 +192,18 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
           const planShot=sheet.shots.find(q=>q.id===a.shotId);
           const localScene=scenes.find(s=>s.id===planShot?.localSceneId);
           return <div className="form" key={a.id}><strong>{a.title} · {a.hasAudio?'Ready':'Not prepared'}</strong>
-            <label>Assign an existing recording<select value="" disabled={busy} onChange={e=>{if(e.target.value)void act('Assigning recording','/audio',{sequenceId:a.id,sourceId:e.target.value});}}>
-              <option value="">Choose WAV or MP3</option>{assets.filter(x=>x.mime.startsWith('audio/')&&x.scene_id&&sceneIds.has(x.scene_id)).map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
+            {a.kind==='dialogue'&&<label>Local voice for this character<select disabled={busy} value={a.voice} onChange={e=>void act('Saving character voice','/voice',{sequenceId:a.id,voice:e.target.value})}>
+              {['slt','kal','awb','rms'].map(name=><option key={name} value={'cmu_us_'+name}>Flite {name.toUpperCase()} (English, must be installed)</option>)}
+            </select></label>}
+            <form className="form" onSubmit={e=>{
+              e.preventDefault();const data=new FormData(e.currentTarget);
+              void act('Assigning recording','/audio',{sequenceId:a.id,sourceId:data.get('recording'),analyse:data.get('analysis')==='on'});
+            }}>
+              <label>Existing recording<select required name="recording" defaultValue="" disabled={busy}>
+                <option value="">Choose WAV or MP3</option>{assets.filter(x=>['audio/wav','audio/mpeg'].includes(x.mime)&&x.scene_id&&sceneIds.has(x.scene_id)).map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
+              {a.kind==='dialogue'&&<label><input type="checkbox" name="analysis" disabled={busy}/> Analyze mouth timing with local Rhubarb (approximate; review the result)</label>}
+              <button disabled={busy}>Assign recording</button>
+            </form>
             {localScene&&<label>Import recording<input type="file" accept=".wav,.mp3,audio/wav,audio/mpeg" disabled={busy||!!upload} onChange={async e=>{
               const file=e.target.files?.[0];if(!file)return;
               setWork('Importing audio');setError('');

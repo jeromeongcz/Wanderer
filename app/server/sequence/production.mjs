@@ -1,5 +1,5 @@
 import {wantsSequences} from '../../shared/sequences.ts';
-import {audioKey,buildAudio,bindMouth,mixTracks} from './audio.mjs';
+import {audioKey,buildAudio,bindMouth,mixTracks,localVoices} from './audio.mjs';
 import {compileShots} from './assemble.mjs';
 import {createHash,randomUUID} from 'node:crypto';
 import {readFile,writeFile,rename,rm} from 'node:fs/promises';
@@ -26,6 +26,9 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       original_id TEXT NOT NULL REFERENCES assets(id), asset_id TEXT NOT NULL REFERENCES assets(id),
       geometry TEXT NOT NULL, digest TEXT NOT NULL, created INTEGER NOT NULL,
       PRIMARY KEY(project_id,fingerprint,original_id)
+    );
+    CREATE TABLE IF NOT EXISTS sequence_voices(
+      project_id TEXT NOT NULL REFERENCES projects(id), identity TEXT NOT NULL, voice TEXT NOT NULL, PRIMARY KEY(project_id,identity)
     );
     CREATE TABLE IF NOT EXISTS sequence_audio(
       project_id TEXT NOT NULL REFERENCES projects(id), sequence_id TEXT NOT NULL, key TEXT NOT NULL,
@@ -79,7 +82,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
   }
   function inspect(id){
     const {plan,shots,byKey,bindings,budget,byVersion,adjustments}=load(id);
-    const audio=audioRows(id,{shots,config:creative.read(id).config},{}).map(({seq,shot,saved})=>({id:seq.id,title:seq.name,shotId:shot.id,hasAudio:!!saved}));
+    const audio=audioRows(id,{shots,config:creative.read(id).config},{}).map(({seq,shot,saved,voice})=>({id:seq.id,title:seq.name,shotId:shot.id,hasAudio:!!saved,kind:seq.kind,voice}));
     const approvals=approvalStatus(id);
     const missing=plan.assets.filter(x=>!bindings.has(x.fingerprint)&&!byKey.has(x.fingerprint)).length;
     const measured=[...byKey.values()].flatMap(x=>x.slice(0,1)).map(x=>x.seconds).filter(n=>Number.isFinite(n)&&n>1);
@@ -201,15 +204,25 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
   function audioRows(id,loaded,scope){
     const {shots,config}=loaded;
     return shots.filter(q=>(!scope.sceneId||q.sceneId===scope.sceneId)&&(!scope.shotId||q.id===scope.shotId)).flatMap(q=>q.sequences.filter(s=>s.method==='audio'&&(!scope.sequenceId||s.id===scope.sequenceId)).map(seq=>{
-      const key=audioKey(seq,config.language);
+      const voice=seq.kind==='dialogue'?(get('SELECT voice FROM sequence_voices WHERE project_id=? AND identity=?',id,seq.subjectId)?.voice??localVoices[0]):localVoices[0];
+      const key=audioKey(seq,config.language,voice);
       const saved=get('SELECT * FROM sequence_audio WHERE project_id=? AND sequence_id=? AND key=?',id,seq.id,key);
       return {seq,shot:q,key,saved};
     }));
+  }
+  function setVoice(id,body){
+    const loaded=load(id);
+    const item=audioRows(id,loaded,{sequenceId:body?.sequenceId}).find(x=>x.seq.kind==='dialogue'&&x.seq.subjectId);
+    if(!item||!localVoices.includes(body.voice))throw err(400,'Choose a supported local voice for one character dialogue sequence.');
+    if(lock.holder())throw err(409,'Wait for the active media job to finish before changing the voice.');
+    run('INSERT INTO sequence_voices VALUES (?,?,?) ON CONFLICT(project_id,identity) DO UPDATE SET voice=excluded.voice',id,item.seq.subjectId,body.voice);
+    invalidate(id);publish();return {voice:body.voice};
   }
   async function prepareAudio(id,scope){
     const loaded=load(id),rows=audioRows(id,loaded,scope??{});
     const source=scope?.sourceId?get(`SELECT a.* FROM assets a JOIN scenes s ON s.id=a.scene_id WHERE a.id=? AND s.project_id=? AND a.mime IN ('audio/wav','audio/mpeg')`,scope.sourceId,id):null;
     if(scope?.sourceId&&(!source||!scope.sequenceId||rows.length!==1))throw err(400,'Choose one audio sequence and a WAV or MP3 from this project.');
+    if(scope?.analyse===true&&(!source||rows[0]?.seq.kind!=='dialogue'))throw err(400,'Select one dialogue recording for phonetic analysis.');
     const todo=rows.filter(x=>source||!x.saved);
     if(!todo.length)throw err(409,'No new timed audio needs preparation.');
     if(todo.length>100)throw err(409,'Prepare audio for up to 100 cues at a time.');
@@ -224,12 +237,12 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     task.promise=(async()=>{
       const failures=[];let done=0,saved=0;
       try{
-        for(const {seq,shot,key} of todo){
+        for(const {seq,shot,key,voice} of todo){
           signal.throwIfAborted();
           run('UPDATE jobs SET stage=?,updated=? WHERE id=?','Audio · '+seq.name,Date.now(),job);lock.beat(job);publish();
           let assetId=source?.id, staged=null;
           try{
-            const result=await buildAudio(seq,loaded.config.language,{input:source?join(media,source.id):null,signal});
+            const result=await buildAudio(seq,loaded.config.language,{input:source?join(media,source.id):null,mime:source?.mime,analyse:scope?.analyse===true,voice,signal});
             signal.throwIfAborted();
             if(result.bytes){
               assetId=randomUUID();staged=join(media,assetId+'.part');
@@ -242,7 +255,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
                 if(result.bytes)run('INSERT INTO assets VALUES (?,?,?,?,?,?)',assetId,sceneId,seq.name+'.wav','audio/wav',result.bytes.length,Date.now());
                 run(`INSERT INTO sequence_audio VALUES (?,?,?,?,?,?,?) ON CONFLICT(project_id,sequence_id,key) DO UPDATE SET
                   asset_id=excluded.asset_id,duration=excluded.duration,metadata=excluded.metadata,created=excluded.created`,id,seq.id,key,assetId,result.duration,
-                  JSON.stringify({phones:result.phones??[],captions:result.captions??[]}),Date.now());
+                  JSON.stringify({phones:result.phones??[],visemes:result.visemes??[],captions:result.captions??[]}),Date.now());
               });
             }catch(e){if(result.bytes)await rm(join(media,assetId),{force:true});throw e;}
             invalidate(id);saved++;
@@ -270,11 +283,11 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       const rows=audio.filter(a=>a.shot.id===shot.id);
       const raw=rows.map(({seq,saved})=>{
         if(!saved)throw err(409,'Prepare timed audio for '+seq.name+' before preview or approval.');
-        const {phones,captions}=JSON.parse(saved.metadata);
-        return {id:seq.id,kind:seq.kind,subjectId:seq.subjectId,src:saved.asset_id,start:seq.start,duration:saved.duration,phones,captions};
+        const {phones,visemes,captions}=JSON.parse(saved.metadata);
+        return {id:seq.id,kind:seq.kind,subjectId:seq.subjectId,src:saved.asset_id,start:seq.start,duration:saved.duration,phones,visemes,captions};
       });
       const cues=loaded.config.captions===false?[]:raw.flatMap(a=>a.captions.map(c=>({start:Math.min(a.start+a.duration,a.start+c.start),end:Math.min(a.start+a.duration,a.start+c.end),text:c.text}))).filter(c=>c.end>c.start);
-      return {...bindMouth(shot,raw),audio:mixTracks(raw).map(({phones:_p,captions:_c,...x})=>x),cues};
+      return {...bindMouth(shot,raw),audio:mixTracks(raw).map(({phones:_p,visemes:_v,captions:_c,...x})=>x),cues};
     });
   }
   const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -370,5 +383,5 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
   }
   function cancel(id){const job=active.get(id);if(!job)return false;job.controller.abort();return true;}
   async function close(){const tasks=[...active.values()];for(const x of tasks)x.controller.abort();await Promise.allSettled(tasks.map(x=>x.promise));}
-  return {load,inspect,generate,frameDestination,prepare,approveFrames,prepareAudio,compile,has,approvalStatus,approveShots,preview,adjustMotion,approveComposition,revokeComposition,exportSnapshot,exportVersion,cancel,close,isSequencePlan};
+  return {load,inspect,generate,frameDestination,prepare,approveFrames,prepareAudio,setVoice,compile,has,approvalStatus,approveShots,preview,adjustMotion,approveComposition,revokeComposition,exportSnapshot,exportVersion,cancel,close,isSequencePlan};
 }
