@@ -30,6 +30,13 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       asset_id TEXT NOT NULL REFERENCES assets(id), duration REAL NOT NULL, metadata TEXT NOT NULL,
       created INTEGER NOT NULL, PRIMARY KEY(project_id,sequence_id,key)
     );
+    CREATE TABLE IF NOT EXISTS sequence_shot_approvals(
+      project_id TEXT NOT NULL REFERENCES projects(id), shot_id TEXT NOT NULL, fingerprint TEXT NOT NULL, approved INTEGER NOT NULL,
+      PRIMARY KEY(project_id,shot_id)
+    );
+    CREATE TABLE IF NOT EXISTS sequence_compose_approvals(
+      project_id TEXT PRIMARY KEY REFERENCES projects(id), fingerprint TEXT NOT NULL, approved INTEGER NOT NULL
+    );
     CREATE INDEX IF NOT EXISTS seq_image_candidates ON imagegen_results(project_id,json_extract(meta,'$.sequenceKey')) WHERE state!='discarded';
   `);
   function load(id){
@@ -60,7 +67,9 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
   }
   function inspect(id){
     const {plan,shots,byKey,bindings,budget,byVersion}=load(id);
-    return {...plan,shots,budget:Number.isFinite(budget)?budget:null,assets:plan.assets.map(x=>({...x,candidates:(byKey.get(x.fingerprint)??[]).map(c=>({...c,prepared:byVersion.get(x.fingerprint+':'+c.id)??null})),binding:bindings.get(x.fingerprint)??null}))};
+    const audio=audioRows(id,{shots,config:creative.read(id).config},{}).map(({seq,shot,saved})=>({id:seq.id,title:seq.name,shotId:shot.id,hasAudio:!!saved}));
+    const approvals=approvalStatus(id);
+    return {...plan,shots,audio,approvals,budget:Number.isFinite(budget)?budget:null,assets:plan.assets.map(x=>({...x,candidates:(byKey.get(x.fingerprint)??[]).map(c=>({...c,prepared:byVersion.get(x.fingerprint+':'+c.id)??null})),binding:bindings.get(x.fingerprint)??null}))};
   }
   async function generate(id,body){
     const {project,plan,shots,byKey,bindings,budget}=load(id);
@@ -244,7 +253,80 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       return {...bindMouth(shot,raw),audio:mixTracks(raw).map(({phones:_p,captions:_c,...x})=>x),cues};
     });
   }
+  const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
+  const has=id=>isSequencePlan(creative.read(id).draft);
+  const shotSignature=q=>hash(['sequence-shot-v1',q]);
+  function approvalStatus(id){
+    const creativeState=creative.read(id);
+    if(!creativeState.approved||!isSequencePlan(creativeState.draft))return {visuals:false,compose:false,shots:[]};
+    const loaded=load(id),prior=new Map(all('SELECT * FROM sequence_shot_approvals WHERE project_id=?',id).map(x=>[x.shot_id,x.fingerprint]));
+    const status=loaded.shots.map(q=>{
+      try{
+        const fingerprint=shotSignature(compile(id,{shotId:q.id},loaded)[0]);
+        return {id:q.id,sceneId:q.sceneId,approved:prior.get(q.id)===fingerprint,ready:true,fingerprint};
+      }catch(e){
+        if(!(e instanceof CreativeError))throw e;
+        return {id:q.id,sceneId:q.sceneId,approved:false,ready:false,reason:e.message};
+      }
+    });
+    const visuals=!!status.length&&status.every(s=>s.approved);
+    const compose=visuals&&get('SELECT fingerprint FROM sequence_compose_approvals WHERE project_id=?',id)?.fingerprint===hash(status.map(s=>s.fingerprint));
+    return {visuals,compose:!!compose,shots:status};
+  }
+  function preview(id,body){
+    if(!body?.shotId&&!body?.sceneId)throw err(400,'Select a shot or scene for preview.');
+    const {shotId,sceneId}=body;
+    const shots=compile(id,{shotId,sceneId});
+    const start=shots[0]?.start??0;
+    return {seconds:shots.at(-1).end-start,shots:shots.map(s=>({...s,playStart:s.start-start,playEnd:s.end-start}))};
+  }
+  function approveShots(id,body){
+    const status=approvalStatus(id),rows=status.shots.filter(s=>(!body?.sceneId||body.sceneId===s.sceneId)&&(!body?.shotId||body.shotId===s.id));
+    if(!rows.length)throw err(404,'Choose a saved scene or shot.');
+    const hasScope=body?.shotId||body?.sceneId;
+    if(hasScope&&rows.some(s=>!s.ready))throw err(409,rows.find(s=>!s.ready).reason);
+    const approved=rows.filter(s=>s.ready);
+    if(!approved.length)throw err(409,'No shots are ready for approval.');
+    tx(()=>{
+      for(const s of approved)run(`INSERT INTO sequence_shot_approvals VALUES (?,?,?,?) ON CONFLICT(project_id,shot_id) DO UPDATE SET
+        fingerprint=excluded.fingerprint,approved=excluded.approved`,id,s.id,s.fingerprint,Date.now());
+    });
+    publish();return approvalStatus(id);
+  }
+  function approveComposition(id){
+    const a=approvalStatus(id);
+    if(!a.visuals)throw err(409,'Approve all sequence shots before approving the composition.');
+    run(`INSERT INTO sequence_compose_approvals VALUES (?,?,?) ON CONFLICT(project_id) DO UPDATE SET
+      fingerprint=excluded.fingerprint,approved=excluded.approved`,id,hash(a.shots.map(s=>s.fingerprint)),Date.now());
+    publish();return approvalStatus(id);
+  }
+  function revokeComposition(id){run('DELETE FROM sequence_compose_approvals WHERE project_id=?',id);publish();}
+  function exportVersion(id,scene=null,known=null){
+    const status=known??approvalStatus(id);
+    const planId=scene?get('SELECT plan_id FROM creative_scene_keys WHERE project_id=? AND scene_id=? AND present=1',id,scene)?.plan_id:null;
+    const shots=scene?status.shots.filter(s=>s.sceneId===planId):status.shots;
+    return shots.length&&shots.every(s=>s.approved)&& (scene||status.compose)?hash(shots.map(x=>x.fingerprint)):null;
+  }
+  function exportSnapshot(id,opts){
+    const loaded=load(id),status=approvalStatus(id);
+    let sceneId;
+    if(opts.sceneId){
+      sceneId=get('SELECT plan_id FROM creative_scene_keys WHERE project_id=? AND scene_id=? AND present=1',id,opts.sceneId)?.plan_id;
+      if(!sceneId||status.shots.filter(s=>s.sceneId===sceneId).some(s=>!s.approved))throw err(409,'Approve this scene’s shots before rendering.');
+    }else if(!status.compose)throw err(409,'Approve the automatic composition before exporting the complete project.');
+    const asset=id=>{
+      const a=get('SELECT id,mime FROM assets WHERE id=?',id);
+      if(!a)throw err(409,'A sequence asset is missing. Review the affected shot.');
+      return a;
+    };
+    const scenes=compile(id,{sceneId},loaded).map(q=>({
+      id:q.id,seconds:q.seconds,layers:[],asset:null,fixedLength:true,motion:{seconds:q.seconds},sound:null,
+      sequence:{...q,layers:q.layers.map(l=>({...l,frames:l.frames.map(f=>({...f,asset:asset(f.src)}))})),
+        audio:q.audio.map(t=>({...t,asset:asset(t.src)}))}
+    }));
+    return {format:loaded.project.format,options:opts,scenes,sequenceVersion:exportVersion(id,opts.sceneId,status)};
+  }
   function cancel(id){const job=active.get(id);if(!job)return false;job.controller.abort();return true;}
   async function close(){const tasks=[...active.values()];for(const x of tasks)x.controller.abort();await Promise.allSettled(tasks.map(x=>x.promise));}
-  return {load,inspect,generate,prepare,approveFrames,prepareAudio,compile,cancel,close,isSequencePlan};
+  return {load,inspect,generate,prepare,approveFrames,prepareAudio,compile,has,approvalStatus,approveShots,preview,approveComposition,revokeComposition,exportSnapshot,exportVersion,cancel,close,isSequencePlan};
 }

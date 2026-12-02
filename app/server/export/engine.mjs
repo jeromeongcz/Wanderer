@@ -18,7 +18,7 @@ export function optionsInput(raw){
 }
 const parse=(x)=>x?JSON.parse(x):null;
 
-export async function createExporter({store,dir,media,publish,motion,sound,creative,timeline,renderer=renderNative,lock=null}){
+export async function createExporter({store,dir,media,publish,motion,sound,creative,timeline,sequences=null,renderer=renderNative,lock=null}){
   const {get,all,run,tx}=store;
   const output=join(dir,'exports'),working=join(dir,'native-render');
   await mkdir(output,{recursive:true,mode:0o700});
@@ -44,6 +44,7 @@ export async function createExporter({store,dir,media,publish,motion,sound,creat
   const baseAsset=id=>id?get('SELECT id,mime FROM assets WHERE id=?',id):null;
   const exportRow=id=>get('SELECT * FROM export_jobs WHERE id=?',id);
   function snapshot(id,opts){
+    if(sequences?.has(id))return sequences.exportSnapshot(id,opts);
     const project=get('SELECT id,format FROM projects WHERE id=?',id);
     if(!project)throw err(404,'Project not found.');
     const allScenes=timeline.selected(id);
@@ -126,7 +127,7 @@ export async function createExporter({store,dir,media,publish,motion,sound,creat
         if(r.srt)await writeFile(subtitle,r.srt,{mode:0o600,flag:'wx'});
         controller.signal.throwIfAborted();
         const {size}=await stat(final);
-        const result={width:r.width,height:r.height,seconds:r.seconds,frames:r.frames,audio:r.audio,srt:!!r.srt,bytes:size,timelineVersion,quality:r.quality??null};
+        const result={width:r.width,height:r.height,seconds:r.seconds,frames:r.frames,audio:r.audio,srt:!!r.srt,bytes:size,timelineVersion,sequenceVersion:manifest.sequenceVersion??null,quality:r.quality??null};
         tx(()=>{
           run("UPDATE export_jobs SET state='completed',stage='Export ready',done=?,total=?,result=?,updated=? WHERE id=?",
             r.frames,r.frames,JSON.stringify(result),Date.now(),job);
@@ -156,6 +157,11 @@ export async function createExporter({store,dir,media,publish,motion,sound,creat
     if(!row||!plan)throw err(404,'Saved native job not found.');
     if(action==='retry'){
       if(!['failed','interrupted','cancelled'].includes(row.state))throw err(409,'Only unsuccessful exports can be retried.');
+      const saved=parse(plan.manifest);
+      if(saved.scenes.some(s=>s.sequence)){
+        const now=snapshot(row.project_id,parse(row.options));
+        if(JSON.stringify(now)!==JSON.stringify(saved))throw err(409,'The approved sequence versions changed. Start a new export.');
+      }
       const completed=get("SELECT id FROM export_jobs WHERE project_id=? AND fingerprint=? AND state='completed'",row.project_id,row.fingerprint);
       if(completed&&await stat(join(output,completed.id+'.mp4')).catch(()=>null))return {id:completed.id,reused:true};
       return enqueue(row.project_id,parse(plan.manifest),plan.timeline_version,row.fingerprint,id,plan.priority);
@@ -172,7 +178,11 @@ export async function createExporter({store,dir,media,publish,motion,sound,creat
   function stats(){
     const items=all(`SELECT j.*,p.priority,p.parent_id,(p.job_id IS NOT NULL) AS saved_plan
       FROM export_jobs j LEFT JOIN export_plans p ON p.job_id=j.id ORDER BY j.created DESC,j.rowid DESC LIMIT 150`)
-      .map(j=>({...j,options:parse(j.options),result:parse(j.result)}));
+      .map(j=>{
+        const options=parse(j.options),result=parse(j.result);
+        return {...j,options,result,sequenceStale:!!(result&&sequences?.has(j.project_id)&&
+          (!result.sequenceVersion||result.sequenceVersion!==sequences.exportVersion(j.project_id,options.sceneId)))};
+      });
     return {
       items,
       jobs:items.map(j=>({...j,scene_id:null,name:j.options.sceneId?'Native scene export':'Native project export',localArtwork:true,nativeExport:true})),

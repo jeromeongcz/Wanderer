@@ -100,12 +100,14 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
   const sound=createSound({store,media,publish});
   const timeline=createTimeline({store,publish});
   const publishKits=createPublish({store,publish});
-  const gates=createGates({store,publish,creative,motion,timeline});
+  let sequences;
+  const sequenceProvider={has:id=>sequences.has(id),approvalStatus:id=>sequences.approvalStatus(id),exportSnapshot:(id,opts)=>sequences.exportSnapshot(id,opts),exportVersion:(id,scene)=>sequences.exportVersion(id,scene),approveComposition:id=>sequences.approveComposition(id),revokeComposition:id=>sequences.revokeComposition(id)};
+  const gates=createGates({store,publish,creative,motion,timeline,sequences:sequenceProvider});
   const heavyLock=createHeavyLock({store});
-  const exporter=await createExporter({store,dir,media,publish,motion,sound,creative,timeline,renderer,lock:heavyLock});
+  const exporter=await createExporter({store,dir,media,publish,motion,sound,creative,timeline,renderer,lock:heavyLock,sequences:sequenceProvider});
   const requirements=createRequirements({store,publish,artwork});
   const imagegen=createImageGen({store,media,publish,lock:heavyLock,requirements,exporter,clientOptions:imagegenClient});
-  const sequences=createSequenceProduction({store,creative,imagegen,publish,media,lock:heavyLock,exporter});
+  sequences=createSequenceProduction({store,creative,imagegen,publish,media,lock:heavyLock,exporter});
   const getJob = id => get('SELECT * FROM jobs WHERE id=?',id);
   const bootstrap = () => {
     const {jobs,notices,unread,...creativeState}=creative.stats();
@@ -325,9 +327,11 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     const seqRoute=idRoute('projects','/sequences').exec(p);
     if(method==='GET'&&seqRoute)return reply(res,200,sequences.inspect(seqRoute[1]));
     if(method==='POST'&&seqRoute)return reply(res,202,await sequences.generate(seqRoute[1],await jsonBody(req)));
-    const seqAction=idRoute('projects','/sequences/(prepare|approve-frames|audio)').exec(p);
+    const seqAction=idRoute('projects','/sequences/(prepare|approve-frames|audio|preview|approve-shots)').exec(p);
     if(method==='POST'&&seqAction){
       const body=await jsonBody(req);
+      if(seqAction[2]==='approve-shots')return reply(res,200,sequences.approveShots(seqAction[1],body));
+      if(seqAction[2]==='preview')return reply(res,200,sequences.preview(seqAction[1],body));
       if(seqAction[2]==='audio')return reply(res,202,await sequences.prepareAudio(seqAction[1],body));
       return seqAction[2]==='prepare'?reply(res,202,sequences.prepare(seqAction[1],body)):reply(res,200,sequences.approveFrames(seqAction[1],body));
     }

@@ -23,7 +23,7 @@ export function PublishKitPanel({project,scenes,assets,saved,plan,exports,refres
   const conflict=!!saved&&saved.version>kit.version;
   useEffect(()=>{if(saved&&saved.version>kit.version&&!dirty){setKit(saved);setTagText(saved.hashtags.join(' '));}},[saved?.version]);
   const images=assets.filter(a=>a.mime.startsWith('image/')&&scenes.some(s=>s.id===a.scene_id));
-  const done=exports.filter(e=>e.project_id===project.id&&e.state==='completed'&&!e.options.sceneId&&e.result).sort((a,b)=>b.updated-a.updated)[0];
+  const done=exports.filter(e=>e.project_id===project.id&&e.state==='completed'&&!e.options.sceneId&&e.result&&!e.sequenceStale).sort((a,b)=>b.updated-a.updated)[0];
   const patch=(v:Partial<PublishKit>)=>setKit(old=>({...old,...v}));
   const meta=kit.platforms[platform];
   const setMeta=(v:Partial<{title:string;text:string}>)=>patch({platforms:{...kit.platforms,[platform]:{...meta,...v}}});
