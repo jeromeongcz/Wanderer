@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Check, ImageIcon, Mountain, Package, Plus, RefreshCw, User, X } from 'lucide-react';
+import { Check, Eraser, ImageIcon, Mountain, Package, Plus, RefreshCw, Trash2, User, X } from 'lucide-react';
 import { request } from './api.ts';
 import { ComputeConfirmDialog } from './ai-confirm.tsx';
 import { ImageViewer } from './image-viewer.tsx';
@@ -28,6 +28,7 @@ export function AssetsNeededPanel({projectId,scenes,scene,settings,requirements,
   const visible=scope==='scene'?mine.filter(r=>r.scenes.includes(scene.id)):mine;
   const pickedHere=picked.filter(id=>mine.some(r=>r.id===id));
   const toggle=(id:string)=>setPicked(p=>p.includes(id)?p.filter(x=>x!==id):[...p,id]);
+  const pool=results.filter(x=>x.project_id===projectId&&!x.requirement_id);
   const imagesOf=(r:ImageGenRequirement)=>results.filter(x=>x.requirement_id===r.id);
   const has=(r:ImageGenRequirement)=>!!r.chosen_asset_id||imagesOf(r).length>0;
   const counts={required:visible.filter(r=>r.required).length,optional:visible.filter(r=>!r.required).length,withImages:visible.filter(has).length,
@@ -78,7 +79,7 @@ export function AssetsNeededPanel({projectId,scenes,scene,settings,requirements,
       if(!rows.length)return null;
       const KindIcon=kindIcons[kind];
       return <section key={kind} className="asset-group"><h3 className="asset-group-title"><span className="asset-group-icon"><KindIcon size={16}/></span>{kindNames[kind]}<span className="chip">{rows.length}</span></h3>
-        {rows.map(r=><AssetCard key={r.id} picked={picked.includes(r.id)} toggle={()=>toggle(r.id)} r={r} scenes={scenes} settings={settings} images={imagesOf(r)} library={library} busy={!!busy||!!active} count={count} run={run} generate={generate} setFeedback={setFeedback} setBig={setBig}/>)}</section>;
+        {rows.map(r=><AssetCard key={r.id} picked={picked.includes(r.id)} toggle={()=>toggle(r.id)} r={r} scenes={scenes} settings={settings} images={imagesOf(r)} pool={pool} library={library} busy={!!busy||!!active} count={count} run={run} generate={generate} setFeedback={setFeedback} setBig={setBig}/>)}</section>;
     })}
     {confirm&&<ComputeConfirmDialog title={`Generate ${confirm.plan.images} images?`}
       lines={[`${confirm.plan.assets.length} assets, ${confirm.plan.images} images, one at a time on this Mac.`,
@@ -91,14 +92,15 @@ export function AssetsNeededPanel({projectId,scenes,scene,settings,requirements,
   </div>;
 }
 
-function AssetCard({picked,toggle,r,scenes,settings,images,library,busy,count,run,generate,setFeedback,setBig}:{picked:boolean;toggle:()=>void;r:ImageGenRequirement;scenes:Scene[];settings:ImageGenSettings;images:ImageGenResult[];library:LibraryEntry[];
+function AssetCard({picked,toggle,r,scenes,settings,images,pool,library,busy,count,run,generate,setFeedback,setBig}:{picked:boolean;toggle:()=>void;r:ImageGenRequirement;scenes:Scene[];settings:ImageGenSettings;images:ImageGenResult[];pool:ImageGenResult[];library:LibraryEntry[];
   busy:boolean;count:number;run:(label:string,fn:()=>Promise<void>)=>Promise<void>;generate:(b:Record<string,unknown>)=>Promise<void>;setFeedback:(s:string)=>void;setBig:(r:ImageGenResult|null)=>void}){
   const [open,setOpen]=useState(false);
   const [desc,setDesc]=useState(r.description);
   const [prompt,setPrompt]=useState(r.prompt??'');
   const [negative,setNegative]=useState(r.negative??'');
-  const chosen=images.find(x=>x.id===r.chosen_asset_id);
-  const shown=chosen??images[0];
+  const [focusId,setFocusId]=useState('');
+  const focus=images.find(x=>x.id===focusId)??images.find(x=>x.id===r.chosen_asset_id)??images[0];
+  const isChosen=!!focus&&focus.id===r.chosen_asset_id;
   const lib=r.library_id?library.find(l=>l.id===r.library_id):undefined;
   const model=r.model??settings.roleDefaults[r.kind];
   const update=(body:Record<string,unknown>)=>run('Saving',async()=>{await request(`/asset-list/${r.id}/update`,body);});
@@ -109,43 +111,57 @@ function AssetCard({picked,toggle,r,scenes,settings,images,library,busy,count,ru
     if(!r.negative)setNegative(plan.items[0]?.negative??'');
     setOpen(true);
   });
-  const status=r.chosen_asset_id?<span className="tag completed"><Check size={13}/> Approved</span>:images.length?<span className="tag">{images.length} to review</span>:<span className={'tag'+(r.required?' limit':'')}>{r.required?'Missing':'Optional · none yet'}</span>;
-  return <article className="asset-card">
-    <button className="asset-thumb" disabled={!shown} onClick={()=>shown&&setBig(shown)} aria-label={shown?`Enlarge ${r.name}`:`${r.name} has no image yet`}>
-      {shown?<img src={'/api/assets/'+shown.id} alt="" loading="lazy"/>:<span className="asset-empty"><ImageIcon size={28}/><small>No image yet</small></span>}
-      {r.chosen_asset_id&&<span className="asset-badge"><Check size={12}/> Approved</span>}</button>
-    <div className="asset-main">
-      <div className="line"><label className="checkline asset-pick"><input type="checkbox" checked={picked} onChange={toggle} aria-label={`Select ${r.name}`}/> <strong>{r.name}</strong></label>{status}</div>
-      <small className="muted">{r.description||'No description'}</small>
-      <small className="muted">Used in: {r.scenes.length?r.scenes.map(id=>scenes.find(s=>s.id===id)?.title??'scene').join(', '):'no scene yet'}</small>
-      {r.last_error&&<small className="warn-text">Last attempt failed: {r.last_error}</small>}
-      <div className="inline asset-controls">
-        <label className="inline">Model<select value={r.model??''} disabled={busy} onChange={e=>void update({model:e.target.value||null})}>
-          <option value="">Default ({modelName(model)})</option><option value="sdxl">Stable Diffusion XL</option><option value="animagine">Animagine XL</option></select></label>
-        <label className="checkline"><input type="checkbox" checked={!r.required} disabled={busy} onChange={e=>void update({required:!e.target.checked})}/> Optional</label>
-        <button disabled={busy} onClick={()=>void generate({scope:'selected',requirementIds:[r.id],count})}><RefreshCw size={14}/> {images.length?'Generate more':'Generate'}</button>
-        <button disabled={busy} onClick={()=>open?setOpen(false):void edit()}>{open?'Close editor':'Edit prompt'}</button>
-        {!r.chosen_asset_id&&<button className="subtle" disabled={busy} onClick={()=>void run('Removing',async()=>{await request(`/asset-list/${r.id}/delete`,{});})}><X size={14}/> Remove</button>}
+  const act=(label:string,path:string,done:string,body:Record<string,unknown>={})=>run(label,async()=>{await request(path,body);setFeedback(done);});
+  const status=r.chosen_asset_id?<span className="tag completed"><Check size={13}/> Approved</span>:images.length?<span className="tag">{images.length} to review</span>:<span className={'tag'+(r.required?' limit':'')}>{r.required?'Missing':'Optional'}</span>;
+  const KindIcon=kindIcons[r.kind];
+  return <article className="asset-card2">
+    <header className="ac-head">
+      <label className="checkline asset-pick"><input type="checkbox" checked={picked} onChange={toggle} aria-label={`Select ${r.name}`}/>
+        <span className="asset-group-icon"><KindIcon size={14}/></span><strong>{r.name}</strong></label>
+      {status}
+    </header>
+    <div className="ac-body">
+      <div className="ac-stage">
+        <button className={'ac-preview'+(focus?.meta.alpha?' checker':'')} disabled={!focus} onClick={()=>focus&&setBig(focus)} aria-label={focus?`Enlarge ${r.name}`:`${r.name} has no image yet`}>
+          {focus?<img src={'/api/assets/'+focus.id} alt="" loading="lazy"/>:<span className="asset-empty"><ImageIcon size={30}/><small>No image yet</small></span>}
+          {isChosen&&<span className="asset-badge"><Check size={12}/> Approved{lib?.approved?' · in library':''}</span>}
+        </button>
+        {focus&&<div className="ac-actions" aria-label={`Actions for the shown image of ${r.name}`}>
+          {!isChosen&&<button className="primary" disabled={busy} onClick={()=>void act('Approving',`/asset-list/${r.id}/approve`,r.kind==='background'?'Approved and saved to the library.':'Approved and linked to its scenes. It is ready in the Motion Editor.',{resultId:focus.id})}><Check size={14}/> Approve this one</button>}
+          {r.kind!=='background'&&!focus.meta.alpha&&<button disabled={busy} title="Makes a transparent copy. The original is kept." onClick={()=>void act('Removing background',`/imagegen/results/${focus.id}/remove-background`,'Made a transparent copy. Approve it to use it in scenes.')}><Eraser size={14}/> Remove background</button>}
+          {focus.meta.alpha&&<span className="chip">Transparent</span>}
+          {r.kind==='background'&&focus.state!=='used'&&<button disabled={busy} onClick={()=>void act('Using image',`/imagegen/results/${focus.id}/use`,'Now the scene picture.')}>Use in scene</button>}
+          {focus.state==='used'&&<button disabled={busy} onClick={()=>void act('Removing from scene',`/imagegen/results/${focus.id}/unuse`,'No longer the scene picture.')}>Stop using</button>}
+          {!isChosen&&focus.state!=='used'&&<button className="subtle" disabled={busy} onClick={()=>void act('Discarding',`/imagegen/results/${focus.id}/discard`,'Discarded.')}><Trash2 size={14}/> Discard</button>}
+        </div>}
       </div>
-      {open&&<div className="form save-box">
-        <label>Description<textarea rows={2} maxLength={600} value={desc} onChange={e=>setDesc(e.target.value)}/></label>
-        <label>Positive prompt <small className="muted">(leave as is to build it from the description)</small><textarea rows={3} maxLength={4000} value={prompt} onChange={e=>setPrompt(e.target.value)}/></label>
-        <label>Negative prompt<textarea rows={2} maxLength={4000} value={negative} onChange={e=>setNegative(e.target.value)}/></label>
-        <div className="inline"><button className="primary" disabled={busy} onClick={()=>void update({description:desc,prompt:prompt.trim()||null,negative:negative.trim()||null}).then(()=>setOpen(false))}>Save</button>
-          <button disabled={busy} onClick={()=>void update({prompt:null,negative:null}).then(()=>setOpen(false))}>Use the built prompt</button></div></div>}
-      {images.length>0&&<div className="candidate-strip" aria-label={`Images for ${r.name}`}>{images.map(x=><figure key={x.id} className={'candidate'+(x.id===r.chosen_asset_id?' chosen':'')}>
-        <button className={'candidate-img'+(x.meta.alpha?' checker':'')} onClick={()=>setBig(x)} aria-label={`Enlarge seed ${x.meta.seed}`}><img src={'/api/assets/'+x.id} alt="" loading="lazy"/></button>
-        <figcaption><small>seed {x.meta.seed} · {mins(x.meta.seconds)}</small>
-          {x.id===r.chosen_asset_id?<span className="tag completed"><Check size={12}/> Chosen{lib?.approved?' · in library':''}</span>
-            :<button className="primary" disabled={busy} onClick={()=>void run('Approving',async()=>{
-              const r2=await request<{linkedScenes:number}>(`/asset-list/${r.id}/approve`,{resultId:x.id});
-              setFeedback(r.kind==='character'?`Approved and linked to ${r2.linkedScenes} scene${r2.linkedScenes===1?'':'s'}. It is ready in the Motion Editor.`:'Approved and saved to the library.');})}>Approve</button>}
-          {r.kind!=='background'&&!x.meta.alpha&&<button disabled={busy} title="Makes a transparent copy. The original is kept." onClick={()=>void run('Removing background',async()=>{await request(`/imagegen/results/${x.id}/remove-background`,{});setFeedback('Made a transparent copy.');})}>Remove background</button>}
-          {x.meta.alpha&&<small className="muted">Transparent</small>}
-          {x.state==='used'&&<button disabled={busy} onClick={()=>void run('Removing from scene',async()=>{await request(`/imagegen/results/${x.id}/unuse`,{});setFeedback('No longer the scene picture.');})}>Stop using</button>}
-          {r.kind==='background'&&x.state!=='used'&&<button disabled={busy} onClick={()=>void run('Using image',async()=>{await request(`/imagegen/results/${x.id}/use`,{});setFeedback('Now the scene picture.');})}>Use in scene</button>}
-          {x.id!==r.chosen_asset_id&&x.state!=='used'&&<button className="subtle" disabled={busy} onClick={()=>void run('Discarding',async()=>{await request(`/imagegen/results/${x.id}/discard`,{});})}>Discard</button>}
-        </figcaption></figure>)}</div>}
+      <div className="ac-side">
+        <p className="muted ac-desc">{r.description||'No description'}</p>
+        <div className="ac-used"><small className="muted">Used in</small>{r.scenes.length?r.scenes.map(id=><span className="chip" key={id}>{scenes.find(s=>s.id===id)?.title??'scene'}</span>):<small className="muted">no scene yet</small>}</div>
+        {r.last_error&&<small className="warn-text">Last attempt failed: {r.last_error}</small>}
+        {images.length>0&&<div className="ac-thumbs" aria-label={`Images for ${r.name}`}>{images.map(x=>
+          <button key={x.id} className={'ac-thumb'+(x.meta.alpha?' checker':'')+(x.id===focus?.id?' on':'')+(x.id===r.chosen_asset_id?' chosen':'')} onClick={()=>setFocusId(x.id)}
+            aria-pressed={x.id===focus?.id} aria-label={`Show seed ${x.meta.seed}${x.id===r.chosen_asset_id?' (approved)':''}`} title={`seed ${x.meta.seed} · ${mins(x.meta.seconds)}`}>
+            <img src={'/api/assets/'+x.id} alt="" loading="lazy"/>{x.id===r.chosen_asset_id&&<Check size={12} className="ac-tick"/>}</button>)}</div>}
+        <div className="inline ac-controls">
+          <button className="primary" disabled={busy} onClick={()=>void generate({scope:'selected',requirementIds:[r.id],count})}><RefreshCw size={14}/> {images.length?'Generate more':'Generate'}</button>
+          <details className="ac-adopt"><summary className="button-like">Add from generated images{pool.length?` (${pool.length})`:''}</summary>
+            <div className="ac-pool">{pool.length?pool.map(x=><button key={x.id} className="ac-thumb" disabled={busy} title={`${x.meta.label} · seed ${x.meta.seed}`} aria-label={`Add ${x.meta.label} seed ${x.meta.seed} to ${r.name}`}
+              onClick={()=>void act('Adding image',`/asset-list/${r.id}/adopt`,`Added to ${r.name}.`,{resultId:x.id})}><img src={'/api/assets/'+x.id} alt="" loading="lazy"/></button>)
+              :<small className="muted">No other generated images in this project yet. Images made in the Scene picture tab show up here.</small>}</div></details>
+          <button disabled={busy} onClick={()=>open?setOpen(false):void edit()}>{open?'Close editor':'Edit prompt'}</button>
+          <label className="inline ac-model">Model<select value={r.model??''} disabled={busy} onChange={e=>void update({model:e.target.value||null})}>
+            <option value="">Default ({modelName(model)})</option><option value="sdxl">Stable Diffusion XL</option><option value="animagine">Animagine XL</option></select></label>
+          <label className="checkline"><input type="checkbox" checked={!r.required} disabled={busy} onChange={e=>void update({required:!e.target.checked})}/> Optional</label>
+          {!r.chosen_asset_id&&<button className="subtle" disabled={busy} onClick={()=>void run('Removing',async()=>{await request(`/asset-list/${r.id}/delete`,{});})}><X size={14}/> Remove asset</button>}
+        </div>
+        {open&&<div className="form save-box">
+          <label>Description<textarea rows={2} maxLength={600} value={desc} onChange={e=>setDesc(e.target.value)}/></label>
+          <label>Positive prompt <small className="muted">(leave as is to build it from the description)</small><textarea rows={3} maxLength={4000} value={prompt} onChange={e=>setPrompt(e.target.value)}/></label>
+          <label>Negative prompt<textarea rows={2} maxLength={4000} value={negative} onChange={e=>setNegative(e.target.value)}/></label>
+          <div className="inline"><button className="primary" disabled={busy} onClick={()=>void update({description:desc,prompt:prompt.trim()||null,negative:negative.trim()||null}).then(()=>setOpen(false))}>Save</button>
+            <button disabled={busy} onClick={()=>void update({prompt:null,negative:null}).then(()=>setOpen(false))}>Use the built prompt</button></div></div>}
+      </div>
     </div>
   </article>;
 }

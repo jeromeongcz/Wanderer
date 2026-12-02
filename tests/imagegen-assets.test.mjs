@@ -277,3 +277,18 @@ test('an approved object is a library Object, linked to its scenes, and usable a
   const other=await f.post(`/scenes/${scenes[1].id}/artwork/attach`,{id:entry.id});
   assert.equal(other.status,202,'reusing an approved library object in another scene works');
 });
+
+test('an existing generated image can be added to an asset from the project’s generated images',async t=>{
+  const mock=await mockComfy();t.after(()=>mock.close());
+  const f=await app(t,{mock});const {id,scenes}=await project(f);await f.post(`/projects/${id}/asset-list/sync`);
+  const list=await reqs(f,id);const temple=byKey(list,'background:temple'),forest=byKey(list,'background:forest');
+  const made=await f.post(`/scenes/${scenes[0].id}/imagegen/generate`,{...{model:'sdxl',kind:'background',positive:'a ridge',negative:'x',count:1,seed:5}});
+  await until(async()=>(await job(f,made.body.id))?.state==='completed');
+  const loose=(await f.state()).imagegen.results.find(r=>!r.requirement_id);
+  assert.ok(loose,'an image made in the Scene picture tab belongs to no asset');
+  assert.equal((await f.post(`/asset-list/${temple.id}/adopt`,{resultId:loose.id})).status,200);
+  assert.equal((await f.state()).imagegen.results.find(r=>r.id===loose.id).requirement_id,temple.id);
+  assert.equal((await f.post(`/asset-list/${forest.id}/adopt`,{resultId:'nope'})).status,404);
+  await f.post(`/asset-list/${temple.id}/approve`,{resultId:loose.id});
+  assert.equal((await f.post(`/asset-list/${forest.id}/adopt`,{resultId:loose.id})).status,409,'an approved image cannot be taken by another asset');
+});
