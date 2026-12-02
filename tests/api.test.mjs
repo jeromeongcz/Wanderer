@@ -38,13 +38,13 @@ async function waitFor(fn) {
 test('project, scene, notes, step and imported media persist across server restart',async t=>{
   const f=await fixture(t);
   const {id,scene}=await project(f);
-  assert.equal((await f.post('/projects/'+id,{premise:'A quiet forest.',step:2})).status,200);
+  assert.equal((await f.post('/projects/'+id,{premise:'A quiet forest.',step:0})).status,200);
   const result=await f.import(scene);
   assert.equal(result.status,201);
   const {id:asset}=await result.json();
   await f.stop();await f.restart();
   const state=await f.state();
-  assert.equal(state.projects[0].step,2);
+  assert.equal(state.projects[0].step,0);
   assert.equal(state.projects[0].premise,'A quiet forest.');
   assert.equal(state.scenes[0].asset_id,asset);
   assert.equal(state.jobs[0].state,'completed');

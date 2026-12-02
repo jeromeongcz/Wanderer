@@ -45,7 +45,7 @@ export function ExportPanel({project,scenes,exports,globalBusy,refresh,timelineV
     finally{setBusy('');refresh();}
   }
   return <section className="panel artwork-panel export-panel" aria-label={previewOnly?'Rendered project preview':'Export video'}>
-    <div className="line"><h2>{previewOnly?'Rendered project preview':'Export video'}</h2><span className="tag">Native HyperFrames · Local</span></div>
+    <div className="line"><h2>{previewOnly?'Rendered project preview':'Final render'}</h2><span className="tag">Native HyperFrames · Local</span></div>
     <p className="muted">{previewOnly?'The last saved export is shown below. Re-export if you’ve made edits since it was rendered.':
       'Export your scenes in order. Uses saved pictures, clips, approved motion, and the saved sound mix. The render does not call an AI provider.'}</p>
     {active&&<div className="provider-card"><Progress label={active.stage} done={active.done} total={active.total}/>
@@ -79,7 +79,7 @@ export function ExportPanel({project,scenes,exports,globalBusy,refresh,timelineV
         {done.map(e=><option key={e.id} value={e.id}>{new Date(e.updated).toLocaleString()} · {e.options.sceneId?'Scene':'Project'}</option>)}</select>}
       {(selected.result.timelineVersion??0)!==timelineVersion&&<p className="message">Timeline changed since this render. It is still playable, but export again for the current timeline.</p>}
       <ExportVideo key={selected.id} item={selected}/>
-      <small>{selected.result.width}×{selected.result.height} · {selected.options.fps} fps · {selected.result.seconds.toFixed(2)}s · {selected.result.audio?'Audio':'Silent'}</small>
+      <small>{selected.result.width}×{selected.result.height} · {selected.options.fps} fps · {selected.result.seconds.toFixed(2)}s · {selected.result.audio?'Audio':'Silent'} · {selected.result.bytes>=1048576?(selected.result.bytes/1048576).toFixed(1)+' MB':Math.ceil(selected.result.bytes/1024)+' KB'}</small>
       {selected.result.quality&&<details><summary>Output checks and render metrics</summary>
         <ul className="art-links"><li>{selected.result.quality.frameSamples} sampled frames · {selected.result.quality.nearBlackSamples} nearly black</li>
           <li>{selected.result.quality.peakDb===null?'Audio peak not measured':selected.result.quality.peakDb+' dBFS audio peak'} · {selected.result.quality.captionCount} caption cues</li>

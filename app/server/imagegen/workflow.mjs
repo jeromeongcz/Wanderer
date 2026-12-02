@@ -1,0 +1,109 @@
+// ComfyUI text-to-image workflow for Wanderer. Built in code (no templates to pick, no nodes to connect) and validated before every submit.
+// Supports exactly two models: Stable Diffusion XL 1.0 and Animagine XL 3.1.
+export const models={
+  sdxl:{label:'Stable Diffusion XL',match:/^sd_xl_base_1\.0(\.safetensors)?$/i,
+    defaults:{steps:25,cfg:6,sampler:'dpmpp_2m',scheduler:'karras'},
+    use:'General artwork, backgrounds, environments and objects.',style:'natural'},
+  animagine:{label:'Animagine XL',match:/^animagine-xl-3\.1(\.safetensors)?$/i,
+    defaults:{steps:28,cfg:5,sampler:'euler_ancestral',scheduler:'normal'},
+    use:'Anime characters, poses, expressions and cinematic illustrations.',style:'tags'},
+};
+export const modelIds=Object.keys(models);
+export const samplers=['dpmpp_2m','euler_ancestral','euler'];
+export const schedulers=['karras','normal'];
+
+// SDXL and Animagine work best near 1024 pixels on the long side. All sizes are multiples of 8.
+export const sizes={
+  draft:{landscape:[1024,576],portrait:[576,1024],square:[768,768]},
+  high:{landscape:[1344,768],portrait:[768,1344],square:[1024,1024]},
+};
+export const orientationOf=format=>format==='9:16'?'portrait':format==='1:1'?'square':'landscape';
+/** Backgrounds follow the project's shape. Characters are portrait and objects square, since they become separate layers. */
+export function dimensions(quality,format,kind='background'){
+  const row=sizes[quality];
+  if(!row)throw new Error('Choose Draft or High quality.');
+  return row[kind==='character'?'portrait':kind==='object'?'square':orientationOf(format)];
+}
+
+const limit=(value,low,high,name)=>{
+  if(typeof value!=='number'||!Number.isFinite(value)||value<low||value>high)throw new Error(`${name} must be between ${low} and ${high}.`);
+  return value;
+};
+/** Standard seven-node workflow: checkpoint, positive and negative text, empty latent, sampler, VAE decode, PreviewImage. */
+export function buildWorkflow({checkpoint,positive,negative,width,height,seed,steps,cfg,sampler,scheduler,denoise=1}){
+  const flow={
+    1:{class_type:'CheckpointLoaderSimple',inputs:{ckpt_name:checkpoint}},
+    2:{class_type:'CLIPTextEncode',inputs:{text:positive,clip:['1',1]}},
+    3:{class_type:'CLIPTextEncode',inputs:{text:negative,clip:['1',1]}},
+    4:{class_type:'EmptyLatentImage',inputs:{width,height,batch_size:1}},
+    5:{class_type:'KSampler',inputs:{model:['1',0],seed,steps,cfg,sampler_name:sampler,scheduler,positive:['2',0],negative:['3',0],latent_image:['4',0],denoise}},
+    6:{class_type:'VAEDecode',inputs:{samples:['5',0],vae:['1',2]}},
+    // PreviewImage writes to ComfyUI's temp folder, so generated files do not pile up in its output folder.
+    7:{class_type:'PreviewImage',inputs:{images:['6',0]}},
+  };
+  validateWorkflow(flow,{checkpoints:[checkpoint]});
+  return flow;
+}
+const expectedTypes=['CheckpointLoaderSimple','CLIPTextEncode','CLIPTextEncode','EmptyLatentImage','KSampler','VAEDecode','PreviewImage'];
+export function validateWorkflow(flow,{checkpoints}){
+  const ids=Object.keys(flow??{});
+  if(ids.length!==7||ids.some((id,i)=>flow[id].class_type!==expectedTypes[i]))throw new Error('The image workflow must be the standard seven-node text-to-image graph.');
+  const [load,pos,neg,latent,sampler,decode,save]=ids.map(id=>flow[id].inputs);
+  if(!checkpoints.includes(load.ckpt_name))throw new Error('The selected checkpoint is not installed.');
+  if(!models.sdxl.match.test(load.ckpt_name)&&!models.animagine.match.test(load.ckpt_name))throw new Error('Only Stable Diffusion XL and Animagine XL are supported.');
+  for(const [name,text] of [['Positive prompt',pos.text],['Negative prompt',neg.text]]){
+    if(typeof text!=='string'||text.length>4000)throw new Error(`${name} must be text of at most 4000 characters.`);
+  }
+  if(!pos.text.trim())throw new Error('Write a positive prompt first.');
+  for(const side of [latent.width,latent.height]){
+    if(!Number.isInteger(side)||side%8||side<256||side>2048)throw new Error('Image width and height must be multiples of 8 between 256 and 2048.');
+  }
+  if(latent.batch_size!==1)throw new Error('Images are generated one at a time.');
+  if(!Number.isSafeInteger(sampler.seed)||sampler.seed<0)throw new Error('The seed must be a non-negative whole number.');
+  limit(sampler.steps,1,60,'Steps');limit(sampler.cfg,1,20,'CFG scale');limit(sampler.denoise,.01,1,'Denoise');
+  if(!Number.isInteger(sampler.steps))throw new Error('Steps must be a whole number.');
+  if(!samplers.includes(sampler.sampler_name))throw new Error('Unsupported sampler.');
+  if(!schedulers.includes(sampler.scheduler))throw new Error('Unsupported scheduler.');
+  const link=(value,id)=>Array.isArray(value)&&value[0]===id;
+  if(!link(pos.clip,'1')||!link(neg.clip,'1')||!link(sampler.model,'1')||!link(sampler.positive,'2')||!link(sampler.negative,'3')||!link(sampler.latent_image,'4')||!link(decode.samples,'5')||!link(decode.vae,'1')||!link(save.images,'6'))
+    throw new Error('The workflow connections are invalid.');
+  return true;
+}
+
+// ---- prompts (built locally from the plan; no AI request) ----
+const sdxlNegative='lowres, blurry, text, watermark, signature, logo, border, frame, jpeg artifacts, deformed, bad anatomy, extra limbs, cropped, oversaturated';
+const animagineQuality='masterpiece, best quality, very aesthetic, absurdres';
+const animagineNegative='lowres, bad anatomy, bad hands, text, error, missing fingers, extra digit, fewer digits, cropped, worst quality, low quality, jpeg artifacts, signature, watermark, username, blurry';
+const singleFigureNegative=', multiple views, character sheet, reference sheet, turnaround, multiple characters, split screen, collage';
+const clean=text=>String(text??'').replace(/\s+/g,' ').trim();
+/** Animagine reads short comma-separated tags, so long sentences are split into short fragments. */
+export function toTags(...texts){
+  const out=[];
+  for(const text of texts)for(const part of clean(text).split(/[,;.\n]+/)){
+    const tag=part.trim().toLowerCase().replace(/^(and|with|the|a|an)\s+/,'');
+    if(tag&&tag.split(" ").length<=10&&!out.includes(tag))out.push(tag);
+  }
+  return out.slice(0,28);
+}
+/**
+ * context: {kind:'background'|'character'|'object', sceneTitle, art, shot, environment, characters:[{name,description}], style}.
+ * kind decides what to ask for, so a background prompt never asks for people.
+ */
+export function buildPrompts(model,context){
+  if(!models[model])throw new Error('Choose Stable Diffusion XL or Animagine XL.');
+  const {kind='background',art='',shot='',environment='',characters=[],style='',object=''}=context;
+  const subject=kind==='character'?characters[0]:null;
+  if(models[model].style==='tags'){
+    // A character is drawn on a plain background, so the scene's environment and camera are left out of its tags.
+    const tags=[animagineQuality,kind==='background'?'scenery, no humans':subject?'1person, solo, single character, full body, standing, simple background, white background':'no humans, simple background, white background',
+      ...(subject?toTags(subject.description,style!=='AI decides'?style:''):kind==='object'?toTags(object,style!=='AI decides'?style:''):toTags(environment,art,shot,style!=='AI decides'?style:''))];
+    return {positive:tags.join(', '),negative:animagineNegative+(subject?singleFigureNegative:'')};
+  }
+  const parts=[
+    kind==='background'?`Cinematic establishing shot of ${clean(environment)||'the scene'}, no people`:
+      subject?`Full-body illustration of a single character, ${clean(subject.description)||subject.name}, standing, plain background`:`Detailed illustration of ${clean(object)||'an object'}, centred, plain background`,
+    clean(art),clean(shot)&&kind==='background'?clean(shot):'',style&&style!=='AI decides'?`${style} style`:'',
+    'dramatic lighting, rich detail, consistent colour palette, no text, no watermark',
+  ].filter(Boolean);
+  return {positive:parts.join(', '),negative:sdxlNegative+(subject?singleFigureNegative:'')};
+}

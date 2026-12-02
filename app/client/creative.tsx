@@ -1,13 +1,23 @@
 import { useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
+import { SampleGrid, genreArt, styleArt } from './concept-samples.tsx';
+import { AiConfirmDialog } from './ai-confirm.tsx';
+import type { AiAsk } from './ai-confirm.tsx';
+import { AlertTriangle, ArrowLeft, ArrowRight, BookOpen, Camera, Check, ClipboardCheck, Film, Languages, MapPin, Move, Palette, Quote, Route, Shuffle, Users, Volume2, Clapperboard, Lightbulb, PenLine, Settings2, Sparkles, SwatchBook, Clock3, Wand2 } from 'lucide-react';
 import type { FormEvent } from 'react';
 import { request } from './api.ts';
 import { Progress, JobProgress } from './progress.tsx';
-import { configDefault, factualKinds, genres, looks, languages } from '../shared/creative.ts';
+import { configDefault, factualKinds, genres, looks, languages, sceneCounts } from '../shared/creative.ts';
 import type { Creative, CreativeConfig, Draft, Provider, Routes, Shot, Source } from '../shared/creative.ts';
+import { formats } from '../shared/model.ts';
 import type { Job, Project } from '../shared/model.ts';
 
+type Tab='research'|'script'|'scenes'|'review';
+const tabs:[Tab,string,typeof Lightbulb][]=[['research','Research & Ideas',Lightbulb],['script','Script Writing',PenLine],['scenes','Scene Planning',Clapperboard],['review','Review & Approval',ClipboardCheck]];
 const empty:Creative={config:configDefault,draft:null,approved:null,version:0};
 const newSource=():Source=>({id:'S'+crypto.randomUUID().slice(0,8),title:'',url:'',excerpt:'',verified:false});
+const lengths:[number,string][]=[[15,'15 seconds'],[30,'30 seconds'],[45,'45 seconds'],[60,'1 minute'],[90,'1.5 minutes'],[120,'2 minutes'],[180,'3 minutes'],[240,'4 minutes'],[300,'5 minutes']];
+const lengthLabel=(s:number)=>s%60===0?`${s/60} minute${s===60?'':'s'}`:`${s} seconds`;
 const select=(values:readonly string[])=>values.map(x=><option key={x}>{x}</option>);
 function starter(p:Project,c:CreativeConfig):Draft{
   return {title:p.title,logline:'',storyArc:'',characters:[],environments:[{name:'Setting',description:''}],
@@ -15,9 +25,9 @@ function starter(p:Project,c:CreativeConfig):Draft{
       shot:'',art:'',motion:'',transition:'Cut',audio:'',sourceIds:[]}]};
 }
 
-export function CreativePlanner({project,document,routes,limits,active,online,dirtyNotes,refresh,openAI}:{
+export function CreativePlanner({project,document,routes,limits,active,online,dirtyNotes,refresh,openAI,notes,setFormat,onContinue}:{
   project:Project;document:Creative|undefined;routes:Routes;limits:Provider[];active:Job|undefined;
-  online:boolean;dirtyNotes:boolean;refresh:()=>void;openAI:()=>void;
+  online:boolean;dirtyNotes:boolean;refresh:()=>void;openAI:()=>void;notes?:ReactNode;setFormat?:(format:string)=>void;onContinue?:()=>void;
 }){
   const persisted=document??empty;
   const [config,setConfig]=useState<CreativeConfig>(persisted.config);
@@ -31,6 +41,9 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
   const [editJson,setEditJson]=useState<string|null>(null);
   const [change,setChange]=useState('');
   const [confirmed,setConfirmed]=useState(false);
+  const [tab,setTab]=useState<Tab>('research');
+  const [refineOpen,setRefineOpen]=useState(false);
+  const [asking,setAsking]=useState<{ask:AiAsk;run:()=>void}|null>(null);
   const stale=seenVersion<persisted.version;
   const disabled=!online||!!busy||!!active;
   const locked=!!persisted.approved;
@@ -39,8 +52,14 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
   const fact=factualKinds.has(project.kind);
   const route=routes.overrides.plan??routes.default;
   const refinement=routes.overrides.scene??routes.default;
+  const researchRoute=routes.overrides.research??routes.default;
   const shot=draft?.scenes[selected];
   const showRoute=(r:typeof route)=>r?`${r.provider} · ${r.model} · ${r.reasoning==='default'?'provider default':r.reasoning}`:'No route configured';
+  // Every action that sends a request to an AI provider asks first, so the user always decides.
+  const confirmAi=(r:typeof route,title:string,lines:string[],confirm:string,run:()=>void,warn?:string)=>{
+    if(!r)return;
+    setAsking({ask:{title,route:showRoute(r),provider:r.provider,lines,confirm,warn},run});
+  };
   const patch=(key:string,value:unknown)=>setConfig(prev=>({...prev,[key]:value}));
   function sources(index:number,values:Partial<Source>){
     setConfig(prev=>({...prev,sources:prev.sources.map((s,i)=>i===index?{...s,...values}:s)}));
@@ -53,8 +72,8 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
   useEffect(()=>{
     if(stale&&!configDirty&&!draftDirty)reset(persisted);
   },[persisted,stale,configDirty,draftDirty]);
-  function shotPatch(value:Partial<Shot>){
-    if(draft&&shot)setDraft({...draft,scenes:draft.scenes.map((s,i)=>i===selected?{...s,...value}:s)});
+  function shotPatch(value:Partial<Shot>,at=selected){
+    if(draft&&draft.scenes[at])setDraft({...draft,scenes:draft.scenes.map((s,i)=>i===at?{...s,...value}:s)});
   }
   async function send(action:string,label:string,body:unknown,updates=true){
     setBusy(label);setError('');setFeedback('');
@@ -68,102 +87,220 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
   }
   const genDisabled=disabled||locked||configDirty||draftDirty||stale||dirtyNotes||persisted.config.mode==='Manual';
   const routeLimited=route&&limits.includes(route.provider);
+  const suggestOff=disabled||locked||stale||configDirty||dirtyNotes||!researchRoute||limits.includes(researchRoute.provider)||!project.premise.trim()||persisted.config.mode==='Manual'||config.sources.length>=8;
   const refineLimited=refinement&&limits.includes(refinement.provider);
+  function doSaveDraft(){
+    let result:Draft|string=draft as Draft;
+    if(editJson!==null){try{result=JSON.parse(editJson);}catch{setError('Fix the draft JSON before saving.');return;}}
+    void send('draft','Validating and saving draft',{version:seenVersion,draft:result});
+  }
+  const saveDraftOff=disabled||locked||stale||configDirty||!draftDirty;
+  const needDraft=<p className="muted">No plan yet. Generate one in Research & Ideas or start a manual draft there.</p>;
+  const total=draft?.scenes.reduce((n,s)=>n+s.seconds,0)??0;
+  const tabIndex=tabs.findIndex(x=>x[0]===tab);
+  const nextTab=tabs[tabIndex+1];
+  const prevTab=tabIndex>0?tabs[tabIndex-1]:undefined;
   return <section className="panel form creative-planner" aria-label="Creative plan">
-    <div className="line"><div><h2>Creative plan</h2><p>Plan your script, storyboard, characters, settings, and shot direction together.</p></div>
-      {locked&&<span className="tag completed">Approved</span>}</div>
+    <header className="plan-head">
+      <span className="plan-mark" aria-hidden="true"><Sparkles size={22}/></span>
+      <div className="plan-title" title="Research, write, plan and approve your video in one place."><span className="eyebrow">CREATIVE STUDIO</span><h2>Story and creative plan</h2></div>
+      <ol className="plan-progress" aria-label="Progress">{([['Story notes',!!project.premise.trim()],['Brief saved',persisted.version>0],
+        ['Plan drafted',!!persisted.draft],['Plan approved',persisted.approved!=null]] as [string,boolean][]).map(([label,done],i)=>
+        <li key={label} className={done?'done':''}><span aria-hidden="true">{done?<Check size={13}/>:i+1}</span>{label}</li>)}</ol>
+    </header>
+    <div className="plan-tabs" role="tablist" aria-label="Creative Studio sections">{tabs.map(([id,label,Icon],i)=>
+      <button key={id} role="tab" aria-selected={tab===id} aria-pressed={tab===id} onClick={()=>setTab(id)}><span className="plan-tab-icon"><Icon size={16}/></span><span className="plan-tab-text"><small>Step {i+1}</small>{label}</span></button>)}</div>
     {active&&<JobProgress job={active}/>}
     {busy&&<Progress label={busy}/>}
     {feedback&&<p role="status">{feedback}</p>}
     {error&&<p className="error" role="alert">{error}</p>}
     {stale&&(configDirty||draftDirty)&&<div className="message"><span>The saved draft changed. Reload it before editing.</span>
       <button onClick={()=>reset(persisted)}>Load saved version</button></div>}
-    <form className="form" onSubmit={e=>{e.preventDefault();void send('config','Saving creative brief',{version:seenVersion,config});}}>
-      <fieldset className="creative-fields" disabled={disabled||locked||stale}>
-        <legend>Production brief</legend>
-        <label>Primary genre<select value={config.genre[0]??'AI decides'} onChange={e=>patch('genre',[e.target.value,...config.genre.slice(1)].filter((v,i,a)=>a.indexOf(v)===i))}>{select(genres)}</select></label>
-        <label>Second genre (optional)<select value={config.genre[1]??''} onChange={e=>patch('genre',e.target.value?[config.genre[0]??'AI decides',e.target.value]:[config.genre[0]??'AI decides'])}>
-          <option value="">None</option>{select(genres.filter(g=>g!==(config.genre[0]??'AI decides')&&g!=='AI decides'))}</select></label>
-        <label>Visual style<select value={config.style} onChange={e=>patch('style',e.target.value)}>{select(looks)}</select></label>
-        <label>Length (seconds)<input type="number" value={config.duration||''} min={3} max={600} onChange={e=>patch('duration',Number(e.target.value))} required/></label>
-        <label>Language<select value={config.language} onChange={e=>patch('language',e.target.value)}>{select(languages)}</select></label>
-        <label>Quality<select value={config.quality} onChange={e=>patch('quality',e.target.value)}>{select(['Draft','Cinematic','Premium'])}</select></label>
-        <label>Workflow mode<select value={config.mode} onChange={e=>patch('mode',e.target.value)}>{select(['Automatic','Guided','Manual'])}</select></label>
-        <label>OpenRouter output token limit<input type="number" min={700} max={8000} value={config.outputBudget||''} required onChange={e=>patch('outputBudget',Number(e.target.value))}/></label>
-        <label className="checkline"><input type="checkbox" checked={config.dialogue} onChange={e=>patch('dialogue',e.target.checked)}/> Include dialogue</label>
-        <label className="checkline"><input type="checkbox" checked={config.captions} onChange={e=>patch('captions',e.target.checked)}/> Plan captions</label>
-      </fieldset>
-      <details open={fact||undefined}><summary>Research sources {fact?'(required for factual videos)':'(optional)'}</summary>
-        <p className="muted">Add evidence you’ve opened and checked. Only reviewed excerpts are sent to the selected provider. Wanderer doesn’t fetch or verify sources automatically.</p>
-        {config.sources.map((s,i)=><fieldset className="form source-row" key={i} disabled={disabled||locked||stale}>
-          <legend>Source {i+1}</legend>
+    <form id="brief-form" className="form" hidden={tab!=='research'} onSubmit={e=>{e.preventDefault();void send('config','Saving creative brief',{version:seenVersion,config});}}>
+      <div className="brief-groups">
+        <fieldset className="brief-card concept-card" disabled={disabled||locked||stale}>
+          <legend><SwatchBook size={15}/> Concept</legend>
+          <div className="concept-block"><div className="line"><strong>Genre</strong><small className="muted">Pick up to two. The first is the primary genre.</small></div>
+            <SampleGrid label="Genre" items={genres} art={genreArt} max={2} selected={config.genre}
+              onPick={name=>{
+                const cur=config.genre;
+                if(name==='AI decides'){patch('genre',['AI decides']);return;}
+                const base=cur.filter(g=>g!=='AI decides');
+                if(base.includes(name)){const rest=base.filter(g=>g!==name);patch('genre',rest.length?rest:['AI decides']);}
+                else patch('genre',[...base,name].slice(-2));
+              }}/></div>
+          <div className="concept-block"><div className="line"><strong>Visual style</strong><small className="muted">The look of the artwork.</small></div>
+            <SampleGrid label="Visual style" items={looks} art={styleArt} selected={[config.style]} onPick={name=>patch('style',name)}/></div>
+        </fieldset>
+        <fieldset className="brief-card" disabled={disabled||locked||stale}>
+          <legend><Clock3 size={15}/> Format</legend>
+          <label>Length<select value={config.duration} onChange={e=>patch('duration',Number(e.target.value))}>
+            {!lengths.some(([s])=>s===config.duration)&&<option value={config.duration}>{lengthLabel(config.duration)} (custom)</option>}
+            {lengths.map(([s,label])=><option key={s} value={s}>{label}</option>)}</select></label>
+          <label>Number of scenes<select aria-label="Number of scenes" value={config.sceneCount??0} onChange={e=>patch('sceneCount',Number(e.target.value))}>
+            <option value={0}>AI decides</option>{sceneCounts.map(n=><option key={n} value={n} disabled={n>config.duration}>{n} scene{n===1?'':'s'}</option>)}</select>
+            {!!config.sceneCount&&config.duration>0&&<small className="muted">About {Math.round(config.duration/config.sceneCount*10)/10}s per scene</small>}</label>
+          <label>Language<select value={config.language} onChange={e=>patch('language',e.target.value)}>{select(languages)}</select></label>
+          <label>Quality<select value={config.quality} onChange={e=>patch('quality',e.target.value)}>{select(['Draft','Cinematic','Premium'])}</select></label>
+          <label>Aspect ratio<select aria-label="Aspect ratio" value={project.format} disabled={!online||!!busy||!setFormat} onChange={e=>setFormat?.(e.target.value)}>{select(formats)}</select></label>
+        </fieldset>
+        <fieldset className="brief-card" disabled={disabled||locked||stale}>
+          <legend><Settings2 size={15}/> Workflow</legend>
+          <label>Mode<select value={config.mode} onChange={e=>patch('mode',e.target.value)}>{select(['Automatic','Guided','Manual'])}</select></label>
+          <div className="chip-toggles">
+            <label className={'chip-toggle'+(config.dialogue?' on':'')}><input type="checkbox" checked={config.dialogue} onChange={e=>patch('dialogue',e.target.checked)}/> Dialogue</label>
+            <label className={'chip-toggle'+(config.captions?' on':'')}><input type="checkbox" checked={config.captions} onChange={e=>patch('captions',e.target.checked)}/> Captions</label>
+          </div>
+        </fieldset>
+      </div>
+      {notes}
+    </form>
+    <div hidden={tab!=='script'} className="form">
+      {!draft?needDraft:<fieldset className="script-view" disabled={disabled||locked||stale}>
+        <div className="section-head"><span className="section-icon"><BookOpen size={18}/></span><div><h3>Script</h3><small>{draft.scenes.length} scene{draft.scenes.length===1?'':'s'} · {total}s · {config.language}</small></div></div>
+        <div className="story-hero">
+          <label className="hero-title"><span className="story-label">Plan title</span><input value={draft.title} maxLength={100} onChange={e=>setDraft({...draft,title:e.target.value})}/></label>
+          <div className="story-pair">
+            <label className="story-card"><span className="story-label"><Quote size={14}/> Hook (logline)</span><textarea value={draft.logline} maxLength={500} rows={3} onChange={e=>setDraft({...draft,logline:e.target.value})}/></label>
+            <label className="story-card"><span className="story-label"><Route size={14}/> Story arc <small>conflict, progression, climax, ending</small></span><textarea value={draft.storyArc} maxLength={1300} rows={3} onChange={e=>setDraft({...draft,storyArc:e.target.value})}/></label>
+          </div>
+        </div>
+        <ol className="script-cards">{draft.scenes.map((s,i)=><li className="script-card" key={i}>
+          <div className="card-head"><span className="num">{i+1}</span><strong>{s.title}</strong><span className="chip"><Clock3 size={12}/> {s.seconds}s</span></div>
+          <div className="script-pair">
+            <label><span className="story-label">Story beat</span><textarea rows={3} value={s.beat} onChange={e=>shotPatch({beat:e.target.value},i)}/></label>
+            <label><span className="story-label"><Quote size={13}/> Narration</span><textarea rows={3} value={s.narration} onChange={e=>shotPatch({narration:e.target.value},i)}/></label>
+          </div>
+        </li>)}</ol>
+      </fieldset>}
+      <form className="form sources-box" onSubmit={e=>{e.preventDefault();void send('config','Saving sources',{version:seenVersion,config});}}>
+        <div className="line"><div><h3>Research sources <small className="muted">{fact?'(required for factual videos)':'(optional)'}</small></h3>
+          <p className="muted">The AI suggests sources from its own knowledge. It can’t browse, so open each link, check it, then tick “I checked this source”. Only checked sources are sent back to the AI.</p></div>
+          <button type="button" className="primary ai-button" title="Uses AI tokens. You'll be asked to confirm first." disabled={suggestOff} onClick={()=>confirmAi(researchRoute,'Suggest sources with AI?',['Sends your topic, story idea and the sources you already have to the provider.','It can’t browse: suggestions come from its own knowledge and arrive unchecked, so you decide which to keep.'],'Suggest sources',()=>void send('generate','Suggesting sources',{version:seenVersion,sources:true},false))}><Sparkles size={15}/> Suggest sources with AI</button></div>
+        <small className="muted">{researchRoute?`Uses ${showRoute(researchRoute)}${routes.overrides.research?'':' (default route)'}.`:'No AI route configured for research.'}{!project.premise.trim()?' Add your story idea in Research & Ideas first.':''}{configDirty?' Save your sources or brief first.':''}{dirtyNotes?' Save your story notes first.':''}</small>
+        {config.sources.map((s,i)=><fieldset className={'form source-row'+(s.verified?' checked':'')} key={s.id} disabled={disabled||locked||stale}>
+          <legend>Source {i+1} · {s.verified?'checked by you':'not checked yet'}</legend>
           <label>Source title<input required maxLength={120} value={s.title} onChange={e=>sources(i,{title:e.target.value,verified:false})}/></label>
           <label>HTTPS source URL<input required type="url" maxLength={500} value={s.url} onChange={e=>sources(i,{url:e.target.value,verified:false})}/></label>
           <label>Relevant excerpt<textarea required maxLength={900} rows={2} value={s.excerpt} onChange={e=>sources(i,{excerpt:e.target.value,verified:false})}/></label>
-          <label className="checkline"><input type="checkbox" checked={s.verified} onChange={e=>sources(i,{verified:e.target.checked})}/> I checked this source</label>
-          <button type="button" onClick={()=>patch('sources',config.sources.filter((_,k)=>k!==i))}>Remove source</button>
+          <div className="inline"><a href={s.url} target="_blank" rel="noreferrer noopener">Open source</a>
+            <label className="checkline"><input type="checkbox" checked={s.verified} onChange={e=>sources(i,{verified:e.target.checked})}/> I checked this source</label>
+            <button type="button" onClick={()=>patch('sources',config.sources.filter((_,k)=>k!==i))}>Remove</button></div>
         </fieldset>)}
-        {!!persisted.config.sources.length&&<ul>{persisted.config.sources.map(s=><li key={s.id}>
-          <a href={s.url} target="_blank" rel="noreferrer noopener">{s.title}</a> · {s.id} · {s.verified?'reviewed':'not reviewed'}
-        </li>)}</ul>}
-        {!locked&&<button type="button" disabled={disabled||stale||config.sources.length>=8}
-          onClick={()=>patch('sources',[...config.sources,newSource()])}>Add source</button>}
-      </details>
-      {!locked&&<button disabled={disabled||stale||!configDirty}>Save brief</button>}
-    </form>
-    <div className="provider-card">
-      <div className="line"><div><strong>Unified creative plan</strong><small>{showRoute(route)}</small></div><button onClick={openAI}>AI settings</button></div>
-      <p>One explicit request sends the saved brief to this provider. Matching drafts are reused locally. OpenRouter enforces the output limit; local CLI providers report usage only when available.</p>
-      {dirtyNotes&&<small>Save your story notes first.</small>}
-      {configDirty&&<small>Save your brief first.</small>}
-      {routeLimited&&<small>Provider paused after a usage limit. Review it in AI settings before trying again.</small>}
-      <div className="inline">
-        <button className="primary" disabled={genDisabled||!route||!!routeLimited} onClick={()=>void send('generate','Starting creative job',{version:seenVersion},false)}>Generate plan</button>
-        {!draft&&!locked&&<button disabled={disabled||stale||configDirty} onClick={()=>setDraft(starter(project,config))}>Start manual draft</button>}
-      </div>
+        {!config.sources.length&&<p className="muted">No sources yet.</p>}
+        <div className="inline">
+          {!locked&&<button type="button" disabled={disabled||stale||config.sources.length>=8} onClick={()=>patch('sources',[...config.sources,newSource()])}>Add a source myself</button>}
+          {!locked&&<button disabled={disabled||stale||!configDirty}>Save sources</button>}
+        </div>
+      </form>
     </div>
-    {draft&&<section className="form">
-      <div className="line"><h3>Script and storyboard</h3><small>{draft.scenes.length} scene(s) · {draft.scenes.reduce((n,s)=>n+s.seconds,0)}s</small></div>
-      <fieldset className="form ai-fields" disabled={disabled||locked||stale}>
-        <label>Plan title<input value={draft.title} maxLength={100} onChange={e=>setDraft({...draft,title:e.target.value})}/></label>
-        <label>Logline<textarea value={draft.logline} maxLength={500} rows={2} onChange={e=>setDraft({...draft,logline:e.target.value})}/></label>
-        <label>Story arc<textarea value={draft.storyArc} maxLength={1300} rows={3} onChange={e=>setDraft({...draft,storyArc:e.target.value})}/></label>
-        <div className="line"><h3>Selected scene</h3><select aria-label="Storyboard scene" value={selected} onChange={e=>{setSelected(Number(e.target.value));setChange('');}}>
-          {draft.scenes.map((s,i)=><option key={i} value={i}>{i+1}. {s.title}</option>)}
-        </select></div>
-        {shot&&<div className="creative-fields">{([
-          ['title','Scene title'],['beat','Story beat'],['narration','Narration'],['shot','Camera and shot'],
-          ['art','Art direction'],['motion','Motion'],['transition','Transition'],['audio','Audio'],
-        ] as const).map(([key,label])=><label key={key}>{label}<textarea rows={key==='narration'?3:2} value={shot[key]} onChange={e=>shotPatch({[key]:e.target.value})}/></label>)}
-          <label>Scene seconds<input type="number" min={1} max={600} value={shot.seconds||''} onChange={e=>shotPatch({seconds:Number(e.target.value)})}/></label>
-          <label>Environment<select value={shot.environment} onChange={e=>shotPatch({environment:e.target.value})}>
-            {select(draft.environments.map(x=>x.name))}</select></label>
-          {fact&&<div>{config.sources.filter(s=>s.verified).map(s=><label className="checkline" key={s.id}>
-            <input type="checkbox" checked={shot.sourceIds.includes(s.id)} onChange={e=>shotPatch({sourceIds:e.target.checked?[...shot.sourceIds,s.id]:shot.sourceIds.filter(x=>x!==s.id)})}/> {s.id} · {s.title}
-          </label>)}</div>}
-        </div>}
-        <details><summary>Characters, environments, dialogue, and scene list (advanced)</summary>
-          <p className="muted">Edit the structured draft to change casts, dialogue lines, or add/reorder scenes. The server checks references and timing before saving.</p>
-          {editJson===null?<button onClick={()=>setEditJson(JSON.stringify(draft,null,2))}>Edit structured draft</button>:
-            <label>Structured draft JSON<textarea className="plan-json" rows={12} value={editJson} onChange={e=>setEditJson(e.target.value)}/></label>}
-        </details>
-        <button disabled={configDirty||!draftDirty} onClick={()=>{
-          let result:Draft|string=draft;
-          if(editJson!==null){try{result=JSON.parse(editJson);}catch{setError('Fix the draft JSON before saving.');return;}}
-          void send('draft','Validating and saving draft',{version:seenVersion,draft:result});
-        }}>Save draft</button>
-      </fieldset>
-      {shot&&!locked&&<details><summary>Refine just this scene</summary>
-        <p>{showRoute(refinement)}. Other scenes and your existing media will be kept.</p>
-        <form className="form" onSubmit={(e:FormEvent)=>{e.preventDefault();void send('generate','Starting scene refinement',{version:seenVersion,scene:selected,change},false);}}>
-          <label>Scene change<textarea value={change} maxLength={500} rows={2} onChange={e=>setChange(e.target.value)}/></label>
-          <button disabled={genDisabled||!persisted.draft||!refinement||!!refineLimited||!change.trim()}>Refine selected scene</button>
-        </form>
-      </details>}
-      {fact&&!locked&&<label className="checkline"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> I checked these factual claims against the cited sources.</label>}
-      {locked?<button disabled={disabled||stale} onClick={()=>void send('unlock','Unlocking draft',{version:seenVersion})}>Unlock draft for editing</button>:
-        <button className="primary" disabled={disabled||stale||configDirty||draftDirty||!persisted.draft||(fact&&!confirmed)}
-          onClick={()=>void send('approve','Approving storyboard',{version:seenVersion,confirmSources:confirmed})}>Approve plan</button>}
-    </section>}
+    <div hidden={tab!=='scenes'} className="form">
+      {!draft?needDraft:<>
+        <div className="scene-picker" role="group" aria-label="Storyboard scene">{draft.scenes.map((s,i)=>
+          <button type="button" key={i} aria-pressed={i===selected} onClick={()=>{setSelected(i);setChange('');}}>
+            <span className="num">{i+1}</span><span className="scene-picker-text"><b>{s.title}</b><small>{s.seconds}s · {s.environment}</small></span></button>)}</div>
+        <fieldset className="scene-detail" disabled={disabled||locked||stale}>
+          {shot&&<>
+            <div className="scene-detail-head">
+              <label className="hero-title"><span className="story-label">Scene {selected+1} title</span><input value={shot.title} maxLength={100} onChange={e=>shotPatch({title:e.target.value})}/></label>
+              <label><span className="story-label"><Clock3 size={13}/> Seconds</span><input type="number" min={1} max={600} value={shot.seconds||''} onChange={e=>shotPatch({seconds:Number(e.target.value)})}/></label>
+              <label><span className="story-label"><MapPin size={13}/> Environment</span><select value={shot.environment} onChange={e=>shotPatch({environment:e.target.value})}>{select(draft.environments.map(x=>x.name))}</select></label>
+            </div>
+            <div className="direction-grid">{([
+              ['shot','Camera & shot',Camera],['art','Art direction & style',Palette],['motion','Animation & motion',Move],
+              ['transition','Transition',Shuffle],['audio','Audio direction',Volume2],
+            ] as const).map(([key,label,Icon])=><label className="direction-card" key={key}>
+              <span className="story-label"><span className="dir-icon"><Icon size={14}/></span> {label}</span>
+              <textarea rows={key==='transition'?1:3} value={shot[key]} onChange={e=>shotPatch({[key]:e.target.value})}/></label>)}</div>
+            {fact&&<div className="direction-card"><span className="story-label">Sources used in this scene</span>{config.sources.filter(s=>s.verified).map(s=><label className="checkline" key={s.id}>
+              <input type="checkbox" checked={shot.sourceIds.includes(s.id)} onChange={e=>shotPatch({sourceIds:e.target.checked?[...shot.sourceIds,s.id]:shot.sourceIds.filter(x=>x!==s.id)})}/> {s.id} · {s.title}
+            </label>)}</div>}
+          </>}
+          <details className="soft-details"><summary>Characters, environments, dialogue and scene list (advanced)</summary>
+            <p className="muted">Edit the structured draft to change casts, environments, dialogue lines or add/reorder scenes. Reuse the same character and environment names across scenes to keep continuity. The server checks references and timing before saving.</p>
+            {editJson===null?<button type="button" onClick={()=>setEditJson(JSON.stringify(draft,null,2))}>Edit structured draft</button>:
+              <label>Structured draft JSON<textarea className="plan-json" rows={12} value={editJson} onChange={e=>setEditJson(e.target.value)}/></label>}
+          </details>
+        </fieldset>
+        {shot&&!locked&&refineOpen&&<form className="form refine-form" onSubmit={(e:FormEvent)=>{e.preventDefault();confirmAi(refinement,'Refine this scene with AI?',[change.trim()?`The AI will follow your instruction for scene ${selected+1}: “${change.trim().slice(0,140)}${change.trim().length>140?'…':''}”`:`You gave no instruction, so the AI will decide what to improve in scene ${selected+1}: pacing, narration, continuity and direction.`,'Sends only this scene and a short summary of the scenes next to it, not the whole plan.','Its length, cast and environment names stay the same. Other scenes and your media are kept.'],'Refine this Scene',()=>void send('generate','Starting scene refinement',{version:seenVersion,scene:selected,change},false));}}>
+          <strong>Refine this Scene <small className="muted">(scene {selected+1})</small></strong>
+          <small className="muted">{showRoute(refinement)}. Other scenes and your existing media will be kept.</small>
+          <label>What should change? <small className="muted">(optional)</small><textarea value={change} maxLength={500} rows={2} placeholder="Leave empty and the AI decides what to improve, or tell it, e.g. make the camera move slower and the mood darker." onChange={e=>setChange(e.target.value)}/></label>
+          <button className="primary ai-button" title="Uses AI tokens. You'll be asked to confirm first." disabled={genDisabled||!persisted.draft||!refinement||!!refineLimited}><Sparkles size={15}/> {change.trim()?'Refine with my instruction':'Let AI improve this scene'}</button>
+        </form>}
+      </>}
+    </div>
+    <div hidden={tab!=='review'} className="form">
+      {!draft?needDraft:<>
+        <section className="review-hero">
+          <span className={'review-status'+(locked?' ok':'')}>{locked?<><Check size={14}/> Approved</>:<><ClipboardCheck size={14}/> Ready for your review</>}</span>
+          <h3>{draft.title}</h3>
+          {draft.logline&&<p className="hero-quote">{draft.logline}</p>}
+          {draft.storyArc&&<p className="muted">{draft.storyArc}</p>}
+          <div className="stat-row">
+            <span className="chip"><Film size={13}/> {draft.scenes.length} scene{draft.scenes.length===1?'':'s'}</span>
+            <span className="chip"><Clock3 size={13}/> {total}s</span>
+            <span className="chip"><Users size={13}/> {draft.characters.length} character{draft.characters.length===1?'':'s'}</span>
+            <span className="chip"><MapPin size={13}/> {draft.environments.length} environment{draft.environments.length===1?'':'s'}</span>
+            <span className="chip"><Languages size={13}/> {config.language}</span>
+          </div>
+          {(draft.characters.length>0||draft.environments.length>0)&&<div className="tag-rows">
+            {draft.characters.length>0&&<div><small className="muted">Cast</small>{draft.characters.map(c=><span className="mini-tag" key={c.name} title={c.description}>{c.name}</span>)}</div>}
+            {draft.environments.length>0&&<div><small className="muted">Places</small>{draft.environments.map(c=><span className="mini-tag" key={c.name} title={c.description}>{c.name}</span>)}</div>}
+          </div>}
+        </section>
+        <ol className="review-timeline">{draft.scenes.map((s,i)=><li key={i}>
+          <span className="num">{i+1}</span>
+          <div className="review-card">
+            <div className="card-head"><strong>{s.title}</strong><span className="chip"><Clock3 size={12}/> {s.seconds}s</span><span className="chip"><MapPin size={12}/> {s.environment}</span></div>
+            {s.beat&&<p className="muted">{s.beat}</p>}
+            {s.narration&&<blockquote>{s.narration}</blockquote>}
+            <div className="direction-chips">{([['Shot',s.shot,Camera],['Art',s.art,Palette],['Motion',s.motion,Move],['Audio',s.audio,Volume2]] as const).filter(([,v])=>v).map(([k,v,Icon])=>
+              <span key={k} title={v}><Icon size={12}/> <b>{k}</b> {v}</span>)}</div>
+            {!locked&&<div className="inline"><button type="button" onClick={()=>setTab('script')}>Edit script</button>
+              <button type="button" onClick={()=>{setSelected(i);setTab('scenes');}}>Plan scene</button></div>}
+          </div>
+        </li>)}</ol>
+        {fact&&!locked&&<section className="approve-banner">
+          <label className="checkline"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> I checked these factual claims against the cited sources.</label>
+        </section>}
+      </>}
+    </div>
+    {asking&&<AiConfirmDialog ask={asking.ask} onCancel={()=>setAsking(null)} onConfirm={()=>{const run=asking.run;setAsking(null);run();}}/>}
+    <div className="plan-bar" role="region" aria-label="Creative plan actions"
+      title="Generate plan: one request returns the script, storyboard and scene specifications together. Matching drafts are reused locally. Free OpenRouter models run with no output cap from Wanderer; local CLI providers report usage only when available.">
+      <span className="plan-action-icon" aria-hidden="true">{tab==='research'?<Wand2 size={18}/>:(()=>{const Icon=tabs[tabIndex]?.[2]??Wand2;return <Icon size={18}/>;})()}</span>
+      <span className="plan-bar-titlebox"><small>Step {tabIndex+1}</small><strong className="plan-bar-title">{tab==='research'?'Creative Plan':tabs[tabIndex]?.[1]??'Creative Plan'}</strong></span>
+      {tab==='research'&&<><span className="plan-bar-spacer"/><span className="plan-bar-center">
+        <span className={'plan-bar-route'+(route?'':' warn')} title="Provider · model · reasoning">{route?`${route.provider} · ${route.model} · ${route.reasoning==='default'?'default':route.reasoning}`:'No route configured'}</span>
+        <ul className="plan-bar-ready" aria-label="Before you generate">{([
+          [!configDirty,'Brief','Save your brief first'],
+          [!dirtyNotes,'Notes','Save your story notes first'],
+          [!routeLimited,'Provider','Provider paused after a usage limit. Review it in AI settings'],
+        ] as [boolean,string,string][]).map(([ok,label,bad])=><li key={label} className={ok?'ok':'todo'} title={ok?label+' ready':bad}>{ok?<Check size={13}/>:<AlertTriangle size={13}/>}<span>{ok?label:bad.split(' ').slice(0,2).join(' ')}</span></li>)}</ul>
+      </span></>}
+      {tab!=='research'&&!(tab==='review'&&draft)&&<><span className="plan-bar-spacer"/><span className="plan-bar-status">{locked?'Plan approved':draft?`Plan draft · ${draft.scenes.length} scene${draft.scenes.length===1?'':'s'} · ${total}s`:'No plan yet. Generate one in Research & Ideas'}</span></>}
+      {tab==='review'&&draft&&!locked&&<><span className="plan-bar-spacer"/><span className="plan-bar-note" title="Review the plan above, then approve it. Approving saves it and unlocks Visuals & Animation. Edits after approval need an explicit unlock. Refine a single scene from Scene Planning to avoid resending the whole plan.">
+        <strong>Approve this plan</strong> Review the plan above, then approve it. Approving saves it and unlocks Visuals & Animation.</span></>}
+      <span className="plan-bar-spacer"/>
+      {prevTab&&<button type="button" className="plan-bar-back" aria-label={`Back to ${prevTab[1]}`} title={`Back to ${prevTab[1]}`} onClick={()=>setTab(prevTab[0])}><ArrowLeft size={15}/> Back</button>}
+      {tab==='script'&&draft&&!locked&&<button type="button" className="plan-bar-save" disabled={saveDraftOff} onClick={doSaveDraft}><Check size={15}/> Save Script Draft</button>}
+      {tab==='scenes'&&draft&&!locked&&<>
+        <button type="button" className="plan-bar-refine" title="Open the refine form. Nothing is sent to AI until you confirm." aria-expanded={refineOpen} onClick={()=>setRefineOpen(o=>!o)}>Refine this Scene</button>
+        <button type="button" className="plan-bar-save" disabled={saveDraftOff} onClick={doSaveDraft}><Check size={15}/> Save Scene Draft</button>
+      </>}
+      {tab==='review'&&draft&&(locked
+        ?<button type="button" className="plan-bar-save" disabled={disabled||stale} onClick={()=>void send('unlock','Unlocking draft',{version:seenVersion})}>Unlock draft for editing</button>
+        :<button type="button" className="primary approve-button plan-bar-approve" disabled={disabled||stale||configDirty||draftDirty||!persisted.draft||(fact&&!confirmed)}
+          onClick={()=>void send('approve','Approving plan',{version:seenVersion,confirmSources:confirmed})}><Check size={16}/> Approve plan</button>)}
+      {tab==='research'&&<>
+        <button type="button" className="plan-bar-icon" aria-label="AI settings" title="AI settings" onClick={openAI}><Settings2 size={16}/></button>
+        {!locked&&<button type="submit" form="brief-form" className="plan-bar-save" disabled={disabled||stale||!configDirty}><Check size={15}/> Save Plan</button>}
+        {!draft&&!locked&&<button type="button" className="plan-bar-manual" disabled={disabled||stale||configDirty} onClick={()=>setDraft(starter(project,config))}>Manual draft</button>}
+        <button className="primary generate-button ai-button" title="Uses AI tokens. You'll be asked to confirm first." disabled={genDisabled||!route||!!routeLimited} onClick={()=>confirmAi(route,persisted.draft?'Regenerate the plan with AI?':'Generate the plan with AI?',['Sends your saved brief and story notes (and checked sources) in one request.','Returns the script, storyboard and scene specifications together.'],persisted.draft?'Regenerate Plan':'Generate Plan',()=>void send('generate',persisted.draft?'Regenerating creative plan':'Starting creative job',{version:seenVersion,...(persisted.draft?{force:true}:{})},false),persisted.draft?'This replaces the current script and storyboard with a new draft. Your media is kept.':undefined)}><Sparkles size={16}/> {persisted.draft?'Regenerate Plan':'Generate Plan'}</button>
+      </>}
+      {locked?(onContinue&&<button type="button" className="plan-bar-continue primary" disabled={!online||!!busy} onClick={onContinue}>Continue to Visuals &amp; Animation <ArrowRight size={16}/></button>)
+        :nextTab&&<button type="button" className="plan-bar-continue primary" onClick={()=>setTab(nextTab[0])}>Next: {nextTab[1]} <ArrowRight size={16}/></button>}
+    </div>
   </section>;
 }

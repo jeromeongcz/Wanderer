@@ -18,7 +18,7 @@ export function optionsInput(raw){
 }
 const parse=(x)=>x?JSON.parse(x):null;
 
-export async function createExporter({store,dir,media,publish,motion,sound,creative,timeline,renderer=renderNative}){
+export async function createExporter({store,dir,media,publish,motion,sound,creative,timeline,renderer=renderNative,lock=null}){
   const {get,all,run,tx}=store;
   const output=join(dir,'exports'),working=join(dir,'native-render');
   await mkdir(output,{recursive:true,mode:0o700});
@@ -101,6 +101,8 @@ export async function createExporter({store,dir,media,publish,motion,sound,creat
     const row=get(`SELECT j.id,p.manifest,p.timeline_version FROM export_jobs j JOIN export_plans p ON p.job_id=j.id
       WHERE j.state='queued' ORDER BY p.priority DESC,j.created,j.rowid LIMIT 1`);
     if(!row)return;
+    // A ComfyUI image generation holds the shared heavy-job lock; the export stays queued until it finishes.
+    if(lock&&!lock.acquire('export',row.id))return;
     const job=row.id,manifest=parse(row.manifest),timelineVersion=row.timeline_version;
     const controller=new AbortController();
     run("UPDATE export_jobs SET state='running',stage='Preparing export',updated=? WHERE id=?",Date.now(),job);
@@ -113,7 +115,7 @@ export async function createExporter({store,dir,media,publish,motion,sound,creat
         const at=Date.now();
         if(stage===lastStage&&at-checkpoint<200&&done!==total)return;
         checkpoint=at;lastStage=stage;
-        run('UPDATE export_jobs SET stage=?,done=?,total=?,updated=? WHERE id=?',stage,done,total,at,job);publish();
+        run('UPDATE export_jobs SET stage=?,done=?,total=?,updated=? WHERE id=?',stage,done,total,at,job);lock?.beat(job);publish();
       }
       try{
         lease=await mkdtemp(join(working,job+'-'));
@@ -144,7 +146,7 @@ export async function createExporter({store,dir,media,publish,motion,sound,creat
       }finally{
         if(!finished){await rm(final,{force:true}).catch(()=>{});await rm(subtitle,{force:true}).catch(()=>{});}
         if(lease)await rm(lease,{recursive:true,force:true}).catch(()=>{});
-        active.delete(job);publish();kick();
+        lock?.release(job);active.delete(job);publish();kick();
       }
     })();
   }
@@ -179,6 +181,7 @@ export async function createExporter({store,dir,media,publish,motion,sound,creat
     };
   }
   async function recover(){
+    lock?.releaseKind('export');
     tx(()=>{
       for(const {id} of all("SELECT id FROM export_jobs WHERE state='running'")){
         const detail='The server stopped during the native render. Prior exports were kept. Start a new export explicitly.';
@@ -199,7 +202,7 @@ export async function createExporter({store,dir,media,publish,motion,sound,creat
     if(row?.state!=='completed'||(ext==='srt'&&!parse(row.result)?.srt))throw err(404,'Export file not found.');
     return join(output,id+'.'+ext);
   }
-  return {stats,start,recover,file,handle,
+  return {stats,start,recover,file,handle,kick,
     mark(id){if(id)run('UPDATE export_notices SET seen=1 WHERE id=?',id);else run('UPDATE export_notices SET seen=1');},
     cancel(id){
       const t=active.get(id);

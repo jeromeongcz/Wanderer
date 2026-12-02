@@ -7,8 +7,8 @@ import type { Job,Scene } from '../shared/model.ts';
 
 const blank:SceneSound={version:0,tracks:[],spec:defaultSound};
 const slotNames={voice:'Narration / dialogue',bed:'Music / ambience',effect:'Sound effect'};
-export function SoundEditor({scene,saved,seconds,job,refresh}:{
-  scene:Scene;saved?:SceneSound;seconds:number;job?:Job;refresh:()=>void;
+export function SoundEditor({scene,saved,seconds,job,refresh,part='all'}:{
+  scene:Scene;saved?:SceneSound;seconds:number;job?:Job;refresh:()=>void;part?:'effects'|'audio'|'all';
 }){
   const data=saved??blank;
   const [spec,setSpec]=useState(data.spec);
@@ -35,25 +35,26 @@ export function SoundEditor({scene,saved,seconds,job,refresh}:{
     finally{setBusy('');refresh();}
   }
   return <section className="panel artwork-panel sound-panel" aria-label="Effects and sound">
-    <h2>Effects &amp; Sound</h2>
-    <p className="muted">Choose one local effect and add up to three audio tracks. Playback in Shape the motion follows the scene clock.</p>
+    <h2>{part==='effects'?'Camera & Visual Effects':part==='audio'?'Voice & Scene Audio':'Effects & Sound'}</h2>
+    <p className="muted">{part==='effects'?'Choose one local effect preset and tune its color, intensity, position, speed and timing. Camera moves are set in the Motion Editor.':part==='audio'?'Add narration, ambience and one sound effect, then set timing and levels. Playback in the Motion Editor follows the scene clock.':'Choose one local effect and add up to three audio tracks. Playback in the Motion Editor follows the scene clock.'}</p>
     {error&&<p className="error" role="alert">{error}</p>}
     {status&&<p role="status">{status}</p>}
     {busy&&<Progress label={busy} done={progress&&progress.done<progress.total?progress.done:null} total={progress?.total}/>}
     {data.version>base&&<button onClick={()=>{setBase(data.version);setSpec(data.spec);}}>Load saved mix</button>}
     <fieldset className="creative-fields" disabled={limited||data.version>base}>
-      <legend>Effect and mix</legend>
-      <label>Effect preset<select aria-label="Effect preset" value={spec.effect} onChange={e=>change('effect',e.target.value as SoundSpec['effect'])}>{effects.map(x=><option key={x}>{x}</option>)}</select></label>
-      <label>Effect color<input type="color" value={spec.color} onChange={e=>change('color',e.target.value)}/></label>
+      <legend>{part==='effects'?'Effect':part==='audio'?'Mix':'Effect and mix'}</legend>
+      {part!=='audio'&&<label>Effect preset<select aria-label="Effect preset" value={spec.effect} onChange={e=>change('effect',e.target.value as SoundSpec['effect'])}>{effects.map(x=><option key={x}>{x}</option>)}</select></label>}
+      {part!=='audio'&&<label>Effect color<input type="color" value={spec.color} onChange={e=>change('color',e.target.value)}/></label>}
       {([['strength','Effect intensity',0,1,.01],['speed','Effect speed',.25,3,.05],['scale','Effect scale',.2,2,.05],['x','Effect X',0,1,.01],['y','Effect Y',0,1,.01],
         ['start','Effect start',0,60,.1],['duration','Effect duration',.25,60,.25],['voiceOffset','Voice start',0,30,.05],['voiceGain','Voice gain',0,1,.01],
-        ['bedGain','Ambience gain',0,1,.01],['effectGain','Sound effect gain',0,1,.01]] as const).map(([key,label,min,max,step])=>
+        ['bedGain','Ambience gain',0,1,.01],['effectGain','Sound effect gain',0,1,.01]] as const).filter(([key])=>part==='all'||(['strength','speed','scale','x','y','start','duration'].includes(key)?part==='effects':part==='audio')).map(([key,label,min,max,step])=>
           <label key={key}>{label} <small>{spec[key].toFixed(2)}</small><input aria-label={label} type="range" min={min} max={max} step={step} value={spec[key]} onChange={e=>change(key,Number(e.target.value))}/></label>)}
-      {([['captions','Captions from local narration'],['speaker','Show prototype talking character'],['ducking','Lower ambience under the voice']] as const).map(([key,label])=>
+      {part!=='effects'&&([['captions','Captions from local narration'],['speaker','Show prototype talking character'],['ducking','Lower ambience under the voice']] as const).map(([key,label])=>
         <label className="checkline" key={key}><input type="checkbox" checked={spec[key]} onChange={e=>change(key,e.target.checked)}/>{label}</label>)}
     </fieldset>
     <div className="inline"><button disabled={limited||!dirty||data.version>base} className="primary" onClick={()=>void act('Saving sound mix','save',{version:base,spec})}>Save effects and mix</button>
-      <small>Combined gains: {Math.round((spec.voiceGain+spec.bedGain+spec.effectGain)*100)}% (maximum 100%)</small></div>
+      {part!=='effects'&&<small>Combined gains: {Math.round((spec.voiceGain+spec.bedGain+spec.effectGain)*100)}% (maximum 100%)</small>}</div>
+    {part!=='effects'&&<>
     <label className="form">English local narration<textarea rows={3} maxLength={600} value={line} onChange={e=>setLine(e.target.value)}
       placeholder="The forest remembers every name."/></label>
     <div className="inline">
@@ -76,5 +77,6 @@ export function SoundEditor({scene,saved,seconds,job,refresh}:{
           <button className="subtle" disabled={limited} onClick={()=>void act('Detaching track','remove',{slot})}>Detach</button></div>}
       </div>;
     })}
+    </>}
   </section>;
 }

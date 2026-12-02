@@ -218,10 +218,10 @@ async function routerGenerate(fetcher,getKey,route,prompt,schema,maxOutput,signa
   if(!Array.isArray(endpoints))throw unavailable('OpenRouter did not return endpoints.');
   const endpoint=endpoints.find(e=>e.model_id===route.model&&typeof e.tag==='string'&&/^[a-z0-9][a-z0-9_-]{0,60}$/i.test(e.tag)&&
     isVerifiedPrice(e.pricing)&&e.supported_parameters?.includes('structured_outputs')&&
-    typeof e.max_completion_tokens==='number'&&e.max_completion_tokens>=maxOutput);
+    (maxOutput==null||(typeof e.max_completion_tokens==='number'&&e.max_completion_tokens>=maxOutput)));
   if(!endpoint)throw unavailable('No endpoint has verified zero pricing and the required structured-output capability.');
   const response=await routerRequest(fetcher,'/chat/completions',{key,signal,body:{
-    model:route.model,messages:[{role:'user',content:prompt}],max_tokens:maxOutput,
+    model:route.model,messages:[{role:'user',content:prompt}],...(maxOutput==null?{}:{max_tokens:maxOutput}),
     response_format:{type:'json_schema',json_schema:{name:'wanderer_plan',strict:true,schema}},
     provider:{only:[endpoint.tag],allow_fallbacks:false,require_parameters:true,max_price:{prompt:0,completion:0,request:0,image:0}},
   }});
@@ -232,10 +232,21 @@ async function routerGenerate(fetcher,getKey,route,prompt,schema,maxOutput,signa
   return {result:result.message?.content,actualModel:response.model,actualReasoning:null,
     usage:usage(response.usage?.prompt_tokens,response.usage?.completion_tokens,response.usage?.completion_tokens_details?.reasoning_tokens)};
 }
+// Starts the provider's own browser sign-in (the CLI opens it). Wanderer never sees credentials.
+function startSignIn(bin,args,missing){
+  return new Promise((resolve,reject)=>{
+    const child=spawn(bin,args,{env:envBase(),shell:false,detached:true,stdio:'ignore'});
+    const timer=setTimeout(()=>{child.unref();resolve();},1500);
+    child.once('error',()=>{clearTimeout(timer);reject(unavailable(missing));});
+    child.once('exit',code=>{clearTimeout(timer);code===0?resolve():reject(unavailable('Sign-in did not start. Run it from a terminal instead.'));});
+  });
+}
 export function createProviders({fetcher=fetch,getKey=()=>process.env.OPENROUTER_API_KEY}={}){
   return {
-    Codex:{catalog:readCodexCatalog,generate:codexGenerate},
-    'Claude Code':{catalog:claudeCatalog,generate:claudeGenerate},
+    Codex:{catalog:readCodexCatalog,generate:codexGenerate,
+      signIn:()=>startSignIn('codex',['login'],'Install a supported Codex CLI first (the codex command was not found).')},
+    'Claude Code':{catalog:claudeCatalog,generate:claudeGenerate,
+      signIn:()=>startSignIn('claude',['auth','login'],'Install Claude Code first (the claude command was not found).')},
     'OpenRouter Free':{
       catalog:()=>routerCatalog(fetcher),
       connect:async()=>{

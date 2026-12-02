@@ -89,14 +89,21 @@ try {
   await page.getByRole('heading',{name}).waitFor();
   assert.equal(await page.evaluate(async title=>(await (await fetch('/api/state')).json()).projects
     .find(project=>project.title===title)?.kind,name),'Folklore');
-  await page.getByRole('button',{name:'Open Creative Studio'}).click();
-  await page.getByLabel('Story and production notes').fill('A watcher stands beside the lantern.');
+  await page.getByLabel('Story idea').fill('A watcher stands beside the lantern.');
   await page.getByRole('button',{name:'Save notes'}).click();
   await page.getByText('Project saved.').waitFor();
-  await page.getByRole('button',{name:'Continue to Visuals'}).click();
-  await page.getByRole('button',{name:'Add Scene'}).click();
-  await page.getByLabel('Scene title').fill(sceneName);
-  await page.getByRole('button',{name:'Save',exact:true}).click();
+  const visualsStep=page.getByRole('navigation',{name:'Production steps'}).getByRole('button',{name:'Visuals & Animation'});
+  assert.equal(await visualsStep.isDisabled(),true,'Visuals & Animation stays locked until the plan is approved');
+  // Approve a one-scene plan through the API (no provider call) so the later steps can open.
+  await page.evaluate(async scene=>{
+    const id=location.hash.slice(9),h={'content-type':'application/json','x-wanderer':'1'};
+    const call=async(path,body)=>{const r=await fetch('/api/projects/'+id+path,{method:'POST',headers:h,body:JSON.stringify(body)});if(!r.ok)throw new Error(await r.text());return r.json();};
+    const d=await call('/creative/draft',{version:0,draft:{title:'Pre-approved',logline:'L',storyArc:'A',characters:[],
+      environments:[{name:'Forest',description:'An old forest.'}],scenes:[{title:scene,seconds:30,beat:'b',narration:'n',dialogue:[],characters:[],
+        environment:'Forest',shot:'s',art:'a',motion:'m',transition:'Cut',audio:'x',sourceIds:[]}]}});
+    await call('/creative/approve',{version:d.version});
+  },sceneName);
+  await visualsStep.click();
   const importFile=await Promise.all([page.waitForEvent('filechooser'),page.getByRole('button',{name:'Import Preview'}).click()]);
   if(sample) await importFile[0].setFiles(sample);
   else await importFile[0].setFiles({name:'fixture.png',mimeType:'image/png',
@@ -124,23 +131,29 @@ try {
   await page.getByRole('button',{name:'Emerald',exact:true}).click();
   await page.getByRole('checkbox',{name:'Reduce motion'}).check();
   await page.getByRole('button',{name:'AI providers',exact:true}).click();
-  await page.getByLabel('Provider',{exact:true}).selectOption('Codex');
-  await page.getByRole('button',{name:'Refresh models'}).click();
-  await page.getByLabel('Model',{exact:true}).selectOption('fixture-model');
-  await page.getByLabel('Reasoning',{exact:true}).selectOption('low');
-  await page.getByRole('button',{name:'Save route'}).click();
-  await page.getByText('Route saved.',{exact:true}).waitFor();
+  const codex=page.locator('.provider-card').filter({hasText:'codex · ChatGPT'}).first();
+  await codex.getByRole('button',{name:'Refresh models'}).click();
+  await codex.getByLabel('Codex model').selectOption('fixture-model');
+  await codex.getByLabel('Codex reasoning').selectOption('low');
+  await codex.getByRole('button',{name:'Use this Provider'}).click();
+  await page.getByText('Global default saved.',{exact:true}).waitFor();
   await page.goto(savedUrl);
   await page.getByRole('heading',{name}).waitFor();
   assert.equal(await page.locator('html').getAttribute('data-theme'),'light');
   assert.equal(await page.locator('html').getAttribute('data-motion'),'reduced');
   assert.equal(await page.locator('html').evaluate(el=>el.style.getPropertyValue('--accent')),'#28ad83');
-  await page.getByText('Idle · fixture-model · low').waitFor();
+  await page.locator('.ai-chip[aria-label*="Idle · fixture-model · low"]').waitFor();
   await page.getByRole('navigation',{name:'Production steps'}).getByRole('button',{name:'Creative Studio'}).click();
+  await page.getByRole('tab',{name:'Review & Approval'}).click();
+  await page.getByRole('button',{name:'Unlock draft for editing'}).click();
+  await page.getByRole('tab',{name:'Research & Ideas'}).click();
   await page.getByRole('button',{name:'Generate plan'}).click();
-  await page.locator('.ai-chip').getByText(/fixture-model · low · Unified creative plan/).waitFor();
+  await page.getByRole('dialog',{name:/with AI/}).getByRole('button',{name:'Yes, use AI'}).click();
+  await page.locator('.ai-chip[title*="fixture-model · low · Creative Plan"]').waitFor();
+  await page.getByRole('tab',{name:'Script Writing'}).click();
   await page.getByLabel('Logline').fill('A traveler follows the watcher.');
-  await page.getByRole('button',{name:'Save draft',exact:true}).click();
+  await page.getByRole('button',{name:'Save Script Draft',exact:true}).click();
+  await page.getByRole('tab',{name:'Review & Approval'}).click();
   await page.getByRole('button',{name:'Approve plan',exact:true}).click();
   await page.getByText('Plan approved. Scenes are available in Visuals & Animation.').waitFor();
   assert.equal(providerRequests,1);
@@ -148,11 +161,14 @@ try {
   await page.getByText('1 of 2 scenes have a preview').waitFor();
   await page.locator('.scene-card').getByText('The roots stir').waitFor();
   await page.getByRole('button',{name:/The roots stir/}).click();
+  await page.getByRole('tab',{name:/Scene picture/}).click();
+  await page.getByRole('button',{name:'Local raster preset'}).click();
   await page.getByRole('button',{name:'Create local raster'}).click();
   await page.getByText('2 of 2 scenes have a preview').waitFor();
   await page.locator('.preview img').waitFor();
   await page.waitForFunction(()=>document.querySelector('.preview img')?.naturalWidth===960);
-  await page.getByRole('button',{name:'Save to library',exact:true}).click();
+  await page.getByRole('tab',{name:/Library & layers/}).click();
+  await page.getByRole('button',{name:'Save this picture to the library'}).click();
   await page.getByLabel('Library title').fill('The Moon');
   await page.getByLabel('License or rights note').fill('Original procedural artwork');
   await page.getByRole('button',{name:'Save asset for review'}).click();
@@ -163,7 +179,7 @@ try {
   await page.goto(savedUrl);
   await page.getByText('2 of 2 scenes have a preview').waitFor();
   await page.getByRole('button',{name:/The roots stir/}).click();
-  await page.locator('.motion-disclosure > summary').filter({hasText:'Shape the motion'}).click();
+  await page.getByRole('tab',{name:'Motion Editor'}).click();
   const frame=page.getByLabel('Motion canvas',{exact:true});
   await frame.waitFor();
   await page.getByRole('button',{name:'Play motion'}).click();
@@ -176,20 +192,28 @@ try {
   assert.notEqual(before,after);
   await page.getByRole('button',{name:'Approve motion'}).click();
   await page.getByRole('region',{name:'Shape the motion'}).getByText('Approved',{exact:true}).waitFor();
-  await page.locator('.motion-disclosure > summary').filter({hasText:'Effects & Sound'}).click();
+  await page.getByRole('tab',{name:'Camera & Effects'}).click();
   const sound=page.getByRole('region',{name:'Effects and sound'});
   await sound.getByLabel('Effect preset',{exact:true}).selectOption('Rain');
   await sound.getByRole('button',{name:'Save effects and mix'}).click();
   await sound.getByText('Effects and mix saved. Play motion to audition.').waitFor();
+  await page.getByRole('tab',{name:'Voice & Audio'}).click();
   await sound.getByRole('button',{name:'Create moonlit ambience'}).click();
   await sound.getByLabel('Music / ambience',{exact:true}).waitFor();
+  // Compose and Refine stays locked until every scene has approved motion.
+  const composeStep=page.getByRole('navigation',{name:'Production steps'}).getByRole('button',{name:/Compose and Refine/});
+  assert.equal(await composeStep.isDisabled(),true);
+  await page.getByRole('button',{name:/The Balete Watcher/}).click();
+  await page.getByRole('tab',{name:'Motion Editor'}).click();
+  await page.getByRole('button',{name:'Approve motion'}).click();
+  await page.getByRole('region',{name:'Shape the motion'}).getByText('Approved',{exact:true}).waitFor();
   await page.setViewportSize({width:390,height:844});
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await page.getByRole('button',{name:/Jobs \(0 active/}).click();
   await page.getByRole('dialog',{name:'Job Queue'}).waitFor();
   await page.getByRole('button',{name:'Close',exact:true}).click();
-  await page.getByRole('button',{name:'Continue to Compose & Refine'}).click();
-  await page.getByRole('navigation',{name:'Production steps'}).getByRole('button',{name:/Compose & Refine/}).waitFor();
+  await page.getByRole('button',{name:'Continue to Compose and Refine'}).click();
+  await page.getByRole('navigation',{name:'Production steps'}).getByRole('button',{name:/Compose and Refine/}).waitFor();
   const editor=page.getByRole('region',{name:'Timeline editor'});
   await editor.getByRole('button',{name:'Duplicate scene'}).click();
   await editor.getByText(/\(copy\)/).first().waitFor();
@@ -197,7 +221,11 @@ try {
   await editor.getByRole('button',{name:'Redo',exact:true}).waitFor();
   await editor.getByRole('button',{name:'Redo',exact:true}).click();
   await editor.getByText(/\(copy\)/).first().waitFor();
-  await page.getByRole('button',{name:'Continue to Export'}).click();
+  const exportStep=page.getByRole('navigation',{name:'Production steps'}).getByRole('button',{name:/Export & Publish/});
+  assert.equal(await exportStep.isDisabled(),true,'Export & Publish stays locked until the composition is approved');
+  await page.getByRole('button',{name:'Approve composition'}).click();
+  await page.getByText('Composition approved').first().waitFor();
+  await page.getByRole('button',{name:'Continue to Export & Publish'}).click();
   await page.getByRole('button',{name:'Render MP4'}).waitFor();
   await page.getByRole('button',{name:'Render MP4'}).click();
   await page.getByText('Native export added. See Jobs for live status.').waitFor();
@@ -223,7 +251,7 @@ try {
   await page.getByRole('button',{name:'Episodes',exact:true}).click();
   await page.getByRole('button',{name:'Create an Original series project'}).waitFor();
   assert.deepEqual(crashes,[]);
-  console.log(`Browser checks passed: content gallery selection and mobile header, five steps, persisted ${sample?'MP4 playback/seek':'image preview'}, notifications, queue, theme, simulated AI route and active job, edited/approved storyboard, local raster and asset approval, playable motion preview, local soundtrack and effects, non-destructive timeline history, native queue controls, Series Bible, mobile layout`);
+  console.log(`Browser checks passed: content gallery selection and mobile header, four steps, persisted ${sample?'MP4 playback/seek':'image preview'}, notifications, queue, theme, simulated AI route and active job, edited/approved storyboard, local raster and asset approval, playable motion preview, local soundtrack and effects, non-destructive timeline history, native queue controls, Series Bible, mobile layout`);
 }finally{
   await browser?.close();
   await server.close();
