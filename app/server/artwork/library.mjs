@@ -4,6 +4,7 @@ import { link, open, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { CreativeError } from '../creative/providers.mjs';
+import { refineImage, refinementInput } from './refine.mjs';
 import { presets } from './raster.mjs';
 
 const err=(status,message)=>new CreativeError(status,message);
@@ -114,7 +115,13 @@ export function createArtwork({store,media,publish}){
         tx(()=>{
           const n=Date.now();
           run('INSERT INTO assets VALUES (?,?,?,?,?,?)',key,s.id,result.name,result.mime,result.size,n);
-          run('UPDATE scenes SET asset_id=? WHERE id=?',key,s.id);
+          if(result.libraryParent){
+            const parent=entry(result.libraryParent);
+            const hash=createHash('sha256').update(result.bytes).digest('hex');
+            if(!get('SELECT id FROM library_entries WHERE digest=? AND role=?',hash,parent.role)){
+              run('INSERT INTO library_entries VALUES (?,?,?,?,?,?,?,?,?,?)',randomUUID(),key,hash,parent.role,result.title,parent.license,parent.tags,null,parent.id,n);
+            }
+          }else run('UPDATE scenes SET asset_id=? WHERE id=?',key,s.id);
           run('UPDATE projects SET updated=? WHERE id=?',n,s.project_id);
           if(result.cacheKey)run('INSERT OR REPLACE INTO artwork_renders VALUES (?,?,?)',s.id,result.cacheKey,key);
           run("UPDATE jobs SET state='completed',stage='Saved',updated=? WHERE id=?",n,id);
@@ -136,8 +143,22 @@ export function createArtwork({store,media,publish}){
     })();
     return {id};
   }
+  function refine(sceneId,body){
+    const s=scene(sceneId),item=entry(body.libraryId),origin=asset(item.asset_id);
+    const meta=get('SELECT project_id,archived FROM visual_library_meta WHERE library_id=?',item.id);
+    if(!origin.mime.startsWith('image/')||meta?.archived||meta?.project_id&&meta.project_id!==s.project_id)
+      throw err(400,'Pick an active image library asset available in this project.');
+    const opts=refinementInput(body);
+    const title=plain(body.title??item.title.slice(0,88)+' edit',100,'new version title');
+    return work(s,'Refine '+item.title,'Processing local image',async signal=>{
+      const bytes=await refineImage(join(media,origin.id),opts,signal);
+      return {mime:'image/png',name:title+'.png',title,bytes,size:bytes.length,libraryParent:item.id};
+    });
+  }
   function attach(sceneId,id){
     const s=scene(sceneId),v=entry(id);
+    const meta=get('SELECT project_id,archived FROM visual_library_meta WHERE library_id=?',v.id);
+    if(meta?.archived||meta?.project_id&&meta.project_id!==s.project_id)throw err(409,'This library asset is not active in this project.');
     if(!v.approved)throw err(409,'Approve the library asset before reusing it.');
     const a=asset(v.asset_id);
     if(['Character','Object','Foreground layer','Reference sheet','Expression sheet','Action sheet'].includes(v.role)){
@@ -186,7 +207,7 @@ export function createArtwork({store,media,publish}){
       'Keep major subjects comfortably in frame and use consistent lighting. Import the returned picture in Wanderer.',
     ].filter(Boolean).join('\n\n')};
   }
-  return {list,layers,jobIds,detach(sceneId,itemId){scene(sceneId);run('DELETE FROM artwork_layers WHERE scene_id=? AND item_id=?',sceneId,itemId);publish();return {};},promote,approve,attach,generate,prompt,
+  return {list,layers,jobIds,detach(sceneId,itemId){scene(sceneId);run('DELETE FROM artwork_layers WHERE scene_id=? AND item_id=?',sceneId,itemId);publish();return {};},promote,approve,attach,generate,prompt,refine,
     cancel(id){const task=active.get(id);if(!task)return false;task.controller.abort();return true;},
     async close(){const tasks=[...active.values()];for(const task of tasks)task.controller.abort();await Promise.allSettled(tasks.map(t=>t.promise));},
   };

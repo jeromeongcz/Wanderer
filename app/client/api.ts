@@ -11,6 +11,10 @@ export function upload(scene:string,file:File,retry:string|undefined,onProgress:
   return transfer('/scenes/'+scene+'/import'+(retry?'?retry='+encodeURIComponent(retry):''),
     file,file.type,accepted.split(','),'Choose a JPG, PNG, WebP, MP4 or WebM file between 16 bytes and 128 MB.',onProgress);
 }
+export function uploadLibraryImage(scene:string,file:File,role:string,rights:string,onProgress:(done:number,total:number)=>void){
+  return transfer('/scenes/'+scene+'/visual-library-import?'+new URLSearchParams({role,rights}),file,file.type,
+    ['image/jpeg','image/png','image/webp'],'Choose a JPG, PNG or WebP file under 128 MB.',onProgress);
+}
 export function uploadSound(scene:string,slot:string,file:File,onProgress:(done:number,total:number)=>void){
   const mime=file.name.toLowerCase().endsWith('.wav')?'audio/wav':file.type;
   return transfer('/scenes/'+scene+'/sound/import/'+slot,file,mime,['audio/wav','audio/mpeg'],

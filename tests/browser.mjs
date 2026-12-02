@@ -196,6 +196,7 @@ try {
   await page.goto(savedUrl);
   await page.getByText('2 of 2 scenes have a preview').waitFor();
   await page.getByRole('button',{name:/The roots stir/}).click();
+  await page.getByRole('group',{name:'Production workspace'}).getByRole('button',{name:/Animation/}).click();
   await page.getByRole('tab',{name:'Motion Editor'}).click();
   const frame=page.getByLabel('Motion canvas',{exact:true});
   await frame.waitFor();
