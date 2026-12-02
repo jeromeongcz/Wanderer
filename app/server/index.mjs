@@ -488,12 +488,15 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       server.once('error',fail);
       server.listen(port,'127.0.0.1',()=>{server.removeListener('error',fail);addr=server.address();ok();});
     });
+    heavyLock.releaseKind('sequence-landmarks');
     tx(() => {
       // Image-generation jobs are recovered by their own engine, which can reattach to ComfyUI.
-      for (const job of all("SELECT id FROM jobs WHERE state='running' AND id NOT IN (SELECT job_id FROM imagegen_jobs)")) {
-        const detail = 'Wanderer stopped before the file was saved. Select the same file to retry this import.';
+      for (const job of all("SELECT id,name FROM jobs WHERE state='running' AND id NOT IN (SELECT job_id FROM imagegen_jobs)")) {
+        const landmark=job.name==='Analyze sequence landmarks';
+        const detail=landmark?'Landmark analysis was interrupted. Earlier analysis was kept. Run the analysis again for the current frames.':
+          'Wanderer stopped before the file was saved. Select the same file to retry this import.';
         run("UPDATE jobs SET state='interrupted', stage='Interrupted', detail=?, updated=? WHERE id=?",detail,Date.now(),job.id);
-        notice(job.id,'Import interrupted',detail);
+        notice(job.id,landmark?'Landmark analysis interrupted':'Import interrupted',detail);
       }
     });
     // Orphans can remain if the process died between file staging/rename and the SQLite commit.

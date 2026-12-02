@@ -199,14 +199,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
                 finally{setUpload(null);setWork('');}
               }}/></label>
               {tab==='Generate Visuals'&&row.role==='character'&&<details><summary>Generate with a pose guide</summary>
-                {['dialogue','narration'].includes(a.kind)&&<div className="inline">
-              <small>{a.engine? a.language+' · '+a.engine+' local speech': 'No local '+a.language+' voice configured. Import a recording.'}</small>
-              {a.engine&&a.hasAudio&&<button type="button" disabled={busy} onClick={()=>{
-                if(window.confirm('Replace this cue with locally synthesized speech? The original recording is kept.'))
-                  void act('Regenerating local speech','/audio',{sequenceId:a.id,replaceSpeech:true});
-              }}>Regenerate this cue</button>}
-            </div>}
-            <form className="form" onSubmit={e=>{
+                <form className="form" onSubmit={e=>{
                   e.preventDefault();const data=new FormData(e.currentTarget);
                   generate({...use,poseAssetId:String(data.get('pose')),poseDetect:data.get('detect')==='on',poseStrength:Number(data.get('strength'))},1,!!row.candidates.length);
                 }}>

@@ -133,6 +133,12 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       throw err(400,'Add a timed dialogue sequence for this character first.');
     const frames=currentFrames(loaded,body.sequenceId);
     if(!frames)throw err(409,'Prepare and approve each frame of the selected character sequence first.');
+    const cached=loaded.landmarks.get(body.sequenceId);
+    if(body.enableMouth===true&&cached?.frames?.some(r=>r.face)){
+      if(lock.holder()?.kind==='sequence-landmarks')throw err(409,'Wait for landmark analysis to finish.');
+      run('UPDATE sequence_landmarks SET auto_mouth=1 WHERE project_id=? AND sequence_id=?',id,body.sequenceId);
+      invalidate(id);publish();return {ready:true};
+    }
     const job=randomUUID(),version=frameSignature(frames),sceneId=shot.localSceneId;
     if(!lock.acquire('sequence-landmarks',job))throw err(409,'Wait for the active media job to finish.');
     try{run('INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?,?,?)',job,sceneId,'Analyze sequence landmarks','running','Analyzing approved artwork locally',null,null,Date.now(),Date.now(),null);}
@@ -423,7 +429,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       const cues=loaded.config.captions===false?[]:raw.flatMap(a=>a.captions.map(c=>({start:Math.min(a.start+a.duration,a.start+c.start),end:Math.min(a.start+a.duration,a.start+c.end),text:c.text}))).filter(c=>c.end>c.start);
       const tracked={...shot,layers:shot.layers.map(l=>{
         const result=loaded.landmarks.get(l.id);
-        if(!result?.autoMouth)return l;
+        if(l.kind!=='character'||!result?.autoMouth)return l;
         if(!result.frames)throw err(409,'Reanalyze the approved character frames or disable automatic mouth artwork for '+shot.title+'.');
         const existing=shot.layers.filter(x=>x.kind==='mouth'&&x.subjectId===l.subjectId);
         return {...l,autoMouthFrames:result.frames.map(r=>r.face),autoMouthExcluded:existing.map(x=>[x.start,x.end])};

@@ -111,3 +111,6 @@ The integration branch adds an opt-in timed-sequence workspace, not a replacemen
 
 ### V3 feature follow-through
 Implemented the bounded continuation, local pose/matte paths, frame comparison, optional character-relative layer anchors, split character voice settings and recorded phonetic timing described in the V3 roadmap. Live acceptance and Mac testing are deferred; this is not a release sign-off.
+
+### V3 local character and speech follow-through
+Versioned local landmark tracking, aligned procedural mouth artwork, landmark-based continuity diagnostics and optional multilingual local speech are implemented on the V3 branch. Device, model and artistic acceptance remains deferred.
