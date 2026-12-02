@@ -128,7 +128,7 @@ export async function renderNative(snapshot,{dir,media,signal,progress}){
       for(const [j,layer] of s.layers.entries()){
         const src=await stage(layer.asset,prefix+'-layer'+j);
         if(layer.role==='Foreground layer')shot.foreground.push(src);
-        if(layer.role==='Character')shot.cast.push({id:layer.id,src});
+        if(layer.role==='Character'||layer.role==='Object')shot.cast.push({id:layer.id,src});
       }
     }
     if(shot.sound){

@@ -257,3 +257,23 @@ test('a soft grey gradient backdrop is removed, and a subject touching the botto
   assert.equal(alphaAt(png,5,90),0,'grey floor is removed');assert.equal(alphaAt(png,5,3),0);
   assert.equal(alphaAt(png,48,90),255,'the figure at the bottom edge stays');
 });
+
+test('an approved object is a library Object, linked to its scenes, and usable as a Motion Editor track',async t=>{
+  const mock=await mockComfy();t.after(()=>mock.close());
+  const f=await app(t,{mock});const {id,scenes}=await project(f);
+  const prop=await f.post(`/projects/${id}/asset-list`,{kind:'object',name:'Ancient altar',description:'a cracked stone altar',scenes:[scenes[0].id]});
+  const b=await f.post(`/projects/${id}/imagegen/batch`,{scope:'selected',requirementIds:[prop.body.id],confirm:true});
+  await until(async()=>(await job(f,b.body.id))?.state==='completed');
+  const result=(await f.state()).imagegen.results.find(r=>r.requirement_id===prop.body.id);
+  const ok=await f.post(`/asset-list/${prop.body.id}/approve`,{resultId:result.id});
+  assert.equal(ok.status,200);
+  const s=await f.state();
+  const entry=s.library.find(l=>l.id===ok.body.libraryId);
+  assert.equal(entry.role,'Object');
+  assert.ok(s.artLayers.some(l=>l.item_id===entry.id&&l.scene_id===scenes[0].id),'linked to the scene that uses it');
+  const spec={seconds:4,camera:'Locked',tracks:[{id:'t1',source:entry.id,x:.5,y:.6,size:.2,action:'Still',intensity:1,speed:1,intro:'Fade',outro:'Fade'}]};
+  assert.equal((await f.post(`/scenes/${scenes[0].id}/motion/save`,{version:0,spec})).status,200,'an object can be a motion track');
+  // an approved object that is not linked yet can be added from the Motion Editor's picker
+  const other=await f.post(`/scenes/${scenes[1].id}/artwork/attach`,{id:entry.id});
+  assert.equal(other.status,202,'reusing an approved library object in another scene works');
+});

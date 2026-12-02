@@ -34,7 +34,7 @@ export function createMotion({store,publish}){
     const s=sBy(id);if(!s)throw err(404,'Scene not found.');
     const old=read(id);
     if(b.version!==old.version)throw err(409,'Motion changed; reopen the saved edit first.');
-    const allowed=new Set(['koi',...links(id).filter(x=>x.role==='Character'&&x.mime.startsWith('image/')).map(x=>x.id)]);
+    const allowed=new Set(['koi',...links(id).filter(x=>(x.role==='Character'||x.role==='Object')&&x.mime.startsWith('image/')).map(x=>x.id)]);
     const spec=validateMotion(b.spec,allowed),at=approve?Date.now():null;
     run(`INSERT INTO scene_motion VALUES(?,?,?,?,?) ON CONFLICT(scene_id) DO UPDATE SET
       spec=excluded.spec,version=excluded.version,approved=excluded.approved,fingerprint=excluded.fingerprint`,

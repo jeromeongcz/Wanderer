@@ -3,7 +3,7 @@ import { ImageGenError } from './comfyui.mjs';
 import { modelIds } from './workflow.mjs';
 
 const kinds=['background','character','object'];
-const roleOf={background:'Background',character:'Character',object:'Other'};
+const roleOf={background:'Background',character:'Character',object:'Object'};
 const err=(status,message,code)=>new ImageGenError(status,message,code);
 const text=(value,max,name,{empty=false}={})=>{
   if(typeof value!=='string'||value.length>max||value.includes('\x00')||(!empty&&!value.trim()))throw err(400,`${name} must be text of at most ${max} characters.`);
@@ -133,7 +133,7 @@ export function createRequirements({store,publish,artwork}){
     tx(()=>{
       if(row.library_id&&row.library_id!==entry.id)for(const sceneId of row.scenes)run('DELETE FROM artwork_layers WHERE scene_id=? AND item_id=?',sceneId,row.library_id);
       run('UPDATE asset_requirements SET chosen_asset_id=?,library_id=?,last_error=NULL,updated=? WHERE id=?',result.id,entry.id,Date.now(),id);
-      if(row.kind==='character')for(const sceneId of row.scenes)run('INSERT OR IGNORE INTO artwork_layers VALUES (?,?)',sceneId,entry.id);
+      if(row.kind==='character'||row.kind==='object')for(const sceneId of row.scenes)run('INSERT OR IGNORE INTO artwork_layers VALUES (?,?)',sceneId,entry.id);
     });
     publish();return {id,libraryId:entry.id,linkedScenes:row.kind==='character'?row.scenes.length:0};
   }

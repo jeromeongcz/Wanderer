@@ -16,7 +16,7 @@ const kindChoices=[['background','Background','A place or scene',Mountain],['cha
 const shapeChoices=[['auto','Automatic','Follows the type'],['landscape','Landscape','16:9'],['portrait','Portrait','9:16'],['square','Square','1:1']] as const;
 const gb=(bytes?:number|null)=>bytes?`${(bytes/1073741824).toFixed(1)} GB`:'unknown';
 const mins=(seconds:number)=>seconds>=90?`${Math.round(seconds/60)} min`:`${seconds} s`;
-export const roles=['Background','Character','Foreground layer','Reference sheet','Expression sheet','Action sheet','Other'];
+export const roles=['Background','Character','Object','Foreground layer','Reference sheet','Expression sheet','Action sheet','Other'];
 
 /** Settings → Image Generation: the user's own ComfyUI, the two supported models and their defaults. */
 /** The server sends the full check; against an older server, the required checkpoints are still listed from what it reports. */
@@ -218,7 +218,7 @@ export function LocalImagePanel({scene,format,settings,results,jobs,library,refr
         <div className="inline">
           {lib?(lib.approved?<span className="tag completed"><Check size={13}/> In library · approved</span>:
             <button className="primary" disabled={!!busy} onClick={()=>void run('Approving asset',async()=>{await request(`/library/${lib.id}/approve`,{});setFeedback('Approved. It is now available to reuse in scenes.');})}>Approve asset</button>)
-            :<button disabled={!!busy} onClick={()=>setSaving({id:r.id,role:r.meta.kind==='character'?'Character':r.meta.kind==='object'?'Other':'Background',title:`${scene.title} ${r.meta.kind}`})}>Save to library</button>}
+            :<button disabled={!!busy} onClick={()=>setSaving({id:r.id,role:r.meta.kind==='character'?'Character':r.meta.kind==='object'?'Object':'Background',title:`${scene.title} ${r.meta.kind}`})}>Save to library</button>}
           {r.state!=='used'&&<button className="subtle" disabled={!!busy} onClick={()=>void run('Discarding',async()=>{await request(`/imagegen/results/${r.id}/discard`,{});})}><Trash2 size={14}/> Discard</button>}
         </div>
         {saving?.id===r.id&&<div className="form save-box">

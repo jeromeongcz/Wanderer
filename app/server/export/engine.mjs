@@ -62,7 +62,7 @@ export async function createExporter({store,dir,media,publish,motion,sound,creat
       const seconds=scene.duration??planned??(!video&&m.approved?m.spec.seconds:4);
       const layers=video?[]:all(`SELECT l.id,l.role,a.id AS asset_id,a.mime FROM artwork_layers e JOIN library_entries l ON e.item_id=l.id
         JOIN assets a ON a.id=l.asset_id WHERE e.scene_id=? AND l.approved IS NOT NULL AND a.mime LIKE 'image/%'
-        AND l.role IN ('Foreground layer','Character') ORDER BY e.rowid`,scene.id)
+        AND l.role IN ('Foreground layer','Character','Object') ORDER BY e.rowid`,scene.id)
         .map(l=>({id:l.id,role:l.role,asset:{id:l.asset_id,mime:l.mime}}));
       const soundData=sound.read(scene.id);
       const tracks=soundData.tracks.map(t=>({...t,asset:baseAsset(t.asset_id)}));
