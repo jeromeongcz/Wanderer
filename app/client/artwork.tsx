@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, Image, LibraryBig, Plus, Sparkles } from 'lucide-react';
+import { Check, Image, LibraryBig, Plus } from 'lucide-react';
 import { request } from './api.ts';
 import { Progress } from './progress.tsx';
 import type { ArtLayer, Asset, Job, LibraryEntry, Scene } from '../shared/model.ts';
@@ -43,7 +43,7 @@ export function Artwork({scene,asset,library,layers,job,refresh}:{scene:Scene;as
       <label>Raster preset<select value={preset} onChange={e=>setPreset(e.target.value)}>{presets.map(p=><option key={p}>{p}</option>)}</select></label>
       <label>Seed<input type="number" min={0} max={999999} value={seed} required onChange={e=>setSeed(Number(e.target.value))}/></label>
       <p className="muted">Changing the seed changes the look. The same seed and preset reuse the prior draft for this scene, with a 24-draft project limit.</p>
-      <button className="primary" disabled={!!busy||!!job}><Sparkles size={15}/> Create local raster</button>
+      <button className="primary" disabled={!!busy||!!job}>Create local raster</button>
     </form>}
     {whats==='prompt'&&<div className="form"><p>Copy this prompt to your own generator, then use Import Preview. Wanderer won’t send the prompt for you.</p>
       <button disabled={!!busy} onClick={()=>void go<{text:string}>('Preparing artwork prompt',path+'prompt',{},r=>setPrompt(r.text))}>Prepare local prompt</button>

@@ -213,6 +213,74 @@ test('OpenRouter pins one endpoint with zero price caps, sends one inference, an
   assert.deepEqual(b.provider,{only:['fixture-endpoint'],allow_fallbacks:false,require_parameters:true,max_price:{prompt:0,completion:0,request:0,image:0}});
   assert.equal(b.model,freeId);assert.equal(b.max_tokens,1200);assert.equal(b.models,undefined);
   assert.ok(calls.filter(x=>x.method==='GET').every(x=>!x.headers.authorization));
+  // No output cap is sent unless a caller asks for one (the app never does for free models).
+  const open=router();
+  await open.adapter.generate(freeRoute,'fixture only',planSchema,null,new AbortController().signal);
+  assert.equal('max_tokens' in JSON.parse(open.calls.find(x=>x.method==='POST').body),false);
   const substitution=router({response:{model:'a/different-model'}});
   await assert.rejects(substitution.adapter.generate(freeRoute,'test',planSchema,1200,new AbortController().signal),/different/);
+});
+
+test('AI-suggested research sources arrive unverified, are validated, use the research route and never auto-verify',async(t)=>{
+  const seen=[];
+  const f=await setup(t,adapters(async(provider,route,prompt,schema)=>{
+    seen.push({provider,route,prompt,schema});
+    return result({sources:[
+      {title:'Folklore overview',url:'https://example.org/folklore',excerpt:'Balete trees feature in local lore.'},
+      {title:'Unsafe',url:'http://example.org/plain',excerpt:'x'},
+    ].slice(0,seen.length===1?1:2)});
+  }));
+  const id=await f.project('Folklore');
+  assert.equal((await f.post('/ai/routes',{default:codex,overrides:{research:claude}})).code,200);
+  // Needs a topic first.
+  assert.equal((await f.c(id,'generate',{version:0,sources:true})).code,400);
+  assert.equal((await f.post('/projects/'+id,{premise:'Balete trees and the voices people hear in them.'})).code,200);
+  const started=await f.c(id,'generate',{version:0,sources:true});
+  assert.equal(started.code,202);
+  await f.wait(started.body.id,'completed');
+  assert.equal(seen[0].provider,'Claude Code','the research route, not the plan route, is used');
+  assert.deepEqual(Object.keys(seen[0].schema.properties),['sources']);
+  const doc=(await f.getState()).creative[id];
+  assert.equal(doc.config.sources.length,1);
+  assert.equal(doc.config.sources[0].verified,false,'suggestions are never pre-verified');
+  assert.equal(doc.config.sources[0].url,'https://example.org/folklore');
+  assert.equal(doc.draft,null,'suggesting sources does not touch the plan');
+  // A plain-HTTP suggestion makes the whole result invalid; nothing is saved.
+  const second=await f.c(id,'generate',{version:doc.version,sources:true});
+  const job=await f.wait(second.body.id,'failed');
+  assert.match(job.detail,/HTTPS/);
+  assert.equal((await f.getState()).creative[id].config.sources.length,1);
+});
+
+test('refining a scene: no instruction lets the AI decide, a typed instruction is followed',async(t)=>{
+  const prompts=[];
+  const f=await setup(t,adapters(async(provider,route,prompt,schema)=>{
+    prompts.push(prompt);
+    const draft=fakeDraft();
+    if(schema.properties.scenes)return result(draft);
+    return result({...fakeShot('The lantern',15),beat:'Refined '+prompts.length});
+  }));
+  const id=await f.project();
+  assert.equal((await f.post('/ai/routes',{default:codex,overrides:{}})).code,200);
+  const first=await f.c(id,'generate',{version:0});
+  await f.wait(first.body.id,'completed');
+  let version=(await f.getState()).creative[id].version;
+  // No instruction: accepted, and the prompt tells the model to decide, with neighbouring scenes for context.
+  const auto=await f.c(id,'generate',{version,scene:1,change:''});
+  assert.equal(auto.code,202);
+  await f.wait(auto.body.id,'completed');
+  const autoPrompt=prompts.at(-1);
+  assert.match(autoPrompt,/gave no instruction, so decide what to improve/);
+  assert.match(autoPrompt,/"improve":"AI decides"/);
+  assert.match(autoPrompt,/"previousScene":\{"title":"The forest listens"/);
+  assert.doesNotMatch(autoPrompt,/"change":/);
+  // Typed instruction: followed, no "AI decides" mode.
+  version=(await f.getState()).creative[id].version;
+  const typed=await f.c(id,'generate',{version,scene:1,change:'Emphasize the shadows'});
+  assert.equal(typed.code,202);
+  await f.wait(typed.body.id,'completed');
+  const typedPrompt=prompts.at(-1);
+  assert.match(typedPrompt,/"change":"Emphasize the shadows"/);
+  assert.match(typedPrompt,/Follow the user's requested change/);
+  assert.doesNotMatch(typedPrompt,/improve":"AI decides/);
 });

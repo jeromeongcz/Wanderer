@@ -1,11 +1,13 @@
-import { Check } from 'lucide-react';
+import { BadgeCheck, Camera, Check, Mic, Move, Palette, User } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import type { Asset, Scene } from '../shared/model.ts';
 import type { MotionRecord } from '../shared/motion.ts';
 import type { SceneSound } from '../shared/sound.ts';
 
 export type VTab='visuals'|'motion'|'character'|'effects'|'audio'|'approve';
-export const vtabs:[VTab,string][]=[['visuals','Generate Visuals'],['motion','Motion Editor'],['character','Character Animation'],
-  ['effects','Camera & Effects'],['audio','Voice & Audio'],['approve','Scene Preview & Approval']];
+export const vtabs:[VTab,string,LucideIcon,string][]=[['visuals','Generate Visuals',Palette,'Artwork & assets'],['motion','Motion Editor',Move,'Timeline & subjects'],
+  ['character','Character Animation',User,'What is supported'],['effects','Camera & Effects',Camera,'Presets & lighting'],
+  ['audio','Voice & Audio',Mic,'Narration & sound'],['approve','Scene Preview & Approval',BadgeCheck,'Readiness']];
 
 /** What character animation Wanderer really does today. Nothing here is faked or implied. */
 export function CharacterAnimation({openTab}:{openTab:(t:VTab)=>void}){

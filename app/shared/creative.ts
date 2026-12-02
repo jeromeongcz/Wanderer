@@ -4,7 +4,7 @@ export type Routes={default:Route|null;overrides:Record<string,Route>};
 export type ModelOption={id:string;label:string;reasoning:string[]};
 export type Source={id:string;title:string;url:string;excerpt:string;verified:boolean};
 export type CreativeConfig={genre:string[];style:string;duration:number;language:string;quality:string;
-  mode:string;dialogue:boolean;captions:boolean;outputBudget:number;sources:Source[]};
+  mode:string;dialogue:boolean;captions:boolean;sceneCount:number;sources:Source[]};
 export type Profile={name:string;description:string};
 export type Shot={title:string;seconds:number;beat:string;narration:string;dialogue:{speaker:string;line:string}[];
   characters:string[];environment:string;shot:string;art:string;motion:string;transition:string;audio:string;sourceIds:string[]};
@@ -16,11 +16,12 @@ export const genres=['AI decides','Witchcraft','Magic academy','Superpowers','Da
 export const looks=['AI decides','Cinematic fantasy','Anime','Stylized 3D','Dark folklore','Painterly','Realistic','Documentary','Minimalist'];
 export const languages=['English','Filipino','Cebuano','Taglish'];
 export const processes:[string,string][]=[
-  ['plan','Unified creative plan'],['scene','Storyboard scene refinement'],['research','Research and source analysis'],
+  ['plan','Creative Plan'],['scene','Storyboard scene refinement'],['research','Research and source analysis'],
   ['concept','Story and concept'],['script','Script refinement'],['characters','Character and world design'],['direction','Art direction'],
   ['artwork','Artwork prompts'],['procedural','Procedural artwork'],['motion','Motion direction'],['effects','Effects direction'],
   ['dialogue','Dialogue and audio direction'],['compose','Scene composition'],['review','Quality review'],
   ['corrections','Natural language corrections'],['series','Series planning and continuity'],['publish','Publishing metadata'],
 ];
 export const configDefault:CreativeConfig={genre:['AI decides'],style:'AI decides',duration:30,language:'English',quality:'Cinematic',mode:'Guided',
-  dialogue:true,captions:true,outputBudget:2500,sources:[]};
+  dialogue:true,captions:true,sceneCount:0,sources:[]};
+export const sceneCounts=[1,2,3,4,5,6,7,8,9,10,12,15,20,24] as const;

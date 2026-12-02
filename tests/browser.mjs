@@ -92,10 +92,18 @@ try {
   await page.getByLabel('Story idea').fill('A watcher stands beside the lantern.');
   await page.getByRole('button',{name:'Save notes'}).click();
   await page.getByText('Project saved.').waitFor();
-  await page.getByRole('button',{name:'Continue to Visuals'}).click();
-  await page.getByRole('button',{name:'Add Scene'}).click();
-  await page.getByLabel('Scene title').fill(sceneName);
-  await page.getByRole('button',{name:'Save',exact:true}).click();
+  const visualsStep=page.getByRole('navigation',{name:'Production steps'}).getByRole('button',{name:'Visuals & Animation'});
+  assert.equal(await visualsStep.isDisabled(),true,'Visuals & Animation stays locked until the plan is approved');
+  // Approve a one-scene plan through the API (no provider call) so the later steps can open.
+  await page.evaluate(async scene=>{
+    const id=location.hash.slice(9),h={'content-type':'application/json','x-wanderer':'1'};
+    const call=async(path,body)=>{const r=await fetch('/api/projects/'+id+path,{method:'POST',headers:h,body:JSON.stringify(body)});if(!r.ok)throw new Error(await r.text());return r.json();};
+    const d=await call('/creative/draft',{version:0,draft:{title:'Pre-approved',logline:'L',storyArc:'A',characters:[],
+      environments:[{name:'Forest',description:'An old forest.'}],scenes:[{title:scene,seconds:30,beat:'b',narration:'n',dialogue:[],characters:[],
+        environment:'Forest',shot:'s',art:'a',motion:'m',transition:'Cut',audio:'x',sourceIds:[]}]}});
+    await call('/creative/approve',{version:d.version});
+  },sceneName);
+  await visualsStep.click();
   const importFile=await Promise.all([page.waitForEvent('filechooser'),page.getByRole('button',{name:'Import Preview'}).click()]);
   if(sample) await importFile[0].setFiles(sample);
   else await importFile[0].setFiles({name:'fixture.png',mimeType:'image/png',
@@ -136,11 +144,15 @@ try {
   assert.equal(await page.locator('html').evaluate(el=>el.style.getPropertyValue('--accent')),'#28ad83');
   await page.locator('.ai-chip[aria-label*="Idle · fixture-model · low"]').waitFor();
   await page.getByRole('navigation',{name:'Production steps'}).getByRole('button',{name:'Creative Studio'}).click();
-  await page.getByRole('tab',{name:'Script Writing'}).click();
+  await page.getByRole('tab',{name:'Review & Approval'}).click();
+  await page.getByRole('button',{name:'Unlock draft for editing'}).click();
+  await page.getByRole('tab',{name:'Research & Ideas'}).click();
   await page.getByRole('button',{name:'Generate plan'}).click();
-  await page.locator('.ai-chip[title*="fixture-model · low · Unified creative plan"]').waitFor();
+  await page.getByRole('dialog',{name:/with AI/}).getByRole('button',{name:'Yes, use AI'}).click();
+  await page.locator('.ai-chip[title*="fixture-model · low · Creative Plan"]').waitFor();
+  await page.getByRole('tab',{name:'Script Writing'}).click();
   await page.getByLabel('Logline').fill('A traveler follows the watcher.');
-  await page.getByRole('button',{name:'Save draft',exact:true}).click();
+  await page.getByRole('button',{name:'Save Script Draft',exact:true}).click();
   await page.getByRole('tab',{name:'Review & Approval'}).click();
   await page.getByRole('button',{name:'Approve plan',exact:true}).click();
   await page.getByText('Plan approved. Scenes are available in Visuals & Animation.').waitFor();
@@ -185,6 +197,13 @@ try {
   await page.getByRole('tab',{name:'Voice & Audio'}).click();
   await sound.getByRole('button',{name:'Create moonlit ambience'}).click();
   await sound.getByLabel('Music / ambience',{exact:true}).waitFor();
+  // Compose and Refine stays locked until every scene has approved motion.
+  const composeStep=page.getByRole('navigation',{name:'Production steps'}).getByRole('button',{name:/Compose and Refine/});
+  assert.equal(await composeStep.isDisabled(),true);
+  await page.getByRole('button',{name:/The Balete Watcher/}).click();
+  await page.getByRole('tab',{name:'Motion Editor'}).click();
+  await page.getByRole('button',{name:'Approve motion'}).click();
+  await page.getByRole('region',{name:'Shape the motion'}).getByText('Approved',{exact:true}).waitFor();
   await page.setViewportSize({width:390,height:844});
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await page.getByRole('button',{name:/Jobs \(0 active/}).click();
@@ -199,6 +218,10 @@ try {
   await editor.getByRole('button',{name:'Redo',exact:true}).waitFor();
   await editor.getByRole('button',{name:'Redo',exact:true}).click();
   await editor.getByText(/\(copy\)/).first().waitFor();
+  const exportStep=page.getByRole('navigation',{name:'Production steps'}).getByRole('button',{name:/Export & Publish/});
+  assert.equal(await exportStep.isDisabled(),true,'Export & Publish stays locked until the composition is approved');
+  await page.getByRole('button',{name:'Approve composition'}).click();
+  await page.getByText('Composition approved').first().waitFor();
   await page.getByRole('button',{name:'Continue to Export & Publish'}).click();
   await page.getByRole('button',{name:'Render MP4'}).waitFor();
   await page.getByRole('button',{name:'Render MP4'}).click();

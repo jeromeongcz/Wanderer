@@ -1,5 +1,5 @@
 import { AlertTriangle, Check } from 'lucide-react';
-import type { Asset, Scene } from '../shared/model.ts';
+import type { Asset, Gate, Scene } from '../shared/model.ts';
 import type { MotionRecord } from '../shared/motion.ts';
 import type { SceneSound } from '../shared/sound.ts';
 import type { Timeline } from '../shared/timeline.ts';
@@ -7,9 +7,9 @@ import type { ExportRecord } from '../shared/export.ts';
 
 type Check={ok:boolean;label:string;detail:string};
 /** Proportional timeline strip plus deterministic local checks. No AI request, no rating of artistic quality. */
-export function CompositionReview({scenes,timeline,motion,sound,assets,planSeconds,exports,current,select}:{
+export function CompositionReview({scenes,timeline,motion,sound,assets,planSeconds,exports,current,select,gate}:{
   scenes:Scene[];timeline?:Timeline;motion:Record<string,MotionRecord>;sound:Record<string,SceneSound>;assets:Asset[];
-  planSeconds?:number;exports:ExportRecord[];current?:string;select:(id:string)=>void;
+  planSeconds?:number;exports:ExportRecord[];current?:string;select:(id:string)=>void;gate:Gate;
 }){
   const entry=(id:string)=>timeline?.entries.find(e=>e.id===id);
   const seconds=(s:Scene)=>entry(s.id)?.duration??s.duration??motion[s.id]?.spec.seconds??4;
@@ -34,6 +34,10 @@ export function CompositionReview({scenes,timeline,motion,sound,assets,planSecon
   ];
   return <section className="panel form compose-review" aria-label="Composition overview">
     <div className="line"><div><h2>Composition</h2><p className="muted">Scenes in storyboard order, sized by length. Select a scene to preview or edit it below.</p></div><strong>{total.toFixed(1)}s</strong></div>
+    <div className="inline compose-approval">
+      {gate.compose?<span className="tag completed"><Check size={13}/> Composition approved</span>
+        :<small className="muted">{gate.visuals?'Approve the composition from the bar below to unlock Export & Publish. Any later timeline edit asks for approval again.':'Every scene needs artwork and approved motion first.'}</small>}
+    </div>
     <ol className="timeline-strip" aria-label="Timeline">{rows.map(({s,sec},i)=><li key={s.id} style={{flexGrow:sec}}>
       <button aria-pressed={s.id===current} title={`${s.title} · ${sec.toFixed(1)}s`} onClick={()=>select(s.id)}><b>{i+1}</b><span>{s.title}</span><small>{sec.toFixed(1)}s</small></button></li>)}</ol>
     <details><summary>Quality review ({checks.filter(c=>c.ok).length} of {checks.length} checks pass)</summary>

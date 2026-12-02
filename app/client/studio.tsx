@@ -12,16 +12,17 @@ import { MotionEditor } from './motion.tsx';
 import { Artwork, ArtworkLibrary } from './artwork.tsx';
 import { AiSettings } from './ai-settings.tsx';
 import { CompositionReview } from './compose.tsx';
+import { StepBar } from './step-bar.tsx';
 import { PublishKitPanel } from './publish.tsx';
 import { CharacterAnimation, SceneApproval, vtabs } from './visuals.tsx';
 import type { VTab } from './visuals.tsx';
 import { CreativePlanner } from './creative.tsx';
 import { Settings, useSettings } from './settings.tsx';
 import { ContentTypeGallery } from './content-type-gallery.tsx';
-import { formats, kinds, steps } from '../shared/model.ts';
+import { formats, gateMessages, kinds, steps } from '../shared/model.ts';
 import type { Asset, Job, Project, Scene, State } from '../shared/model.ts';
 
-const initial:State={projects:[],scenes:[],assets:[],jobs:[],notices:[],unread:0,aiRoutes:{default:null,overrides:{}},aiLimits:[],creative:{},library:[],artLayers:[],motion:{},sound:{},exports:[],timelines:{},publish:{},series:[]};
+const initial:State={projects:[],scenes:[],assets:[],jobs:[],notices:[],unread:0,aiRoutes:{default:null,overrides:{}},aiLimits:[],creative:{},library:[],artLayers:[],motion:{},sound:{},exports:[],timelines:{},publish:{},gates:{},series:[]};
 const nav=[['Home',House],['Create Video',Sparkles],['Projects',Folder],['Assets',Image],['Series',Layers],['Settings',Gear]] as const;
 type Page=typeof nav[number][0]|'Workspace';
 type DialogType='jobs'|'notices'|'scene'|'rename'|null;
@@ -202,10 +203,14 @@ export function Studio() {
   const pendingNative=state.exports.filter(e=>e.state==='queued'||e.state==='paused').length;
   const shownJobs=focusedJob?[...currentJobs].sort((a,b)=>Number(b.id===focusedJob)-Number(a.id===focusedJob)):currentJobs;
   const ready=scenes.filter(s=>!!s.asset_id).length;
-  // Actual completion only: an approved plan, every scene has media, an assembled timeline, a finished full-video export.
-  const stepDone=project?[state.creative[project.id]?.approved!=null,scenes.length>0&&ready===scenes.length,
-    (state.timelines[project.id]?.version??0)>0&&scenes.length>0&&ready===scenes.length,
+  // Actual completion comes from the server's gate rules: approved plan; every scene has media and approved motion; approved composition; a finished full render.
+  const gate=(project&&state.gates[project.id])||{plan:false,visuals:false,compose:false,max:0};
+  const stepDone=project?[gate.plan,gate.visuals,gate.compose,
     state.exports.some(e=>e.project_id===project.id&&e.state==='completed'&&!e.options.sceneId)]:[false,false,false,false];
+  // A step opens only when every earlier step is approved; going back is always allowed.
+  const canOpen=(i:number)=>!!project&&(i<=project.step||i<=gate.max);
+  const readyScenes=scenes.filter(s=>{const m=state.motion[s.id];return !!byScene(s)&&!!m&&m.approved!=null&&!m.stale;}).length;
+  const composeApprove=(on:boolean)=>{if(project)void action(on?'Approving composition':'Withdrawing approval',()=>request('/projects/'+project.id+'/compose/'+(on?'approve':'revoke'),{version:state.timelines[project.id]?.version??0}));};
   const online=connected&&!fetching;
   const closeDrop=useCallback(()=>setDialog(d=>d==='jobs'||d==='notices'?null:d),[]);
   const goto=(p:Page)=>{
@@ -233,7 +238,7 @@ export function Studio() {
   const update=(data:unknown,label='Saving project',onSaved?:()=>void)=> {
     if(project)void action(label,()=>request('/projects/'+project.id,data),()=>onSaved?.(),label==='Saving project'?'Project saved.':undefined);
   };
-  const jump=(n:number)=>{if(project?.step!==n)update({step:n,...(dirty?{premise:draft}:{})},'Opening '+steps[n]);};
+  const jump=(n:number)=>{if(project&&n>project.step&&!canOpen(n)){setError(gateMessages[Math.min(n,3)-1]??'');return;}if(project?.step!==n)update({step:n,...(dirty?{premise:draft}:{})},'Opening '+steps[n]);};
   function choose(s:Scene|undefined,retry?:string) {
     if(!s||!online||transfer||running.some(j=>j.scene_id===s.id)) return;
     target.current={scene:s.id,retry};
@@ -332,23 +337,13 @@ export function Studio() {
           <span className={'saved'+(dirty?' unsaved':'')}>{!dirty&&<Check size={14}/>} {pending?'Saving…':dirty?'Unsaved notes':'Saved locally'}</span>
         </div>
         <nav className="stepper" aria-label="Production steps">{steps.map((name,i)=><button key={name} aria-current={i===project.step?'step':undefined} data-done={stepDone[i]||undefined}
-          disabled={!!pending||!online} onClick={()=>jump(i)}><b>{stepDone[i]?<Check size={14}/>:i+1}</b><span>{name}</span>{stepDone[i]&&<span className="visually-hidden"> completed</span>}</button>)}</nav>
+          disabled={!!pending||!online||!canOpen(i)} title={canOpen(i)?undefined:gateMessages[i-1]} onClick={()=>jump(i)}><b>{stepDone[i]?<Check size={14}/>:i+1}</b><span>{name}</span>{stepDone[i]&&<span className="visually-hidden"> completed</span>}</button>)}</nav>
         {project.step===0&&<div className="creative-studio">
           <div className="studio-col">
-          <ProjectForm project={project} busy={!!pending||!online} planTitle={state.creative[project.id]?.draft?.title??''}
-            submit={v=>update(v,'Saving project')} usePlanTitle={()=>update({followPlan:true},'Saving title')}/>
-          </div>
-          <div className="studio-col">
-          <section className="creative-head" aria-label="Creative Studio">
-            <div><span className="eyebrow"><Sparkles size={15}/> CREATIVE STUDIO</span><h2>Story and creative plan</h2></div>
-            <ol className="create-checks inline-checks" aria-label="Progress">{[
-              ['Story notes',!!project.premise.trim()],['Brief saved',(state.creative[project.id]?.version??0)>0],
-              ['Plan drafted',!!state.creative[project.id]?.draft],['Plan approved',state.creative[project.id]?.approved!=null]].map(([label,done])=>
-              <li key={String(label)} className={done?'done':''}><span aria-hidden="true">{done?<Check size={13}/>:''}</span>{label}</li>)}</ol>
-          </section>
           <CreativePlanner key={project.id} project={project} document={state.creative[project.id]} routes={state.aiRoutes}
             limits={state.aiLimits} active={activeAI?.project_id===project.id?activeAI:undefined}
             online={online} dirtyNotes={dirty} refresh={()=>refresh.current()} openAI={()=>{goto('Settings');setSetting('ai');}}
+            setFormat={f=>update({format:f},'Saving aspect ratio')} onContinue={()=>{if(!pending)jump(1);}}
             notes={<div className="form story-notes">
               <h3>Story and production notes</h3><p>Describe the idea. Your notes feed the plan.</p>
               {state.series.some(s=>s.episodes.some(e=>e.project_id===project.id))&&<small>Series-linked: an explicit AI draft request includes selected Bible details and approved earlier episodes, never media files.</small>}
@@ -356,7 +351,6 @@ export function Studio() {
               <div className="inline"><button type="button" className="primary" disabled={!online||!!pending||!dirty} onClick={()=>update({premise:draft})}>Save notes</button>{!dirty&&!!project.premise&&<small>Saved</small>}</div>
               {pending==='Saving project'&&<Progress label={pending}/>}
             </div>}/>
-          <div className="inline"><button className="primary" disabled={!online||!!pending} onClick={()=>jump(1)}>Continue to Visuals &amp; Animation <ArrowRight size={17}/></button></div>
           </div>
         </div>}
         {project.step>=1&&<>
@@ -390,17 +384,11 @@ export function Studio() {
             </button>;
           })}
           <button className="add-scene" onClick={()=>setDialog('scene')} disabled={!online||!!pending}><Plus size={23}/> Add Scene</button></div>
-          <div className="bottom-actions">
-            <div className="import-action"><button disabled={!scene||!!busyScene||!!transfer||!online} onClick={()=>choose(scene)}><Upload size={17}/> Import Preview</button>
-              {transfer?.scene===scene?.id&&transfer&&<Progress label={transfer.done===transfer.total?'Saving imported asset':'Uploading selected preview'} done={transfer.done===transfer.total?null:transfer.done} total={transfer.total}/>}
-            </div>
-            {project.step<3?<button className="primary" disabled={!!pending||!online} onClick={()=>jump(project.step+1)}>{project.step===1?'Continue to Compose and Refine':'Continue to Export & Publish'} <ArrowRight size={17}/></button>:
-              <span className="muted">Render saved scenes below.</span>}
-          </div>
+          {transfer?.scene===scene?.id&&transfer&&<div className="import-progress"><Progress label={transfer.done===transfer.total?'Saving imported asset':'Uploading selected preview'} done={transfer.done===transfer.total?null:transfer.done} total={transfer.total}/></div>}
           </>}
           {project.step===1&&<div className="visual-tabs">
-            <div className="segments studio-tabs" role="tablist" aria-label="Visuals and animation workspaces">{vtabs.map(([id,label])=>
-              <button key={id} role="tab" aria-selected={vtab===id} aria-pressed={vtab===id} onClick={()=>setVtab(id)}>{label}</button>)}</div>
+            <div className="plan-tabs visual-tabbar" role="tablist" aria-label="Visuals and animation workspaces">{vtabs.map(([id,label,Icon,caption])=>
+              <button key={id} role="tab" aria-selected={vtab===id} aria-pressed={vtab===id} onClick={()=>setVtab(id)}><span className="plan-tab-icon"><Icon size={16}/></span><span className="plan-tab-text"><small>{caption}</small>{label}</span></button>)}</div>
             {!scene&&vtab!=='approve'&&<p className="muted">Select or add a scene above to work on it.</p>}
             {scene&&<>
               <div hidden={vtab!=='visuals'}><Artwork key={scene.id+':'+(asset?.id??'empty')} scene={scene} asset={asset}
@@ -416,13 +404,26 @@ export function Studio() {
           </div>}
           {project.step===2&&<CompositionReview scenes={scenes} timeline={state.timelines[project.id]} motion={state.motion} sound={state.sound}
             assets={state.assets} planSeconds={state.creative[project.id]?.config.duration} exports={state.exports.filter(e=>e.project_id===project.id)}
-            current={scene?.id} select={setSelectedScene}/>}
+            current={scene?.id} select={setSelectedScene} gate={gate}/>}
           {project.step===2&&<TimelineEditor key={project.id} project={project} scenes={scenes} scene={scene} assets={state.assets}
             data={state.timelines[project.id]} select={setSelectedScene} refresh={()=>refresh.current()} editVisual={()=>jump(1)} openCreative={()=>jump(0)}/>}
           {project.step>=2&&<ExportPanel key={project.id+':'+project.step} project={project} scenes={scenes} exports={state.exports}
             globalBusy={!online} refresh={()=>refresh.current()} timelineVersion={state.timelines[project.id]?.version} previewOnly={project.step===2}/>}
           {project.step===3&&<PublishKitPanel key={project.id} project={project} scenes={scenes} assets={state.assets} saved={state.publish[project.id]}
             plan={state.creative[project.id]} exports={state.exports} refresh={()=>refresh.current()}/>}
+          {project.step===1&&<StepBar icon={Film} step={2} title="Visuals & Animation"
+            status={scenes.length?`${readyScenes} of ${scenes.length} scene${scenes.length===1?'':'s'} ready`:'No scenes yet'}
+            back={{label:'Creative Studio',onClick:()=>jump(0)}}
+            actions={<button type="button" className="plan-bar-save" disabled={!scene||!!busyScene||!!transfer||!online} title={scene?'Import a picture or clip for the selected scene':'Select a scene first'} onClick={()=>choose(scene)}><Upload size={15}/> Import Preview</button>}
+            next={{label:'Continue to Compose and Refine',onClick:()=>jump(2),disabled:!!pending||!online||!canOpen(2),title:canOpen(2)?undefined:gateMessages[1]}}/>}
+          {project.step===2&&<StepBar icon={Layers} step={3} title="Compose and Refine"
+            status={gate.compose?'Composition approved':`${scenes.length} scene${scenes.length===1?'':'s'} · not approved yet`}
+            back={{label:'Visuals & Animation',onClick:()=>jump(1)}}
+            next={{label:'Continue to Export & Publish',onClick:()=>jump(3),disabled:!!pending||!online||!canOpen(3),title:canOpen(3)?undefined:gateMessages[2]}}>
+            {gate.compose
+              ?<button type="button" className="plan-bar-save" disabled={!!pending||!online} onClick={()=>composeApprove(false)}>Withdraw approval</button>
+              :<button type="button" className="primary plan-bar-approve" disabled={!!pending||!online||!gate.visuals} title={gate.visuals?undefined:gateMessages[1]} onClick={()=>composeApprove(true)}><Check size={16}/> Approve composition</button>}
+          </StepBar>}
         </>}
       </section>}
 

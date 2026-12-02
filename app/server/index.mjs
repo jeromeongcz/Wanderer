@@ -14,6 +14,7 @@ import { createMotion } from './motion.mjs';
 import { createArtwork } from './artwork/library.mjs';
 import { createCreative } from './creative/engine.mjs';
 import { createPublish } from './publish.mjs';
+import { createGates } from './gates.mjs';
 import { createProviders } from './creative/providers.mjs';
 import { formats, kinds } from '../shared/model.ts';
 
@@ -95,6 +96,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
   const sound=createSound({store,media,publish});
   const timeline=createTimeline({store,publish});
   const publishKits=createPublish({store,publish});
+  const gates=createGates({store,publish,creative,motion,timeline});
   const exporter=await createExporter({store,dir,media,publish,motion,sound,creative,timeline,renderer});
   const getJob = id => get('SELECT * FROM jobs WHERE id=?',id);
   const bootstrap = () => {
@@ -102,7 +104,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     const artIds=artwork.jobIds(), soundIds=sound.jobIds(), exp=exporter.stats();
     return ({
     ...creativeState,
-    motion:motion.list(),sound:sound.list(),exports:exp.items,timelines:timeline.list(),publish:publishKits.list(),series:series.listAll(),
+    motion:motion.list(),sound:sound.list(),exports:exp.items,timelines:timeline.list(),publish:publishKits.list(),gates:gates.list(),series:series.listAll(),
     library:artwork.list(),artLayers:artwork.layers(),
     projects: all('SELECT * FROM projects ORDER BY updated DESC'),
     scenes: timeline.allScenes(),
@@ -334,6 +336,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       const project=expect(get('SELECT * FROM projects WHERE id=?',match[1]),'Project');
       if (b.step!==undefined && (!Number.isInteger(b.step) || b.step<0 || b.step>3))
         throw new Fault(400,'Invalid workflow step.');
+      if (b.step!==undefined && b.step>project.step) gates.requireStep(project.id,b.step);
       if (b.premise!==undefined && (typeof b.premise!=='string'||b.premise.length>8000))
         throw new Fault(400,'The production notes may not exceed 8,000 characters.');
       let title=project.title,custom=project.title_custom;
@@ -353,6 +356,12 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
         b.kind===undefined?project.kind:member(b.kind,kinds,'content type'),b.premise??project.premise,
         b.step??project.step,Date.now(),project.id);
       publish(); return reply(res,200,{id:project.id});
+    }
+    match=idRoute('projects','/compose/(approve|revoke)').exec(p);
+    if (method==='POST'&&match) {
+      const b=await jsonBody(req);
+      expect(get('SELECT id FROM projects WHERE id=?',match[1]),'Project');
+      return reply(res,200,match[2]==='approve'?gates.approveCompose(match[1],b):gates.revokeCompose(match[1]));
     }
     match=idRoute('projects','/publish').exec(p);
     if (method==='POST'&&match) return reply(res,200,publishKits.save(match[1],await jsonBody(req,64_000)));

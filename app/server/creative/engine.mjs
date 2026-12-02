@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { CreativeError, providers, createProviders } from './providers.mjs';
-import { buildPrompt, configDefault, factualKinds, planSchema, processes, sceneSchema, settingsInput, validatePlan, validateScene } from './schema.mjs';
+import { buildPrompt, buildSourcePrompt, validateSuggestedSources, sourcesSchema, configDefault, factualKinds, planSchema, processes, sceneSchema, settingsInput, validatePlan, validateScene } from './schema.mjs';
 
 const error=(status,message,code)=>new CreativeError(status,message,code);
 const parse=(v, fallback=null)=>v?JSON.parse(v):fallback;
@@ -173,23 +173,24 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     const p=projectBy(id),c=read(id);requireVersion(body,c);
     if(c.approved)throw error(409,'Unlock the approved plan before making a new draft.');
     if(c.config.mode==='Manual')throw error(409,'Manual mode does not call an AI provider. Edit or import a draft locally.');
-    const scene=body.scene??null;
+    const sourcesMode=body.sources===true;
+    const scene=sourcesMode?null:body.scene??null;
     if(scene!==null&&(!Number.isSafeInteger(scene)||scene<0||!c.draft?.scenes[scene]))throw error(400,'Choose a scene to refine.');
     if(scene!==null)validatePlan(c.draft,c.config,p.kind);
+    // An empty change means "AI decides what to improve"; a typed change means "AI follows my instruction".
     const change=scene!==null&&typeof body.change==='string'?body.change.trim().slice(0,500):null;
-    if(scene!==null&&!change)throw error(400,'Describe the change for the selected scene.');
-    const process=scene===null?'plan':'scene';
+    const process=sourcesMode?'research':scene===null?'plan':'scene';
     const route=routeFor(routes(),process);
     if(!route)throw error(400,'Choose and save a default AI route or a process override first.');
     if(get("SELECT id FROM creative_jobs WHERE state='running'"))throw error(409,'Another creative job is already running.');
     const continuity=seriesContext(p);
-    const prompt=buildPrompt(p,c.config,scene===null?null:c.draft,scene,change,continuity);
+    const prompt=sourcesMode?buildSourcePrompt(p,c.config):buildPrompt(p,c.config,scene===null?null:c.draft,scene,change,continuity);
     if(Buffer.byteLength(prompt)>28_000)throw error(400,'Shorten the creative brief and source evidence before generation.');
-    const key=hash(['creative-v1',route,prompt,c.config.outputBudget]);
+    const key=hash(['creative-v2',route,prompt]);
     const cached=get('SELECT result FROM creative_cache WHERE key=?',key);
-    if(cached&&body.force!==true){
+    if(!sourcesMode&&cached&&body.force!==true){
       const raw=parse(cached.result);
-      const draft=scene===null?validatePlan(raw,c.config,p.kind):validateScene(raw,c.draft,scene,c.config,p.kind);
+      const draft=scene===null?validatePlan(raw,c.config,p.kind,true):validateScene(raw,c.draft,scene,c.config,p.kind);
       persist(id,{...c,draft,version:c.version+1});publish();return {cached:true};
     }
     const locked=get('SELECT provider FROM creative_limits WHERE provider=?',route.provider);
@@ -209,12 +210,24 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
         exactRoute(await catalog(route.provider),route);
         controller.signal.throwIfAborted();
         update('Waiting for '+route.provider);
-        const result=await adapters[route.provider].generate(route,prompt,scene===null?planSchema:sceneSchema,
-          c.config.outputBudget,controller.signal);
+        const result=await adapters[route.provider].generate(route,prompt,sourcesMode?sourcesSchema:scene===null?planSchema:sceneSchema,
+          null,controller.signal);
         controller.signal.throwIfAborted();
         resultMeta={actualModel:result.actualModel??null,actualReasoning:result.actualReasoning??null,usage:result.usage??null};
         update('Validating result');
-        const draft=scene===null?validatePlan(result.result,c.config,p.kind):
+        if(sourcesMode){
+          const merged=validateSuggestedSources(result.result,c.config);
+          const latest=read(id),current=projectBy(id);
+          if(latest.version!==c.version||current.premise!==p.premise||latest.approved)
+            throw error(409,'Project changed while the provider was working. Your sources were preserved.');
+          tx(()=>{
+            persist(id,{...c,config:{...c.config,sources:merged},version:c.version+1});
+            run("UPDATE creative_jobs SET state='completed',stage='Sources suggested',result_meta=?,updated=? WHERE id=?",stringify(resultMeta),now(),job);
+            notice(job,'Source suggestions ready','Open each suggested source, check it, then tick “I checked this source” in Script Writing.');
+          });
+          return;
+        }
+        const draft=scene===null?validatePlan(result.result,c.config,p.kind,true):
           validateScene(result.result,c.draft,scene,c.config,p.kind);
         const latest=read(id),current=projectBy(id);
         if(latest.version!==c.version||current.premise!==p.premise||current.title!==p.title||latest.approved||seriesContext(current)!==continuity)

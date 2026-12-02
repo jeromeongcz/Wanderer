@@ -18,4 +18,6 @@ export type Notice = { id:string; job_id:string; title:string; detail:string; cr
 export type LibraryEntry = {id:string;asset_id:string;digest:string;role:string;title:string;license:string;tags:string[]; approved:number|null;parent_id:string|null;created:number; mime:string;bytes:number};
 export type ArtLayer = {scene_id:string;item_id:string};
 import type { PublishKit } from './publish.ts';
-export type State = { projects:Project[]; scenes:Scene[]; assets:Asset[]; jobs:Job[]; notices:Notice[]; unread:number; aiRoutes:Routes; aiLimits:Provider[]; creative:Record<string,Creative>; library:LibraryEntry[]; artLayers:ArtLayer[]; motion:Record<string,MotionRecord>; sound:Record<string,SceneSound>; exports:ExportRecord[]; timelines:Record<string,Timeline>;publish:Record<string,PublishKit>; series:Series[] };
+export type Gate = { plan:boolean; visuals:boolean; compose:boolean; max:number };
+export const gateMessages = ['Approve the creative plan in Creative Studio first.','Every scene needs artwork and approved motion in Visuals & Animation first.','Approve the composition in Compose and Refine first.'] as const;
+export type State = { projects:Project[]; scenes:Scene[]; assets:Asset[]; jobs:Job[]; notices:Notice[]; unread:number; aiRoutes:Routes; aiLimits:Provider[]; creative:Record<string,Creative>; library:LibraryEntry[]; artLayers:ArtLayer[]; motion:Record<string,MotionRecord>; sound:Record<string,SceneSound>; exports:ExportRecord[]; timelines:Record<string,Timeline>;publish:Record<string,PublishKit>; gates:Record<string,Gate>; series:Series[] };
