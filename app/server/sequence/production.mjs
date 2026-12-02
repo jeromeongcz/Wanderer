@@ -1,3 +1,4 @@
+import {localLanguageRoute} from '../audio/multilingual.mjs';
 import {describeConsistency,detectLandmarks,trackPoints} from './landmarks.mjs';
 import {wantsSequences} from '../../shared/sequences.ts';
 import {audioKey,buildAudio,bindMouth,mixTracks,localVoices} from './audio.mjs';
@@ -178,7 +179,8 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       const peers=characters.filter(x=>x.id!==s.id&&x.subjectId===s.subjectId).map(x=>landmarks.get(x.id)?.frames).filter(Boolean);
       return [[s.id,{autoMouth:row.autoMouth,stale:!row.frames,...(row.frames?describeConsistency(row.frames,peers):{})}]];
     }));
-    const audio=audioRows(id,{shots,config:creative.read(id).config},{}).map(({seq,shot,saved,voice})=>({id:seq.id,title:seq.name,shotId:shot.id,hasAudio:!!saved,kind:seq.kind,voice}));
+    const language=loaded.config.language,engine=language==='English'?'Flite':localLanguageRoute(language)?.engine??null;
+    const audio=audioRows(id,loaded,{}).map(({seq,shot,saved,voice})=>({id:seq.id,title:seq.name,shotId:shot.id,hasAudio:!!saved,kind:seq.kind,voice,language,engine}));
     const approvals=approvalStatus(id);
     const missing=plan.assets.filter(x=>!bindings.has(x.fingerprint)&&!byKey.has(x.fingerprint)).length;
     const measured=[...byKey.values()].flatMap(x=>x.slice(0,1)).map(x=>x.seconds).filter(n=>Number.isFinite(n)&&n>1);
@@ -333,7 +335,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     const loaded=load(id);
     if(typeof body?.sequenceId!=='string'||!body.sequenceId)throw err(400,'Select a dialogue sequence.');
     const item=audioRows(id,loaded,{sequenceId:body.sequenceId}).find(x=>x.seq.kind==='dialogue'&&x.seq.subjectId);
-    if(!item||!localVoices.includes(body.voice))throw err(400,'Choose a supported local voice for one character dialogue sequence.');
+    if(loaded.config.language!=='English'||!item||!localVoices.includes(body.voice))throw err(400,'Choose a supported local voice for one character dialogue sequence.');
     if(lock.holder())throw err(409,'Wait for the active media job to finish before changing the voice.');
     run('INSERT INTO sequence_voices VALUES (?,?,?) ON CONFLICT(project_id,identity) DO UPDATE SET voice=excluded.voice',id,item.seq.subjectId,body.voice);
     invalidate(id);publish();return {voice:body.voice};
@@ -343,7 +345,9 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     const source=scope?.sourceId?get(`SELECT a.* FROM assets a JOIN scenes s ON s.id=a.scene_id WHERE a.id=? AND s.project_id=? AND a.mime IN ('audio/wav','audio/mpeg')`,scope.sourceId,id):null;
     if(scope?.sourceId&&(!source||!scope.sequenceId||rows.length!==1))throw err(400,'Choose one audio sequence and a WAV or MP3 from this project.');
     if(scope?.analyse===true&&(!source||rows[0]?.seq.kind!=='dialogue'))throw err(400,'Select one dialogue recording for phonetic analysis.');
-    const todo=rows.filter(x=>source||!x.saved);
+    if(scope?.replaceSpeech===true&&(!scope.sequenceId||rows.length!==1||!['dialogue','narration'].includes(rows[0].seq.kind)))
+      throw err(400,'Select one speech sequence to replace.');
+    const todo=rows.filter(x=>source||!x.saved||scope?.replaceSpeech===true);
     if(!todo.length)throw err(409,'No new timed audio needs preparation.');
     if(todo.length>100)throw err(409,'Prepare audio for up to 100 cues at a time.');
     const owner=get('SELECT scene_id FROM creative_scene_keys WHERE project_id=? AND plan_id=? AND present=1',id,todo[0].shot.sceneId);

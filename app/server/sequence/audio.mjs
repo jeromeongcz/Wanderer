@@ -1,3 +1,4 @@
+import {localLanguageRoute,synthesizeLanguage} from '../audio/multilingual.mjs';
 import {phoneticTiming} from '../audio/phonetic.mjs';
 import {createHash} from 'node:crypto';
 import {captionCues,synthAmbience,runSpeech} from '../audio/engine.mjs';
@@ -9,7 +10,7 @@ const speechKinds=new Set(['narration','dialogue']);
 export const localVoices=['cmu_us_slt','cmu_us_kal','cmu_us_awb','cmu_us_rms'];
 export const audioKey=(seq,language,voice=localVoices[0])=>createHash('sha256').update(JSON.stringify(['seq-audio-v1',
   seq.kind,seq.subjectId,seq.description,seq.action,seq.end-seq.start,language,...(voice===localVoices[0]?[]:[voice])])).digest('hex');
-export async function buildAudio(seq,language,{input=null,mime=null,analyse=false,voice=localVoices[0],signal}={}){
+export async function buildAudio(seq,language,{input=null,mime=null,analyse=false,voice=localVoices[0],route=localLanguageRoute(language),signal}={}){
   const seconds=seq.end-seq.start, line=seq.description, spoken=speechKinds.has(seq.kind);
   let data;
   if(input){
@@ -24,8 +25,8 @@ export async function buildAudio(seq,language,{input=null,mime=null,analyse=fals
       data.visemes=await phoneticTiming(input,mime,duration,signal);
     }
   }else if(spoken){
-    if(language!=='English')throw err(409,'Local speech uses English Flite. Assign an imported recording for '+language+'.');
-    data=await runSpeech(line,signal,voice);
+    data=language==='English'?await runSpeech(line,signal,voice):await synthesizeLanguage(line,language,route,signal);
+    if(language!=='English')data.captions=captionCues(line,data.duration,[]);
     if(data.duration>seconds+1/24)throw err(422,'Speech for '+seq.name+' exceeds its planned timing. Shorten the line or extend the sequence.');
   }else if(seq.kind==='ambience'&&/wind|forest|air|ambient/i.test(line)){
     if(seconds>120)throw err(409,'Limit local ambience to 120 seconds per sequence.');

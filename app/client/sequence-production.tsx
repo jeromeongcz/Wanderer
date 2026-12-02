@@ -12,7 +12,7 @@ type Frame={fingerprint:string;role:string;alpha:boolean;prompt:string;negative:
 type Shot={id:string;sceneId:string;localSceneId:string|null;sceneTitle:string;title:string;seconds:number;sequences:Sequence[]};
 type Decision={id:string;sceneId:string;approved:boolean;ready:boolean;reason?:string};
 type Sheet={shots:Shot[];assets:Frame[];summary:{unsupported:number;missing:number;estimatedSeconds:number;estimate:string;exceedsBudget:boolean};budget:number|null;
-  landmarks:Record<string,{stale:boolean;autoMouth:boolean;frames?:number;faces?:number;hands?:number;poses?:number;comparisons?:number;observations?:{frame:number|null;message:string}[]}>;attachments:Record<string,Attachment>;adjustments:Record<string,{speed:number;intensity:number;start?:number;end?:number}>;audio:{id:string;title:string;shotId:string;hasAudio:boolean;kind:string;voice:string}[];approvals:{visuals:boolean;compose:boolean;shots:Decision[]}};
+  landmarks:Record<string,{stale:boolean;autoMouth:boolean;frames?:number;faces?:number;hands?:number;poses?:number;comparisons?:number;observations?:{frame:number|null;message:string}[]}>;attachments:Record<string,Attachment>;adjustments:Record<string,{speed:number;intensity:number;start?:number;end?:number}>;audio:{id:string;title:string;shotId:string;hasAudio:boolean;kind:string;voice:string;language:string;engine:string|null}[];approvals:{visuals:boolean;compose:boolean;shots:Decision[]}};
 type Preview={seconds:number;shots:(SequenceShot&{playStart:number;playEnd:number;title:string;cues:{start:number;end:number;text:string}[];audio:{src:string;start:number;duration:number;offset:number;gain:number}[]})[]};
 type Scope={sceneId?:string;shotId?:string;sequenceId?:string;frame?:number};
 const media=(id:string)=>'/api/assets/'+encodeURIComponent(id);
@@ -199,7 +199,14 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
                 finally{setUpload(null);setWork('');}
               }}/></label>
               {tab==='Generate Visuals'&&row.role==='character'&&<details><summary>Generate with a pose guide</summary>
-                <form className="form" onSubmit={e=>{
+                {['dialogue','narration'].includes(a.kind)&&<div className="inline">
+              <small>{a.engine? a.language+' · '+a.engine+' local speech': 'No local '+a.language+' voice configured. Import a recording.'}</small>
+              {a.engine&&a.hasAudio&&<button type="button" disabled={busy} onClick={()=>{
+                if(window.confirm('Replace this cue with locally synthesized speech? The original recording is kept.'))
+                  void act('Regenerating local speech','/audio',{sequenceId:a.id,replaceSpeech:true});
+              }}>Regenerate this cue</button>}
+            </div>}
+            <form className="form" onSubmit={e=>{
                   e.preventDefault();const data=new FormData(e.currentTarget);
                   generate({...use,poseAssetId:String(data.get('pose')),poseDetect:data.get('detect')==='on',poseStrength:Number(data.get('strength'))},1,!!row.candidates.length);
                 }}>
@@ -272,9 +279,16 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
           const planShot=sheet.shots.find(q=>q.id===a.shotId);
           const localScene=scenes.find(s=>s.id===planShot?.localSceneId);
           return <div className="form" key={a.id}><strong>{a.title} · {a.hasAudio?'Ready':'Not prepared'}</strong>
-            {a.kind==='dialogue'&&<label>Local voice for this character<select disabled={busy} value={a.voice} onChange={e=>void act('Saving character voice','/voice',{sequenceId:a.id,voice:e.target.value})}>
+            {a.kind==='dialogue'&&a.language==='English'&&<label>Local voice for this character<select disabled={busy} value={a.voice} onChange={e=>void act('Saving character voice','/voice',{sequenceId:a.id,voice:e.target.value})}>
               {['slt','kal','awb','rms'].map(name=><option key={name} value={'cmu_us_'+name}>Flite {name.toUpperCase()} (English, must be installed)</option>)}
             </select></label>}
+            {['dialogue','narration'].includes(a.kind)&&<div className="inline">
+              <small>{a.engine? a.language+' · '+a.engine+' local speech': 'No local '+a.language+' voice configured. Import a recording.'}</small>
+              {a.engine&&a.hasAudio&&<button type="button" disabled={busy} onClick={()=>{
+                if(window.confirm('Replace this cue with locally synthesized speech? The original recording is kept.'))
+                  void act('Regenerating local speech','/audio',{sequenceId:a.id,replaceSpeech:true});
+              }}>Regenerate this cue</button>}
+            </div>}
             <form className="form" onSubmit={e=>{
               e.preventDefault();const data=new FormData(e.currentTarget);
               void act('Assigning recording','/audio',{sequenceId:a.id,sourceId:data.get('recording'),analyse:data.get('analysis')==='on'});
