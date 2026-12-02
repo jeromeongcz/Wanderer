@@ -99,6 +99,7 @@ function AssetCard({picked,toggle,r,scenes,settings,images,pool,library,busy,cou
   const [prompt,setPrompt]=useState(r.prompt??'');
   const [negative,setNegative]=useState(r.negative??'');
   const [focusId,setFocusId]=useState('');
+  const [pooling,setPooling]=useState(false);
   const focus=images.find(x=>x.id===focusId)??images.find(x=>x.id===r.chosen_asset_id)??images[0];
   const isChosen=!!focus&&focus.id===r.chosen_asset_id;
   const lib=r.library_id?library.find(l=>l.id===r.library_id):undefined;
@@ -114,11 +115,15 @@ function AssetCard({picked,toggle,r,scenes,settings,images,pool,library,busy,cou
   const act=(label:string,path:string,done:string,body:Record<string,unknown>={})=>run(label,async()=>{await request(path,body);setFeedback(done);});
   const status=r.chosen_asset_id?<span className="tag completed"><Check size={13}/> Approved</span>:images.length?<span className="tag">{images.length} to review</span>:<span className={'tag'+(r.required?' limit':'')}>{r.required?'Missing':'Optional'}</span>;
   const KindIcon=kindIcons[r.kind];
-  return <article className="asset-card2">
+  return <article className={'asset-card2 ac-'+r.kind}>
     <header className="ac-head">
       <label className="checkline asset-pick"><input type="checkbox" checked={picked} onChange={toggle} aria-label={`Select ${r.name}`}/>
         <span className="asset-group-icon"><KindIcon size={14}/></span><strong>{r.name}</strong></label>
-      {status}
+      <span className="ac-head-right">
+        <label className="ac-switch" title="Optional assets are skipped by Generate missing"><input type="checkbox" checked={!r.required} disabled={busy} onChange={e=>void update({required:!e.target.checked})}/><span>Optional</span></label>
+        {status}
+        {!r.chosen_asset_id&&<button className="icon subtle" disabled={busy} aria-label={`Remove ${r.name} from the list`} title="Remove from the list" onClick={()=>void run('Removing',async()=>{await request(`/asset-list/${r.id}/delete`,{});})}><Trash2 size={15}/></button>}
+      </span>
     </header>
     <div className="ac-body">
       <div className="ac-stage">
@@ -141,26 +146,27 @@ function AssetCard({picked,toggle,r,scenes,settings,images,pool,library,busy,cou
           <div className="ac-used"><small className="muted">Used in</small>{r.scenes.length?r.scenes.map(id=><span className="chip" key={id}>{scenes.find(s=>s.id===id)?.title??'scene'}</span>):<small className="muted">no scene yet</small>}</div>
           {r.last_error&&<small className="warn-text">Last attempt failed: {r.last_error}</small>}</section>
         <section className="ac-section"><h4>Images <span className="chip">{images.length}</span></h4>
-          {images.length>0?<div className="ac-thumbs" aria-label={`Images for ${r.name}`}>{images.map(x=>
-            <button key={x.id} className={'ac-thumb'+(x.meta.alpha?' checker':'')+(x.id===focus?.id?' on':'')+(x.id===r.chosen_asset_id?' chosen':'')} onClick={()=>setFocusId(x.id)}
+          <div className="ac-thumbs" aria-label={`Images for ${r.name}`}>
+            {images.map(x=><button key={x.id} className={'ac-thumb'+(x.meta.alpha?' checker':'')+(x.id===focus?.id?' on':'')+(x.id===r.chosen_asset_id?' chosen':'')} onClick={()=>setFocusId(x.id)}
               aria-pressed={x.id===focus?.id} aria-label={`Show seed ${x.meta.seed}${x.id===r.chosen_asset_id?' (approved)':''}`} title={`seed ${x.meta.seed} · ${mins(x.meta.seconds)}`}>
-              <img src={'/api/assets/'+x.id} alt="" loading="lazy"/>{x.id===r.chosen_asset_id&&<span className="ac-tick"><Check size={11}/></span>}{x.meta.alpha&&<span className="ac-alpha">PNG</span>}</button>)}</div>
-            :<p className="muted ac-none">Nothing generated yet. Generate it here, or add an image you already made.</p>}
-          <div className="inline ac-controls">
-            <button className="primary" disabled={busy} onClick={()=>void generate({scope:'selected',requirementIds:[r.id],count})}><RefreshCw size={14}/> {images.length?'Generate more':'Generate'}</button>
-            <details className="ac-adopt"><summary>Add from generated images{pool.length?` (${pool.length})`:''}</summary>
-              <div className="ac-pool">{pool.length?pool.map(x=><button key={x.id} className="ac-thumb" disabled={busy} title={`${x.meta.label} · seed ${x.meta.seed}`} aria-label={`Add ${x.meta.label} seed ${x.meta.seed} to ${r.name}`}
-                onClick={()=>void act('Adding image',`/asset-list/${r.id}/adopt`,`Added to ${r.name}.`,{resultId:x.id})}><img src={'/api/assets/'+x.id} alt="" loading="lazy"/></button>)
-                :<small className="muted">No other generated images in this project yet. Images made in the Scene picture tab show up here.</small>}</div></details>
-            <button disabled={busy} onClick={()=>open?setOpen(false):void edit()}>{open?'Close editor':'Edit prompt'}</button>
-          </div></section>
-        <section className="ac-section ac-settings"><h4>Settings</h4>
-          <div className="inline ac-controls">
-            <label className="inline ac-model">Model<select value={r.model??''} disabled={busy} onChange={e=>void update({model:e.target.value||null})}>
-              <option value="">Default ({modelName(model)})</option><option value="sdxl">Stable Diffusion XL</option><option value="animagine">Animagine XL</option></select></label>
-            <label className="checkline"><input type="checkbox" checked={!r.required} disabled={busy} onChange={e=>void update({required:!e.target.checked})}/> Optional</label>
-            {!r.chosen_asset_id&&<button className="subtle" disabled={busy} onClick={()=>void run('Removing',async()=>{await request(`/asset-list/${r.id}/delete`,{});})}><X size={14}/> Remove asset</button>}
-          </div></section>
+              <img src={'/api/assets/'+x.id} alt="" loading="lazy"/>{x.id===r.chosen_asset_id&&<span className="ac-tick"><Check size={11}/></span>}{x.meta.alpha&&<span className="ac-alpha">PNG</span>}</button>)}
+            <button type="button" className={'ac-thumb ac-add'+(pooling?' on':'')} aria-expanded={pooling} onClick={()=>setPooling(v=>!v)} title="Add an image you already generated">
+              <Plus size={18}/><small>Add existing{pool.length?` (${pool.length})`:''}</small></button>
+          </div>
+          {pooling&&<div className="ac-pool" aria-label="Generated images you can add">
+            {pool.length?<>{pool.map(x=><button key={x.id} className={'ac-thumb'+(x.meta.alpha?' checker':'')} disabled={busy} title={`${x.meta.label} · seed ${x.meta.seed}. Click to add to ${r.name}`} aria-label={`Add ${x.meta.label} seed ${x.meta.seed} to ${r.name}`}
+              onClick={()=>void act('Adding image',`/asset-list/${r.id}/adopt`,`Added to ${r.name}.`,{resultId:x.id}).then(()=>setPooling(false))}><img src={'/api/assets/'+x.id} alt="" loading="lazy"/></button>)}
+              <small className="muted ac-pool-note">Click an image to add it to {r.name}.</small></>
+              :<small className="muted">No other generated images in this project yet. Images made in the Scene picture tab show up here.</small>}</div>}
+        </section>
+        <section className="ac-section ac-generate"><h4>Generate</h4>
+          <div className="ac-genbar">
+            <label className="ac-model"><span className="visually-hidden">Model</span><select aria-label="Model" value={r.model??''} disabled={busy} onChange={e=>void update({model:e.target.value||null})}>
+              <option value="">Default · {modelName(model)}</option><option value="sdxl">Stable Diffusion XL</option><option value="animagine">Animagine XL</option></select></label>
+            <button disabled={busy} onClick={()=>open?setOpen(false):void edit()}>{open?'Close prompt':'Edit prompt'}</button>
+            <button className="primary ac-go" disabled={busy} onClick={()=>void generate({scope:'selected',requirementIds:[r.id],count})}><RefreshCw size={14}/> {images.length?'Generate more':'Generate'}</button>
+          </div>
+        </section>
         {open&&<div className="form save-box">
           <label>Description<textarea rows={2} maxLength={600} value={desc} onChange={e=>setDesc(e.target.value)}/></label>
           <label>Positive prompt <small className="muted">(leave as is to build it from the description)</small><textarea rows={3} maxLength={4000} value={prompt} onChange={e=>setPrompt(e.target.value)}/></label>
