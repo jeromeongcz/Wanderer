@@ -165,7 +165,7 @@ test('cancelling a batch keeps the images already saved and clears the lock',asy
   const start=await f.post(`/projects/${id}/imagegen/batch`,{scope:'missing',confirm:true});
   await until(async()=>(await f.state()).imagegen.results.length>=1,'first image never saved');
   mock.hold();
-  await until(async()=>{const j=await job(f,start.body.id);return j?.stage.includes('Image 2')&&j.stage.includes('step 4 of')&&j;},'second image never reached step 4');
+  await until(async()=>{const j=await job(f,start.body.id);return j?.stage.includes('Image 2')&&Number(/step (\d+) of/.exec(j.stage)?.[1]??0)>=2&&j;},'second image never started sampling');
   assert.equal((await f.post(`/jobs/${start.body.id}/cancel`)).status,202);
   const j=await until(async()=>{const x=await job(f,start.body.id);return x?.state==='cancelled'&&x;});
   assert.match(j.detail,/1 image already saved was kept/);
