@@ -39,6 +39,7 @@ export function ImageGenSettingsPanel({settings,refresh}:{settings:ImageGenSetti
   const ok=status?.connection.ok;
   return <section className="panel settings imagegen-settings">
     <h2>Image Generation</h2>
+    <div className="imagegen-columns"><div className="imagegen-col">
     <p>Generate artwork on this computer with your own ComfyUI. It uses no AI tokens and no paid service. Only Stable Diffusion XL and Animagine XL are supported, and Wanderer never downloads models for you.</p>
     <div className="imagegen-status">
       <span className={'pill '+(ok?'good':status?'bad':'neutral')}>{busy&&!status?'Checking…':ok?'Connected':status?'Not connected':'Not checked'}</span>
@@ -71,6 +72,15 @@ export function ImageGenSettingsPanel({settings,refresh}:{settings:ImageGenSetti
     </details>
     {status&&Object.keys(status.averages).length>0&&<small className="muted">Measured so far: {Object.entries(status.averages).map(([k,v])=>`${k.replace(':',' · ')} ≈ ${mins(v)} per image`).join(' · ')}</small>}
     {message&&<p role="status">{message}</p>}{error&&<p className="error" role="alert">{error}</p>}
+    </div>
+    <aside className="imagegen-col system-check" aria-label="System check">
+      <div className="line"><h3>System check</h3><button type="button" disabled={!!busy} onClick={()=>void check('Checking ComfyUI')}><RefreshCw size={15}/> Re-check</button></div>
+      <p className="muted">What Wanderer found in your ComfyUI. Required items are needed to generate; optional items unlock more features. Wanderer never downloads anything.</p>
+      {!status?<p className="muted">Checking…</p>:!ok?<p className="message error">{status.connection.error} Start ComfyUI, then press Re-check.</p>:
+      <ul className="model-list">{status.system.map(s=><li key={s.id}>
+        <span className={'pill '+(s.ok?'good':s.need==='required'?'bad':'neutral')}>{s.ok?'Ready':s.need==='required'?'Missing':'Not set up'}</span>
+        <div><strong>{s.label}</strong><small className="muted">{s.need}</small><small>{s.detail}</small></div></li>)}</ul>}
+    </aside>    </div>
   </section>;
 }
 function SamplingEditor({id,value,disabled,onSave}:{id:ImageModel;value:ImageGenSettings['models'][ImageModel];disabled:boolean;onSave:(v:ImageGenSettings['models'][ImageModel])=>void}){

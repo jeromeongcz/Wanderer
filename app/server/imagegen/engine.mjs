@@ -77,14 +77,25 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
   }
   async function status(){
     const s=settings();
-    let connection,installed={};
+    let connection,installed={},system=[];
     try{
       const c=client();
       const h=await c.health(),found=await c.checkpoints();
       connection={ok:true,version:h.version,ramFree:h.ramFree,ramTotal:h.ramTotal,device:h.device};
       installed=Object.fromEntries(modelIds.map(id=>[id,found[id]]));
+      const x=await c.extras().catch(()=>null);
+      system=[
+        {id:'sdxl',label:'Stable Diffusion XL checkpoint',need:'required',ok:!!found.sdxl,detail:found.sdxl??'Put sd_xl_base_1.0.safetensors in ComfyUI/models/checkpoints.'},
+        {id:'animagine',label:'Animagine XL checkpoint',need:'required',ok:!!found.animagine,detail:found.animagine??'Put animagine-xl-3.1.safetensors in ComfyUI/models/checkpoints.'},
+        ...(x?[
+          {id:'ipadapter-node',label:'IP-Adapter nodes (ComfyUI_IPAdapter_plus)',need:'optional · character consistency',ok:x.ipadapterNode,detail:x.ipadapterNode?'Loaded.':'Not loaded. Install the custom node in ComfyUI/custom_nodes, then restart ComfyUI.'},
+          {id:'ipadapter-model',label:'IP-Adapter model',need:'optional · character consistency',ok:!!x.ipadapterModel,detail:x.ipadapterModel??(x.ipadapterNode?'Put ip-adapter-plus_sdxl_vit-h.safetensors in ComfyUI/models/ipadapter.':'Listed once the IP-Adapter nodes are loaded.')},
+          {id:'clip-vision',label:'CLIP Vision model',need:'optional · character consistency',ok:!!x.clipVision,detail:x.clipVision??'Put CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors in ComfyUI/models/clip_vision.'},
+          {id:'bg-removal',label:'Background-removal model',need:'optional · transparent characters',ok:!!x.bgRemovalModel,detail:x.bgRemovalModel??(x.bgRemovalNode?'None installed. Wanderer will use its built-in matte for plain backgrounds.':'This ComfyUI has no background-removal node. Wanderer will use its built-in matte for plain backgrounds.')},
+        ]:[{id:'extras',label:'Optional add-ons',need:'optional',ok:false,detail:'Could not read ComfyUI’s node list.'}]),
+      ];
     }catch(e){connection={ok:false,error:e instanceof ImageGenError?e.message:'Could not check ComfyUI.'};}
-    return {settings:s,connection,installed,busy:lock.holder(),averages:averages(),models:Object.fromEntries(modelIds.map(id=>[id,{label:models[id].label,use:models[id].use}]))};
+    return {settings:s,connection,installed,system,busy:lock.holder(),averages:averages(),models:Object.fromEntries(modelIds.map(id=>[id,{label:models[id].label,use:models[id].use}]))};
   }
   function saveSettings(body){
     const current=settings();

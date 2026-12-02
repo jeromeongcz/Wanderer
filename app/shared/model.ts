@@ -28,7 +28,7 @@ export type ImageGenResult = { id:string; job_id:string; scene_id:string; projec
     scheduler:string;positive:string;negative:string;seconds:number;alpha:boolean;flags:string[];rights:string;name?:string|null};
   requirement_id?:string|null };
 export type ImageGenStatus = { settings:ImageGenSettings; connection:{ok:boolean;version?:string;ramFree?:number|null;ramTotal?:number|null;device?:string|null;error?:string};
-  installed:Partial<Record<ImageModel,string|null>>; busy:{kind:string;owner:string}|null; averages:Record<string,number>;
+  installed:Partial<Record<ImageModel,string|null>>; system:{id:string;label:string;need:string;ok:boolean;detail:string}[]; busy:{kind:string;owner:string}|null; averages:Record<string,number>;
   models:Record<ImageModel,{label:string;use:string}> };
 export type ImageGenRequirement = { id:string; project_id:string; key:string; kind:'background'|'character'|'object'; name:string; description:string;
   model:ImageModel|null; required:boolean; scenes:string[]; prompt:string|null; negative:string|null; chosen_asset_id:string|null; library_id:string|null;

@@ -671,3 +671,8 @@ dialog.ai-confirm{width:min(480px,calc(100vw - 24px))}
 dialog.big-image{width:min(92vw,900px);padding:12px;text-align:center;cursor:zoom-out}
 dialog.big-image img{max-width:100%;max-height:78vh;border-radius:10px}
 @media(max-width:620px){.asset-card{grid-template-columns:1fr}.asset-thumb{aspect-ratio:16/9;max-height:160px}}
+
+.imagegen-columns{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:22px;align-items:start}
+.imagegen-col{display:grid;gap:14px;min-width:0}
+.system-check{padding:14px;border:1px solid var(--border);border-radius:14px}
+@media(max-width:900px){.imagegen-columns{grid-template-columns:1fr}}
