@@ -1,3 +1,4 @@
+import {generateLongSequencePlan} from './continuation.mjs';
 import { wantsSequences } from '../../shared/sequences.ts';
 import { inspectProduction } from '../../shared/creative-review.ts';
 import { createHash, randomUUID } from 'node:crypto';
@@ -262,7 +263,8 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     const continuity=seriesContext(p);
     const prompt=target?.prompt??(sourcesMode?buildSourcePrompt(p,c.config):buildPrompt(p,c.config,scene===null?null:c.draft,scene,change,continuity,scene===null&&referToExisting?c.draft:null));
     if(Buffer.byteLength(prompt)>28_000)throw error(400,'Shorten the creative brief and source evidence before generation.');
-    const key=hash(['creative-production-v2',id,route,prompt]);
+    const continued=requireSequences&&process==='plan'&&!target&&!sourcesMode&&scene===null&&(c.config.duration>90||c.config.sceneCount>8);
+    const key=hash([continued?'creative-production-v3-batches':'creative-production-v2',id,route,prompt]);
     if(expectedFingerprint&&expectedFingerprint!==key)throw error(409,'The brief, provider route or target changed. Start a new request from Creative Studio.');
     const cached=get('SELECT result FROM creative_cache WHERE key=?',key);
     if(!sourcesMode&&cached&&body.force!==true){
@@ -288,8 +290,9 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
         exactRoute(await catalog(route.provider),route);
         controller.signal.throwIfAborted();
         update('Waiting for '+route.provider);
-        const result=await adapters[route.provider].generate(route,prompt,target?.schema??(sourcesMode?sourcesSchema:scene===null?(requireSequences?sequencePlanSchema:planSchema):sceneSchema),
-          null,controller.signal);
+        const request=(input,schema)=>adapters[route.provider].generate(route,input,schema,null,controller.signal);
+        const result=continued?await generateLongSequencePlan({generate:request,prompt,config:c.config,signal:controller.signal,progress:update}):
+          await request(prompt,target?.schema??(sourcesMode?sourcesSchema:scene===null?(requireSequences?sequencePlanSchema:planSchema):sceneSchema));
         controller.signal.throwIfAborted();
         resultMeta={actualModel:result.actualModel??null,actualReasoning:result.actualReasoning??null,usage:result.usage??null};
         update('Validating result');
