@@ -309,7 +309,8 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         if(closing)return; // graceful shutdown: leave the job running so it can be reattached on restart
         const stopped=controller.signal.aborted;
         let detail=stopped?(saved?`Cancelled. ${saved} image${saved===1?'':'s'} already saved ${saved===1?'was':'were'} kept.`:'Cancelled. Nothing was changed.'):
-          e instanceof ImageGenError||e instanceof ImageError?e.message:'Image generation failed. Nothing was replaced.';
+          e instanceof ImageGenError||e instanceof ImageError?e.message:`Image generation failed unexpectedly (${String(e?.message??e).slice(0,140)}). Nothing was replaced.`;
+        if(!stopped&&!(e instanceof ImageGenError||e instanceof ImageError))console.error('[imagegen] unexpected failure:',e);
         if(stopped&&task.promptId){
           const r=await comfy.cancel(task.promptId).catch(()=>({confirmed:false}));
           if(!r.confirmed)detail='Cancelled in Wanderer, but ComfyUI may still be finishing this image. Cancel it in ComfyUI if needed.';
