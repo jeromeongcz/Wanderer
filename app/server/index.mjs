@@ -12,6 +12,7 @@ import { createSound } from './audio/engine.mjs';
 import { slots } from '../shared/sound.ts';
 import { createMotion } from './motion.mjs';
 import { createArtwork } from './artwork/library.mjs';
+import { createVisualProduction } from './artwork/visual-production.mjs';
 import { createCreative } from './creative/engine.mjs';
 import { createPublish } from './publish.mjs';
 import { createGates } from './gates.mjs';
@@ -99,10 +100,11 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
   const sound=createSound({store,media,publish});
   const timeline=createTimeline({store,publish});
   const publishKits=createPublish({store,publish});
-  const gates=createGates({store,publish,creative,motion,timeline});
+  const requirements=createRequirements({store,publish,artwork});
+  const visualProduction=createVisualProduction({store,publish,creative,artwork,requirements});
+  const gates=createGates({store,publish,creative,motion,timeline,visualProduction});
   const heavyLock=createHeavyLock({store});
   const exporter=await createExporter({store,dir,media,publish,motion,sound,creative,timeline,renderer,lock:heavyLock});
-  const requirements=createRequirements({store,publish,artwork});
   const imagegen=createImageGen({store,media,publish,lock:heavyLock,requirements,exporter,clientOptions:imagegenClient});
   const getJob = id => get('SELECT * FROM jobs WHERE id=?',id);
   const bootstrap = () => {
@@ -287,6 +289,22 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     }
     const moving=idRoute('scenes','/motion/(save|approve)').exec(p);
     if(method==='POST'&&moving)return reply(res,200,motion.save(moving[1],await jsonBody(req),moving[2]==='approve'));
+    const production=idRoute('projects','/visual-production').exec(p);
+    if(production&&method==='GET')return reply(res,200,visualProduction.analysis(production[1]));
+    if(production&&method==='POST'){
+      const body=await jsonBody(req,32_000),id=production[1];
+      if(body.op==='assign')return reply(res,200,visualProduction.assign(id,body));
+      if(body.op==='sync')return reply(res,200,visualProduction.sync(id,body));
+      throw new Fault(400,'Choose an asset action.');
+    }
+    const composition=idRoute('scenes','/visual-composition').exec(p);
+    if(composition&&method==='GET')return reply(res,200,visualProduction.read(composition[1],url.searchParams.get('shot')??'scene'));
+    if(composition&&method==='POST'){
+      const body=await jsonBody(req,80_000);
+      return reply(res,200,visualProduction.save(composition[1],body.shot??'scene',body));
+    }
+    const libraryMeta=idRoute('library','/visual-metadata').exec(p);
+    if(libraryMeta&&method==='POST')return reply(res,200,visualProduction.metadata(libraryMeta[1],await jsonBody(req)));
     const promote=idRoute('assets','/library').exec(p);
     if(method==='POST'&&promote)return reply(res,200,await artwork.promote(promote[1],await jsonBody(req)));
     const review=idRoute('library','/approve').exec(p);
