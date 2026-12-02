@@ -51,3 +51,22 @@ Stop after Visuals review; do not start Animation V2 before approval.
 - Full API/logic suite passed (80 tests) and new Visuals tests cover stable scene/shot plan handoff, approval, isolated image import, asset assignment, dependency revisions, actual PNG refinement with FFmpeg, and a fixture ComfyUI reference upload and submit. Live ComfyUI was not available to this environment.
 - Existing browser workflow passed. A separate Chromium desktop/390 px test generated two real procedural PNGs, including a transparent foreground, composed them in Scene Builder, verified saved pixel differences and identical desktop/mobile canvas output, switched workspaces without losing the edit, and approved that shot. It produces an optional actual canvas PNG, not a mocked screenshot.
 - No live LLM, paid API, external image generator or Mac inference was run. No Animation V2 engine work was started. The existing scene-based rendering pipeline was regression tested; it does not yet consume Visuals V2 shot layers.
+
+## Animation V2 foundation (started after approval)
+
+Branch `feature/animation-v2` builds on [Visuals PR #18](https://github.com/jeromeongcz/Wanderer/pull/18), not directly on main. This is the first working slice, not completion of A-01–A-06. The four top-level workflow stages stay unchanged.
+
+| Item | Working in this slice | Remaining |
+|---|---|---|
+| A-01 | Per-shot tracks and clips, stable layer targets, drag placement, frame stepping, trim controls, split simple clips, position/rotation/scale/opacity/anchor/visibility keys, validated easing, per-subject entrances/exits, local presets and conversion of compatible plan actions | More advanced clip groups, cubic Bézier editing, curve tooling, bounded refinements and better trim handles |
+| A-02 | Independent flat image layers and manual anchors; deterministic stylized flat motion | Pose/frame sequences, segmented hierarchies, rigs, facial animation, believable articulated walk/run, attachments and new lip sync |
+| A-03 | Keyframed 2D camera pan/zoom/rotation, depth-based parallax, simultaneous seeded fog, rain, snow, embers, particles, glow and shake | Optical focus, true 3D, advanced effect controls and effect property keyframes |
+| A-04 | Existing local narration/imports/ambience/effects/captions reused, scene-offset playback on shot previews and existing native audio mix/SRT paths | Multi-speaker/multitrack audio editing, waveform UI, caption editing, language extensions and live device timing checks |
+| A-05 | Shared frame evaluator for browser and native output, scrub/play/loop, before-motion comparison, selected-layer solo, sampled motion inspector and approved-scene draft render in the existing queue | Rendered optical-flow analysis, caching per edited shot as separate export jobs, and additional correction/analysis views |
+| A-06 | Server approval tied to current artwork, motion and audio versions; stale outputs blocked; scene routing and native export accept current approval without flattening | Approve-all, deeper audio/caption checks and the full acceptance sweep |
+| VA-02/03/04/05/06/07/08 | Stable visual-layer references, old-project fallback, motion/effect history and restore, existing render queue, reduced-resolution canvas, local-only controls, simulated and real verification | Full milestone integration and Mac-specific QA |
+
+### Evidence
+- 82 automated tests, TypeScript, production build and Chromium browser checks, including 390px layout, artwork-to-keyframe handoff, visible changed canvas frames, shot approval and existing workspace regression.
+- Actual HyperFrames export: 3 seconds, 1280×720, 24 fps / 72 frames, two independently animated foreground layers, 2D camera push and deterministic embers. The 16 GB M1 Mac mini was not used or benchmarked. The clip has no audio; it is evidence of visible layering and timing, not natural human animation. No model or image generation service was called.
+- Legacy clips and existing motion/audio data remain usable. The scene runtime still describes these additions as 2D, not 3D. A legacy composition trim/duration override is not silently applied to V2 keyframes; restore matching durations before exporting. No merge is authorized.

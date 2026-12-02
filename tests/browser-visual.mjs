@@ -80,6 +80,25 @@ try{
   const finished=await review.getByLabel('Layered composition preview').evaluate(c=>c.toDataURL());
   assert.equal(edited,finished,'the saved preview is pixel identical across viewports');
   if(process.env.WANDERER_VISUAL_PNG)await writeFile(process.env.WANDERER_VISUAL_PNG,Buffer.from(finished.split(',')[1],'base64'));
+  await switcher.getByRole('button',{name:/^Animation/}).click();
+  const motion=page.getByRole('region',{name:'Layered motion editor'});
+  const motionCanvas=motion.getByLabel('Animation V2 canvas');
+  await motionCanvas.waitFor();
+  await motion.getByLabel('Add track').selectOption({label:'Foliage silhouette'});
+  await motion.getByLabel('Motion preset').selectOption('Slide');
+  await motion.getByRole('button',{name:'Apply preset'}).click();
+  await motion.getByRole('button',{name:'Jump to start'}).click();
+  const motionStart=await motionCanvas.evaluate(c=>c.toDataURL());
+  await motion.getByRole('button',{name:'Jump to end'}).click();
+  await page.waitForFunction(from=>document.querySelector('canvas[aria-label="Animation V2 canvas"]')?.toDataURL()!==from,motionStart);
+  await motion.getByRole('button',{name:'Save animation version'}).click();
+  await motion.getByText('Animation saved.',{exact:true}).waitFor();
+  await page.getByRole('tablist',{name:'Animation tabs'}).getByRole('tab',{name:'Review & Approval'}).click();
+  const motionReview=page.getByRole('region',{name:'Animation review'});
+  await motionReview.getByRole('checkbox',{name:'I reviewed the current animation and timing'}).check();
+  await motionReview.getByRole('button',{name:'Approve shot animation'}).click();
+  await motionReview.getByText('Animation approved.',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),390);
   assert.deepEqual(errors,[]);
-  console.log('Real local visual: procedural ridge + alpha foliage, shot selection, persisted transforms and artwork approval, desktop/390px, same canvas pixels.');
+  console.log('Real local visual: procedural ridge + alpha foliage, shot selection, persisted transforms and artwork approval, desktop/390px, same visual canvas pixels, keyframed motion changes pixels and passes shot approval.');
 }finally{await browser?.close();await server.close();await rm(dir,{recursive:true,force:true});}
