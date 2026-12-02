@@ -16,6 +16,8 @@ import { ImageGenSettingsPanel } from './imagegen.tsx';
 import { CompositionReview } from './compose.tsx';
 import { StepBar } from './step-bar.tsx';
 import { PublishKitPanel } from './publish.tsx';
+import { VisualBuilder } from './visual-builder.tsx';
+import { LibraryV2, ProductionAssets, RefineV2, useVisualAnalysis } from './visual-production.tsx';
 import { CharacterAnimation, SceneApproval, vtabs } from './visuals.tsx';
 import type { VTab } from './visuals.tsx';
 import { CreativePlanner } from './creative.tsx';
@@ -24,6 +26,10 @@ import { ContentTypeGallery } from './content-type-gallery.tsx';
 import { formats, gateMessages, kinds, steps } from '../shared/model.ts';
 import type { Asset, Job, Project, Scene, State } from '../shared/model.ts';
 
+const productTabs=[['requirements','Assets Needed'],['library','Asset Library'],['visuals','Generate Visuals'],['refine','Refine Artwork'],['builder','Scene Builder'],['visual-review','Review & Approval']] as const;
+const motionTabs=[...vtabs.filter(([id])=>id!=='visuals'&&id!=='approve').map(([id,label])=>[id,label] as const),['motion-preview','Scene Preview'],['approve','Review & Approval']] as const;
+type VisualTab=typeof productTabs[number][0];
+type MotionTab=typeof motionTabs[number][0];
 const initial:State={projects:[],scenes:[],assets:[],jobs:[],notices:[],unread:0,aiRoutes:{default:null,overrides:{}},aiLimits:[],creative:{},library:[],artLayers:[],motion:{},sound:{},exports:[],timelines:{},publish:{},gates:{},imagegen:{settings:{url:'http://127.0.0.1:8188',quality:'draft',roleDefaults:{background:'sdxl',character:'animagine',object:'sdxl'},models:{sdxl:{steps:25,cfg:6,sampler:'dpmpp_2m',scheduler:'karras'},animagine:{steps:28,cfg:5,sampler:'euler_ancestral',scheduler:'normal'}}},results:[],requirements:[]},series:[]};
 const nav=[['Home',House],['Create Video',Sparkles],['Projects',Folder],['Assets',Image],['Series',Layers],['Settings',Gear]] as const;
 type Page=typeof nav[number][0]|'Workspace';
@@ -143,7 +149,13 @@ export function Studio() {
   const [dialog,setDialog]=useState<DialogType>(null);
   const [focusedJob,setFocusedJob]=useState('');
   const [jobFilter,setJobFilter]=useState('all');
-  const [vtab,setVtab]=useState<VTab>('visuals');
+  const [workspace,setWorkspace]=useState<'visual'|'animation'>('visual');
+  const [vtab,setVtab]=useState<VisualTab>('visuals');
+  const [atab,setAtab]=useState<MotionTab>('motion');
+  const [shotByScene,setShotByScene]=useState<Record<string,string>>({});
+  const [preferredRefine,setPreferredRefine]=useState('');
+  const [requestedLayer,setRequestedLayer]=useState<{id:string;nonce:number;scene:string;shot:string}>();
+  const openProductionTab=(tab:VTab)=>{if(tab==='visuals'){setWorkspace('visual');setVtab('visuals');}else{setWorkspace('animation');setAtab(tab);}};
   const [setting,setSetting]=useState<'appearance'|'ai'|'images'>(()=>{const v=savedView().setting;return v==='ai'||v==='images'?v:'appearance';});
   const [pending,setPending]=useState('');
   const [error,setError]=useState('');
@@ -222,6 +234,13 @@ export function Studio() {
     history.replaceState(null,'',location.pathname+location.search);
     setPage(p);setDialog(null);setError('');setFeedback('');
   };
+  const production=useVisualAnalysis(project?.id??'',!!project&&project.step===1&&online,
+    [state.creative[project?.id??'']?.version,scene?.asset_id,state.library.map(x=>x.id+':'+x.approved).join('|'),state.imagegen.requirements.map(x=>x.id+':'+x.chosen_asset_id+':'+x.last_error).join('|')].join('/'));
+  const productionShots=scene?production.analysis?.shots[scene.id]??[]:[];
+  const currentShot=scene&&productionShots.some(q=>q.id===shotByScene[scene.id])?shotByScene[scene.id]!: 'scene';
+  const setShot=(value:string)=>{if(scene)setShotByScene(all=>({...all,[scene.id]:value}));};
+  const visualReview=workspace==='visual'&&vtab==='visual-review';
+  const refreshProduction=()=>{refresh.current();production.reload();};
   function open(p:Project,s?:Scene) {
     history.replaceState(null,'','#project='+p.id);
     setSelected(p.id);setSelectedScene(s?.id??'');setPage('Workspace');setDialog(null);setError('');setFeedback('');
@@ -394,22 +413,52 @@ export function Studio() {
           <button className="add-scene" onClick={()=>setDialog('scene')} disabled={!online||!!pending}><Plus size={23}/> Add Scene</button></div>
           {transfer?.scene===scene?.id&&transfer&&<div className="import-progress"><Progress label={transfer.done===transfer.total?'Saving imported asset':'Uploading selected preview'} done={transfer.done===transfer.total?null:transfer.done} total={transfer.total}/></div>}
           </>}
-          {project.step===1&&<div className="visual-tabs">
-            <div className="plan-tabs visual-tabbar" role="tablist" aria-label="Visuals and animation workspaces">{vtabs.map(([id,label,Icon,caption])=>
-              <button key={id} role="tab" aria-selected={vtab===id} aria-pressed={vtab===id} onClick={()=>setVtab(id)}><span className="plan-tab-icon"><Icon size={16}/></span><span className="plan-tab-text"><small>{caption}</small>{label}</span></button>)}</div>
-            {!scene&&vtab!=='approve'&&<p className="muted">Select or add a scene above to work on it.</p>}
+          {project.step===1&&<div className="visual-tabs v2-studio">
+            <div className="v2-workspaces" role="group" aria-label="Production workspace">
+              <button aria-pressed={workspace==='visual'} onClick={()=>setWorkspace('visual')}>Visuals <small>{production.analysis?.status.completed??0}/{production.analysis?.status.total??0} assets ready</small></button>
+              <button aria-pressed={workspace==='animation'} onClick={()=>setWorkspace('animation')}>Animation <small>{readyScenes}/{scenes.length} scenes ready</small></button>
+            </div>
+            {scene&&<div className="panel inline" aria-label="Shared scene and shot selection">
+              <button disabled={scenes[0]?.id===scene.id} onClick={()=>setSelectedScene(scenes[scenes.findIndex(s=>s.id===scene.id)-1]!.id)}>Previous scene</button>
+              <label>Production scene<select value={scene.id} onChange={e=>setSelectedScene(e.target.value)}>{scenes.map((s,i)=><option key={s.id} value={s.id}>{i+1}. {s.title}</option>)}</select></label>
+              <button disabled={scenes.at(-1)?.id===scene.id} onClick={()=>setSelectedScene(scenes[scenes.findIndex(s=>s.id===scene.id)+1]!.id)}>Next scene</button>
+              <button disabled={currentShot==='scene'} onClick={()=>{const i=productionShots.findIndex(q=>q.id===currentShot);setShot(i>0?productionShots[i-1]!.id:'scene');}}>Previous shot</button>
+              <label>Production shot<select value={currentShot} onChange={e=>setShot(e.target.value)}><option value="scene">Whole scene</option>{productionShots.map((q,i)=><option key={q.id} value={q.id}>{i+1}. {q.title} · {q.seconds}s</option>)}</select></label>
+              <button disabled={!productionShots.length||currentShot===productionShots.at(-1)?.id} onClick={()=>setShot(productionShots[productionShots.findIndex(q=>q.id===currentShot)+1]?.id??'scene')}>Next shot</button>
+              <small>{production.analysis?.shotStatus[scene.id+':'+currentShot]?.approved?'Artwork approved':production.analysis?.shotStatus[scene.id+':'+currentShot]?.stale?'Artwork needs review':'Artwork not yet approved'} · {state.motion[scene.id]?.approved?'motion approved':'motion pending'} · {state.sound[scene.id]?.tracks.length?'audio saved':'no audio'}</small>
+            </div>}
+            {production.busy&&!production.analysis&&<Progress label="Loading Visuals V2 requirements"/>}
+            {production.error&&<p className="error" role="alert">{production.error}</p>}
+            <div className="v2-subnav" role="tablist" aria-label={workspace==='visual'?'Visuals tabs':'Animation tabs'}>
+              {workspace==='visual'?productTabs.map(([id,label])=><button key={id} role="tab" aria-selected={vtab===id} onClick={()=>setVtab(id)}>{label}</button>):
+                motionTabs.map(([id,label])=><button key={id} role="tab" aria-selected={atab===id} onClick={()=>setAtab(id)}>{label}</button>)}
+            </div>
+            {!scene&&<p className="muted">Select or add a scene above to work on it.</p>}
             {scene&&<>
-              <div hidden={vtab!=='visuals'}><Artwork key={scene.id+':'+(asset?.id??'empty')} scene={scene} asset={asset}
+              <div hidden={workspace!=='visual'||vtab!=='requirements'}><ProductionAssets key={project.id} project={project} scene={scene} shot={currentShot} scenes={scenes} library={state.library}
+                imagegen={state.imagegen} jobs={state.jobs} analysis={production.analysis} setAnalysis={production.setAnalysis} refresh={refreshProduction}/></div>
+              <div hidden={workspace!=='visual'||vtab!=='library'}><LibraryV2 key={project.id} project={project} scene={scene} library={state.library} resultRows={state.imagegen.results}
+                analysis={production.analysis} refresh={refreshProduction} pickRefine={id=>{setPreferredRefine(id);setVtab('refine');}}
+                pickBuild={id=>{setRequestedLayer(x=>({id,nonce:(x?.nonce??0)+1,scene:scene.id,shot:currentShot}));setVtab('builder');}}/></div>
+              <div hidden={workspace!=='visual'||vtab!=='visuals'}><Artwork key={scene.id+':'+(asset?.id??'empty')} scene={scene} asset={asset} shot={currentShot}
                 library={state.library} layers={state.artLayers} job={busyScene} refresh={()=>refresh.current()}
                 format={project.format} imagegen={state.imagegen} jobs={state.jobs} scenes={scenes}/></div>
-              <div hidden={vtab!=='motion'}><MotionEditor key={scene.id} project={project} scene={scene} asset={asset} library={state.library} links={state.artLayers}
+              <div hidden={workspace!=='visual'||vtab!=='refine'}><RefineV2 key={scene.id} scene={scene} library={state.library} jobs={state.jobs}
+                preferred={preferredRefine} refresh={refreshProduction}/></div>
+              <div hidden={workspace!=='visual'||(vtab!=='builder'&&vtab!=='visual-review')}><VisualBuilder key={scene.id+':'+currentShot} scene={scene} shot={currentShot} project={project}
+                asset={asset} library={state.library} analysis={production.analysis} visible={workspace==='visual'&&(vtab==='builder'||vtab==='visual-review')} review={visualReview}
+                addRequest={requestedLayer?.scene===scene.id&&requestedLayer?.shot===currentShot?requestedLayer:undefined}
+                refresh={refreshProduction} open={()=>setVtab('builder')} continueToMotion={()=>{setWorkspace('animation');setAtab('motion');}}/></div>
+              <div hidden={workspace!=='animation'||atab!=='motion'}><MotionEditor key={scene.id} project={project} scene={scene} asset={asset} library={state.library} links={state.artLayers}
                 saved={state.motion[scene.id]} sound={state.sound[scene.id]} refresh={()=>refresh.current()}/></div>
-              <div hidden={vtab!=='character'}><CharacterAnimation openTab={setVtab}/></div>
-              <div hidden={vtab!=='effects'&&vtab!=='audio'}><SoundEditor key={scene.id} scene={scene} saved={state.sound[scene.id]} seconds={state.motion[scene.id]?.spec.seconds??4}
-                job={busyScene} refresh={()=>refresh.current()} part={vtab==='audio'?'audio':'effects'}/></div>
+              <div hidden={workspace!=='animation'||atab!=='character'}><CharacterAnimation openTab={openProductionTab}/></div>
+              <div hidden={workspace!=='animation'||(atab!=='effects'&&atab!=='audio')}><SoundEditor key={scene.id} scene={scene} saved={state.sound[scene.id]} seconds={state.motion[scene.id]?.spec.seconds??4}
+                job={busyScene} refresh={()=>refresh.current()} part={atab==='audio'?'audio':'effects'}/></div>
+              <section hidden={workspace!=='animation'||atab!=='motion-preview'} className="panel form"><h2>Scene Preview</h2><p>The scene player above shows current legacy media. The Motion Editor previews saved local motion; layered V2 compositions are reviewed separately in Visuals.</p>
+                <button onClick={()=>setAtab('motion')}>Preview motion</button></section>
             </>}
-            <div hidden={vtab!=='approve'}><SceneApproval scenes={scenes} asset={byScene} motion={state.motion} sound={state.sound} current={scene?.id}
-              select={setSelectedScene} openTab={setVtab}/></div>
+            <div hidden={workspace!=='animation'||atab!=='approve'}><SceneApproval scenes={scenes} asset={byScene} motion={state.motion} sound={state.sound} current={scene?.id}
+              select={setSelectedScene} openTab={openProductionTab}/></div>
           </div>}
           {project.step===2&&<CompositionReview scenes={scenes} timeline={state.timelines[project.id]} motion={state.motion} sound={state.sound}
             assets={state.assets} planSeconds={state.creative[project.id]?.config.duration} exports={state.exports.filter(e=>e.project_id===project.id)}

@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { createReadStream } from 'node:fs';
 import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createStore } from './store.mjs';
@@ -125,10 +125,13 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
   let closing = false;
   let ready = false;
 
-  async function receive(req,res,sceneId,url,slot=null) {
+  async function receive(req,res,sceneId,url,slot=null,libraryDraft=false) {
     const scene = expect(get('SELECT * FROM scenes WHERE id=?',sceneId),'Scene');
     if(slot!==null)member(slot,slots,'sound track');
-    const mime = member(req.headers['content-type'],slot?['audio/wav','audio/mpeg']:allowed,'media type');
+    const mime = member(req.headers['content-type'],slot?['audio/wav','audio/mpeg']:libraryDraft?allowed.filter(x=>x.startsWith('image/')):allowed,'media type');
+    const role=libraryDraft?member(url.searchParams.get('role'),['Background','Character','Object','Foreground layer','Reference sheet','Expression sheet','Action sheet','Other'],'library role'):null;
+    const license=libraryDraft?required(url.searchParams.get('rights'),200,'rights note'):null;
+    const hash=libraryDraft?createHash('sha256'):null;
     const size = Number(req.headers['content-length']);
     if (!Number.isSafeInteger(size) || size<16 || size>MAX) throw new Fault(413,'Choose a file from 16 bytes to 128 MB.');
     let name;
@@ -138,7 +141,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       throw new Fault(409,'This scene already has an active import.');
     const retry = url.searchParams.get('retry');
     let job = randomUUID();
-    if (retry&&slot)throw new Fault(400,'Retry an audio upload from the selected track.');
+    if (retry&&(slot||libraryDraft))throw new Fault(400,'Retry an audio upload from the selected track.');
     if (retry) {
       const previous = expect(getJob(retry),'Job');
       if (previous.scene_id!==scene.id || !['failed','cancelled','interrupted'].includes(previous.state) || previous.name!==name)
@@ -149,6 +152,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       tx(()=>{
         run('INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?,?,?)',job,scene.id,name,'running','Receiving file',0,size,Date.now(),Date.now(),null);
         if(slot)run('INSERT INTO sound_jobs VALUES (?)',job);
+        if(libraryDraft)run('INSERT INTO artwork_job_meta VALUES (?)',job);
       });
     }
     const active = { cancelled:false, req };
@@ -161,6 +165,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       fh = await open(tmp,'wx',0o600);
       for await (const chunk of req) {
         if (active.cancelled) throw new Fault(409,'Import cancelled.');
+        hash?.update(chunk);
         count += chunk.length;
         if (count > size) throw new Fault(400,'Received unexpected file size.');
         if (header.length<256) header=Buffer.concat([header,chunk.subarray(0,256-header.length)]);
@@ -179,8 +184,22 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       await fh.sync(); await fh.close(); fh=undefined;
       await rename(tmp,saved);
       if (active.cancelled) throw new Fault(409,'Import cancelled.');
+      const digest=hash?.digest('hex');
+      let reused=null;
       tx(() => {
         const now = Date.now();
+        if(libraryDraft){
+          reused=get('SELECT id,asset_id FROM library_entries WHERE digest=? AND role=?',digest,role);
+          if(!reused){
+            const libraryId=randomUUID();
+            run('INSERT INTO assets VALUES (?,?,?,?,?,?)',asset,scene.id,name,mime,size,now);
+            run('INSERT INTO library_entries VALUES (?,?,?,?,?,?,?,?,?,?)',libraryId,asset,digest,role,name.slice(0,100),license,'[]',null,null,now);
+            run('INSERT INTO visual_library_meta VALUES (?,?,NULL,0,0,1)',libraryId,scene.project_id);
+          }
+          run("UPDATE jobs SET state='completed',stage='Saved',done=?,updated=? WHERE id=?",size,now,job);
+          notice(job,'Library image imported',reused?'The identical image is already in the library.':'New project library draft. The scene picture was kept.');
+          return;
+        }
         run('INSERT INTO assets VALUES (?,?,?,?,?,?)',asset,scene.id,name,mime,size,now);
         if(slot)sound.writeTrack(scene.id,slot,asset);
         else run('UPDATE scenes SET asset_id=? WHERE id=?',asset,scene.id);
@@ -188,9 +207,10 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
         run("UPDATE jobs SET state='completed',stage='Saved',done=?,updated=? WHERE id=?",size,now,job);
         notice(job,slot?'Sound imported':'Preview imported',`${name} is saved in ${scene.title}.`);
       });
+      if(reused)await rm(saved,{force:true}).catch(()=>{});
       committed=true;
       publish();
-      reply(res,201,{id:asset,job});
+      reply(res,201,{id:reused?.asset_id??asset,job});
     } catch (err) {
       if (committed) throw err;
       const state=active.cancelled?'cancelled':req.aborted?'interrupted':'failed';
@@ -407,6 +427,8 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       });
       publish(); return reply(res,201,{id});
     }
+    match=idRoute('scenes','/visual-library-import').exec(p);
+    if(method==='POST'&&match)return receive(req,res,match[1],url,null,true);
     match=idRoute('scenes','/import').exec(p);
     if (method==='POST'&&match) return receive(req,res,match[1],url);
     if(method==='GET'&&p==='/api/imagegen/status')return reply(res,200,await imagegen.status());

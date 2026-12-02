@@ -14,7 +14,7 @@ export type VisualIssue={severity:'Blocking'|'Warning'|'Info';text:string};
 export type VisualRequirement={key:string;identityId:string|null;category:string;title:string;uses:{sceneId:string;shotId:string}[];status:string;
   compatible:string[];assignedId:string|null;generationId:string|null;estimatedSeconds:number|null;reason:string;failure?:string|null};
 export type VisualLibraryMeta={projectId:string|null;identityId:string|null;locked:boolean;archived:boolean;version:number};
-export type VisualAnalysis={approved:boolean;rows:VisualRequirement[];status:{completed:number;total:number};library:Record<string,VisualLibraryMeta>;identities:{id:string;name:string;kind:string}[];shotStatus:Record<string,{approved:boolean;stale:boolean}>};
+export type VisualAnalysis={approved:boolean;rows:VisualRequirement[];status:{completed:number;total:number};library:Record<string,VisualLibraryMeta>;identities:{id:string;name:string;kind:string}[];shotStatus:Record<string,{approved:boolean;stale:boolean}>;shots:Record<string,{id:string;title:string;seconds:number}[]>};
 export const emptyVisualComposition:Composition={layers:[]};
 export const frameSize=(format:string):[number,number]=>format==='9:16'?[540,960]:format==='1:1'?[720,720]:[960,540];
 export const draftLayer=(assetId:string,title:string,kind:LayerKind,libraryId:string|null=null,identityId:string|null=null):Layer=>({
@@ -36,7 +36,7 @@ export function renderComposition(ctx:CanvasRenderingContext2D,doc:Composition,i
     const fit=layer.kind==='Background'||layer.kind==='Environment'?Math.max(w/sw,h/sh):Math.min(w/sw,h/sh);
     const iw=sw*fit,ih=sh*fit,ox=offsetX+(w-iw)/2,oy=offsetY+(h-ih)/2;
     ctx.save();ctx.translate(width*layer.x,height*layer.y);ctx.rotate(layer.rotation*Math.PI/180);ctx.scale(layer.scale,layer.scale);
-    ctx.globalAlpha=layer.opacity;ctx.globalCompositeOperation=layer.blend;ctx.filter='brightness('+layer.lighting+')';
+    ctx.globalAlpha=layer.opacity;ctx.globalCompositeOperation=layer.blend;if(layer.lighting!==1)ctx.filter='brightness('+layer.lighting+')';
     // Clip cropped backgrounds to the layer box. Subjects can cast an optional local shadow.
     if(layer.mask==='ellipse'||layer.kind==='Background'||layer.kind==='Environment'){
       ctx.beginPath();
