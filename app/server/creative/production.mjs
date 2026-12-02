@@ -1,0 +1,127 @@
+import { randomUUID, createHash } from 'node:crypto';
+import { CreativeError } from './providers.mjs';
+import { artFields, assetKinds, briefGroups, cameraMoves, capabilities, identityFields, motionFields, referenceUses, scriptFields, shotFields, subjectActions } from '../../shared/creative-v2.ts';
+
+const bad=message=>{throw new CreativeError(400,message,'validation');};
+const obj=(raw,label)=>{if(!raw||typeof raw!=='object'||Array.isArray(raw))bad('Invalid '+label+'.');return raw;};
+const text=(value,max,label,required=false)=>{if(typeof value!=='string'||value.length>max||value.includes('\0')||(required&&!value.trim()))bad('Invalid '+label+'.');return value.trim();};
+const list=(value,max,label,fn,min=0)=>{if(!Array.isArray(value)||value.length<min||value.length>max)bad('Invalid '+label+'.');return value.map(fn);};
+const pick=(value,choices,label)=>{if(!choices.includes(value))bad('Invalid '+label+'.');return value;};
+const num=(value,min,max,label)=>{if(!Number.isFinite(value)||value<min||value>max)bad('Invalid '+label+'.');return value;};
+const bool=(value,label)=>{if(typeof value!=='boolean')bad('Invalid '+label+'.');return value;};
+const fields=(raw,keys,label)=>{
+  const v=obj(raw,label), entries=Array.isArray(v)?[]:Object.entries(v);
+  if(entries.length>keys.length)bad('Too many fields in '+label+'.');
+  return Object.fromEntries(entries.map(([k,value])=>[pick(k,keys,label+' field'),text(value,800,k)]).filter(([,v])=>v));
+};
+const ids=(value,label,allowed)=>[...new Set(list(value,24,label,id=>{
+  if(allowed&&!allowed.includes(id))bad('Unknown '+label+': '+String(id).slice(0,80)+'.');return ident(id,label);
+}))];
+const ident=(value,label)=>{if(typeof value!=='string'||! /^[\w-]{1,80}$/.test(value))bad('Invalid '+label+' ID.');return value;};
+export function briefInput(raw){
+  const v=obj(raw,'production brief');
+  const f=fields(v.fields,Object.values(briefGroups).flat(),'brief');
+  for(const k of ['Asset generation budget','Maximum unique assets','Local generation time preference','Preferred scene duration','Character count preference']){
+    if(f[k]&&!/^\d{1,5}$/.test(f[k]))bad(k+' must be a whole number.');
+  }
+  return {research:pick(v.research,['automatic','manual','disabled'],'research mode'),fields:f};
+}
+
+const str={type:'string'}, number={type:'number'}, integer={type:'integer'}, boolean={type:'boolean'};
+const array=items=>({type:'array',items}), shape=properties=>({type:'object',properties,required:Object.keys(properties),additionalProperties:false});
+const choice=values=>({type:'string',enum:[...values]});
+const keyValues=keys=>array(shape({key:choice(keys),value:str}));
+const motionSchema=shape({subjectId:str,capability:choice(capabilities),action:choice(subjectActions),entranceSeconds:number,start:number,end:number,exitSeconds:number,intensity:number,speed:number,loop:boolean,fields:keyValues(motionFields)});
+export const shotSpecSchema=shape({id:str,title:str,seconds:integer,fields:keyValues(shotFields),characterIds:array(str),objectIds:array(str),camera:choice(cameraMoves),dialogue:array(shape({speakerId:str,line:str})),motions:array(motionSchema),assets:array(shape({kind:choice(assetKinds),name:str})),reuseIds:array(str),style:keyValues(artFields)});
+export const productionSchema=shape({id:str,objective:str,emotion:str,style:keyValues(artFields),shots:array(shotSpecSchema)});
+const identitySchema=keys=>shape({id:str,fields:keyValues(keys),referenceUses:array(choice(referenceUses))});
+export const expandedProfile=(kind,base)=>shape({...base.properties,identity:identitySchema(identityFields[kind])});
+export const extendedPlan=base=>shape({...base,schemaVersion:{type:'integer',enum:[2]},script:keyValues(scriptFields),props:array(shape({id:str,name:str,description:str,fields:keyValues(identityFields.object),referenceUses:array(choice(referenceUses))})),artDirection:shape({fields:keyValues(artFields)}),continuity:str});
+const asFields=(value,keys,label)=>Array.isArray(value)?fields(Object.fromEntries(list(value,keys.length,label,p=>{
+  p=obj(p,label);return [pick(p.key,keys,label),text(p.value,800,p.key)];
+})),keys,label):fields(value??{},keys,label);
+const blank=()=>({fields:{},referenceIds:[],approved:false,locked:false,revision:1});
+const fallbackId=(namespace,key)=>createHash('sha256').update(namespace+'\0'+key).digest('hex').slice(0,32);
+const freshIdentity=(kind,name,namespace)=>({...blank(),id:fallbackId(namespace,kind+':'+name),referenceUses:[]});
+function spec(raw,keys,ai){
+  const v=obj(raw,'visual spec');
+  return {fields:asFields(v.fields,keys,'visual guidance'),referenceIds:ai?[]:ids(v.referenceIds??[],'reference asset'),
+    approved:ai?false:bool(v.approved??false,'approval'),locked:ai?false:bool(v.locked??false,'lock'),revision:1};
+}
+function identity(raw,kind,ai){
+  const v=obj(raw,'identity');
+  return {...spec(v,identityFields[kind],ai),id:ident(v.id,'identity'),referenceUses:[...new Set(list(v.referenceUses??[],9,'reference uses',x=>pick(x,referenceUses,'reference use')))]};
+}
+function motion(x,seconds,subjects){
+  const v=obj(x,'subject motion');const start=num(v.start,0,seconds,'action start'),end=num(v.end,start,seconds,'action end');
+  return {subjectId:ids([v.subjectId],'motion subject',subjects)[0],capability:pick(v.capability,capabilities,'motion capability'),action:pick(v.action,subjectActions,'subject action'),
+    entranceSeconds:num(v.entranceSeconds,0,start,'entrance duration'),start,end,exitSeconds:num(v.exitSeconds,0,seconds-end,'exit duration'),
+    intensity:num(v.intensity,0,100,'intensity'),speed:num(v.speed,.1,8,'speed'),loop:bool(v.loop,'loop'),fields:asFields(v.fields,motionFields,'motion')};
+}
+export function validateShot(raw,cast,props){
+  const v=obj(raw,'shot'), seconds=num(v.seconds,1,600,'shot duration');
+  if(!Number.isInteger(seconds))bad('Shot duration must be a whole number of seconds.');
+  const characterIds=ids(v.characterIds??[],'shot character',cast),objectIds=ids(v.objectIds??[],'shot prop',props);
+  return {id:ident(v.id,'shot'),title:text(v.title,100,'shot title',true),seconds,fields:asFields(v.fields,shotFields,'shot'),
+    characterIds,objectIds,camera:pick(v.camera??'Static',cameraMoves,'camera movement'),
+    dialogue:list(v.dialogue??[],12,'shot dialogue',x=>({speakerId:ids([obj(x,'dialogue').speakerId],'dialogue speaker',characterIds)[0],line:text(x.line,500,'shot dialogue',true)})),
+    motions:list(v.motions??[],16,'motions',x=>motion(x,seconds,[...characterIds,...objectIds])),
+    assets:list(v.assets??[],24,'required assets',x=>({kind:pick(obj(x,'asset').kind,assetKinds,'asset kind'),name:text(x.name,100,'asset name',true)})),
+    reuseIds:ids(v.reuseIds??[],'reusable asset'),style:asFields(v.style,artFields,'shot override')};
+}
+const distinct=(values,label)=>{if(new Set(values).size!==values.length)bad('Duplicate '+label+' IDs.');};
+export function validateProduction(raw,plan,{namespace='legacy',sceneLinks=[],ai=false,requireV2=false,allowTimingMismatch=false}={}){
+  if(raw.schemaVersion!==undefined&&raw.schemaVersion!==2)bad('Unsupported creative plan schema version.');
+  if(requireV2&&raw.schemaVersion!==2)bad('The provider did not return a V2 production plan.');
+  const upgrade=(profiles,source,kind)=>profiles.map((p,i)=>({...p,identity:source[i]?.identity?identity(source[i].identity,kind,ai):freshIdentity(kind,p.name,namespace)}));
+  const characters=upgrade(plan.characters,raw.characters,'character'),environments=upgrade(plan.environments,raw.environments,'environment');
+  const props=list(raw.props??[],24,'props',x=>({...identity(x,'object',ai),name:text(x.name,70,'prop name',true),description:text(x.description,600,'prop appearance')}));
+  distinct([...characters.map(x=>x.identity.id),...environments.map(x=>x.identity.id),...props.map(x=>x.id)],'identity');
+  const scenes=plan.scenes.map((s,i)=>{
+    const legacy=raw.scenes[i].production==null;
+    if(requireV2&&legacy)bad('Missing shot plan for '+s.title+'.');
+    const cast=s.characters.map(name=>characters.find(c=>c.name===name).identity.id);
+    const id=sceneLinks[i]??fallbackId(namespace,'scene:'+i);
+    const v=legacy?{id,objective:s.beat,emotion:'',shots:[{
+      id:fallbackId(id,'shot:0'),title:'Main shot',seconds:s.seconds,characterIds:cast,camera:'Static',
+      fields:{Objective:s.beat,Framing:s.shot,'Image generation instructions':s.art,'Ambient audio':s.audio,Transition:s.transition},
+    }]}:obj(raw.scenes[i].production,'scene production');
+    const shots=list(v.shots,24,'shots',x=>validateShot(x,cast,props.map(p=>p.id)),1);
+    if(!allowTimingMismatch&&shots.reduce((a,b)=>a+b.seconds,0)!==s.seconds)bad('Shot lengths must add up to the scene duration for '+s.title+'.');
+    return {...s,production:{id:ident(v.id,'scene'),objective:text(v.objective??'',600,'scene objective'),emotion:text(v.emotion??'',400,'scene emotion'),
+      style:asFields(v.style,artFields,'scene override'),shots}};
+  });
+  distinct(scenes.map(s=>s.production.id),'scene');
+  distinct(scenes.flatMap(s=>s.production.shots.map(x=>x.id)),'shot');
+  return {...plan,schemaVersion:2,script:asFields(raw.script,scriptFields,'script structure'),props,
+    artDirection:raw.artDirection?spec(raw.artDirection,artFields,ai):blank(),continuity:text(raw.continuity??'',1800,'continuity'),scenes};
+}
+const snapshot=x=>JSON.stringify(Object.fromEntries(Object.entries(x).filter(([key])=>!['locked','approved','revision'].includes(key))));
+function reconcile(old, next, ai, label){
+  if(!old)return {...next,revision:1,approved:false,locked:false};
+  const changed=snapshot(old)!==snapshot(next);
+  if(old.locked&&changed)bad('Unlock '+label+' in a separate save before changing it.');
+  if(ai)return {...next,revision:old.revision+(changed?1:0),approved:changed?false:old.approved,locked:old.locked};
+  if(next.locked&&!next.approved)bad('Approve '+label+' before locking it.');
+  return {...next,revision:old.revision+(changed?1:0),approved:changed?false:next.approved,locked:changed?false:next.locked};
+}
+export function guardVisual(before,plan,ai=false){
+  if(!before)return plan;
+  for(const key of ['characters','environments','props']){
+    const get=x=>x.identity??x;
+    const existing=new Map((before[key]??[]).map(x=>[get(x).id,x]));
+    const next=plan[key]??[];
+    for(const old of existing.values())if((get(old).locked||(ai&&get(old).approved))&&!next.some(x=>get(x).id===get(old).id))bad('Unlock '+old.name+' before replacing or removing it.');
+    plan[key]=next.map(x=>{
+      const old=existing.get(get(x).id);
+      const incoming=x.identity?{...x.identity,name:x.name,description:x.description}:x;
+      const prev=old?.identity?{...old.identity,name:old.name,description:old.description}:old;
+      if(ai&&prev?.approved)return old;
+      const checked=reconcile(prev,incoming,ai,x.name);
+      if(!x.identity)return checked;
+      const {name,description,...data}=checked;return {name,description,identity:data};
+    });
+  }
+  plan.artDirection=ai&&before.artDirection?.approved?before.artDirection:reconcile(before.artDirection,plan.artDirection,ai,'project style');
+  return plan;
+}

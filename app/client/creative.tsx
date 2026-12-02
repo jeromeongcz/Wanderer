@@ -1,3 +1,4 @@
+import { EnhancedBrief } from './creative-brief-v2.tsx';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { SampleGrid, genreArt, styleArt } from './concept-samples.tsx';
@@ -87,7 +88,7 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
   }
   const genDisabled=disabled||locked||configDirty||draftDirty||stale||dirtyNotes||persisted.config.mode==='Manual';
   const routeLimited=route&&limits.includes(route.provider);
-  const suggestOff=disabled||locked||stale||configDirty||dirtyNotes||!researchRoute||limits.includes(researchRoute.provider)||!project.premise.trim()||persisted.config.mode==='Manual'||config.sources.length>=8;
+  const suggestOff=(config.details!==undefined&&config.details.research!=='automatic')||disabled||locked||stale||configDirty||dirtyNotes||!researchRoute||limits.includes(researchRoute.provider)||!project.premise.trim()||persisted.config.mode==='Manual'||config.sources.length>=8;
   const refineLimited=refinement&&limits.includes(refinement.provider);
   function doSaveDraft(){
     let result:Draft|string=draft as Draft;
@@ -154,6 +155,7 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
         </fieldset>
       </div>
       {notes}
+      <EnhancedBrief value={config.details} factual={fact} disabled={disabled||locked||stale} onChange={v=>patch('details',v)}/>
     </form>
     <div hidden={tab!=='script'} className="form">
       {!draft?needDraft:<fieldset className="script-view" disabled={disabled||locked||stale}>
@@ -298,7 +300,7 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
         <button type="button" className="plan-bar-icon" aria-label="AI settings" title="AI settings" onClick={openAI}><Settings2 size={16}/></button>
         {!locked&&<button type="submit" form="brief-form" className="plan-bar-save" disabled={disabled||stale||!configDirty}><Check size={15}/> Save Plan</button>}
         {!draft&&!locked&&<button type="button" className="plan-bar-manual" disabled={disabled||stale||configDirty} onClick={()=>setDraft(starter(project,config))}>Manual draft</button>}
-        <button className="primary generate-button ai-button" title="Uses AI tokens. You'll be asked to confirm first." disabled={genDisabled||!route||!!routeLimited} onClick={()=>confirmAi(route,persisted.draft?'Regenerate the plan with AI?':'Generate the plan with AI?',['Sends your saved brief and story notes (and checked sources) in one request.','Returns the script, storyboard and scene specifications together.'],persisted.draft?'Regenerate Plan':'Generate Plan',()=>void send('generate',persisted.draft?'Regenerating creative plan':'Starting creative job',{version:seenVersion,...(persisted.draft?{force:true}:{})},false),persisted.draft?'This replaces the current script and storyboard with a new draft. Your media is kept.':undefined)}><Sparkles size={16}/> {persisted.draft?'Regenerate Plan':'Generate Plan'}</button>
+        <button className="primary generate-button ai-button" title="Uses AI tokens. You'll be asked to confirm first." disabled={genDisabled||!route||!!routeLimited} onClick={()=>confirmAi(route,persisted.draft?'Regenerate the plan with AI?':'Generate the plan with AI?',['Sends your saved brief and story notes (and checked sources) in one request.','Returns the script, storyboard and scene specifications together.'],persisted.draft?'Regenerate Plan':'Generate Plan',()=>void send('generate',persisted.draft?'Regenerating creative plan':'Starting creative job',{version:seenVersion,...(persisted.draft?{force:true}:{})},false),persisted.draft?'This replaces the current script and storyboard with a new draft. Your media is kept.':undefined)}><Sparkles size={16}/> {persisted.draft?'Regenerate Plan':'Generate Creative Plan'}</button>
       </>}
       {locked?(onContinue&&<button type="button" className="plan-bar-continue primary" disabled={!online||!!busy} onClick={onContinue}>Continue to Visuals &amp; Animation <ArrowRight size={16}/></button>)
         :nextTab&&<button type="button" className="plan-bar-continue primary" onClick={()=>setTab(nextTab[0])}>Next: {nextTab[1]} <ArrowRight size={16}/></button>}

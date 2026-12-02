@@ -320,10 +320,10 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     if(method==='POST'&&p==='/api/ai/clear-limit'){
       const b=await jsonBody(req);creative.clearLimit(b.provider);return reply(res,200,{});
     }
-    const planning=idRoute('projects','/creative/(config|draft|generate|approve|unlock)').exec(p);
+    const planning=idRoute('projects','/creative/(config|draft|generate|approve|unlock|restore)').exec(p);
     if(method==='POST'&&planning){
       const [,id,op]=planning;const b=await jsonBody(req,op==='draft'?110_000:16_384);
-      const map={config:'saveConfig',draft:'saveDraft',generate:'generate',approve:'approve',unlock:'unlock'};
+      const map={config:'saveConfig',draft:'saveDraft',generate:'generate',approve:'approve',unlock:'unlock',restore:'restore'};
       return reply(res,op==='generate'?202:200,await creative[map[op]](id,b));
     }
     if (method==='POST'&&p==='/api/projects') {
