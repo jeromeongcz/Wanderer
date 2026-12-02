@@ -42,6 +42,10 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     CREATE TABLE IF NOT EXISTS sequence_compose_approvals(
       project_id TEXT PRIMARY KEY REFERENCES projects(id), fingerprint TEXT NOT NULL, approved INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS sequence_timing_overrides(
+      project_id TEXT NOT NULL REFERENCES projects(id), sequence_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
+      start REAL NOT NULL, end REAL NOT NULL, PRIMARY KEY(project_id,sequence_id,fingerprint)
+    );
     CREATE TABLE IF NOT EXISTS sequence_attachments(
       project_id TEXT NOT NULL REFERENCES projects(id), sequence_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
       settings TEXT NOT NULL, PRIMARY KEY(project_id,sequence_id,fingerprint)
@@ -78,9 +82,11 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     const versions=all('SELECT * FROM sequence_frame_versions WHERE project_id=? ORDER BY rowid DESC',id);
     const byVersion=new Map(versions.map(v=>[v.fingerprint+':'+v.original_id,{...v,geometry:JSON.parse(v.geometry)}]));
     const allAdjustments=new Map(all('SELECT * FROM sequence_motion_adjustments WHERE project_id=?',id).map(a=>[a.sequence_id+':'+a.fingerprint,a]));
+    const savedTiming=new Map(all('SELECT * FROM sequence_timing_overrides WHERE project_id=?',id).map(a=>[a.sequence_id+':'+a.fingerprint,a]));
     const adjustments=new Map(shots.flatMap(q=>q.sequences.flatMap(seq=>{
       const a=allAdjustments.get(seq.id+':'+hash(seq));
-      return a?[[seq.id,{speed:a.speed,intensity:a.intensity}]]:[];
+      const t=savedTiming.get(seq.id+':'+hash(seq));
+      return a||t?[[seq.id,{speed:a?.speed??1,intensity:a?.intensity??1,...(t?{start:t.start,end:t.end}:{})}]]:[];
     })));
     const layerKeys=q=>new Map(q.sequences.map(seq=>[seq.id,seq]));
     const savedAttachments=new Map(all('SELECT * FROM sequence_attachments WHERE project_id=?',id).map(a=>[a.sequence_id,a]));
@@ -356,17 +362,37 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     return value;
   }
   function adjustMotion(id,body){
-    const {shots}=load(id), seq=shots.flatMap(q=>q.sequences).find(q=>q.id===body?.sequenceId);
+    const {shots,adjustments,attachments}=load(id), shot=shots.find(q=>q.sequences.some(s=>s.id===body?.sequenceId)), seq=shot?.sequences.find(q=>q.id===body?.sequenceId);
     if(!seq||!['frames','procedural'].includes(seq.method))throw err(400,'Choose an animation or camera sequence.');
     const {speed,intensity}=body;
     if(typeof speed!=='number'||!Number.isFinite(speed)||speed<.5||speed>2||typeof intensity!=='number'||!Number.isFinite(intensity)||intensity<0||intensity>2)
       throw err(400,'Use speed 0.5–2 and intensity 0–2.');
-    if(speed===1&&intensity===1)run('DELETE FROM sequence_motion_adjustments WHERE project_id=? AND sequence_id=? AND fingerprint=?',id,seq.id,hash(seq));
-    else run(`INSERT INTO sequence_motion_adjustments VALUES (?,?,?,?,?) ON CONFLICT(project_id,sequence_id,fingerprint) DO UPDATE SET speed=excluded.speed,intensity=excluded.intensity`,id,seq.id,hash(seq),speed,intensity);
+    const {start=seq.start,end=seq.end}=body,timingChanged=start!==seq.start||end!==seq.end;
+    if(typeof start!=='number'||!Number.isFinite(start)||typeof end!=='number'||!Number.isFinite(end)||start<0||end>shot.seconds||end<=start)
+      throw err(400,'Timing must stay within the shot and have positive duration.');
+    if(timingChanged){
+      if(seq.kind==='background')throw err(400,'Keep the base background in place for the entire shot.');
+      if(shot.sequences.some(x=>x.id!==seq.id&&x.track===seq.track&&
+        start<(adjustments.get(x.id)?.end??x.end)&&end>(adjustments.get(x.id)?.start??x.start)))throw err(400,'Timing would overlap another clip on the same track.');
+    }
+    const parent=attachments.get(seq.id);
+    const startOf=s=>adjustments.get(s.id)?.start??s.start,endOf=s=>adjustments.get(s.id)?.end??s.end;
+    if(parent){
+      const root=shot.sequences.find(s=>s.id===parent.parent);
+      if(root&&(start<startOf(root)||end>endOf(root)))throw err(400,'Keep the attached layer within its parent timing.');
+    }
+    if(shot.sequences.some(s=>attachments.get(s.id)?.parent===seq.id&&(start>startOf(s)||end<endOf(s))))
+      throw err(400,'Keep the parent active for the full length of its attached layers.');
+    tx(()=>{
+      if(!timingChanged)run('DELETE FROM sequence_timing_overrides WHERE project_id=? AND sequence_id=? AND fingerprint=?',id,seq.id,hash(seq));
+      else run(`INSERT INTO sequence_timing_overrides VALUES (?,?,?,?,?) ON CONFLICT(project_id,sequence_id,fingerprint) DO UPDATE SET start=excluded.start,end=excluded.end`,id,seq.id,hash(seq),start,end);
+      if(speed===1&&intensity===1)run('DELETE FROM sequence_motion_adjustments WHERE project_id=? AND sequence_id=? AND fingerprint=?',id,seq.id,hash(seq));
+      else run(`INSERT INTO sequence_motion_adjustments VALUES (?,?,?,?,?) ON CONFLICT(project_id,sequence_id,fingerprint) DO UPDATE SET speed=excluded.speed,intensity=excluded.intensity`,id,seq.id,hash(seq),speed,intensity);
+    });
     invalidate(id);publish();return {sequenceId:seq.id,speed,intensity};
   }
   function attachLayer(id,body){
-    const {shots}=load(id),shot=shots.find(q=>q.sequences.some(s=>s.id===body?.sequenceId));
+    const {shots,adjustments}=load(id),shot=shots.find(q=>q.sequences.some(s=>s.id===body?.sequenceId));
     const seq=shot?.sequences.find(s=>s.id===body.sequenceId);
     if(!seq||!['object','face','expression','mouth'].includes(seq.kind)||!['static','frames'].includes(seq.method))throw err(400,'Select a prepared expression, mouth, face or prop layer.');
     if(body.parent==='')run('DELETE FROM sequence_attachments WHERE project_id=? AND sequence_id=?',id,seq.id);
@@ -374,7 +400,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       const parent=shot.sequences.find(s=>s.id===body.parent&&s.kind==='character'&&['static','frames'].includes(s.method));
       const coord=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=1;
       const {x,y,scale,poses=[]}=body;
-      if(!parent||seq.kind!=='object'&&seq.subjectId!==parent.subjectId||seq.start<parent.start||seq.end>parent.end||
+      if(!parent||seq.kind!=='object'&&seq.subjectId!==parent.subjectId||(adjustments.get(seq.id)?.start??seq.start)<(adjustments.get(parent.id)?.start??parent.start)||(adjustments.get(seq.id)?.end??seq.end)>(adjustments.get(parent.id)?.end??parent.end)||
         !coord(x)||!coord(y)||typeof scale!=='number'||!Number.isFinite(scale)||scale<.01||scale>1||
         !Array.isArray(poses)||poses.length>24||poses.some(p=>p!==null&&(!p||!coord(p.x)||!coord(p.y))))
         throw err(400,'Use a compatible parent covering the overlay playback time, normalized anchors from 0 to 1, and a scale from .01 to 1.');

@@ -19,7 +19,10 @@ export function compileShots(draft,plan,frames,{sceneId,shotId,allowAudio=false,
   const perSeq=new Map(plan.sequences.map(r=>[r.sequenceId,r])), prepared={},config=new Map();
   for(const scene of source.scenes){
     for(const shot of scene.production.shots){
-      const layers=shot.sequences??[],ready=selected.has(shot.id);
+      const layers=(shot.sequences??[]).map(s=>{
+        const a=adjustments.get(s.id);
+        return a?.start===undefined?s:{...s,start:a.start,end:a.end};
+      }),ready=selected.has(shot.id);
       if(ready&&!layers.some(l=>l.kind==='background'&&l.start===0&&l.end===shot.seconds&&!['unsupported','procedural','audio'].includes(l.method)))
         fail('Supply a background sequence covering the entire shot: '+shot.title+'.');
       const cast=layers.filter(entity).filter(s=>s.kind==='character'||s.kind==='object');

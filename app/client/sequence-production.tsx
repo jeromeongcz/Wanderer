@@ -12,7 +12,7 @@ type Frame={fingerprint:string;role:string;alpha:boolean;prompt:string;negative:
 type Shot={id:string;sceneId:string;localSceneId:string|null;sceneTitle:string;title:string;seconds:number;sequences:Sequence[]};
 type Decision={id:string;sceneId:string;approved:boolean;ready:boolean;reason?:string};
 type Sheet={shots:Shot[];assets:Frame[];summary:{unsupported:number;missing:number;estimatedSeconds:number;estimate:string;exceedsBudget:boolean};budget:number|null;
-  attachments:Record<string,Attachment>;adjustments:Record<string,{speed:number;intensity:number}>;audio:{id:string;title:string;shotId:string;hasAudio:boolean;kind:string;voice:string}[];approvals:{visuals:boolean;compose:boolean;shots:Decision[]}};
+  attachments:Record<string,Attachment>;adjustments:Record<string,{speed:number;intensity:number;start?:number;end?:number}>;audio:{id:string;title:string;shotId:string;hasAudio:boolean;kind:string;voice:string}[];approvals:{visuals:boolean;compose:boolean;shots:Decision[]}};
 type Preview={seconds:number;shots:(SequenceShot&{playStart:number;playEnd:number;title:string;cues:{start:number;end:number;text:string}[];audio:{src:string;start:number;duration:number;offset:number;gain:number}[]})[]};
 type Scope={sceneId?:string;shotId?:string;sequenceId?:string;frame?:number};
 const media=(id:string)=>'/api/assets/'+encodeURIComponent(id);
@@ -210,9 +210,13 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
         <p>Motion is assembled from approved frames and the saved timing. Prepare local speech and other timed audio before previewing.</p>
         {selectedMotion&&<form className="form" key={selectedMotion.id+':'+JSON.stringify(sheet.adjustments[selectedMotion.id]??{})} onSubmit={e=>{
           e.preventDefault();const form=new FormData(e.currentTarget);
-          void act('Saving motion adjustment','/adjust-motion',{sequenceId:selectedMotion.id,speed:Number(form.get('speed')??1),intensity:Number(form.get('intensity'))});
+          void act('Saving motion adjustment','/adjust-motion',{sequenceId:selectedMotion.id,speed:Number(form.get('speed')??1),intensity:Number(form.get('intensity')),...(form.has('start')?{start:Number(form.get('start')),end:Number(form.get('end'))}:{})});
         }}><p>{selectedMotion.name} · local corrections keep approved artwork.</p>
           {selectedMotion.method==='frames'&&<label>Playback speed <input name="speed" aria-label="Motion speed" type="number" min={.5} max={2} step={.05} defaultValue={sheet.adjustments[selectedMotion.id]?.speed??1}/></label>}
+          {selectedMotion.kind!=='background'&&<div className="direction-grid">
+            <label>Clip start (s)<input name="start" type="number" min={0} max={chosenShot?.seconds} step="any" required defaultValue={sheet.adjustments[selectedMotion.id]?.start??selectedMotion.start}/></label>
+            <label>Clip end (s)<input name="end" type="number" min={0} max={chosenShot?.seconds} step="any" required defaultValue={sheet.adjustments[selectedMotion.id]?.end??selectedMotion.end}/></label>
+          </div>}
           <label>Motion intensity <input name="intensity" type="number" min={0} max={2} step={.05} defaultValue={sheet.adjustments[selectedMotion.id]?.intensity??1}/></label>
           <div className="inline"><button type="submit" disabled={busy}>Save motion adjustment</button>
             <button type="button" disabled={busy} onClick={()=>void act('Resetting motion adjustment','/adjust-motion',{sequenceId:selectedMotion.id,speed:1,intensity:1})}>Reset</button></div>
