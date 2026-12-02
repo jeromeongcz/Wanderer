@@ -868,3 +868,9 @@ dialog.big-image{width:min(92vw,900px);padding:14px;text-align:center}
 .asset-columns .ac-preview,.asset-columns .ac-background .ac-preview,.asset-columns .ac-object .ac-preview{aspect-ratio:auto;height:320px;max-height:none}
 .asset-columns .ac-preview img{object-fit:contain}
 .asset-columns .ac-background .ac-preview img{object-fit:cover}
+
+.sequence-preview{display:block;width:min(100%,780px);max-height:65vh;object-fit:contain;background:#101922;border-radius:var(--radius,8px)}
+.sequence-caption{min-height:1.5em}
+.sequence-gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:.65rem;margin-top:.8rem}
+.sequence-gallery>details{padding:.7rem;border:1px solid var(--line,#7775);border-radius:.65rem;overflow-wrap:anywhere}
+.sequence-gallery img{max-width:100%;max-height:220px;object-fit:contain;display:block}

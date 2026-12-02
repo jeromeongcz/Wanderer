@@ -1,3 +1,4 @@
+import {wantsSequences} from '../../shared/sequences.ts';
 import {audioKey,buildAudio,bindMouth,mixTracks} from './audio.mjs';
 import {compileShots} from './assemble.mjs';
 import {createHash,randomUUID} from 'node:crypto';
@@ -43,7 +44,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     const project=get('SELECT id,format FROM projects WHERE id=?',id);
     if(!project)throw err(404,'Project not found.');
     const {draft,approved,config}=creative.read(id);
-    if(!approved||!isSequencePlan(draft))throw err(409,'Approve a Creative Studio plan with shot sequences first.');
+    if(!approved||!wantsSequences(config.details?.fields)||!isSequencePlan(draft))throw err(409,'Approve a Creative Studio plan with shot sequences first.');
     const budgetText=config.details?.fields['Asset generation budget'];
     const budget=budgetText?.trim()?Number(budgetText):Infinity;
     const stored=all('SELECT * FROM sequence_frames WHERE project_id=?',id);
@@ -60,7 +61,8 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       byKey.set(meta.sequenceKey,group);
     }
     const bindings=new Map(stored.map(x=>[x.fingerprint,x]));
-    const shots=draft.scenes.flatMap(s=>s.production.shots.map(q=>({id:q.id,sceneId:s.production.id,sceneTitle:s.title,title:q.title,seconds:q.seconds,sequences:q.sequences??[]})));
+    const links=new Map(all("SELECT plan_id,scene_id FROM creative_scene_keys WHERE project_id=? AND present=1",id).map(x=>[x.plan_id,x.scene_id]));
+    const shots=draft.scenes.flatMap(s=>s.production.shots.map(q=>({id:q.id,sceneId:s.production.id,localSceneId:links.get(s.production.id)??null,sceneTitle:s.title,title:q.title,seconds:q.seconds,sequences:q.sequences??[]})));
     const versions=all('SELECT * FROM sequence_frame_versions WHERE project_id=? ORDER BY rowid DESC',id);
     const byVersion=new Map(versions.map(v=>[v.fingerprint+':'+v.original_id,{...v,geometry:JSON.parse(v.geometry)}]));
     return {project,draft,plan,shots,byKey,bindings,budget,byVersion,config};
@@ -254,11 +256,11 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     });
   }
   const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
-  const has=id=>isSequencePlan(creative.read(id).draft);
+  const has=id=>wantsSequences(creative.read(id).config.details?.fields);
   const shotSignature=q=>hash(['sequence-shot-v1',q]);
   function approvalStatus(id){
     const creativeState=creative.read(id);
-    if(!creativeState.approved||!isSequencePlan(creativeState.draft))return {visuals:false,compose:false,shots:[]};
+    if(!creativeState.approved||!has(id)||!isSequencePlan(creativeState.draft))return {visuals:false,compose:false,shots:[]};
     const loaded=load(id),prior=new Map(all('SELECT * FROM sequence_shot_approvals WHERE project_id=?',id).map(x=>[x.shot_id,x.fingerprint]));
     const status=loaded.shots.map(q=>{
       try{
