@@ -1,11 +1,14 @@
-import { cutSequences } from '../shared/sequences.ts';
+import { cutSequences, plannedFrames } from '../shared/sequences.ts';
 import { SequencePlan } from './sequence-plan.tsx';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useRemembered } from './remember.ts';
 import type { Draft, Shot } from '../shared/creative.ts';
 import { artFields, assetKinds, cameraMoves, capabilities, motionFields, newId, newScene, newShot, resolvedStyle, scriptFields, shotFields, speakingSeconds, subjectActions, timedShots, wordCount } from '../shared/creative-v2.ts';
 import type { DirectionFields, PlanScene, ShotSpec, SubjectMotion } from '../shared/creative-v2.ts';
 import type { LibraryEntry } from '../shared/model.ts';
-import { Box, Camera, ChevronDown, ChevronUp, Clock3, Copy, Move, Palette, Plus, Scissors, Sparkles, Trash2, } from 'lucide-react';
+import { Box, Camera, ChevronDown, ChevronUp, Clock3, Copy, Images, Move, Palette, Plus, Scissors, Sparkles, Trash2, OctagonAlert } from 'lucide-react';
+import { brokenLink } from '../shared/creative-review.ts';
+import type { Issue } from '../shared/creative-review.ts';
 
 type Edit=(next:Draft)=>void;
 export type RefineTarget={type:'text';sceneId:string;start:number;end:number;instruction:string}|{type:'shot';sceneId:string;shotId:string;instruction:string}|{type:'identity';kind:'character'|'environment'|'object'|'style';id:string;instruction:string};
@@ -21,7 +24,7 @@ export const ReusePicker=({library,value,change,label='Approved library assets'}
   const options=library.filter(x=>x.approved!=null&&x.mime.startsWith('image/'));
   return <div className="form"><label>{label}<select value="" onChange={e=>change([...new Set([...value,e.target.value])])}>
     <option value="" disabled>Choose an image</option>{options.filter(x=>!value.includes(x.id)).map(x=><option key={x.id} value={x.id}>{x.title} · {x.role}</option>)}</select></label>
-    <div className="inline">{value.map(id=><button type="button" key={id} onClick={()=>change(value.filter(x=>x!==id))}>Remove {options.find(x=>x.id===id)?.title??'unavailable asset'}</button>)}</div></div>;
+    <div className="inline">{value.filter(id=>options.some(x=>x.id===id)||brokenLink(id,library)).map(id=><button type="button" key={id} onClick={()=>change(value.filter(x=>x!==id))}>Remove {options.find(x=>x.id===id)?.title??'unavailable asset'}</button>)}</div></div>;
 };
 function reorder<T>(rows:T[],i:number,j:number){if(i<0||j<0||i===j||i>=rows.length||j>=rows.length)return rows;const out=[...rows];const [x]=out.splice(i,1);out.splice(j,0,x!);return out;}
 function Rank({index,count,move}:{index:number;count:number;move:(to:number)=>void}){
@@ -104,11 +107,15 @@ function trimMotion(q:ShotSpec,seconds:number){return q.motions.map(m=>{
   const start=Math.min(m.start,seconds),end=Math.max(start,Math.min(m.end,seconds));
   return {...m,start,end,entranceSeconds:Math.min(m.entranceSeconds,start),exitSeconds:Math.min(m.exitSeconds,seconds-end)};
 });}
-export function ShotEditor({scene,draft,library,change,disabled,refine,dialogueOn}:{scene:Shot;draft:Draft;library:LibraryEntry[];change:(p:Partial<Shot>)=>void;disabled:boolean;refine?:(t:RefineTarget)=>void;dialogueOn:boolean}){
+export function ShotEditor({quality,scene,draft,library,change,disabled,refine,dialogueOn,blocks=[],focus}:{quality:string;blocks?:Issue[];focus?:{id:string;n:number};scene:Shot;draft:Draft;library:LibraryEntry[];change:(p:Partial<Shot>)=>void;disabled:boolean;refine?:(t:RefineTarget)=>void;dialogueOn:boolean}){
   const dragging=useRef<number|null>(null);
   const [confirm,setConfirm]=useState('');
   const [instruction,setInstruction]=useState('');
   const p=scene.production;
+  // One shot is shown at a time; the bar of shot tabs doubles as the timeline.
+  const [open,setOpen]=useRemembered<string>((p?.id??'none')+'.shot','',value=>typeof value==='string');
+  useEffect(()=>{if(focus&&p?.shots.some(q=>q.id===focus.id))setOpen(focus.id);},[focus?.n]);
+  const current=p?.shots.some(q=>q.id===open)?open:p?.shots[0]?.id??'';
   if(!p)return <button type="button" disabled={disabled} onClick={()=>change({production:newScene(scene.seconds)})}>Initialize shot plan</button>;
   const cast=draft.characters.flatMap(c=>c.identity?[{id:c.identity.id,name:c.name}]:[]);
   const props=draft.props??[];
@@ -119,8 +126,9 @@ export function ShotEditor({scene,draft,library,change,disabled,refine,dialogueO
   const total=p.shots.reduce((sum,q)=>sum+q.seconds,0);
   return <fieldset className="form shots-editor" disabled={disabled} aria-label="Shots and timing">
     <div className="shots-head"><span className="shots-head-icon" aria-hidden="true"><Camera size={18}/></span><div><h3>Shots and timing</h3><small>{p.shots.length} shot{p.shots.length===1?'':'s'} · {total}s in this scene</small></div></div>
-    <ol className="shot-strip" aria-label="Shot lengths">{timedShots(p.shots).map(({shot:q,start,end},i)=><li key={q.id} style={{flexGrow:q.seconds}}>
-      <button type="button" title={`${q.title} · ${start}s to ${end}s`} onClick={e=>e.currentTarget.closest('.shots-editor')?.querySelector(`[data-shot="${q.id}"]`)?.scrollIntoView({behavior:'smooth',block:'center'})}><strong>{i+1}</strong><small>{q.seconds}s</small></button></li>)}</ol>
+    <div className="shot-strip" role="tablist" aria-label="Shots">{timedShots(p.shots).map(({shot:q,start,end},i)=>
+      <button type="button" key={q.id} role="tab" aria-selected={q.id===current} aria-label={`Shot ${i+1}: ${q.title}`} title={`${q.title} · ${start}s to ${end}s`} 
+        className={blocks.some(x=>x.shotId===q.id)?'blocked':undefined} onClick={()=>setOpen(q.id)}><strong>Shot {i+1}</strong><span>{q.title}</span><small>{(()=>{const n=(q.sequences??[]).reduce((sum,x)=>sum+plannedFrames(x,quality).count,0);return n?<em className="image-count"><Images size={11}/> {n} image{n===1?'':'s'}</em>:null;})()}<Clock3 size={12}/> {q.seconds}s</small></button>)}</div>
     <Selection options={cast} value={cast.filter(c=>scene.characters.includes(c.name)).map(c=>c.id)} label="Scene cast" onChange={ids=>{
       const names=cast.filter(c=>ids.includes(c.id)).map(c=>c.name);
       change({characters:names,dialogue:scene.dialogue.filter(x=>names.includes(x.speaker)),production:{...p,shots:p.shots.map(q=>({...q,characterIds:q.characterIds.filter(x=>ids.includes(x)),
@@ -129,17 +137,22 @@ export function ShotEditor({scene,draft,library,change,disabled,refine,dialogueO
     <StyleOverrides base={base} value={p.style} onChange={style=>patch({style})} label="Scene style"/>
     <ol className="script-cards shot-cards">{timedShots(p.shots).map(({shot:q,start,end},i)=>{
       const subjects=[...cast.filter(x=>q.characterIds.includes(x.id)),...props.filter(x=>q.objectIds.includes(x.id))];
-      return <li className="script-card shot-card" data-shot={q.id} key={q.id} {...drag(i,from=>shots(reorder(p.shots,from,i)),dragging,disabled)}>
+      const problems=blocks.filter(x=>x.shotId===q.id);
+      const missing=q.reuseIds.filter(id=>brokenLink(id,library));
+      return <li hidden={q.id!==current} className={'script-card shot-card'+(problems.length?' blocked':'')} data-shot={q.id} key={q.id} {...drag(i,from=>shots(reorder(p.shots,from,i)),dragging,disabled)}>
         <header className="shot-head"><span className="shot-number" aria-hidden="true">{i+1}</span>
           <div className="shot-title"><strong><span className="visually-hidden">Shot {i+1} · </span>{q.title}</strong><small><Clock3 size={12}/> {start}s to {end}s · {q.camera}</small></div>
           <div className="shot-tools"><Rank index={i} count={p.shots.length} move={j=>shots(reorder(p.shots,i,j))}/>
-          <button type="button" className="tool-button" aria-label="Duplicate shot" title="Duplicate shot" disabled={p.shots.length>=24} onClick={()=>shots([...p.shots.slice(0,i+1),{...structuredClone(q),id:newId(),sequences:cutSequences(q.sequences,0,q.seconds,true),title:q.title.slice(0,92)+' (copy)'},...p.shots.slice(i+1)])}><Copy size={15}/></button>
+          <button type="button" className="tool-button" aria-label="Duplicate shot" title="Duplicate shot" disabled={p.shots.length>=24} onClick={()=>{const copy={...structuredClone(q),id:newId(),sequences:cutSequences(q.sequences,0,q.seconds,true),title:q.title.slice(0,92)+' (copy)'};shots([...p.shots.slice(0,i+1),copy,...p.shots.slice(i+1)]);setOpen(copy.id);}}><Copy size={15}/></button>
           <button type="button" className="tool-button" aria-label="Split shot" title="Split shot into two" disabled={q.seconds<2||p.shots.length>=24} onClick={()=>{
             const a=Math.floor(q.seconds/2),b=q.seconds-a;
             shots([...p.shots.slice(0,i),{...q,seconds:a,motions:trimMotion(q,a),sequences:cutSequences(q.sequences,0,a)},{...structuredClone(q),id:newId(),title:q.title.slice(0,90)+' · part 2',seconds:b,dialogue:[],fields:{...q.fields,Narration:''},motions:trimMotion(q,b),sequences:cutSequences(q.sequences,a,q.seconds,true)},...p.shots.slice(i+1)]);
           }}><Scissors size={15}/></button>
           <button type="button" className="tool-button danger" aria-label="Remove shot" title="Remove shot" disabled={p.shots.length===1} onClick={()=>setConfirm(q.id)}><Trash2 size={15}/></button>
           </div></header>
+        {problems.length>0&&<div className="shot-alert" role="alert"><OctagonAlert size={18}/><div>{problems.map((x,n)=><strong key={n}>{x.text}</strong>)}
+          {missing.length>0&&<small>{missing.length===1?'One linked library image is':`${missing.length} linked library images are`} no longer available as approved. Removing the link keeps your saved files.</small>}</div>
+          {missing.length>0&&<button type="button" onClick={()=>edit(q.id,{reuseIds:q.reuseIds.filter(id=>!missing.includes(id))})}><Trash2 size={14}/> Remove unavailable {missing.length===1?'asset':'assets'}</button>}</div>}
         {confirm===q.id&&<div className="message"><p>Remove this shot from the plan?</p><button type="button" onClick={()=>{shots(p.shots.filter(x=>x.id!==q.id));setConfirm('');}}>Confirm removal</button><button type="button" onClick={()=>setConfirm('')}>Keep shot</button></div>}
         <div className="shot-basics"><label>Shot title<input maxLength={100} value={q.title} onChange={e=>edit(q.id,{title:e.target.value})}/></label>
           <label>Shot duration<input type="number" min={1} max={600} value={q.seconds} onChange={e=>{const seconds=Math.max(1,Math.min(600,Math.round(Number(e.target.value)||1)));edit(q.id,{seconds,motions:trimMotion(q,seconds),sequences:cutSequences(q.sequences,0,seconds)});}}/></label>
@@ -153,10 +166,10 @@ export function ShotEditor({scene,draft,library,change,disabled,refine,dialogueO
             <button type="button" onClick={()=>edit(q.id,{dialogue:q.dialogue.filter((_,k)=>k!==j)})}>Remove shot line</button></div>)}
           {dialogueOn&&q.characterIds.length>0&&<button type="button" disabled={q.dialogue.length>=12} onClick={()=>edit(q.id,{dialogue:[...q.dialogue,{speakerId:q.characterIds[0]!,line:'New dialogue'}]})}>Add shot dialogue</button>}
         </details>
-        <SequencePlan seconds={q.seconds} items={q.sequences??[]} subjects={[...subjects,...draft.environments.flatMap(x=>x.name===scene.environment&&x.identity?[{id:x.identity.id,name:x.name}]:[])]} change={sequences=>edit(q.id,{sequences})}/>
+        <SequencePlan quality={quality} seconds={q.seconds} items={q.sequences??[]} subjects={[...subjects,...draft.environments.flatMap(x=>x.name===scene.environment&&x.identity?[{id:x.identity.id,name:x.name}]:[])]} change={sequences=>edit(q.id,{sequences})}/>
         <MotionForm shot={q} subjects={subjects} change={part=>edit(q.id,part)}/>
         <StyleOverrides label="Shot style" base={resolvedStyle(base,p.style,{})} value={q.style} onChange={style=>edit(q.id,{style})}/>
-        <details className="soft-details"><summary><Box size={15}/> Shot-specific assets · {q.assets.length}</summary>
+        <details className={'soft-details'+(missing.length?' blocked':'')}><summary><Box size={15}/> Shot-specific assets · {q.assets.length}{missing.length>0&&<span className="block-badge">{missing.length} unavailable</span>}</summary>
           {q.assets.map((a,j)=><div key={j} className="inline"><label>Asset type<select value={a.kind} onChange={e=>edit(q.id,{assets:q.assets.map((x,k)=>k===j?{...x,kind:e.target.value as typeof a.kind}:x)})}>
             {assetKinds.map(k=><option key={k}>{k}</option>)}</select></label>
             <label>Asset specification<input maxLength={100} value={a.name} onChange={e=>edit(q.id,{assets:q.assets.map((x,k)=>k===j?{...x,name:e.target.value}:x)})}/></label>
@@ -168,6 +181,6 @@ export function ShotEditor({scene,draft,library,change,disabled,refine,dialogueO
           <button type="button" onClick={()=>refine({type:'shot',sceneId:p.id,shotId:q.id,instruction})}>Refine shot with AI</button></details>}
       </li>;
     })}</ol>
-    <button type="button" className="add-shot" disabled={p.shots.length>=24} onClick={()=>shots([...p.shots,newShot(3)])}><Plus size={16}/> Add shot</button>
+    <button type="button" className="add-shot" disabled={p.shots.length>=24} onClick={()=>{const added=newShot(3);shots([...p.shots,added]);setOpen(added.id);}}><Plus size={16}/> Add shot</button>
   </fieldset>;
 }

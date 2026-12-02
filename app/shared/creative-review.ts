@@ -4,14 +4,21 @@ import type { ImageGenRequirement,ImageGenResult,LibraryEntry } from './model.ts
 import { resolvedStyle,speakingSeconds } from './creative-v2.ts';
 
 export type Area='research'|'script'|'scenes'|'identity'|'review';
-export type Issue={severity:'Blocking'|'Warning'|'Info'|'Unsupported';area:Area;text:string;sceneId?:string};
+export type Issue={severity:'Blocking'|'Warning'|'Info'|'Unsupported';area:Area;text:string;sceneId?:string;shotId?:string};
 export type RequirementStatus='Existing'|'Reusable'|'Required'|'Variation'|'Outdated'|'Unsupported';
 type Usage={sceneId:string;shotId:string};
 export type Requirement={id:string;category:string;title:string;uses:Usage[];compatible:string[];status:RequirementStatus;fingerprint:string};
 type Inputs={draft:Draft;previous?:Draft|null;config:CreativeConfig;kind:string;concept:string;library:LibraryEntry[];requirements?:ImageGenRequirement[];images?:ImageGenResult[];existingSceneAssets?:Record<string,boolean>};
 const norm=(s:string)=>s.trim().toLowerCase();
 const signature=(v:Record<string,string>)=>JSON.stringify(Object.entries(v).sort(([a],[b])=>a.localeCompare(b)));
-const eligible=(l:LibraryEntry)=>l.approved!=null&&l.mime.startsWith('image/');
+export const eligible=(l:LibraryEntry)=>l.approved!=null&&l.mime.startsWith('image/');
+// A reuse link is a library entry's ID. Older AI plans sometimes wrote a shot or action name there ("shot_02a"):
+// that never pointed at an image, so it is not a lost asset and blocks nothing.
+const libraryId=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const brokenLink=(id:string,library:LibraryEntry[])=>{
+  const entry=library.find(l=>l.id===id);
+  return entry?!eligible(entry):libraryId.test(id);
+};
 const supportedAssets=new Set(['foreground','background','other']);
 const nativeActions=new Set(['Idle','Breathing','Walking','Running','Gestures','Talking']);
 const supportedCameras=new Set(['Static']);
@@ -53,7 +60,7 @@ function listRequirements({draft,library,requirements=[],existingSceneAssets={}}
         }
       }
       for(const a of q.assets)add('shot:'+q.id+':'+a.kind+':'+norm(a.name),a.kind,a.name,use,style,supportedAssets.has(a.kind)?'Required':'Unsupported');
-      for(const id of q.reuseIds){
+      for(const id of q.reuseIds.filter(x=>available.has(x)||brokenLink(x,library))){
         const present=available.get(id);
         add('reuse:'+id,'library',present?.title??'Unavailable library asset',use,'',present?'Existing':'Outdated',[id]);
       }
@@ -64,7 +71,7 @@ function listRequirements({draft,library,requirements=[],existingSceneAssets={}}
 export function inspectProduction(input:Inputs){
   const {draft,config,kind,concept,library,images=[]}=input;
   const issues:Issue[]=[];
-  const add=(severity:Issue['severity'],area:Area,text:string,sceneId?:string)=>issues.push({severity,area,text,...(sceneId?{sceneId}:{})});
+  const add=(severity:Issue['severity'],area:Area,text:string,sceneId?:string,shotId?:string)=>issues.push({severity,area,text,...(sceneId?{sceneId}:{}),...(shotId?{shotId}:{})});
   const fact=factualKinds.has(kind);
   if(!concept.trim())add('Info','research','Add a concept in Research & Ideas so the next collaborator understands the brief.');
   if(!draft.logline.trim()||!draft.storyArc.trim())add('Blocking','script','Write a hook and story arc.');
@@ -95,14 +102,14 @@ export function inspectProduction(input:Inputs){
     if(fact&&(!scene.sourceIds.length||scene.sourceIds.some(x=>!refSources.has(x))))add('Blocking','scenes',tag+'cite a reviewed source.',id);
     if(!picks.length||picks.reduce((n,q)=>n+q.seconds,0)!==scene.seconds)add('Blocking','scenes',tag+'shot lengths must equal scene duration.',id);
     for(const q of picks){
-      if(q.reuseIds.some(x=>!available.has(x)))add('Blocking','scenes',tag+q.title+' has an unavailable reusable asset.',id);
-      if(!config.dialogue&&q.dialogue.length)add('Blocking','script',tag+'remove shot dialogue or enable dialogue in the brief.',id);
+      if(q.reuseIds.some(x=>brokenLink(x,library)))add('Blocking','scenes',tag+q.title+' links to a library image that is no longer approved.',id,q.id);
+      if(!config.dialogue&&q.dialogue.length)add('Blocking','script',tag+'remove shot dialogue or enable dialogue in the brief.',id,q.id);
       if(speakingSeconds([q.fields.Narration??'',...q.dialogue.map(x=>x.line)].join(' '))>q.seconds)add('Warning','scenes',tag+q.title+' has more estimated speech than screen time.',id);
       if(!supportedCameras.has(q.camera))add('Unsupported','scenes',tag+q.title+' requests '+q.camera+'; the current camera presets do not directly execute it.',id);
       for(const m of q.motions){
         if(!['Flat-image transformation','Procedural animation'].includes(m.capability)||!nativeActions.has(m.action)||m.action==='Talking')
           add('Unsupported','scenes',tag+q.title+' · '+m.action+' / '+m.capability+' is not generally executable. Plan a local substitute or use imported motion.',id);
-        if(m.entranceSeconds>m.start||m.end<m.start||m.exitSeconds+m.end>q.seconds)add('Blocking','scenes',tag+q.title+' has motion outside its time range.',id);
+        if(m.entranceSeconds>m.start||m.end<m.start||m.exitSeconds+m.end>q.seconds)add('Blocking','scenes',tag+q.title+' has motion outside its time range.',id,q.id);
       }
       if(q.fields['Environmental motion'])add('Info','scenes',tag+q.title+' environmental direction is a production note. Use supported effects or imported media later.',id);
     }

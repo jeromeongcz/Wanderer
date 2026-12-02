@@ -58,6 +58,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
       job_id TEXT PRIMARY KEY REFERENCES creative_jobs(id), spec TEXT NOT NULL, fingerprint TEXT NOT NULL
     );
     CREATE UNIQUE INDEX IF NOT EXISTS one_creative_job ON creative_jobs(state) WHERE state='running';
+    CREATE TABLE IF NOT EXISTS creative_rejected (job TEXT PRIMARY KEY, result TEXT NOT NULL, created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS creative_notices (
       id TEXT PRIMARY KEY, job_id TEXT NOT NULL REFERENCES creative_jobs(id),
       title TEXT NOT NULL, detail TEXT NOT NULL, created INTEGER NOT NULL, seen INTEGER NOT NULL DEFAULT 0
@@ -284,7 +285,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     const state={controller,promise:null};
     active.set(job,state);publish();
     state.promise=(async()=>{
-      let resultMeta=null;
+      let resultMeta=null,received=null;
       const update=(stage)=>{run('UPDATE creative_jobs SET stage=?,updated=? WHERE id=?',stage,now(),job);publish();};
       try{
         exactRoute(await catalog(route.provider),route);
@@ -294,6 +295,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
         const result=continued?await generateLongSequencePlan({generate:request,prompt,config:c.config,signal:controller.signal,progress:update}):
           await request(prompt,target?.schema??(sourcesMode?sourcesSchema:scene===null?(requireSequences?sequencePlanSchema:planSchema):sceneSchema));
         controller.signal.throwIfAborted();
+        received=result.result;
         resultMeta={actualModel:result.actualModel??null,actualReasoning:result.actualReasoning??null,usage:result.usage??null};
         update('Validating result');
         if(sourcesMode){
@@ -331,6 +333,11 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
         const detail=status==='cancelled'?'Creative job cancelled. The saved plan was kept.':e instanceof CreativeError?e.message:'The provider attempt failed. No fallback or automatic retry was used.';
         tx(()=>{
           if(status==='limit')run('INSERT OR REPLACE INTO creative_limits VALUES (?,?)',route.provider,now());
+          // A paid answer that could not be used is kept on this computer, so the cause can be fixed without paying again.
+          if(received!==null&&status==='failed'){
+            const text=typeof received==='string'?received:stringify(received);
+            if(text.length<=600_000){run('INSERT OR REPLACE INTO creative_rejected VALUES (?,?,?)',job,text,now());run('DELETE FROM creative_rejected WHERE job NOT IN (SELECT job FROM creative_rejected ORDER BY created DESC LIMIT 5)');}
+          }
           run('UPDATE creative_jobs SET state=?,stage=?,detail=?,result_meta=?,updated=? WHERE id=?',status,
             status==='limit'?'Usage limit reached':status==='cancelled'?'Cancelled':'Draft not saved',detail,resultMeta?stringify(resultMeta):null,now(),job);
           notice(job,status==='limit'?'Provider limit reached':status==='cancelled'?'Creative job cancelled':'Creative job failed',detail);

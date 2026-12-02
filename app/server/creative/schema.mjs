@@ -1,3 +1,4 @@
+import { repairLengths } from './repair.mjs';
 import { wantsSequences } from '../../shared/sequences.ts';
 import { randomUUID } from 'node:crypto';
 import { briefInput, expandedProfile, extendedPlan, productionSchema, sequenceProductionSchema, validateProduction } from './production.mjs';
@@ -37,6 +38,7 @@ export function settingsInput(value){
     mode:choice(v.mode,['Automatic','Guided','Manual'],'workflow mode'),
     dialogue:bool(v.dialogue,'dialogue'),captions:bool(v.captions,'captions'),
     sceneCount:v.sceneCount===undefined?0:integer(v.sceneCount,0,24,'scene count'),
+    ...(v.shotsPerScene?{shotsPerScene:integer(v.shotsPerScene,1,6,'shots per scene')}:{}),
     sources:list(v.sources,8,'source list',(input,i)=>{
       const s=object(input);let url;
       try{url=new URL(string(s.url,500,'source URL'));}catch{throw bad('Provide a valid public source URL.');}
@@ -87,7 +89,7 @@ export function validatePlan(raw,config,kind,enforceCount=false,options={}){
   const v=object(parsed(raw));
   const characters=roster(v.characters,'character',options.workInProgress);
   const environments=roster(v.environments,'environment',options.workInProgress);
-  const scenes=list(v.scenes,24,'scenes',s=>verifyScene(s,config,kind,characters.map(c=>c.name),environments.map(e=>e.name),options.workInProgress),1);
+  const scenes=list(options.ai?repairLengths(v.scenes,config.duration):v.scenes,24,'scenes',s=>verifyScene(s,config,kind,characters.map(c=>c.name),environments.map(e=>e.name),options.workInProgress),1);
   // An AI-generated plan must follow the requested scene count; saving a hand-edited draft may change it.
   if(enforceCount&&config.sceneCount>0&&scenes.length!==config.sceneCount)throw bad(`The plan must have exactly ${config.sceneCount} scene${config.sceneCount===1?'':'s'}.`);
   if(!options.workInProgress&&scenes.reduce((n,s)=>n+s.seconds,0)!==config.duration)throw bad('Scene lengths must add up to the planned duration.');
@@ -103,6 +105,10 @@ export function validateScene(raw,plan,index,config,kind){
   return {...plan,scenes:plan.scenes.map((s,i)=>i===index?next:s)};
 }
 
+// A scene is usually several shots. Without saying so, some models write one long shot per scene.
+const shotRule=config=>config.shotsPerScene
+  ?`Give every scene ${config.shotsPerScene} shot${config.shotsPerScene===1?'':'s'}${config.shotsPerScene>1?`; use fewer only when the scene is shorter than ${config.shotsPerScene*2} seconds`:''}. `
+  :'Break each scene into several shots, normally 2 or 3, each about 2 to 5 seconds with its own framing and action; use a single shot only for a scene of 4 seconds or less. ';
 export function buildPrompt(project,config,plan,index,change,continuity,baseline=null){
   const fact=factualKinds.has(project.kind);
   const sourceInput=config.sources.filter(s=>s.verified).map(({id,title,excerpt})=>({id,title,excerpt}));
@@ -126,7 +132,7 @@ export function buildPrompt(project,config,plan,index,change,continuity,baseline
     return instruction+common+' The user gave no instruction, so decide what to improve yourself: pacing for the duration, narration clarity, continuity with the previous and next scene, and consistency between shot, art, motion and audio direction. Change only what genuinely helps and keep strong parts as they are.\n'+
       JSON.stringify({brief,scene:plan.scenes[index],previousScene:neighbor(plan.scenes[index-1]),nextScene:neighbor(plan.scenes[index+1]),characters:plan.characters,environments:plan.environments,improve:'AI decides'});
   }
-  return instruction+(wantsSequences(config.details?.fields)?'Add sequences to every shot. Use globally unique compact sequence IDs and shot-relative start/end seconds. Use different tracks for parallel actions and the same track for consecutive actions. Reference existing shot character/prop IDs and the scene environment ID where applicable; use empty subjectId for other categories. Tell the renderer the framing, action and continuity including direction and phase across cuts. Use frames for articulated motion with ordered distinct pose guidance; use procedural scrolling/parallax and atmospheric effects when sufficient. Include timed narration and dialogue sequences where applicable, and timeline-aligned audio descriptions. Provide a frameHint, not a required count. Use empty strings or arrays for irrelevant guidance; never invent reusable asset IDs. ': '')+'Return schemaVersion 2. Use compact stable keys for identities, scenes and shots. Shot characterIds and objectIds must use registered identity IDs; motions and dialogue use the IDs of subjects present in that shot. Provide per-shot composition, camera, subject and environmental motion, audio, assets, prompt guidance and continuity. Use key/value arrays for guidance fields. Shot seconds must sum to scene seconds. Use empty arrays where not applicable. Plan one cohesive original video: opening, escalation, climax and ending or cliffhanger; no stock CTA. When the brief gives requiredSceneCount, return exactly that many scenes; otherwise choose a sensible number. Keep text concise. Exact sum of integer scene seconds. Use the registered character and environment names in every scene. Include a shot, usable art and motion direction, an audio cue and transition. '+(fact?
+  return instruction+shotRule(config)+(wantsSequences(config.details?.fields)?'Add sequences to every shot. Every shot with a visible character needs at least one frames sequence with 3 to 6 different ordered pose lines, so each shot produces several images. Use globally unique compact sequence IDs and shot-relative start/end seconds. Use different tracks for parallel actions and the same track for consecutive actions. Reference existing shot character/prop IDs and the scene environment ID where applicable; use empty subjectId for other categories. Tell the renderer the framing, action and continuity including direction and phase across cuts. Use frames for articulated motion with ordered distinct pose guidance; use procedural scrolling/parallax and atmospheric effects when sufficient. Include timed narration and dialogue sequences where applicable, and timeline-aligned audio descriptions. Provide a frameHint, not a required count. Use empty strings or arrays for irrelevant guidance; never invent reusable asset IDs. ': '')+'Return schemaVersion 2. Use compact stable keys for identities, scenes and shots. Shot characterIds and objectIds must use registered identity IDs; motions and dialogue use the IDs of subjects present in that shot. Provide per-shot composition, camera, subject and environmental motion, audio, assets, prompt guidance and continuity. Use key/value arrays for guidance fields. Shot seconds must sum to scene seconds. Use empty arrays where not applicable. Plan one cohesive original video: opening, escalation, climax and ending or cliffhanger; no stock CTA. When the brief gives requiredSceneCount, return exactly that many scenes; otherwise choose a sensible number. Keep text concise. Exact sum of integer scene seconds. Use the registered character and environment names in every scene. Include a shot, usable art and motion direction, an audio cue and transition. '+(fact?
       'Use only facts supported by the supplied excerpts, cite provided source IDs in every scene and flag uncertainty. Do not invent sources. ':
       'Fiction may use an empty sourceIds array. ')+JSON.stringify(brief);
 }

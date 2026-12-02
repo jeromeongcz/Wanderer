@@ -3,6 +3,18 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { accessSync, constants } from 'node:fs';
+import { homedir } from 'node:os';
+import { delimiter } from 'node:path';
+
+const runnable=path=>{try{accessSync(path,constants.X_OK);return true;}catch{return false;}};
+/** The `codex` command if it is on the PATH; otherwise the copy that ships inside the user's ChatGPT or Codex desktop app. */
+export function codexBin({path=process.env.PATH??'',home=homedir(),exists=runnable,platform=process.platform}={}){
+  if(path.split(delimiter).some(dir=>dir&&exists(join(dir,'codex'))))return 'codex';
+  if(platform!=='darwin')return 'codex';
+  const apps=['/Applications',join(home,'Applications')].flatMap(root=>['ChatGPT.app','Codex.app'].map(app=>join(root,app,'Contents/Resources/codex-cli/bin/codex')));
+  return apps.find(exists)??'codex';
+}
 
 export class CreativeError extends Error {
   constructor(status,message,code='invalid'){super(message);this.status=status;this.code=code;}
@@ -45,9 +57,15 @@ async function inScratch(fn){
   const dir=await mkdtemp(join(tmpdir(),'wanderer-plan-'));
   try{return await fn(dir);}finally{await rm(dir,{recursive:true,force:true});}
 }
-function command(bin,args,{cwd,env,input='',signal}){
+// Writing a whole plan with shots and sequences takes several minutes, and longer with higher reasoning. Three minutes cut
+// good runs off, so a generation now gets twenty. It can be cancelled from Jobs at any time.
+export const generationMinutes=20;
+const generationMs=generationMinutes*60_000;
+const tooSlow=name=>new CreativeError(504,`${name} was still writing after ${generationMinutes} minutes, so Wanderer stopped it. Nothing was saved. Ask for fewer shots per scene or a lower reasoning level, then try again.`,'timeout');
+
+export function command(bin,args,{cwd,env,input='',signal,timeoutMs=generationMs,name='The provider'}){
   return new Promise((resolve,reject)=>{
-    const timeout=AbortSignal.timeout(180_000);
+    const timeout=AbortSignal.timeout(timeoutMs);
     const stop=signal?AbortSignal.any([signal,timeout]):timeout;
     const child=spawn(bin,args,{cwd,env,signal:stop,shell:false,stdio:['pipe','pipe','pipe']});
     let out='',err='',oversize=false;
@@ -57,8 +75,8 @@ function command(bin,args,{cwd,env,input='',signal}){
     });
     child.stderr.on('data',buf=>{if(err.length<16_000)err+=buf.toString().slice(0,16_000-err.length);});
     child.stdin.on('error',()=>{});
-    child.once('error',error=>reject(error.code==='ENOENT'?unavailable(`Install ${bin} and ensure it is on the server PATH.`):unavailable()));
-    child.once('close',code=>code===0&&!oversize?resolve({out,err}):reject(cliFailure(out.slice(0,16_000)+' '+err)));
+    child.once('error',error=>reject(timeout.aborted?tooSlow(name):error.code==='ENOENT'?unavailable(`Install ${bin.split('/').at(-1)}, or the ChatGPT desktop app for Codex, then try again.`):unavailable()));
+    child.once('close',code=>code===0&&!oversize?resolve({out,err}):reject(timeout.aborted?tooSlow(name):cliFailure(out.slice(0,16_000)+' '+err)));
     child.stdin.end(input);
   });
 }
@@ -71,7 +89,7 @@ const codexGuards=['-c','approval_policy="never"','-c','sandbox_mode="read-only"
 async function readCodexCatalog(){
   return inScratch(cwd=>new Promise((resolve,reject)=>{
     const signal=AbortSignal.timeout(12_000);
-    const child=spawn('codex',[...codexGuards,'app-server','--listen','stdio://'],
+    const child=spawn(codexBin(),[...codexGuards,'app-server','--listen','stdio://'],
       {cwd,env:envBase(),signal,shell:false,stdio:['pipe','pipe','ignore']});
     const lines=createInterface({input:child.stdout});
     let ended=false,cursor=null,page=0;
@@ -112,9 +130,9 @@ async function codexGenerate(route,prompt,schema,maxOutput,signal){
     const shape=join(cwd,'plan.schema.json');
     await writeFile(shape,JSON.stringify(schema),{mode:0o600});
     const explicit=route.reasoning==='default'?[]:['-c',`model_reasoning_effort=${JSON.stringify(route.reasoning)}`];
-    const {out}=await command('codex',[...codexGuards,...explicit,
+    const {out}=await command(codexBin(),[...codexGuards,...explicit,
       'exec','--ignore-user-config','--json','--ephemeral','--skip-git-repo-check','--output-schema',shape,'--model',route.model,'-'],
-      {cwd,env:envBase(),input:prompt,signal});
+      {cwd,env:envBase(),input:prompt,signal,name:'Codex'});
     let result,used=null;
     for(const line of out.split(/\r?\n/)){
       let e;try{e=JSON.parse(line);}catch{continue;}
@@ -162,7 +180,8 @@ async function claudeGenerate(route,prompt,schema,maxOutput,signal){
   return inScratch(async cwd=>{
     const {query}=await sdk();
     const ac=new AbortController();
-    const stop=AbortSignal.any([signal,AbortSignal.timeout(180_000)]);
+    const deadline=AbortSignal.timeout(generationMs);
+    const stop=AbortSignal.any([signal,deadline]);
     const abort=()=>ac.abort();
     if(stop.aborted)abort();else stop.addEventListener('abort',abort,{once:true});
     let stream, model=null;
@@ -182,8 +201,9 @@ async function claudeGenerate(route,prompt,schema,maxOutput,signal){
             usage:usage(uses?.input_tokens,uses?.output_tokens,null)};
         }
       }
+      if(deadline.aborted&&!signal.aborted)throw tooSlow('Claude Code');
       throw fail();
-    }catch(e){throw e instanceof CreativeError?e:claudeFailure(e);}
+    }catch(e){throw deadline.aborted&&!signal.aborted?tooSlow('Claude Code'):e instanceof CreativeError?e:claudeFailure(e);}
     finally{stop.removeEventListener('abort',abort);stream?.close();}
   });
 }
@@ -195,12 +215,12 @@ export function isVerifiedPrice(p){
 }
 const routerUrl='https://openrouter.ai/api/v1';
 async function routerRequest(fetcher,path,{body,key,signal}={}){
-  const stop=AbortSignal.timeout(body?150_000:15_000);
+  const stop=AbortSignal.timeout(body?generationMs:15_000);
   let res;
   try{res=await fetcher(routerUrl+path,{method:body?'POST':'GET',redirect:'error',
     headers:{accept:'application/json',...(key?{authorization:'Bearer '+key}:{}),...(body?{'content-type':'application/json'}:{})},
     body:body?JSON.stringify(body):undefined,signal:signal?AbortSignal.any([signal,stop]):stop});}
-  catch{throw unavailable('Could not reach OpenRouter. Nothing was retried.');}
+  catch{if(body&&stop.aborted)throw tooSlow('OpenRouter');throw unavailable('Could not reach OpenRouter. Nothing was retried.');}
   if(res.status===429)throw limit();
   if(!res.ok)throw unavailable(res.status===401?'OpenRouter rejected its server-side key.':'OpenRouter did not confirm model availability or price.');
   if(!res.body)throw fail();
@@ -259,7 +279,7 @@ function startSignIn(bin,args,missing){
 export function createProviders({fetcher=fetch,getKey=()=>process.env.OPENROUTER_API_KEY}={}){
   return {
     Codex:{catalog:readCodexCatalog,generate:codexGenerate,
-      signIn:()=>startSignIn('codex',['login'],'Install a supported Codex CLI first (the codex command was not found).')},
+      signIn:()=>startSignIn(codexBin(),['login'],'Install a supported Codex CLI first (the codex command was not found).')},
     'Claude Code':{catalog:claudeCatalog,generate:claudeGenerate,
       signIn:()=>startSignIn('claude',['auth','login'],'Install Claude Code first (the claude command was not found).')},
     'OpenRouter Free':{

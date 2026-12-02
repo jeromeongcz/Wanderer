@@ -1,4 +1,7 @@
 import { ReviewV2, useProductionReview } from './creative-review-v2.tsx';
+import { index, oneOf, useRemembered } from './remember.ts';
+import { wantsSequences } from '../shared/sequences.ts';
+import type { BriefDetails } from '../shared/creative-v2.ts';
 import { VisualIdentity } from './creative-identity-v2.tsx';
 import { ScriptDetails, ShotEditor } from './creative-story-v2.tsx';
 import type { RefineTarget } from './creative-story-v2.tsx';
@@ -9,7 +12,7 @@ import type { ReactNode } from 'react';
 import { SampleGrid, genreArt, styleArt } from './concept-samples.tsx';
 import { AiConfirmDialog } from './ai-confirm.tsx';
 import type { AiAsk } from './ai-confirm.tsx';
-import { AlertTriangle, ArrowLeft, ArrowRight, BookOpen, Camera, Check, ClipboardCheck, Film, Languages, LockOpen, MapPin, Move, Palette, Quote, Route, Shuffle, Users, Volume2, Clapperboard, Lightbulb, PenLine, Settings2, Sparkles, SwatchBook, Clock3, Wand2 } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, ArrowRight, BookOpen, Camera, Check, ClipboardCheck, Film, Languages, LockOpen, MapPin, Move, Palette, Quote, Route, Shuffle, Users, Volume2, Clapperboard, Lightbulb, PenLine, Settings2, Sparkles, SwatchBook, Clock3, Wand2, OctagonAlert } from 'lucide-react';
 import type { FormEvent } from 'react';
 import { request } from './api.ts';
 import { Progress, JobProgress, workProps, type Work } from './progress.tsx';
@@ -48,16 +51,17 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
   }
   const report=useProductionReview(draft,persisted.previousApproved,config,project,library,requirements,images,persisted.existingSceneAssets??{});
   const blocked=report?.issues.some(x=>x.severity==='Blocking');
+  const sceneBlocks=report?.issues.filter(x=>x.severity==='Blocking'&&x.area==='scenes')??[];
   const [seenVersion,setSeenVersion]=useState(persisted.version);
   const [baseline,setBaseline]=useState(persisted);
   const [busy,setBusy]=useState('');
   const [error,setError]=useState('');
   const [feedback,setFeedback]=useState('');
-  const [selected,setSelected]=useState(0);
+  const [selected,setSelected]=useRemembered(project.id+'.planScene',0,index);
   const [editJson,setEditJson]=useState<string|null>(null);
   const [change,setChange]=useState('');
   const [confirmed,setConfirmed]=useState(false);
-  const [tab,setTab]=useState<Tab>('research');
+  const [tab,setTab]=useRemembered<Tab>(project.id+'.planTab','research',oneOf(...tabs.map(t=>t[0])));
   const [refineOpen,setRefineOpen]=useState(false);
   const [asking,setAsking]=useState<{ask:AiAsk;run:()=>void}|null>(null);
   const stale=seenVersion<persisted.version;
@@ -69,6 +73,7 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
   const route=routes.overrides.plan??routes.default;
   const refinement=routes.overrides.scene??routes.default;
   const researchRoute=routes.overrides.research??routes.default;
+  useEffect(()=>{if(draft&&selected>=draft.scenes.length)setSelected(Math.max(0,draft.scenes.length-1));},[draft,selected]);
   const shot=draft?.scenes[selected];
   const showRoute=(r:typeof route)=>r?`${r.provider} · ${r.model} · ${r.reasoning==='default'?'provider default':r.reasoning}`:'No route configured';
   // Every action that sends a request to an AI provider asks first, so the user always decides.
@@ -76,6 +81,14 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
     if(!r)return;
     setAsking({ask:{title,route:showRoute(r),provider:r.provider,lines,confirm,warn},run});
   };
+  const [focusShot,setFocusShot]=useState<{id:string;n:number}>();
+  // Brings the shot with a problem into view once its scene is on screen.
+  const showShot=(shotId?:string)=>{
+    if(shotId)setFocusShot(x=>({id:shotId,n:(x?.n??0)+1}));
+    setTimeout(()=>window.document.querySelector(shotId?`[data-shot="${CSS.escape(shotId)}"]`:'.scene-blocks')?.scrollIntoView({behavior:'smooth',block:'center'}),150);
+  };
+  // A brief without advanced settings allows source suggestions, so creating them must not switch that off.
+  const patchDetails=(part:Partial<BriefDetails>)=>setConfig(prev=>({...prev,details:{research:'automatic' as const,fields:{},...prev.details,...part}}));
   const patch=(key:string,value:unknown)=>setConfig(prev=>({...prev,[key]:value}));
   function sources(index:number,values:Partial<Source>){
     setConfig(prev=>({...prev,sources:prev.sources.map((s,i)=>i===index?{...s,...values}:s)}));
@@ -165,6 +178,9 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
           <label>Number of scenes<select aria-label="Number of scenes" value={config.sceneCount??0} onChange={e=>patch('sceneCount',Number(e.target.value))}>
             <option value={0}>AI decides</option>{sceneCounts.map(n=><option key={n} value={n} disabled={n>config.duration}>{n} scene{n===1?'':'s'}</option>)}</select>
             {!!config.sceneCount&&config.duration>0&&<small className="muted">About {Math.round(config.duration/config.sceneCount*10)/10}s per scene</small>}</label>
+          <label>Shots per scene<select aria-label="Shots per scene" value={config.shotsPerScene??0} onChange={e=>patch('shotsPerScene',Number(e.target.value))}>
+            <option value={0}>AI decides (usually 2–3)</option>{[1,2,3,4,5,6].map(n=><option key={n} value={n}>{n} shot{n===1?'':'s'}</option>)}</select>
+            <small className="muted">Used when the AI writes the plan. More shots mean more images to generate.</small></label>
           <label>Language<select value={config.language} onChange={e=>patch('language',e.target.value)}>{select(languages)}</select></label>
           <label>Quality<select value={config.quality} onChange={e=>patch('quality',e.target.value)}>{select(['Draft','Cinematic','Premium'])}</select></label>
           <label>Aspect ratio<select aria-label="Aspect ratio" value={project.format} disabled={!online||!!busy||!setFormat} onChange={e=>setFormat?.(e.target.value)}>{select(formats)}</select></label>
@@ -176,6 +192,12 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
             <label className={'chip-toggle'+(config.dialogue?' on':'')}><input type="checkbox" checked={config.dialogue} onChange={e=>patch('dialogue',e.target.checked)}/> Dialogue</label>
             <label className={'chip-toggle'+(config.captions?' on':'')}><input type="checkbox" checked={config.captions} onChange={e=>patch('captions',e.target.checked)}/> Captions</label>
           </div>
+          <label>Production plan format<select value={wantsSequences(config.details?.fields)?'Sequences':''} onChange={e=>patchDetails({fields:{...config.details?.fields,'Production plan format':e.target.value}})}>
+            <option value="">Standard shot plan</option><option value="Sequences">Shot sequences (V3 preview)</option></select>
+            <small className="muted">{wantsSequences(config.details?.fields)?'A walk or other action can use several images. Visuals & Animation shows the sequence workspace. Regenerate the plan or add sequences to each shot.':'One picture per scene, animated in the Motion Editor.'}</small></label>
+          <label>Research mode<select value={config.details?.research??'automatic'} onChange={e=>patchDetails({research:e.target.value as BriefDetails['research']})}>
+            <option value="automatic">AI suggests sources (you confirm)</option><option value="manual">Manual sources</option><option value="disabled">Disabled</option></select>
+            {fact&&<small className="muted">Factual plans always need reviewed sources before approval.</small>}</label>
         </fieldset>
       </div>
       {notes}
@@ -218,9 +240,12 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
     </div>
     <div hidden={tab!=='scenes'} className="form">
       {!draft?needDraft:<>
+        {sceneBlocks.length>0&&draft&&<div className="ready-block scene-blocks" role="alert"><h4><OctagonAlert size={15}/> {sceneBlocks.length} blocking {sceneBlocks.length===1?'issue':'issues'} in scene planning</h4>
+          <ul className="ready-issues">{sceneBlocks.map((item,n)=>{const at=draft.scenes.findIndex(s=>s.production?.id===item.sceneId);return <li key={n} className="ready-issue blocking"><span className="ready-issue-n" aria-hidden="true">{n+1}</span><span className="ready-issue-text">{item.text}</span>
+            {at>=0&&<button type="button" onClick={()=>{setSelected(at);setChange('');showShot(item.shotId);}}>{item.shotId?'Show shot':'Show scene'} <ArrowRight size={14}/></button>}</li>;})}</ul></div>}
         <div className="scene-picker" role="group" aria-label="Storyboard scene">{draft.scenes.map((s,i)=>
-          <button type="button" key={i} aria-pressed={i===selected} onClick={()=>{setSelected(i);setChange('');}}>
-            <span className="num">{i+1}</span><span className="scene-picker-text"><b>{s.title}</b><small>{s.seconds}s · {s.environment}</small></span></button>)}</div>
+          <button type="button" key={i} aria-pressed={i===selected} className={sceneBlocks.some(x=>x.sceneId===s.production?.id)?'has-block':undefined} onClick={()=>{setSelected(i);setChange('');}}>
+            <span className="num">{i+1}</span><span className="scene-picker-text"><b>{s.title}</b><small>{s.seconds}s · {s.environment}</small></span>{(()=>{const n=sceneBlocks.filter(x=>x.sceneId===s.production?.id).length;return n?<span className="block-badge" title={`${n} blocking ${n===1?'issue':'issues'}`}><OctagonAlert size={12}/> {n}</span>:null;})()}</button>)}</div>
         <fieldset className="scene-detail" disabled={disabled||locked||stale}>
           {shot&&<>
             <div className="scene-detail-head">
@@ -244,7 +269,7 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
               <label>Structured draft JSON<textarea className="plan-json" rows={12} value={editJson} onChange={e=>setEditJson(e.target.value)}/></label>}
           </details>
         </fieldset>
-        {shot&&<ShotEditor key={shot.production?.id??selected} scene={shot} draft={draft} library={library} change={shotPatch} disabled={disabled||locked||stale} refine={refineTarget} dialogueOn={config.dialogue}/>}
+        {shot&&<ShotEditor quality={config.quality} focus={focusShot} key={shot.production?.id??selected} blocks={sceneBlocks} scene={shot} draft={draft} library={library} change={shotPatch} disabled={disabled||locked||stale} refine={refineTarget} dialogueOn={config.dialogue}/>}
         {shot&&!locked&&refineOpen&&<form className="form refine-form" onSubmit={(e:FormEvent)=>{e.preventDefault();confirmAi(refinement,'Refine this scene with AI?',[change.trim()?`The AI will follow your instruction for scene ${selected+1}: “${change.trim().slice(0,140)}${change.trim().length>140?'…':''}”`:`You gave no instruction, so the AI will decide what to improve in scene ${selected+1}: pacing, narration, continuity and direction.`,'Sends only this scene and a short summary of the scenes next to it, not the whole plan.','Its length, cast and environment names stay the same. Other scenes and your media are kept.'],'Refine this Scene',()=>void send('generate','Starting scene refinement',{version:seenVersion,scene:selected,change},false));}}>
           <strong>Refine this Scene <small className="muted">(scene {selected+1})</small></strong>
           <small className="muted">{showRoute(refinement)}. Other scenes and your existing media will be kept.</small>
@@ -276,7 +301,7 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
             {draft.environments.length>0&&<div><small className="muted">Places</small>{draft.environments.map(c=><span className="mini-tag" key={c.name} title={c.description}>{c.name}</span>)}</div>}
           </div>}
         </section>
-        {report&&<ReviewV2 draft={draft} report={report} go={(area,id)=>{setTab(area);if(id){const i=draft.scenes.findIndex(s=>s.production?.id===id);if(i>=0)setSelected(i);}}}/>}
+        {report&&<ReviewV2 draft={draft} report={report} go={(area,id,shotId)=>{setTab(area);if(id){const i=draft.scenes.findIndex(s=>s.production?.id===id);if(i>=0)setSelected(i);}showShot(shotId);}}/>}
         <ol className="review-timeline">{draft.scenes.map((s,i)=><li key={i}>
           <span className="num">{i+1}</span>
           <div className="review-card">

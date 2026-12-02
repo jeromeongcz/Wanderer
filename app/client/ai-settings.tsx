@@ -54,6 +54,16 @@ export function AiSettings({routes,limited,refresh}:{routes:Routes;limited:Provi
     });
   }
   useEffect(()=>{request<{configured:boolean;source:string|null}>('/ai/openrouter-key').then(setKeyState).catch(()=>{});},[]);
+  // The providers you actually use load their models by themselves. Listing models sends nothing to the AI and uses no tokens.
+  const [loading,setLoading]=useState<Provider[]>([]);
+  const inUse=[...new Set([saved,...Object.values(routes.overrides)].flatMap(r=>r?[r.provider]:[]))].sort().join(',');
+  useEffect(()=>{
+    for(const p of (inUse?inUse.split(','):[]) as Provider[]){
+      if(catalogs[p])continue;
+      setLoading(list=>[...list,p]);
+      void loadCatalog(p).catch(()=>{}).finally(()=>setLoading(list=>list.filter(x=>x!==p)));
+    }
+  },[inUse]);
   function saveKey(){
     void act('Connecting to OpenRouter',async()=>{
       try{
@@ -119,7 +129,7 @@ export function AiSettings({routes,limited,refresh}:{routes:Routes;limited:Provi
         </div>}
         <label>Model<select aria-label={`${id} model`} value={supported?pick.model:''} disabled={!models?.length||!!busy}
           onChange={e=>setPick(id,{model:e.target.value,effort:'default'})}>
-          <option value="">{models?'Choose a model':'Refresh models first'}</option>
+          <option value="">{models?'Choose a model':loading.includes(id)?'Loading models…':'Refresh models first'}</option>
           {models?.map(m=><option value={m.id} key={m.id}>{m.label} · {m.id}</option>)}
         </select></label>
         <label>Reasoning<select aria-label={`${id} reasoning`} value={pick.effort} disabled={!supported||!!busy} onChange={e=>setPick(id,{...pick,effort:e.target.value})}>
