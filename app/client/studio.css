@@ -633,3 +633,20 @@ dialog.ai-confirm{width:min(480px,calc(100vw - 24px))}
 .visual-tabs>div>.panel,.visual-tabs>div>section.panel{max-width:none;width:100%;margin:0;padding:clamp(14px,2vw,20px)}
 .visual-tabs>div>.panel>h2:first-child{margin-top:0}
 .visual-tabs>p.muted{margin:0 0 18px}
+/* local AI image generation */
+.imagegen-status{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.model-list{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.model-list li{display:flex;gap:12px;align-items:flex-start;border:1px solid var(--border);border-radius:10px;padding:10px 12px}
+.model-list li>div{display:grid;gap:2px;min-width:0}
+.sampling-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+.local-image{max-width:none}
+.imagegen-active{display:grid;gap:8px}
+.imagegen-results h3{margin:4px 0 8px}
+.imagegen-card .library-thumb{aspect-ratio:16/9}
+.imagegen-card .library-thumb img{width:100%;height:100%;object-fit:cover}
+.warn-text{color:var(--warn)}
+.save-box{border-top:1px solid var(--border);padding-top:8px}
+.settings.imagegen-settings{max-width:none;width:100%}
+.local-image,.local-image .form,.local-image fieldset.form{max-width:none;width:100%}
+.local-image .creative-fields{align-items:start;border:0;padding:0}
+.local-image label{align-content:start}

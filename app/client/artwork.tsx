@@ -2,13 +2,15 @@ import { useState } from 'react';
 import { Check, Image, LibraryBig, Plus } from 'lucide-react';
 import { request } from './api.ts';
 import { Progress } from './progress.tsx';
-import type { ArtLayer, Asset, Job, LibraryEntry, Scene } from '../shared/model.ts';
+import { LocalImagePanel } from './imagegen.tsx';
+import type { ArtLayer, Asset, ImageGenResult, ImageGenSettings, Job, LibraryEntry, Scene } from '../shared/model.ts';
 
 const roles=['Background','Character','Foreground layer','Reference sheet','Expression sheet','Action sheet','Motion clip','Other'];
 const presets=['Moonlit Ridge','Mist on the River','Foreground Foliage'];
 const imgUrl=(id:string)=>'/api/assets/'+id;
-export function Artwork({scene,asset,library,layers,job,refresh}:{scene:Scene;asset?:Asset;library:LibraryEntry[];layers:ArtLayer[];job?:Job;refresh:()=>void}){
-  const [whats,setWhats]=useState<'procedural'|'prompt'|'reuse'|'save'>('procedural');
+export function Artwork({scene,asset,library,layers,job,refresh,format,imagegen,jobs}:{scene:Scene;asset?:Asset;library:LibraryEntry[];layers:ArtLayer[];job?:Job;refresh:()=>void;
+  format:string;imagegen:{settings:ImageGenSettings;results:ImageGenResult[]};jobs:Job[]}){
+  const [whats,setWhats]=useState<'procedural'|'ai'|'prompt'|'reuse'|'save'>('procedural');
   const [preset,setPreset]=useState(presets[0]);
   const [seed,setSeed]=useState(138);
   const [prompt,setPrompt]=useState('');
@@ -32,8 +34,8 @@ export function Artwork({scene,asset,library,layers,job,refresh}:{scene:Scene;as
   const path='/scenes/'+scene.id+'/artwork/';
   return <section className="panel artwork-panel" aria-label="Scene artwork tools">
     <div className="line"><div><h2>Artwork &amp; Assets</h2><p className="muted">Create locally, bring in your own illustration, or reuse an approved asset.</p></div>
-      <span className="tag">No provider calls</span></div>
-    <div className="segments">{([['procedural','Local artwork'],['prompt','Image prompt'],['reuse','Reuse asset'],['save','Save to library']] as const)
+      <span className="tag">No AI tokens used</span></div>
+    <div className="segments">{([['procedural','Local artwork'],['ai','Local AI image'],['prompt','Image prompt'],['reuse','Reuse asset'],['save','Save to library']] as const)
       .map(([key,label])=><button key={key} disabled={!!busy} aria-pressed={whats===key} onClick={()=>{setWhats(key);setError('');setFeedback('');}}>{label}</button>)}</div>
     {busy&&<Progress label={busy}/>}
     {feedback&&<p role="status">{feedback}</p>}
@@ -45,6 +47,8 @@ export function Artwork({scene,asset,library,layers,job,refresh}:{scene:Scene;as
       <p className="muted">Changing the seed changes the look. The same seed and preset reuse the prior draft for this scene, with a 24-draft project limit.</p>
       <button className="primary" disabled={!!busy||!!job}>Create local raster</button>
     </form>}
+    {whats==='ai'&&<LocalImagePanel scene={scene} format={format} settings={imagegen.settings} results={imagegen.results} jobs={jobs} library={library}
+      refresh={refresh} setFeedback={setFeedback} setError={setError}/>}
     {whats==='prompt'&&<div className="form"><p>Copy this prompt to your own generator, then use Import Preview. Wanderer won’t send the prompt for you.</p>
       <button disabled={!!busy} onClick={()=>void go<{text:string}>('Preparing artwork prompt',path+'prompt',{},r=>setPrompt(r.text))}>Prepare local prompt</button>
       {prompt&&<label>Prompt<textarea readOnly value={prompt} rows={7} onFocus={e=>e.currentTarget.select()}/></label>}

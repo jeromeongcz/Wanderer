@@ -31,3 +31,9 @@ Deferred: remote access/Tailscale, server management/startup/monitoring, advance
 - [ ] Compose: multitrack, split, per-cut transitions, timeline zoom, composition-level audio mixing, natural-language edits.
 - [ ] Export & Publish: AI metadata generation, rendered thumbnails, authenticated platform publishing.
 - [ ] Server-enforced approval gates in Guided mode.
+
+## Local image generation (feature/local-image-generation)
+Optional, local, free: ComfyUI with Stable Diffusion XL 1.0 and Animagine XL 3.1 only. See [IMAGE-GENERATION.md](IMAGE-GENERATION.md).
+- [x] Milestone 1: ComfyUI connection and settings (loopback only), standard seven-node workflow built in code, SDXL and Animagine prompts, one-scene generation with real progress, targeted cancel, duplicate-job prevention, restart reattach, image validation, drafts with metadata, shared heavy-job lock with the export queue.
+- [ ] Milestone 2 (needs the per-scene asset list): generate asset groups and missing assets, group jobs by model, candidate comparison, large-batch time warning.
+- [ ] Milestone 3: background removal, character consistency (reference images or LoRA), image sequences, layered composition.
