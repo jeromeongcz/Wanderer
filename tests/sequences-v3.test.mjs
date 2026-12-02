@@ -32,3 +32,22 @@ test('sequence generation has its own output schema and legacy contracts still l
   assert.equal(schema(planSchema).sequences,undefined);
   assert.match(buildPrompt({title:'Forest',kind:'Folklore',format:'16:9',premise:'Travel'}, {...configDefault,details:{fields:{'Production plan format':'Sequences'}}},null,null,null,null),/Add sequences to every shot/);
 });
+
+import {planAssets,generationScope} from '../app/server/sequence/assets.mjs';
+test('asset planning reuses equal frames, stays perspective- and version-aware, and targets one failed frame',()=>{
+  const p=verify(forestPlan());
+  const plan=planAssets(p,{budget:7,layered:true});
+  const close=p.scenes[0].production.shots[1],seq=close.sequences.find(s=>s.kind==='character');
+  assert.equal(plan.summary.missing,11);
+  assert.equal(plan.summary.exceedsBudget,true);
+  const [one,...rest]=generationScope(plan,{shotId:close.id,sequenceId:seq.id,frame:2});
+  assert.equal(rest.length,0);assert.equal(one.uses.length,2);
+  assert.match(one.prompt,/right foot passes/);
+  const approved={approved:true,assetId:'artwork',fingerprint:one.fingerprint};
+  assert.equal(generationScope(planAssets(p,{approvedAssets:[approved]}),{sequenceId:seq.id,frame:2}).length,0);
+  seq.perspective='front view';
+  const diff=generationScope(planAssets(p),{sequenceId:seq.id,frame:2})[0];
+  assert.notEqual(diff.fingerprint,one.fingerprint);
+  assert.deepEqual(generationScope(plan,{failedFingerprints:new Set([one.fingerprint])}).map(x=>x.fingerprint),[one.fingerprint]);
+  assert.equal(generationScope(planAssets(p,{quality:'Draft'}),{sequenceId:seq.id}).length,4);
+});
