@@ -15,6 +15,7 @@ export const schedulers=['karras','normal'];
 // SDXL and Animagine work best near 1024 pixels on the long side. All sizes are multiples of 8.
 export const sizes={
   draft:{landscape:[1024,576],portrait:[576,1024],square:[768,768]},
+  standard:{landscape:[1152,648],portrait:[648,1152],square:[896,896]},
   high:{landscape:[1344,768],portrait:[768,1344],square:[1024,1024]},
 };
 export const orientationOf=format=>format==='9:16'?'portrait':format==='1:1'?'square':'landscape';
@@ -22,7 +23,7 @@ export const orientationOf=format=>format==='9:16'?'portrait':format==='1:1'?'sq
 export const shapes=['auto','landscape','portrait','square'];
 export function dimensions(quality,format,kind='background',shape='auto'){
   const row=sizes[quality];
-  if(!row)throw new Error('Choose Draft or High quality.');
+  if(!row)throw new Error('Choose Draft, Standard, or High quality.');
   if(!shapes.includes(shape))throw new Error('Choose a valid picture shape.');
   if(shape!=='auto')return row[shape];
   return row[kind==='character'?'portrait':kind==='object'?'square':orientationOf(format)];
@@ -33,7 +34,7 @@ const limit=(value,low,high,name)=>{
   return value;
 };
 /** Standard seven-node workflow: checkpoint, positive and negative text, empty latent, sampler, VAE decode, PreviewImage. */
-export function buildWorkflow({checkpoint,positive,negative,width,height,seed,steps,cfg,sampler,scheduler,denoise=1}){
+export function buildWorkflow({checkpoint,positive,negative,width,height,seed,steps,cfg,sampler,scheduler,denoise=1,reference=null,pose=null}){
   const flow={
     1:{class_type:'CheckpointLoaderSimple',inputs:{ckpt_name:checkpoint}},
     2:{class_type:'CLIPTextEncode',inputs:{text:positive,clip:['1',1]}},
@@ -44,13 +45,42 @@ export function buildWorkflow({checkpoint,positive,negative,width,height,seed,st
     // PreviewImage writes to ComfyUI's temp folder, so generated files do not pile up in its output folder.
     7:{class_type:'PreviewImage',inputs:{images:['6',0]}},
   };
-  validateWorkflow(flow,{checkpoints:[checkpoint]});
+  if(reference){
+    const {filename,adapter,clip,weight}=reference;
+    if(typeof filename!=='string'||!/^wanderer-ref-[0-9a-f-]{36}\.(png|jpg|webp) \[temp\]$/.test(filename))throw new Error('Reference is not a Wanderer temporary image.');
+    if(typeof adapter!=='string'||!/(^|[\\/])ip-adapter-plus_sdxl_vit-h\.safetensors$/i.test(adapter))throw new Error('Use the SDXL Plus ViT-H adapter.');
+    if(typeof clip!=='string'||!/(^|[\\/])CLIP-ViT-H-14-laion2B-s32B-b79K\.safetensors$/i.test(clip))throw new Error('Use the matching CLIP Vision ViT-H encoder.');
+    limit(weight,.05,1.25,'Reference strength');
+    flow[8]={class_type:'LoadImage',inputs:{image:filename}};
+    flow[9]={class_type:'IPAdapterModelLoader',inputs:{ipadapter_file:adapter}};
+    flow[10]={class_type:'CLIPVisionLoader',inputs:{clip_name:clip}};
+    flow[11]={class_type:'IPAdapterAdvanced',inputs:{model:['1',0],ipadapter:['9',0],image:['8',0],clip_vision:['10',0],
+      weight,weight_type:'linear',combine_embeds:'concat',start_at:0,end_at:1,embeds_scaling:'V only'}};
+    flow[5].inputs.model=['11',0];
+  }
+  if(pose){
+    if(!/^wanderer-pose-[0-9a-f-]{36}\.(png|jpg|webp) \[temp\]$/.test(pose.filename)||!poseModel(pose.model))throw new Error('Use a local pose guide and an installed SDXL OpenPose ControlNet.');
+    limit(pose.strength,.1,1,'Pose strength');
+    let next=reference?12:8;
+    const image=String(next++);
+    flow[image]={class_type:'LoadImage',inputs:{image:pose.filename}};
+    const hint=pose.detect?String(next++):image;
+    if(pose.detect)flow[hint]={class_type:'OpenposePreprocessor',inputs:{image:[image,0],detect_body:'enable',detect_hand:'disable',detect_face:'disable',resolution:512}};
+    const loader=String(next++),apply=String(next);
+    flow[loader]={class_type:'ControlNetLoader',inputs:{control_net_name:pose.model}};
+    flow[apply]={class_type:'ControlNetApplyAdvanced',inputs:{positive:['2',0],negative:['3',0],control_net:[loader,0],image:[hint,0],strength:pose.strength,start_percent:0,end_percent:1}};
+    flow[5].inputs.positive=[apply,0];flow[5].inputs.negative=[apply,1];
+  }
+  validateWorkflow(flow,{checkpoints:[checkpoint],reference,pose});
   return flow;
 }
+export const poseModel=name=>typeof name==='string'&&/(?=.*(?:openpose|open.pose))(?=.*(?:sdxl|sd_xl))[^/\\]+\.safetensors$/i.test(name.split(/[\\/]/).at(-1));
 const expectedTypes=['CheckpointLoaderSimple','CLIPTextEncode','CLIPTextEncode','EmptyLatentImage','KSampler','VAEDecode','PreviewImage'];
-export function validateWorkflow(flow,{checkpoints}){
+export function validateWorkflow(flow,{checkpoints,reference=null,pose=null}){
   const ids=Object.keys(flow??{});
-  if(ids.length!==7||ids.some((id,i)=>flow[id].class_type!==expectedTypes[i]))throw new Error('The image workflow must be the standard seven-node text-to-image graph.');
+  const expect=[...expectedTypes,...(reference?['LoadImage','IPAdapterModelLoader','CLIPVisionLoader','IPAdapterAdvanced']:[]),
+    ...(pose?['LoadImage',...(pose.detect?['OpenposePreprocessor']:[]),'ControlNetLoader','ControlNetApplyAdvanced']:[])];
+  if(ids.length!==expect.length||ids.some((id,i)=>id!==String(i+1)||flow[id].class_type!==expect[i]))throw new Error(reference?'The reference workflow must use the validated local graph.':'The image workflow must use the standard seven-node text-to-image graph.');
   const [load,pos,neg,latent,sampler,decode,save]=ids.map(id=>flow[id].inputs);
   if(!checkpoints.includes(load.ckpt_name))throw new Error('The selected checkpoint is not installed.');
   if(!models.sdxl.match.test(load.ckpt_name)&&!models.animagine.match.test(load.ckpt_name))throw new Error('Only Stable Diffusion XL and Animagine XL are supported.');
@@ -68,7 +98,7 @@ export function validateWorkflow(flow,{checkpoints}){
   if(!samplers.includes(sampler.sampler_name))throw new Error('Unsupported sampler.');
   if(!schedulers.includes(sampler.scheduler))throw new Error('Unsupported scheduler.');
   const link=(value,id)=>Array.isArray(value)&&value[0]===id;
-  if(!link(pos.clip,'1')||!link(neg.clip,'1')||!link(sampler.model,'1')||!link(sampler.positive,'2')||!link(sampler.negative,'3')||!link(sampler.latent_image,'4')||!link(decode.samples,'5')||!link(decode.vae,'1')||!link(save.images,'6'))
+  if(!link(pos.clip,'1')||!link(neg.clip,'1')||!link(sampler.model,reference?'11':'1')||!link(sampler.positive,pose?ids.at(-1):'2')||!link(sampler.negative,pose?ids.at(-1):'3')||!link(sampler.latent_image,'4')||!link(decode.samples,'5')||!link(decode.vae,'1')||!link(save.images,'6'))
     throw new Error('The workflow connections are invalid.');
   return true;
 }

@@ -1,0 +1,72 @@
+# Wanderer: automated sequence-based production V3
+
+Goal: topic → approved creative plan → timed scenes, shots and parallel sequences → local asset generation and preparation → automatic animation and audio → review → native HyperFrames MP4. Manual layer placement, rigging and keyframes are not part of the supported default workflow.
+
+## Baseline and compatibility
+- Main audited at `270f63f`: its complete tracked tree matches retained Creative Studio V2 at `26ee2524`. Keep the five Creative Studio workspaces, structured plan, job/provider routing, approval and legacy production path.
+- Backup `backup/visuals-animation-v2` verified at `fe81786`. Do not merge it wholesale. Preserve project/media storage; old shots need no new fields unless sequence planning is requested.
+- Selectively evaluate the backup's library and versioned asset metadata, matte pipeline, IP-Adapter bridge, layer transforms, preset/pose playback, camera and parallax, dialogue and Rhubarb/Flite timing, output freshness and HyperFrames layers. Do not restore the previous editor hierarchy. Two-joint IK and attachments are optional; full-body rigging and mesh deformation are out of scope.
+- Use existing ComfyUI jobs where supported; validate installed components before dispatch. No automatic model downloads, paid providers, or silent fallback. Use deterministic local planning/calculation and one heavy worker.
+
+## Milestones and branch sequence
+| Milestone | Branch | Acceptance |
+|---|---|---|
+| 0: baseline (P0-01–04) | feature/production-v3-foundation | Audit, compatibility and selective-reuse contract |
+| 1: planning (CS-01–17) | feature/comprehensive-creative-planning | Preserve Creative Studio; edit and validate timed shot sequences; eight- and 60-second contracts |
+| 2: assets (AP-01–06) | feature/sequence-asset-planning | Requirements, reusable sources, deterministic prompts, budgets, granular scopes |
+| 3: proof | minimum Phase 3, 4, 5, 6 and 8 work | Real eight-second Forest Journey MP4; stop for user review |
+| 4: visuals (VG-01–06, VP-01–05) | feature/visual-sequence-generation, feature/sequence-asset-preparation | Validate ComfyUI workflows, consistent ordered poses, transparency preparation, repair and versioning |
+| 5: animation/audio (AN-01–07, AU-01–04) | feature/automatic-sequence-animation, feature/production-audio-sync | Automatic shot composition, deterministic playback, camera, FX and synchronized dialogue/audio |
+| 6: interface/export (UI-01–05, EX-01–04) | feature/production-v3-interface, feature/sequence-composition-export | Simple Visuals/Animation paths, progress, native export, validation |
+| 7: reliability (QA-01–06) | feature/production-v3-validation | M1 measurements, compatibility, recovery, version gates, and a representative 60-second playable production |
+
+Integrate sequentially into `feature/prompt-driven-production`; final PR to main only after the review gate. Never self-merge. Preserve the Creative Studio V2 roadmap; the backed-up Visuals and Animation V2 roadmap is historical.
+
+### Review gate
+Forest Journey: 5s full-body tracking shot followed by a 3s upper-body close-up; same traveler/outfit, rightward gait and phase, lantern and forest lighting, multiple scrolling depth planes, procedural fog and continuous narration. Verify actual HyperFrames MP4, frame count/decode, visible gait and background motion, camera cut and identity continuity. Measure art and rendering latency separately. If a live ComfyUI host is unavailable, use real prepared artwork to test assembly; explicitly leave image generation unverified. Stop after delivering the sample. Feature acceptance and artistic sign-off are separate.
+
+### Progress
+- Verified main and backup trees, retained architecture and development boundaries. No project or media migration in this milestone.
+- Local ComfyUI is not reachable on the current cloud host; Mac mini test remains open. No provider calls.
+- Planning slice: added optional `Advanced production brief → Production → Production plan format → Shot sequences` and editable timed sequences inside Scene & Shot Planning. Existing plans remain on the standard path. Server tests validate eight- and 60-second fixtures, approval, and draft preservation when a provider response is incomplete. Live planning providers and bounded continuation for larger plans are not yet verified.
+- Asset-planning slice: deterministic frame counts/prompts, approved-fingerprint matching, reuse by compatible perspective and guidance, and scope/failed-frame selection. These are local planning functions, not yet the app's ComfyUI generation controls.
+- Review gate: [Forest Journey benchmark](benchmarks/sequence-v3/README.md) produced a verified eight-second HyperFrames MP4 using prepared transparent poses and authored layers. The benchmark composes and moves them without manual keyframes; production-agnostic placements, in-app generation/retry/assembly/export wiring, real ComfyUI generation, and M1 timing remain open. Stopped for user review; milestones 4–7 have not started.
+
+## V3 application implementation and acceptance
+
+The end-to-end path is available as **Shot sequences (V3 preview)** in the production brief. Standard Creative Studio V2 projects keep their existing workflow. Verify and approve the creative plan, then use Visuals → Generate Visuals → Prepare Assets → Review Artwork. In Animation, prepare audio, preview and approve the shots. Compose & Refine uses the approved creative order; approve the composition before native MP4 export.
+
+| Milestone | Verified implementation | Acceptance still open |
+|---|---|---|
+| 0–2 | Retained Creative Studio V2; timed, structured sequences; editable shot sequence plans; deterministic scoped asset counts, prompt compilation and compatible reuse | Live creative-provider validation, bounded plan continuation, and additional planning UI refinements |
+| 3 | Reproducible eight-second Forest Journey proof with prepared raster artwork and native export | Live ComfyUI proof and artistic review |
+| 4 | Project/scene/shot/sequence/frame generation and missing-only retry through existing ComfyUI queue; prepared PNG import; alpha checks/crop versions; frame approval and old-version selection; reference-conditioned IP-Adapter graph with explicit preflight | Actual SDXL/Animagine/IP-Adapter on Mac; ControlNet/OpenPose and automatic segmentation for complex backgrounds; richer pose-consistency tools |
+| 5 | Automatic layer placement, frame sequences and held images, compatible phase continuity, camera/2D parallax, local motion adjustments, procedural effects; timed English narration, identity-linked dialogue cues, caption timing, WAV/MP3 assignment and ducking | Independent character-specific synthesized voice profiles, live non-English phonetic detection, and production-quality automatic face/hand/object attachments. Three-shape speaker-matched phoneme binding exists when properly aligned assets are supplied; no verified facial-generation or lip-sync demo in V3 |
+| 6 | Opt-in Visuals and Animation workspaces; playback and scrub; responsive preview; saved shot/composition approvals; native queued MP4 and SRT; stale exports distinguished from current versions | Further optional V3 timeline editing, advanced editors, and broader import/audio/device coverage |
+| 7 | 60-second native app-path proof with six scenes, 12 shots, 11 shared prepared image assets, 1,440 frames, English local audio and captions. Automated regression suite, typecheck/build and desktop/mobile browser checks | Real topic-to-video run on live provider and ComfyUI, local M1 generation/render timing, and artistic sign-off |
+
+The 60-second benchmark uses already authored artwork behind a test-only ComfyUI protocol fixture; it is real video, **not** a live diffusion or live text-provider run. It exercises the actual persistence, approvals, sequence compositor and HyperFrames queue. Exact output reuse, decode verification, and stale-result gating are part of the benchmark. Full requirements are not signed off while the hardware and capability rows above remain open. No paid API, provider fallback, or automatic model installation is introduced.
+
+See [benchmark and operator instructions](benchmarks/sequence-v3/README.md).
+
+## V3 follow-through (implementation pass; live acceptance deferred)
+
+- **Planning:** Long opt-in sequence plans use at most three requests on the same selected AI route. Each batch has an exact duration/scene allocation; no draft is replaced until the whole result validates. The planning timeline exposes parallel track lanes and selectable timing controls.
+- **Visuals:** A single character frame can use an imported pose map or extract a guide using OpenPose. The local SDXL ControlNet graph can run with the existing identity-conditioning branch. Candidate preparation can use an installed ComfyUI background-removal model for complex artwork. Technical frame comparison reports duplicate digests and large crop-height differences, not visual similarity.
+- **Animation and audio:** Optional character-relative anchors for face, expression, mouth and prop layers, with per-pose overrides and preview/export parity. Characters can select individual installed English Flite voices. Imported dialogue can use optional offline Rhubarb phonetic recognition; supported aligned mouth art is still required.
+- **Scope:** Timeline inspection and timing corrections are available without regenerating images. Landmark/hand tracking, automatic face and prop landmark extraction, language-independent speech accuracy, and a full nonlinear editor are not implemented. Nothing here establishes artistic quality or makes local tools or supported models available on a particular host.
+- **Verification later:** Live Codex/Claude/OpenRouter and ComfyUI, model dependencies, hardware timings, desktop/mobile playback, full integration and real video/quality acceptance remain queued for a separate pass.
+
+Local optional components: [ComfyUI ControlNet nodes](https://github.com/Comfy-Org/ComfyUI/blob/master/nodes.py), [OpenPose preprocessor](https://github.com/comfyorg/comfyui-controlnet-aux/blob/main/node_wrappers/openpose.py), [ComfyUI background removal](https://github.com/Comfy-Org/ComfyUI/blob/master/comfy_extras/nodes_bg_removal.py). Use a compatible installed SDXL pose ControlNet whose filename identifies both OpenPose and SDXL; nothing is installed automatically. For local phonetic analysis, put Rhubarb on PATH or set `WANDERER_RHUBARB_PATH`.
+
+## Local character performance follow-through
+- **Tracking:** Analyze approved character frames with explicitly provisioned, offline MediaPipe Face, Hand or Pose Landmarker models. Face, mouth and hand attachments follow the selected parent frame. Missing points hide tracked overlays for that frame rather than jumping to an unrelated point. Frame changes make saved analysis stale. Manual anchors are retained as an alternative.
+- **Mouth artwork:** The shared preview/export renderer draws aligned closed, open and rounded patches from face landmarks and sampled artwork colors. Supports timed speech and takes no LLM or image credits. This is a stylized procedural overlay, not generated realistic mouth textures; manually authored mouth layers take precedence.
+- **Continuity:** Compare tracked joint positions and mouth anchors between frames, and facial proportions and sampled colors for the same character across analyzed shots. The report flags differences for review, not biometric identification or automatic artistic approval.
+- **Multilingual speech:** Filipino, Cebuano, and Taglish can select a configured local Piper file or eSpeak NG voice. Which languages and voices actually work depends on the locally supplied model; nothing is bundled or automatically downloaded. eSpeak NG provides direct phoneme timing from the same audio synthesis pass. Piper can use optional Rhubarb analysis; imported recordings still work. No silent engine or language fallback.
+- **Verification still deferred:** Live landmark model inference, voice pronunciation and mouth-art quality on generated assets, actual Mac setup/performance, and the full end-to-end run.
+
+### Local setup (optional)
+Use [MediaPipe Tasks](https://ai.google.dev/edge/mediapipe/solutions/guide) and Pillow in a local Python environment. Set `WANDERER_VISION_PYTHON` to that Python if needed, and set one or more of `WANDERER_FACE_MODEL`, `WANDERER_HAND_MODEL` and `WANDERER_POSE_MODEL` to local task-model paths. Use **Review Artwork → Analyze approved frames locally** or **Animation → Automatic face and hand tracking** on a selected character sequence. Generated mouth artwork needs the face model and a dialogue sequence for the same character. Occluded, small, or highly stylized features may not be detected.
+
+Set `WANDERER_SPEECH_FILIPINO`, `WANDERER_SPEECH_CEBUANO`, or `WANDERER_SPEECH_TAGLISH` to `piper:/absolute/path/voice.onnx` (requires the matching `.onnx.json` file and [Piper](https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/CLI.md)), or to `espeak:<installed-voice>` if your [eSpeak NG build](https://github.com/espeak-ng/espeak-ng/blob/master/docs/languages.md) offers a suitable voice. For Piper's optional Rhubarb analysis set `WANDERER_PIPER_PHONETICS=1`. Set `WANDERER_SPEECH_PYTHON` to the local Piper environment's Python if needed. eSpeak uses its local dynamic library, optionally set by `WANDERER_ESPEAK_LIBRARY`. English continues to use Flite.

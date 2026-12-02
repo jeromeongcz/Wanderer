@@ -9,12 +9,13 @@ const FIRST=['Approve the creative plan in Creative Studio first.','Every scene 
  *  3 Export & Publish     <- the composition is approved for the current timeline
  * Going back is always allowed. Rules live here so the browser cannot skip them.
  */
-export function createGates({store,publish,creative,motion,timeline}){
+export function createGates({store,publish,creative,motion,timeline,sequences=null}){
   const {get,all,run}=store;
   store.exec(`CREATE TABLE IF NOT EXISTS compose_approvals (
     project_id TEXT PRIMARY KEY REFERENCES projects(id), version INTEGER NOT NULL, approved INTEGER NOT NULL)`);
   function status(id){
     const plan=creative.read(id).approved!=null;
+    if(sequences?.has(id)){const {visuals,compose}=sequences.approvalStatus(id);return {plan,visuals,compose};}
     const scenes=timeline.selected(id);
     const visuals=plan&&scenes.length>0&&scenes.every(s=>{
       if(!s.asset_id)return false;
@@ -35,6 +36,7 @@ export function createGates({store,publish,creative,motion,timeline}){
     if(step>allowed)throw err(409,FIRST[allowed]);
   }
   function approveCompose(id,body){
+    if(sequences?.has(id)){sequences.approveComposition(id);return status(id);}
     const s=status(id);
     if(!s.visuals)throw err(409,FIRST[1]);
     const version=timeline.read(id).version;
@@ -42,7 +44,7 @@ export function createGates({store,publish,creative,motion,timeline}){
     run('INSERT INTO compose_approvals VALUES (?,?,?) ON CONFLICT(project_id) DO UPDATE SET version=excluded.version,approved=excluded.approved',id,version,Date.now());
     publish();return status(id);
   }
-  function revokeCompose(id){run('DELETE FROM compose_approvals WHERE project_id=?',id);publish();return status(id);}
+  function revokeCompose(id){if(sequences?.has(id)){sequences.revokeComposition(id);return status(id);}run('DELETE FROM compose_approvals WHERE project_id=?',id);publish();return status(id);}
   const list=()=>Object.fromEntries(all('SELECT id FROM projects').map(p=>[p.id,{...status(p.id),max:maxStep(p.id)}]));
   return {status,maxStep,requireStep,approveCompose,revokeCompose,list};
 }

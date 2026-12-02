@@ -228,7 +228,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     const seed=item.seed+index,label=models[item.model].label;
     const meta={model:item.model,label,kind:item.kind,quality:item.quality,seed,width:info.width,height:info.height,steps:item.steps,cfg:item.cfg,
       sampler:item.sampler,scheduler:item.scheduler,positive:item.positive,negative:item.negative,seconds,promptId,comfyVersion:version,alpha:info.alpha,
-      name:item.name,flags:item.kind==='character'&&!info.alpha?['Has a background (not transparent)']:[],
+      name:item.name,...(item.sequenceKey?{sequenceKey:item.sequenceKey,needsAlpha:item.transparent}:{}),flags:item.kind==='character'&&!info.alpha?['Has a background (not transparent)']:[],
       rights:`Generated locally with ${label}. Check the model license before publishing.`};
     try{
       tx(()=>{
@@ -241,7 +241,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       });
     }catch(e){await rm(file,{force:true}).catch(()=>{});throw e;}
     // Characters and objects are made on a plain backdrop; by default a transparent copy is made right away. The original is kept.
-    if(item.transparent&&item.kind!=='background'&&!info.alpha){
+    if(!item.sequenceKey&&item.transparent&&item.kind!=='background'&&!info.alpha){
       try{await removeBackground(key);}
       catch(e){
         if(!(e instanceof ImageGenError))throw e;
@@ -284,8 +284,22 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
             try{
               await listener.opened;
               if(!resumed){
+                let reference=null,pose=null;
+                if(item.reference){
+                  setProgress(job,total,offset,label+' · preparing local reference');
+                  const {asset,mime,...options}=item.reference;
+                  const ext={'image/png':'png','image/jpeg':'jpg','image/webp':'webp'}[mime];
+                  const filename=await comfy.uploadReference(await readFile(join(media,asset)),mime,'wanderer-ref-'+promptId+'.'+ext,controller.signal);
+                  reference={...options,filename};
+                }
+                if(item.pose){
+                  const {asset,mime,...options}=item.pose;
+                  const ext={'image/png':'png','image/jpeg':'jpg','image/webp':'webp'}[mime];
+                  setProgress(job,total,offset,label+' · preparing pose guide');
+                  pose={...options,filename:await comfy.uploadReference(await readFile(join(media,asset)),mime,'wanderer-pose-'+promptId+'.'+ext,controller.signal)};
+                }
                 const workflow=buildWorkflow({checkpoint:item.checkpoint,positive:item.positive,negative:item.negative,width:item.width,height:item.height,
-                  seed:item.seed+c,steps:item.steps,cfg:item.cfg,sampler:item.sampler,scheduler:item.scheduler});
+                  seed:item.seed+c,steps:item.steps,cfg:item.cfg,sampler:item.sampler,scheduler:item.scheduler,reference,pose});
                 setProgress(job,total,offset,`${label} · queued in ComfyUI`);
                 await submitSafely({comfy,workflow,promptId,clientId,signal:controller.signal});
               }
@@ -373,7 +387,16 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     let health,found;
     try{health=await comfy.health();found=await comfy.checkpoints();}
     catch(e){throw e instanceof ImageGenError?e:err(503,'ComfyUI is not reachable.','unreachable');}
+    const extras=items.some(item=>item.reference||item.pose)?await comfy.extras():null;
     for(const item of items){
+      if(item.reference){
+        if(!extras?.referenceNodes||!extras.ipadapterModel||!extras.clipVision)throw err(409,'A referenced image needs the IP-Adapter Advanced nodes and matching SDXL ViT-H models. No unconditioned generation was started.','missing_reference_nodes');
+        Object.assign(item.reference,{adapter:extras.ipadapterModel,clip:extras.clipVision});
+      }
+      if(item.pose){
+        if(!extras?.poseGraph||!extras.poseModel||item.pose.detect&&!extras.poseNode)throw err(409,'Pose guidance needs an installed SDXL OpenPose ControlNet, and the OpenPose preprocessor if using a photo. No unconditioned job was started.','missing_pose_nodes');
+        item.pose.model=extras.poseModel;
+      }
       item.checkpoint=found[item.model];
       if(!item.checkpoint)throw err(409,`${models[item.model].label} is not installed in ComfyUI. Wanderer never downloads models automatically.`,'no_model');
     }
@@ -409,6 +432,52 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       throw err(409,`This will generate ${plan.images} images${plan.estimateSeconds?` (about ${Math.max(1,Math.round(plan.estimateSeconds/60))} minutes)`:''} and keep this Mac busy. Confirm to continue.`,'confirm_required');
     const started=await startJob(plan.items,{name:`Local images · ${plan.assets.length} asset${plan.assets.length===1?'':'s'}`});
     return {...started,images:plan.images,estimateSeconds:plan.estimateSeconds};
+  }
+
+  async function generateSequences(project,rows,{confirm=false}={}){
+    if(!rows.length)throw err(409,'No missing frames match this selection.','nothing');
+    if(rows.length>120)throw err(409,'Generate up to 120 selected images at a time. Choose a smaller scope.','scope_size');
+    if(rows.length>3&&!confirm)throw err(409,'Confirm before generating '+rows.length+' images locally.','confirm_required');
+    const s=settings(),quality=s.quality;
+    const items=rows.map(row=>{
+      const kind=['character','expression','face','mouth'].includes(row.role)?'character':row.role==='object'?'object':'background';
+      const model=s.roleDefaults[kind];
+      const assetRefs=row.refs.map(id=>get(`SELECT a.id,a.mime,a.bytes FROM library_entries l JOIN assets a ON a.id=l.asset_id
+        WHERE l.id=? AND l.approved IS NOT NULL`,id));
+      if(row.refs.length&&(!assetRefs.every(x=>x&&['image/png','image/jpeg','image/webp'].includes(x.mime)&&x.bytes<=16*1024*1024)))
+        throw err(409,'An approved visual reference is missing or incompatible.','reference_missing');
+      const reference=assetRefs[0]?{asset:assetRefs[0].id,mime:assetRefs[0].mime,weight:.65}:null;
+      const [width,height]=dimensions(quality,project.format,kind);
+      const positive=(row.alpha?'Single isolated subject on a uniform untextured backdrop, clean edges. ':'')+row.prompt;
+      if(positive.length>4000||row.negative.length>4000)throw err(400,'Shorten the identity or visual guidance to fit the local model prompt limit.');
+      return {sceneId:row.sceneId,requirementId:null,sequenceKey:row.fingerprint,name:row.name,model,quality,kind,positive,negative:row.negative,
+        width,height,seed:randomInt(1,2**32),transparent:row.alpha,count:1,reference,pose:row.pose??null,...checkSampling(s.models[model],models[model].label)};
+    }).sort((a,b)=>modelIds.indexOf(a.model)-modelIds.indexOf(b.model));
+    return startJob(items,{name:'Sequence visuals · '+items.length+' images'});
+  }
+
+  async function segmentFrame(bytes,signal){
+    const comfy=client(),extras=await comfy.extras();
+    if(!extras.matteGraph||!extras.bgRemovalModel)throw err(409,'Install a compatible ComfyUI background-removal model and its nodes, or import a transparent PNG.','missing_matte_nodes');
+    const promptId=randomUUID(),clientId=randomUUID();
+    const filename=await comfy.uploadReference(bytes,'image/png','wanderer-ref-'+promptId+'.png',signal);
+    const workflow={
+      1:{class_type:'LoadImage',inputs:{image:filename}},
+      2:{class_type:'LoadBackgroundRemovalModel',inputs:{bg_removal_name:extras.bgRemovalModel}},
+      3:{class_type:'RemoveBackground',inputs:{image:['1',0],bg_removal_model:['2',0]}},
+      4:{class_type:'MaskToImage',inputs:{mask:['3',0]}},
+      5:{class_type:'PreviewImage',inputs:{images:['4',0]}},
+    };
+    const listener=comfy.listen({promptId,clientId,onProgress:()=>{}});
+    try{
+      await listener.opened;signal.throwIfAborted();
+      await submitSafely({comfy,workflow,promptId,clientId,signal});
+      const outcome=await watchSafely({comfy,promptId,clientId,signal,listener});
+      if(outcome.status!=='completed')throw err(502,'ComfyUI did not complete background removal.','matte_failed');
+      const {images}=await comfy.result(promptId);
+      if(!images.length)throw err(502,'ComfyUI did not return a subject mask.','no_mask');
+      return await comfy.fetchImage(images[0]);
+    }finally{listener.close();}
   }
 
   /** Restart recovery: reattach to a job ComfyUI is still running (or already finished); otherwise mark it interrupted. */
@@ -496,7 +565,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     run("UPDATE imagegen_results SET state='discarded' WHERE id=?",r.id);
     publish();return {id:r.id};
   }
-  return {status,saveSettings,settings,prompt,generate,batch,planBatch,recover,use,unuse,discard,removeBackground,results,jobIds,
+  return {status,saveSettings,settings,prompt,generate,generateSequences,segmentFrame,batch,planBatch,recover,use,unuse,discard,removeBackground,results,jobIds,
     cancel(id){const t=active.get(id);if(!t)return false;t.controller.abort(err(409,'Cancelled.','cancelled'));return true;},
     async close(){closing=true;const tasks=[...active.values()];for(const t of tasks)t.controller.abort();await Promise.allSettled(tasks.map(t=>t.promise));},
   };

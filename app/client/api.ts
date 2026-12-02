@@ -16,6 +16,10 @@ export function uploadSound(scene:string,slot:string,file:File,onProgress:(done:
   return transfer('/scenes/'+scene+'/sound/import/'+slot,file,mime,['audio/wav','audio/mpeg'],
     'Choose a WAV or MP3 file under 128 MB.',onProgress);
 }
+export function uploadSequenceFrame(project:string,key:string,file:File,onProgress:(done:number,total:number)=>void){
+  if(file.size>32*1024*1024)return Promise.reject(new Error('Choose a PNG under 32 MB.'));
+  return transfer('/projects/'+project+'/sequences/import/'+key,file,'image/png',['image/png'],'Choose a prepared PNG.',onProgress);
+}
 function transfer(path:string,file:File,mime:string,allowed:string[],message:string,onProgress:(done:number,total:number)=>void){
   return new Promise<void>((resolve,reject)=>{
     if (!allowed.includes(mime)||file.size>128*1024*1024||file.size<16) {

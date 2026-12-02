@@ -41,8 +41,8 @@ export function EnhancedBrief({value,factual,disabled,onChange}:{value:BriefDeta
       </select></label>}
       {Object.entries(briefGroups).map(([name,keys])=><details key={name} className="soft-details"><summary>{name}</summary>
         <div className="direction-grid">{keys.map(k=><label key={k}>{k}{k==='Local generation time preference'?' (minutes)':k==='Preferred scene duration'?' (seconds)':k==='Asset generation budget'?' (new images)':''}
-          <input type="text" inputMode={numeric.has(k)?'numeric':undefined} maxLength={numeric.has(k)?5:800}
-            value={details.fields[k]??''} onChange={e=>onChange({...details,fields:{...details.fields,[k]:e.target.value}})}/>
+          {k==='Production plan format'?<select value={details.fields[k]??''} onChange={e=>onChange({...details,fields:{...details.fields,[k]:e.target.value}})}><option value="">Standard shot plan</option><option value="Sequences">Shot sequences (V3 preview)</option></select>:<input type="text" inputMode={numeric.has(k)?'numeric':undefined} maxLength={numeric.has(k)?5:800}
+            value={details.fields[k]??''} onChange={e=>onChange({...details,fields:{...details.fields,[k]:e.target.value}})}/>}
         </label>)}</div>
       </details>)}
     </fieldset>

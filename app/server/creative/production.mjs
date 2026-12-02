@@ -1,3 +1,4 @@
+import { sequencesSchema, validateSequences } from './sequences.mjs';
 import { createHash } from 'node:crypto';
 import { CreativeError } from './providers.mjs';
 import { artFields, assetKinds, briefGroups, cameraMoves, capabilities, identityFields, motionFields, referenceUses, scriptFields, shotFields, subjectActions } from '../../shared/creative-v2.ts';
@@ -34,6 +35,7 @@ const keyValues=keys=>array(shape({key:choice(keys),value:str}));
 const motionSchema=shape({subjectId:str,capability:choice(capabilities),action:choice(subjectActions),entranceSeconds:number,start:number,end:number,exitSeconds:number,intensity:number,speed:number,loop:boolean,fields:keyValues(motionFields)});
 export const shotSpecSchema=shape({id:str,title:str,seconds:integer,fields:keyValues(shotFields),characterIds:array(str),objectIds:array(str),camera:choice(cameraMoves),dialogue:array(shape({speakerId:str,line:str})),motions:array(motionSchema),assets:array(shape({kind:choice(assetKinds),name:str})),reuseIds:array(str),style:keyValues(artFields)});
 export const productionSchema=shape({id:str,objective:str,emotion:str,style:keyValues(artFields),shots:array(shotSpecSchema)});
+export const sequenceProductionSchema=shape({...productionSchema.properties,shots:array(shape({...shotSpecSchema.properties,sequences:sequencesSchema}))});
 const identitySchema=keys=>shape({id:str,fields:keyValues(keys),referenceUses:array(choice(referenceUses))});
 export const expandedProfile=(kind,base)=>shape({...base.properties,identity:identitySchema(identityFields[kind])});
 export const extendedPlan=base=>shape({...base,schemaVersion:{type:'integer',enum:[2]},script:keyValues(scriptFields),props:array(shape({id:str,name:str,description:str,fields:keyValues(identityFields.object),referenceUses:array(choice(referenceUses))})),artDirection:shape({fields:keyValues(artFields)}),continuity:str});
@@ -58,11 +60,12 @@ function motion(x,seconds,subjects){
     entranceSeconds:num(v.entranceSeconds,0,start,'entrance duration'),start,end,exitSeconds:num(v.exitSeconds,0,seconds-end,'exit duration'),
     intensity:num(v.intensity,0,100,'intensity'),speed:num(v.speed,.1,8,'speed'),loop:bool(v.loop,'loop'),fields:asFields(v.fields,motionFields,'motion')};
 }
-export function validateShot(raw,cast,props){
+export function validateShot(raw,cast,props,options={}){
   const v=obj(raw,'shot'), seconds=num(v.seconds,1,600,'shot duration');
   if(!Number.isInteger(seconds))bad('Shot duration must be a whole number of seconds.');
   const characterIds=ids(v.characterIds??[],'shot character',cast),objectIds=ids(v.objectIds??[],'shot prop',props);
-  return {id:ident(v.id,'shot'),title:text(v.title,100,'shot title',true),seconds,fields:asFields(v.fields,shotFields,'shot'),
+  const sequences=validateSequences(v.sequences,{seconds,characters:characterIds,objects:objectIds,...options});
+  return {...(sequences===undefined?{}:{sequences}),id:ident(v.id,'shot'),title:text(v.title,100,'shot title',true),seconds,fields:asFields(v.fields,shotFields,'shot'),
     characterIds,objectIds,camera:pick(v.camera??'Static',cameraMoves,'camera movement'),
     dialogue:list(v.dialogue??[],12,'shot dialogue',x=>({speakerId:ids([obj(x,'dialogue').speakerId],'dialogue speaker',characterIds)[0],line:text(x.line,500,'shot dialogue',true)})),
     motions:list(v.motions??[],16,'motions',x=>motion(x,seconds,[...characterIds,...objectIds])),
@@ -70,7 +73,7 @@ export function validateShot(raw,cast,props){
     reuseIds:ids(v.reuseIds??[],'reusable asset'),style:asFields(v.style,artFields,'shot override')};
 }
 const distinct=(values,label)=>{if(new Set(values).size!==values.length)bad('Duplicate '+label+' IDs.');};
-export function validateProduction(raw,plan,{namespace='legacy',sceneLinks=[],baseline=null,ai=false,requireV2=false,allowTimingMismatch=false}={}){
+export function validateProduction(raw,plan,{namespace='legacy',sceneLinks=[],baseline=null,ai=false,requireV2=false,allowTimingMismatch=false,requireSequences=false}={}){
   if(raw.schemaVersion!==undefined&&raw.schemaVersion!==2)bad('Unsupported creative plan schema version.');
   if(requireV2&&raw.schemaVersion!==2)bad('The provider did not return a V2 production plan.');
   const upgrade=(profiles,source,kind)=>profiles.map((p,i)=>({...p,identity:source[i]?.identity?identity(source[i].identity,kind,ai):freshIdentity(kind,p.name,namespace)}));
@@ -87,13 +90,14 @@ export function validateProduction(raw,plan,{namespace='legacy',sceneLinks=[],ba
       id:fallbackId(id,'shot:0'),title:'Main shot',seconds:s.seconds,characterIds:cast,camera:'Static',
       fields:{Objective:s.beat,Framing:s.shot,'Image generation instructions':s.art,'Ambient audio':s.audio,Transition:s.transition},
     }]}:obj(raw.scenes[i].production,'scene production');
-    const shots=list(v.shots,24,'shots',x=>validateShot(x,cast,props.map(p=>p.id)),1);
+    const shots=list(v.shots,24,'shots',x=>validateShot(x,cast,props.map(p=>p.id),{editing:allowTimingMismatch,complete:requireSequences,environment:environments.find(e=>e.name===s.environment)?.identity.id}),1);
     if(!allowTimingMismatch&&shots.reduce((a,b)=>a+b.seconds,0)!==s.seconds)bad('Shot lengths must add up to the scene duration for '+s.title+'.');
     return {...s,production:{id:ident(ai&&matches.length===1&&matches[0]?.production?.id?matches[0].production.id:v.id,'scene'),objective:text(v.objective??'',600,'scene objective'),emotion:text(v.emotion??'',400,'scene emotion'),
       style:asFields(v.style,artFields,'scene override'),shots}};
   });
   distinct(scenes.map(s=>s.production.id),'scene');
   distinct(scenes.flatMap(s=>s.production.shots.map(x=>x.id)),'shot');
+  distinct(scenes.flatMap(s=>s.production.shots.flatMap(x=>x.sequences?.map(q=>q.id)??[])),'sequence');
   return {...plan,characters,environments,schemaVersion:2,script:asFields(raw.script,scriptFields,'script structure'),props,
     artDirection:raw.artDirection?spec(raw.artDirection,artFields,ai):blank(),continuity:text(raw.continuity??'',1800,'continuity'),scenes};
 }
@@ -148,6 +152,7 @@ export function targetedRefinement(request, draft, config){
     const props=draft.props.map(x=>({id:x.id,name:x.name}));
     return {process:'shot',schema:shotSpecSchema,prompt:intro+'Refine only this shot. Preserve ID, duration, existing asset references and script. Use key/value arrays for direction fields. '+JSON.stringify({shot,cast:names,props,objective:scene.production.objective,instruction}),
       payload:r,apply(raw){const q=validateShot({...obj(raw,'shot result'),id:shot.id,seconds:shot.seconds,reuseIds:shot.reuseIds,dialogue:shot.dialogue},names.map(x=>x.id),props.map(x=>x.id));
+        if(shot.sequences!==undefined)q.sequences=shot.sequences;
         q.fields.Narration=shot.fields.Narration??'';
         return {...draft,scenes:draft.scenes.map(s=>s===scene?{...s,production:{...s.production,shots:s.production.shots.map(x=>x===shot?q:x)}}:s)};}};
   }

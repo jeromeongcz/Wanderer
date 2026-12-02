@@ -58,16 +58,16 @@ export function captionCues(text,seconds,phones){
     return {start,end,text};
   });
 }
-export function runSpeech(text,signal){
+export function runSpeech(text,signal,voice="cmu_us_slt"){
   return (async()=>{
     const cwd=await mkdtemp(join(tmpdir(),'wanderer-speech-'));
     try{
       const timeout=AbortSignal.any([signal,AbortSignal.timeout(15_000)]);
       await new Promise((resolve,reject)=>{
         const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>/^(PATH|HOME|LANG|LC_[A-Z]+|TMPDIR|SystemRoot)$/.test(k)));
-        const child=spawn('python3',[flite,cwd],{cwd,env,signal:timeout,stdio:['pipe','ignore','ignore']});
+        const child=spawn('python3',[flite,cwd,voice],{cwd,env,signal:timeout,stdio:['pipe','ignore','ignore']});
         child.once('error',()=>reject(err(503,'Local Flite is unavailable. Import a finished voice track instead.')));
-        child.once('close',code=>code===0?resolve():reject(err(503,'Local Flite could not synthesize this line. Check the Flite voice installation.')));
+        child.once('close',code=>code===0?resolve():reject(err(503,'Local Flite could not synthesize this line. Install the selected Flite voice or assign an imported recording.')));
         child.stdin.on('error',()=>{});child.stdin.end(text);
       });
       const [bytes,info]=await Promise.all([readFile(join(cwd,'voice.wav')),readFile(join(cwd,'speech.json'),'utf8')]);

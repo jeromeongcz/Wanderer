@@ -1,0 +1,44 @@
+import { CreativeError } from './providers.mjs';
+import { sequenceKinds, sequenceMethods } from '../../shared/sequences.ts';
+
+const str={type:'string'}, number={type:'number'}, boolean={type:'boolean'};
+const choice=list=>({type:'string',enum:[...list]});
+const properties={id:str,name:str,kind:choice(sequenceKinds),subjectId:str,track:str,start:number,end:number,speed:number,loop:boolean,hold:boolean,
+  method:choice(sequenceMethods),perspective:str,description:str,action:str,positive:str,negative:str,alpha:boolean,
+  poses:{type:'array',items:str},frameHint:{type:'integer'},continuity:str,reuseKey:str};
+export const sequencesSchema={type:'array',items:{type:'object',properties,required:Object.keys(properties),additionalProperties:false}};
+const bad=m=>{throw new CreativeError(400,m,'validation');};
+
+export function validateSequences(raw,{seconds,characters=[],objects=[],environment='',complete=false,editing=false}){
+  if(raw===undefined&&!complete)return undefined;
+  if(!Array.isArray(raw)||raw.length>32||(complete&&!raw.length))bad('A sequence plan needs 1–32 sequences per shot.');
+  const out=raw.map(input=>{
+    if(!input||typeof input!=='object'||Array.isArray(input))bad('Invalid sequence.');
+    const text=(k,max)=>{const v=input[k];if(typeof v!=='string'||v.length>max||v.includes('\0'))bad('Invalid sequence '+k+'.');return v.trim();};
+    const number=(k,min,max)=>{const v=input[k];if(!Number.isFinite(v)||v<min||v>max)bad('Invalid sequence '+k+'.');return v;};
+    const bool=k=>{if(typeof input[k]!=='boolean')bad('Invalid sequence '+k+'.');return input[k];};
+    const id=text('id',80),name=text('name',100),kind=text('kind',24),method=text('method',24),subjectId=text('subjectId',80),track=text('track',60);
+    if(!/^[\w-]+$/.test(id)||!track||(!editing&&!name)||!sequenceKinds.includes(kind)||!sequenceMethods.includes(method))bad('Invalid sequence identity, category, track or method.');
+    const audio=['narration','dialogue','music','ambience','sound'].includes(kind);
+    if(!editing&&method!=='unsupported'&&audio!==(method==='audio'))bad('Audio and visual sequence methods are not interchangeable.');
+    const members=['character','expression','face','mouth','dialogue'].includes(kind)?characters:kind==='object'?objects:['background','midground','foreground','environment'].includes(kind)?[environment]:[];
+    if((subjectId&&!members.includes(subjectId))||(!editing&&!subjectId&&['character','expression','face','mouth','dialogue','object'].includes(kind)))bad('Unknown or missing sequence subject: '+name+'.');
+    const start=number('start',0,seconds),end=number('end',start,seconds),speed=number('speed',.1,8),frameHint=number('frameHint',0,24);
+    if(start===end||!Number.isInteger(frameHint))bad('Sequences need positive duration and a whole frame suggestion.');
+    if(!Array.isArray(input.poses)||input.poses.length>24)bad('Invalid ordered pose list.');
+    const poses=input.poses.map(x=>{if(typeof x!=='string'||!x.trim()||x.length>200||x.includes('\0'))bad('Invalid sequence pose.');return x.trim();});
+    const description=text('description',500);
+    if(!editing&&(!description||(method==='frames'&&poses.length<2)))bad('Describe each sequence and include at least two states for multi-image playback.');
+    return {id,name,kind,subjectId,track,start,end,speed,loop:bool('loop'),hold:bool('hold'),method,perspective:text('perspective',160),description,
+      action:text('action',160),positive:text('positive',650),negative:text('negative',400),alpha:bool('alpha'),poses,frameHint,continuity:text('continuity',400),reuseKey:text('reuseKey',80)};
+  });
+  if(!editing){
+    const tracks=new Map();
+    for(const seq of out){const track=tracks.get(seq.track)??[];track.push(seq);tracks.set(seq.track,track);}
+    for(const [name,track] of tracks){
+      track.sort((a,b)=>a.start-b.start);
+      if(track.some((s,i)=>i>0&&s.start<track[i-1].end))bad('Overlapping sequences on track '+name+'. Use separate tracks for independent action.');
+    }
+  }
+  return out;
+}

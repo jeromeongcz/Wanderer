@@ -1,3 +1,5 @@
+import {wantsSequences} from '../shared/sequences.ts';
+import {SequenceProduction} from './sequence-production.tsx';
 import { AiConfirmDialog } from './ai-confirm.tsx';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
@@ -211,9 +213,10 @@ export function Studio() {
   // Actual completion comes from the server's gate rules: approved plan; every scene has media and approved motion; approved composition; a finished full render.
   const gate=(project&&state.gates[project.id])||{plan:false,visuals:false,compose:false,max:0};
   const stepDone=project?[gate.plan,gate.visuals,gate.compose,
-    state.exports.some(e=>e.project_id===project.id&&e.state==='completed'&&!e.options.sceneId)]:[false,false,false,false];
+    state.exports.some(e=>e.project_id===project.id&&e.state==='completed'&&!e.options.sceneId&&!e.sequenceStale)]:[false,false,false,false];
   // A step opens only when every earlier step is approved; going back is always allowed.
   const canOpen=(i:number)=>!!project&&(i<=project.step||i<=gate.max);
+  const sequenceWorkspace=wantsSequences(state.creative[project?.id??'']?.config.details?.fields);
   const readyScenes=scenes.filter(s=>{const m=state.motion[s.id];return !!byScene(s)&&!!m&&m.approved!=null&&!m.stale;}).length;
   const composeApprove=(on:boolean)=>{if(project)void action(on?'Approving composition':'Withdrawing approval',()=>request('/projects/'+project.id+'/compose/'+(on?'approve':'revoke'),{version:state.timelines[project.id]?.version??0}));};
   const online=connected&&!fetching;
@@ -394,7 +397,8 @@ export function Studio() {
           <button className="add-scene" onClick={()=>setDialog('scene')} disabled={!online||!!pending}><Plus size={23}/> Add Scene</button></div>
           {transfer?.scene===scene?.id&&transfer&&<div className="import-progress"><Progress label={transfer.done===transfer.total?'Saving imported asset':'Uploading selected preview'} done={transfer.done===transfer.total?null:transfer.done} total={transfer.total}/></div>}
           </>}
-          {project.step===1&&<div className="visual-tabs">
+          {project.step===1&&sequenceWorkspace&&<SequenceProduction key={project.id} project={project} scenes={scenes} assets={state.assets} jobs={state.jobs} refresh={()=>refresh.current()} online={online}/>}
+          {project.step===1&&!sequenceWorkspace&&<div className="visual-tabs">
             <div className="plan-tabs visual-tabbar" role="tablist" aria-label="Visuals and animation workspaces">{vtabs.map(([id,label,Icon,caption])=>
               <button key={id} role="tab" aria-selected={vtab===id} aria-pressed={vtab===id} onClick={()=>setVtab(id)}><span className="plan-tab-icon"><Icon size={16}/></span><span className="plan-tab-text"><small>{caption}</small>{label}</span></button>)}</div>
             {!scene&&vtab!=='approve'&&<p className="muted">Select or add a scene above to work on it.</p>}
@@ -411,19 +415,20 @@ export function Studio() {
             <div hidden={vtab!=='approve'}><SceneApproval scenes={scenes} asset={byScene} motion={state.motion} sound={state.sound} current={scene?.id}
               select={setSelectedScene} openTab={setVtab}/></div>
           </div>}
-          {project.step===2&&<CompositionReview scenes={scenes} timeline={state.timelines[project.id]} motion={state.motion} sound={state.sound}
+          {project.step===2&&sequenceWorkspace&&<SequenceProduction key={project.id+':compose'} reviewOnly project={project} scenes={scenes} assets={state.assets} jobs={state.jobs} refresh={()=>refresh.current()} online={online}/>}
+          {project.step===2&&!sequenceWorkspace&&<CompositionReview scenes={scenes} timeline={state.timelines[project.id]} motion={state.motion} sound={state.sound}
             assets={state.assets} planSeconds={state.creative[project.id]?.config.duration} exports={state.exports.filter(e=>e.project_id===project.id)}
             current={scene?.id} select={setSelectedScene} gate={gate}/>}
-          {project.step===2&&<TimelineEditor key={project.id} project={project} scenes={scenes} scene={scene} assets={state.assets}
+          {project.step===2&&!sequenceWorkspace&&<TimelineEditor key={project.id} project={project} scenes={scenes} scene={scene} assets={state.assets}
             data={state.timelines[project.id]} select={setSelectedScene} refresh={()=>refresh.current()} editVisual={()=>jump(1)} openCreative={()=>jump(0)}/>}
           {project.step>=2&&<ExportPanel key={project.id+':'+project.step} project={project} scenes={scenes} exports={state.exports}
             globalBusy={!online} refresh={()=>refresh.current()} timelineVersion={state.timelines[project.id]?.version} previewOnly={project.step===2}/>}
           {project.step===3&&<PublishKitPanel key={project.id} project={project} scenes={scenes} assets={state.assets} saved={state.publish[project.id]}
             plan={state.creative[project.id]} exports={state.exports} refresh={()=>refresh.current()}/>}
           {project.step===1&&<StepBar icon={Film} step={2} title="Visuals & Animation" work={work}
-            status={scenes.length?`${readyScenes} of ${scenes.length} scene${scenes.length===1?'':'s'} ready`:'No scenes yet'}
+            status={sequenceWorkspace?(gate.visuals?'Sequence shots approved':'Review sequence artwork and shots'):scenes.length?`${readyScenes} of ${scenes.length} scene${scenes.length===1?'':'s'} ready`:'No scenes yet'}
             back={{label:'Creative Studio',onClick:()=>jump(0)}}
-            actions={<button type="button" className="plan-bar-save" disabled={!scene||!!busyScene||!!transfer||!online} title={scene?'Import a picture or clip for the selected scene':'Select a scene first'} onClick={()=>choose(scene)}><Upload size={15}/> Import Preview</button>}
+            actions={!sequenceWorkspace&&<button type="button" className="plan-bar-save" disabled={!scene||!!busyScene||!!transfer||!online} title={scene?'Import a picture or clip for the selected scene':'Select a scene first'} onClick={()=>choose(scene)}><Upload size={15}/> Import Preview</button>}
             next={{label:'Continue to Compose and Refine',onClick:()=>jump(2),disabled:!!pending||!online||!canOpen(2),title:canOpen(2)?undefined:gateMessages[1]}}/>}
           {project.step===2&&<StepBar icon={Layers} step={3} title="Compose and Refine" work={work}
             status={gate.compose?'Composition approved':`${scenes.length} scene${scenes.length===1?'':'s'} · not approved yet`}

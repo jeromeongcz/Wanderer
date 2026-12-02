@@ -1,3 +1,5 @@
+import { cutSequences } from '../shared/sequences.ts';
+import { SequencePlan } from './sequence-plan.tsx';
 import { useRef, useState } from 'react';
 import type { Draft, Shot } from '../shared/creative.ts';
 import { artFields, assetKinds, cameraMoves, capabilities, motionFields, newId, newScene, newShot, resolvedStyle, scriptFields, shotFields, speakingSeconds, subjectActions, timedShots, wordCount } from '../shared/creative-v2.ts';
@@ -30,7 +32,7 @@ function drag(from:number,move:(to:number)=>void,ref:{current:number|null},reado
     onDragOver:(e:React.DragEvent)=>{if(!readonly&&ref.current!=null)e.preventDefault();},
     onDragEnd:()=>{ref.current=null;},onDrop:(e:React.DragEvent)=>{if(readonly||ref.current==null)return;e.preventDefault();const i=ref.current;ref.current=null;move(i);}};
 }
-const cloneScene=(s:Shot):Shot=>({...structuredClone(s),title:s.title.slice(0,92)+' (copy)',production:s.production?{...structuredClone(s.production),id:newId(),shots:s.production.shots.map(q=>({...structuredClone(q),id:newId()}))}:newScene(s.seconds)});
+const cloneScene=(s:Shot):Shot=>({...structuredClone(s),title:s.title.slice(0,92)+' (copy)',production:s.production?{...structuredClone(s.production),id:newId(),shots:s.production.shots.map(q=>({...structuredClone(q),id:newId(),sequences:cutSequences(q.sequences,0,q.seconds,true)}))}:newScene(s.seconds)});
 export function ScriptDetails({draft,change,disabled,dialogueOn,refine}:{draft:Draft;change:Edit;disabled:boolean;dialogueOn:boolean;refine?:(t:RefineTarget)=>void}){
   const dragging=useRef<number|null>(null);
   const [selection,setSelection]=useState<{sceneId:string;start:number;end:number;text:string}|null>(null);
@@ -117,7 +119,7 @@ export function ShotEditor({scene,draft,library,change,disabled,refine,dialogueO
     <Selection options={cast} value={cast.filter(c=>scene.characters.includes(c.name)).map(c=>c.id)} label="Scene cast" onChange={ids=>{
       const names=cast.filter(c=>ids.includes(c.id)).map(c=>c.name);
       change({characters:names,dialogue:scene.dialogue.filter(x=>names.includes(x.speaker)),production:{...p,shots:p.shots.map(q=>({...q,characterIds:q.characterIds.filter(x=>ids.includes(x)),
-        dialogue:q.dialogue.filter(x=>ids.includes(x.speakerId)),motions:q.motions.filter(x=>ids.includes(x.subjectId)||q.objectIds.includes(x.subjectId))}))}});
+        dialogue:q.dialogue.filter(x=>ids.includes(x.speakerId)),sequences:q.sequences?.filter(x=>!x.subjectId||!q.characterIds.includes(x.subjectId)||ids.includes(x.subjectId)),motions:q.motions.filter(x=>ids.includes(x.subjectId)||q.objectIds.includes(x.subjectId))}))}});
     }}/>
     <StyleOverrides base={base} value={p.style} onChange={style=>patch({style})} label="Scene style"/>
     <button type="button" disabled={p.shots.length>=24} onClick={()=>shots([...p.shots,newShot(3)])}>Add shot</button>
@@ -126,26 +128,27 @@ export function ShotEditor({scene,draft,library,change,disabled,refine,dialogueO
       return <li className="script-card" key={q.id} {...drag(i,from=>shots(reorder(p.shots,from,i)),dragging,disabled)}>
         <div className="line"><strong>Shot {i+1} · {q.title}</strong><small>{start}s to {end}s</small></div>
         <div className="inline"><Rank index={i} count={p.shots.length} move={j=>shots(reorder(p.shots,i,j))}/>
-          <button type="button" disabled={p.shots.length>=24} onClick={()=>shots([...p.shots.slice(0,i+1),{...structuredClone(q),id:newId(),title:q.title.slice(0,92)+' (copy)'},...p.shots.slice(i+1)])}>Duplicate shot</button>
+          <button type="button" disabled={p.shots.length>=24} onClick={()=>shots([...p.shots.slice(0,i+1),{...structuredClone(q),id:newId(),sequences:cutSequences(q.sequences,0,q.seconds,true),title:q.title.slice(0,92)+' (copy)'},...p.shots.slice(i+1)])}>Duplicate shot</button>
           <button type="button" disabled={q.seconds<2||p.shots.length>=24} onClick={()=>{
             const a=Math.floor(q.seconds/2),b=q.seconds-a;
-            shots([...p.shots.slice(0,i),{...q,seconds:a,motions:trimMotion(q,a)},{...structuredClone(q),id:newId(),title:q.title.slice(0,90)+' · part 2',seconds:b,dialogue:[],fields:{...q.fields,Narration:''},motions:trimMotion(q,b)},...p.shots.slice(i+1)]);
+            shots([...p.shots.slice(0,i),{...q,seconds:a,motions:trimMotion(q,a),sequences:cutSequences(q.sequences,0,a)},{...structuredClone(q),id:newId(),title:q.title.slice(0,90)+' · part 2',seconds:b,dialogue:[],fields:{...q.fields,Narration:''},motions:trimMotion(q,b),sequences:cutSequences(q.sequences,a,q.seconds,true)},...p.shots.slice(i+1)]);
           }}>Split shot</button>
           <button type="button" disabled={p.shots.length===1} onClick={()=>setConfirm(q.id)}>Remove shot</button>
         </div>
         {confirm===q.id&&<div className="message"><p>Remove this shot from the plan?</p><button type="button" onClick={()=>{shots(p.shots.filter(x=>x.id!==q.id));setConfirm('');}}>Confirm removal</button><button type="button" onClick={()=>setConfirm('')}>Keep shot</button></div>}
         <div className="direction-grid"><label>Shot title<input maxLength={100} value={q.title} onChange={e=>edit(q.id,{title:e.target.value})}/></label>
-          <label>Shot duration<input type="number" min={1} max={600} value={q.seconds} onChange={e=>{const seconds=Math.max(1,Math.min(600,Math.round(Number(e.target.value)||1)));edit(q.id,{seconds,motions:trimMotion(q,seconds)});}}/></label>
+          <label>Shot duration<input type="number" min={1} max={600} value={q.seconds} onChange={e=>{const seconds=Math.max(1,Math.min(600,Math.round(Number(e.target.value)||1)));edit(q.id,{seconds,motions:trimMotion(q,seconds),sequences:cutSequences(q.sequences,0,seconds)});}}/></label>
           <label>Camera movement<select value={q.camera} onChange={e=>edit(q.id,{camera:e.target.value as ShotSpec['camera']})}>{cameraMoves.map(a=><option key={a}>{a}</option>)}</select></label></div>
         <details className="soft-details"><summary>Composition, camera and audio directions</summary><Fields keys={shotFields} value={q.fields} onChange={fields=>edit(q.id,{fields})}/>
-          <Selection label="Shot characters" options={cast.filter(c=>scene.characters.includes(c.name))} value={q.characterIds} onChange={characterIds=>edit(q.id,{characterIds,dialogue:q.dialogue.filter(x=>characterIds.includes(x.speakerId)),motions:q.motions.filter(x=>characterIds.includes(x.subjectId)||q.objectIds.includes(x.subjectId))})}/>
-          <Selection label="Shot props" options={props} value={q.objectIds} onChange={objectIds=>edit(q.id,{objectIds,motions:q.motions.filter(x=>objectIds.includes(x.subjectId)||q.characterIds.includes(x.subjectId))})}/>
+          <Selection label="Shot characters" options={cast.filter(c=>scene.characters.includes(c.name))} value={q.characterIds} onChange={characterIds=>edit(q.id,{characterIds,sequences:q.sequences?.filter(x=>!q.characterIds.includes(x.subjectId)||characterIds.includes(x.subjectId)),dialogue:q.dialogue.filter(x=>characterIds.includes(x.speakerId)),motions:q.motions.filter(x=>characterIds.includes(x.subjectId)||q.objectIds.includes(x.subjectId))})}/>
+          <Selection label="Shot props" options={props} value={q.objectIds} onChange={objectIds=>edit(q.id,{objectIds,sequences:q.sequences?.filter(x=>!q.objectIds.includes(x.subjectId)||objectIds.includes(x.subjectId)),motions:q.motions.filter(x=>objectIds.includes(x.subjectId)||q.characterIds.includes(x.subjectId))})}/>
           {q.dialogue.map((d,j)=><div className="inline" key={j}><label>Shot speaker<select value={d.speakerId} onChange={e=>edit(q.id,{dialogue:q.dialogue.map((x,k)=>k===j?{...x,speakerId:e.target.value}:x)})}>
             {cast.filter(x=>q.characterIds.includes(x.id)).map(x=><option value={x.id} key={x.id}>{x.name}</option>)}</select></label>
             <label>Shot dialogue<input maxLength={500} value={d.line} onChange={e=>edit(q.id,{dialogue:q.dialogue.map((x,k)=>k===j?{...x,line:e.target.value}:x)})}/></label>
             <button type="button" onClick={()=>edit(q.id,{dialogue:q.dialogue.filter((_,k)=>k!==j)})}>Remove shot line</button></div>)}
           {dialogueOn&&q.characterIds.length>0&&<button type="button" disabled={q.dialogue.length>=12} onClick={()=>edit(q.id,{dialogue:[...q.dialogue,{speakerId:q.characterIds[0]!,line:'New dialogue'}]})}>Add shot dialogue</button>}
         </details>
+        <SequencePlan seconds={q.seconds} items={q.sequences??[]} subjects={[...subjects,...draft.environments.flatMap(x=>x.name===scene.environment&&x.identity?[{id:x.identity.id,name:x.name}]:[])]} change={sequences=>edit(q.id,{sequences})}/>
         <MotionForm shot={q} subjects={subjects} change={part=>edit(q.id,part)}/>
         <StyleOverrides label="Shot style" base={resolvedStyle(base,p.style,{})} value={q.style} onChange={style=>edit(q.id,{style})}/>
         <details className="soft-details"><summary>Shot-specific assets · {q.assets.length}</summary>

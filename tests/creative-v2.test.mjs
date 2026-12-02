@@ -178,3 +178,31 @@ test('locked identity and art direction cannot be overwritten in a single save',
   d.body.draft.artDirection.fields['Color palette']='Red';
   assert.equal((await x.doc(id,'draft',{version:2,draft:d.body.draft})).status,400);
 });
+
+test('opt-in sequence planning uses one structured request and rejects an incomplete response without overwriting the saved plan',async t=>{
+  const {forestPlan}=await import('../benchmarks/sequence-v3/plan.mjs');
+  let calls=0;
+  const x=await setup(t,async (_route,prompt,schema)=>{
+    assert.match(prompt,/Add sequences to every shot/);
+    assert.ok(schema.properties.scenes.items.properties.production.properties.shots.items.properties.sequences);
+    const result=forestPlan();
+    if(++calls===2)delete result.scenes[0].production.shots[1].sequences;
+    return {result};
+  });
+  const id=(await x.project()).body.id;
+  assert.equal((await x.call('/ai/routes',routes)).status,200);
+  const cfg={...configDefault,duration:8,details:{research:'disabled',fields:{'Production plan format':'Sequences'}}};
+  assert.equal((await x.doc(id,'config',{version:0,config:cfg})).status,200);
+  const first=await x.doc(id,'generate',{version:1});
+  await x.wait(first.body.id,'completed');
+  const saved=(await x.state()).creative[id];
+  assert.equal(saved.draft.scenes[0].production.shots[1].sequences.length,9);
+  assert.equal(calls,1);
+  const second=await x.doc(id,'generate',{version:saved.version,force:true});
+  await x.wait(second.body.id,'failed');
+  assert.deepEqual((await x.state()).creative[id].draft,saved.draft);
+  const approved=await x.doc(id,'approve',{version:saved.version});
+  assert.equal(approved.status,200,JSON.stringify(approved.body));
+  await x.restart();
+  assert.deepEqual((await x.state()).creative[id].draft,saved.draft);
+});

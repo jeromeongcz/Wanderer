@@ -73,6 +73,10 @@ const timeStamp=(seconds)=>{
 export function subtitleFile(timeline){
   const cues=[];
   for(const s of timeline){
+    if(s.sequence){
+      for(const c of s.sequence.cues)if(c.text.trim()&&c.end>c.start)cues.push({start:s.start+c.start,end:s.start+c.end,text:c.text.replace(/[<>\r\n]/g,' ').trim()});
+      continue;
+    }
     const snd=s.sound,voice=snd?.tracks.find(t=>t.slot==='voice');
     if(!snd?.spec.captions||!voice)continue;
     for(const c of voice.captions){
@@ -112,6 +116,15 @@ export async function renderNative(snapshot,{dir,media,signal,progress}){
     const s=snapshot.scenes[i],prefix='s'+i;
     const shot={seconds:s.seconds,kind:s.asset?.mime.startsWith('video/')?'video':'raster',art:{},cast:[],foreground:[],
       mediaStart:s.mediaStart??0,motion:{...s.motion,seconds:s.seconds},sound:s.sound?structuredClone(s.sound):undefined};
+    if(s.sequence){
+      shot.kind='sequence';shot.sequence=structuredClone(s.sequence);
+      for(const [j,l] of shot.sequence.layers.entries())for(const [k,f] of l.frames.entries()){
+        f.src=await stage(f.asset,prefix+'-seq-'+j+'-'+k);delete f.asset;
+      }
+      for(const [j,t] of shot.sequence.audio.entries()){
+        t.src=await stage(t.asset,prefix+'-seq-audio-'+j);delete t.asset;
+      }
+    }
     if(s.asset){
       const src=await stage(s.asset,prefix+'-main');
       if(shot.kind==='video'){
@@ -158,6 +171,7 @@ export async function renderNative(snapshot,{dir,media,signal,progress}){
   progress('Packaging native HyperFrames');
   const {outputFiles}=await build({stdin:{resolveDir:root,loader:'ts',contents:`
     import {drawMotion} from './app/shared/draw-motion.ts';
+    import {drawSequence} from './app/shared/sequence-frame.ts';
     import {drawEffects} from './app/shared/draw-effects.ts';
     import type {FrameAssets} from './app/shared/draw-motion.ts';
     const canvas=document.getElementById('preview') as HTMLCanvasElement;
@@ -177,15 +191,28 @@ export async function renderNative(snapshot,{dir,media,signal,progress}){
       for(const x of s.foreground)out.foreground.push(await read(x));
       return out;
     }));
+    const sequenceImages=new Map<string,HTMLImageElement>();
+    await Promise.all(sceneData.flatMap(s=>(s.sequence?.layers??[]).flatMap(l=>l.frames.map(async f=>{sequenceImages.set(f.src,await read(f.src));}))));
     const clock={t:0};
     function frame(){
       const t=Math.max(0,Math.min(clock.t,${timed.duration}-1e-6));
       const index=Math.max(0,sceneData.findLastIndex(s=>t+1e-7>=s.start));
       const s=sceneData[index],q=t-s.start;
       ctx.clearRect(0,0,${w},${h});
-      if(s.kind==='raster')drawMotion(ctx,${w},${h},s.motion,loaded[index]!,q);
+      if(s.kind==='sequence'&&s.sequence){
+        drawSequence(ctx,${w},${h},s.sequence,sequenceImages,q);
+        if(${JSON.stringify(snapshot.options.captions)}==='embedded'){
+          const text=s.sequence.cues.filter(c=>q>=c.start&&q<c.end).map(c=>c.text).join(' · ');
+          if(text){
+            const font=Math.round(${h}*.035);ctx.font='600 '+font+'px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
+            const maxW=${w}*.92, capW=Math.min(maxW,ctx.measureText(text).width+font*1.2);
+            const y=${h}*.90;ctx.fillStyle='rgba(0,0,0,.72)';ctx.fillRect((${w}-capW)/2,y-font*.8,capW,font*1.6);
+            ctx.fillStyle='#f8f8f5';ctx.fillText(text,${w}/2,y,maxW-font);
+          }
+        }
+      }else if(s.kind==='raster')drawMotion(ctx,${w},${h},s.motion,loaded[index]!,q);
       else drawEffects(ctx,${w},${h},s.sound,q);
-      if(${JSON.stringify(snapshot.options.transition)}==='Dip to black'){
+      if(${JSON.stringify(snapshot.options.transition)}==='Dip to black'||s.sequence?.transition==='Dip to black'){
         const length=Math.min(.22,s.seconds/3);
         const mask=Math.max(index>0?1-q/length:0,index+1<sceneData.length?1-(s.seconds-q)/length:0,0);
         if(mask>0){ctx.fillStyle='rgba(0,0,0,'+mask+')';ctx.fillRect(0,0,${w},${h});}
@@ -199,6 +226,9 @@ export async function renderNative(snapshot,{dir,media,signal,progress}){
   let mediaMarkup='';
   for(const [i,s] of timed.timeline.entries()){
     if(s.art.video)mediaMarkup+=`<video id="video-${i}" src="${s.art.video}" class="clip picture" data-start="${sec(s.start)}" data-media-start="${sec(s.mediaStart)}" data-duration="${sec(s.seconds)}" data-track-index="1" muted playsinline></video>`;
+    if(s.sequence)for(const [j,t] of s.sequence.audio.entries()){
+      mediaMarkup+=`<audio class="clip" id="sq-${i}-${j}" src="${t.src}" data-start="${sec(s.start+t.start)}" data-media-start="${sec(t.offset)}" data-duration="${sec(Math.min(s.seconds-t.start,t.duration))}" data-track-index="${10+j}" data-volume="${t.gain}"></audio>`;
+    }
     if(s.sound){
       const voice=s.sound.tracks.find(t=>t.slot==='voice');
       for(const t of s.sound.tracks)mediaMarkup+=nativeAudio({...t,voiceDuration:voice?.duration},s.sound.spec,s.seconds,s.start,'s'+i);

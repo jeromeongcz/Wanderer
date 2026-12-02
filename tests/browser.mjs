@@ -161,6 +161,11 @@ try {
   await page.getByRole('button',{name:'Undo draft edit'}).click();
   await page.getByRole('button',{name:'Redo draft edit'}).click();
   assert.equal(await page.getByLabel('Shot title',{exact:true}).nth(1).inputValue(),'Following view');
+  await page.getByText('Sequences & timing · 0',{exact:true}).first().click();
+  const sequences=page.locator('details').filter({has:page.getByText('Sequences & timing · 0',{exact:true})}).filter({has:page.getByRole('button',{name:'Add sequence',exact:true})}).last();
+  await sequences.getByRole('button',{name:'Add sequence',exact:true}).click();
+  await page.getByText('Background · background',{exact:true}).click();
+  await page.getByLabel('Description',{exact:true}).fill('Ancient trees in blue dusk');
   await page.getByRole('button',{name:'Save Scene Draft'}).click();
   await cs.getByRole('tab',{name:/Visual Identity/}).click();
   await page.getByRole('heading',{name:'Project Art Direction'}).waitFor();
