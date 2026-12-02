@@ -49,9 +49,9 @@ export function settingsInput(value){
   return result;
 }
 function bool(value,name){if(typeof value!=='boolean')throw bad('Invalid '+name+'.');return value;}
-function roster(value,name){
+function roster(value,name,workInProgress=false){
   const members=list(value,12,name,x=>{
-    const v=object(x);return {name:string(v.name,70,'name'),description:string(v.description,600,'description')};
+    const v=object(x);return {name:string(v.name,70,'name'),description:string(v.description,600,'description',workInProgress)};
   });
   if(new Set(members.map(m=>m.name)).size!==members.length)throw bad('Use unique '+name+' names.');
   return members;
@@ -82,8 +82,8 @@ function parsed(raw){
 }
 export function validatePlan(raw,config,kind,enforceCount=false,options={}){
   const v=object(parsed(raw));
-  const characters=roster(v.characters,'character');
-  const environments=roster(v.environments,'environment');
+  const characters=roster(v.characters,'character',options.workInProgress);
+  const environments=roster(v.environments,'environment',options.workInProgress);
   const scenes=list(v.scenes,24,'scenes',s=>verifyScene(s,config,kind,characters.map(c=>c.name),environments.map(e=>e.name),options.workInProgress),1);
   // An AI-generated plan must follow the requested scene count; saving a hand-edited draft may change it.
   if(enforceCount&&config.sceneCount>0&&scenes.length!==config.sceneCount)throw bad(`The plan must have exactly ${config.sceneCount} scene${config.sceneCount===1?'':'s'}.`);

@@ -1,3 +1,4 @@
+import { VisualIdentity } from './creative-identity-v2.tsx';
 import { ScriptDetails, ShotEditor } from './creative-story-v2.tsx';
 import type { RefineTarget } from './creative-story-v2.tsx';
 import { emptyVisual, newScene } from '../shared/creative-v2.ts';
@@ -16,8 +17,8 @@ import type { Creative, CreativeConfig, Draft, Provider, Routes, Shot, Source } 
 import { formats } from '../shared/model.ts';
 import type { Job, LibraryEntry, Project } from '../shared/model.ts';
 
-type Tab='research'|'script'|'scenes'|'review';
-const tabs:[Tab,string,typeof Lightbulb][]=[['research','Research & Ideas',Lightbulb],['script','Script Writing',PenLine],['scenes','Scene Planning',Clapperboard],['review','Review & Approval',ClipboardCheck]];
+type Tab='research'|'script'|'scenes'|'identity'|'review';
+const tabs:[Tab,string,typeof Lightbulb][]=[['research','Research & Ideas',Lightbulb],['script','Script Writing',PenLine],['scenes','Scene & Shot Planning',Clapperboard],['identity','Visual Identity',Palette],['review','Review & Approval',ClipboardCheck]];
 const empty:Creative={config:configDefault,draft:null,approved:null,version:0};
 const newSource=():Source=>({id:'S'+crypto.randomUUID().slice(0,8),title:'',url:'',excerpt:'',verified:false});
 const lengths:[number,string][]=[[15,'15 seconds'],[30,'30 seconds'],[45,'45 seconds'],[60,'1 minute'],[90,'1.5 minutes'],[120,'2 minutes'],[180,'3 minutes'],[240,'4 minutes'],[300,'5 minutes']];
@@ -251,6 +252,7 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
         </form>}
       </>}
     </div>
+    <div hidden={tab!=='identity'} className="form">{draft?<VisualIdentity draft={draft} change={setDraft} library={library} disabled={disabled||locked||stale} refine={refineTarget}/>:needDraft}</div>
     <div hidden={tab!=='review'} className="form">
       {!draft?needDraft:<>
         <section className="review-hero">
@@ -319,6 +321,7 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
         <button type="button" className="plan-bar-refine" title="Open the refine form. Nothing is sent to AI until you confirm." aria-expanded={refineOpen} onClick={()=>setRefineOpen(o=>!o)}>Refine this Scene</button>
         <button type="button" className="plan-bar-save" disabled={saveDraftOff} onClick={doSaveDraft}><Check size={15}/> Save Scene Draft</button>
       </>}
+      {tab==='identity'&&draft&&!locked&&<button type="button" className="plan-bar-save" disabled={saveDraftOff} onClick={doSaveDraft}>Save Visual Identity</button>}
       {tab==='review'&&draft&&(locked
         ?<button type="button" className="plan-bar-save" disabled={disabled||stale} onClick={()=>void send('unlock','Unlocking draft',{version:seenVersion})}>Unlock draft for editing</button>
         :<button type="button" className="primary approve-button plan-bar-approve" disabled={disabled||stale||configDirty||draftDirty||!persisted.draft||(fact&&!confirmed)}
