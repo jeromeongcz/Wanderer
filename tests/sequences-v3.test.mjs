@@ -51,3 +51,20 @@ test('asset planning reuses equal frames, stays perspective- and version-aware, 
   assert.deepEqual(generationScope(plan,{failedFingerprints:new Set([one.fingerprint])}).map(x=>x.fingerprint),[one.fingerprint]);
   assert.equal(generationScope(planAssets(p,{quality:'Draft'}),{sequenceId:seq.id}).length,4);
 });
+
+import {assembleShots,frameAt} from '../app/server/sequence/playback.mjs';
+test('assembly preserves gait phase across adjacent compatible shots with frame-accurate, seek-safe timing',()=>{
+  const p=verify(forestPlan()),prepared={};
+  for(const q of p.scenes[0].production.shots)for(const s of q.sequences){
+    if(!['audio','procedural'].includes(s.method))prepared[s.id]={frames:Array.from({length:s.method==='frames'?8:1},(_,i)=>({src:'asset-'+i,duration:s.method==='frames'?.15:8}))};
+  }
+  const [wide,close]=assembleShots(p,prepared);
+  assert.equal(wide.end,5);assert.equal(close.end,8);
+  const character=close.layers.find(x=>x.kind==='character');
+  assert.equal(character.phase,5);
+  assert.equal(frameAt(character,0).src,'asset-1');
+  assert.equal(frameAt(character,3),null);
+  const copy=structuredClone(p);copy.scenes[0].production.shots[1].sequences.find(s=>s.kind==='character').perspective='front view';
+  assert.equal(assembleShots(copy,prepared)[1].layers.find(x=>x.kind==='character').phase,0);
+  assert.throws(()=>assembleShots(p,{}),/Missing prepared frames/);
+});
