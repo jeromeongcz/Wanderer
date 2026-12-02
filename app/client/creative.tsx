@@ -6,7 +6,7 @@ import type { AiAsk } from './ai-confirm.tsx';
 import { AlertTriangle, ArrowLeft, ArrowRight, BookOpen, Camera, Check, ClipboardCheck, Film, Languages, MapPin, Move, Palette, Quote, Route, Shuffle, Users, Volume2, Clapperboard, Lightbulb, PenLine, Settings2, Sparkles, SwatchBook, Clock3, Wand2 } from 'lucide-react';
 import type { FormEvent } from 'react';
 import { request } from './api.ts';
-import { Progress, JobProgress } from './progress.tsx';
+import { Progress, JobProgress, workProps, type Work } from './progress.tsx';
 import { configDefault, factualKinds, genres, looks, languages, sceneCounts } from '../shared/creative.ts';
 import type { Creative, CreativeConfig, Draft, Provider, Routes, Shot, Source } from '../shared/creative.ts';
 import { formats } from '../shared/model.ts';
@@ -25,9 +25,9 @@ function starter(p:Project,c:CreativeConfig):Draft{
       shot:'',art:'',motion:'',transition:'Cut',audio:'',sourceIds:[]}]};
 }
 
-export function CreativePlanner({project,document,routes,limits,active,online,dirtyNotes,refresh,openAI,notes,setFormat,onContinue}:{
+export function CreativePlanner({project,document,routes,limits,active,online,dirtyNotes,refresh,openAI,notes,setFormat,onContinue,work}:{
   project:Project;document:Creative|undefined;routes:Routes;limits:Provider[];active:Job|undefined;
-  online:boolean;dirtyNotes:boolean;refresh:()=>void;openAI:()=>void;notes?:ReactNode;setFormat?:(format:string)=>void;onContinue?:()=>void;
+  online:boolean;dirtyNotes:boolean;refresh:()=>void;openAI:()=>void;notes?:ReactNode;setFormat?:(format:string)=>void;onContinue?:()=>void;work?:Work;
 }){
   const persisted=document??empty;
   const [config,setConfig]=useState<CreativeConfig>(persisted.config);
@@ -267,10 +267,11 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
       </>}
     </div>
     {asking&&<AiConfirmDialog ask={asking.ask} onCancel={()=>setAsking(null)} onConfirm={()=>{const run=asking.run;setAsking(null);run();}}/>}
-    <div className="plan-bar" role="region" aria-label="Creative plan actions"
+    <div className={'plan-bar'+workProps(work??null).className} style={workProps(work??null).style} role="region" aria-label="Creative plan actions"
       title="Generate plan: one request returns the script, storyboard and scene specifications together. Matching drafts are reused locally. Free OpenRouter models run with no output cap from Wanderer; local CLI providers report usage only when available.">
       <span className="plan-action-icon" aria-hidden="true">{tab==='research'?<Wand2 size={18}/>:(()=>{const Icon=tabs[tabIndex]?.[2]??Wand2;return <Icon size={18}/>;})()}</span>
       <span className="plan-bar-titlebox"><small>Step {tabIndex+1}</small><strong className="plan-bar-title">{tab==='research'?'Creative Plan':tabs[tabIndex]?.[1]??'Creative Plan'}</strong></span>
+      {work&&<span className="plan-bar-status work-status">{work.label}{work.value!==undefined&&<strong> {work.value}%</strong>}</span>}
       {tab==='research'&&<><span className="plan-bar-spacer"/><span className="plan-bar-center">
         <span className={'plan-bar-route'+(route?'':' warn')} title="Provider · model · reasoning">{route?`${route.provider} · ${route.model} · ${route.reasoning==='default'?'default':route.reasoning}`:'No route configured'}</span>
         <ul className="plan-bar-ready" aria-label="Before you generate">{([
