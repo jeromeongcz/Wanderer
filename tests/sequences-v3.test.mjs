@@ -85,3 +85,18 @@ test('generic compilation rejects missing frames, keeps a selected shot independ
   assert.equal(wide.effects[0].kind,'fog');
   assert.equal(compileShots(p,plan,frames,{shotId:close.id,allowAudio:true}).length,1);
 });
+
+import {audioKey,mixTracks,bindMouth} from '../app/server/sequence/audio.mjs';
+test('audio preparation keys never depend on shot position, duck only overlapping speech, and bind matching speakers',()=>{
+  const seq={kind:'dialogue',subjectId:'sara',start:0,end:4,description:'Hello.',action:''};
+  assert.equal(audioKey(seq,'English'),audioKey({...seq,start:4,end:8},'English'));
+  assert.notEqual(audioKey(seq,'English'),audioKey({...seq,description:'Goodbye.'},'English'));
+  const speech={kind:'dialogue',subjectId:'sara',start:1,duration:1,phones:[[0,.2,'m'],[.2,.7,'ao'],[.7,1,'ah']]};
+  const tracks=mixTracks([speech,{kind:'ambience',start:0,duration:3}]).filter(t=>t.kind==='ambience');
+  assert.deepEqual(tracks.map(t=>[t.start,t.offset,t.duration]),[[0,0,1],[1,1,1],[2,2,1]]);
+  assert.ok(tracks[1].gain<tracks[0].gain);
+  const layers=[{kind:'mouth',subjectId:'sara',frames:['closed','open','round']},{kind:'mouth',subjectId:'other',frames:['closed','open','round']}];
+  const result=bindMouth({layers},[speech]);
+  assert.deepEqual(result.layers[0].mouthCues.map(x=>x.frame),[0,2,1]);
+  assert.equal(result.layers[1].mouthCues,undefined);
+});

@@ -1,10 +1,11 @@
 export type Crop={x:number;y:number;width:number;height:number;w:number;h:number};
 export type PreparedFrame={src:string;duration:number;crop:Crop;digest:string};
-export type Layer={id:string;kind:string;subjectId:string;start:number;end:number;speed:number;phase:number;loop:boolean;hold:boolean;frames:PreparedFrame[];z:number;index:number;count:number;zoom:number;scroll:number;travel:number;fit:'cover'|'subject'|'overlay'};
+export type Layer={id:string;kind:string;subjectId:string;start:number;end:number;speed:number;phase:number;loop:boolean;hold:boolean;frames:PreparedFrame[];z:number;index:number;count:number;zoom:number;scroll:number;travel:number;fit:'cover'|'subject'|'overlay';mouthCues?:{start:number;end:number;frame:number}[]};
 export type Effect={start:number;end:number;kind:'fog'|'rain'|'snow'|'embers'|'wind';intensity:number};
 export type SequenceShot={id:string;seconds:number;start:number;end:number;layers:Layer[];camera:{pan:number;tilt:number;zoom:number;shake:number;start:number;end:number};effects:Effect[]};
 export function sequenceFrame(layer:Layer,time:number):PreparedFrame|null{
   if(time<layer.start||time>=layer.end)return null;
+  if(layer.mouthCues){const cue=layer.mouthCues.find(c=>time>=c.start&&time<c.end);return layer.frames[cue?.frame??0]??null;}
   let elapsed=(time-layer.start)*layer.speed+layer.phase;
   const total=layer.frames.reduce((t,f)=>t+f.duration,0);
   if(!total)return null;

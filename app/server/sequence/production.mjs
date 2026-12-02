@@ -1,5 +1,7 @@
+import {audioKey,buildAudio,bindMouth,mixTracks} from './audio.mjs';
+import {compileShots} from './assemble.mjs';
 import {createHash,randomUUID} from 'node:crypto';
-import {readFile} from 'node:fs/promises';
+import {readFile,writeFile,rename,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {describeFrame} from './prepare.mjs';
 import {CreativeError} from '../creative/providers.mjs';
@@ -22,6 +24,11 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       original_id TEXT NOT NULL REFERENCES assets(id), asset_id TEXT NOT NULL REFERENCES assets(id),
       geometry TEXT NOT NULL, digest TEXT NOT NULL, created INTEGER NOT NULL,
       PRIMARY KEY(project_id,fingerprint,original_id)
+    );
+    CREATE TABLE IF NOT EXISTS sequence_audio(
+      project_id TEXT NOT NULL REFERENCES projects(id), sequence_id TEXT NOT NULL, key TEXT NOT NULL,
+      asset_id TEXT NOT NULL REFERENCES assets(id), duration REAL NOT NULL, metadata TEXT NOT NULL,
+      created INTEGER NOT NULL, PRIMARY KEY(project_id,sequence_id,key)
     );
     CREATE INDEX IF NOT EXISTS seq_image_candidates ON imagegen_results(project_id,json_extract(meta,'$.sequenceKey')) WHERE state!='discarded';
   `);
@@ -49,7 +56,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     const shots=draft.scenes.flatMap(s=>s.production.shots.map(q=>({id:q.id,sceneId:s.production.id,sceneTitle:s.title,title:q.title,seconds:q.seconds,sequences:q.sequences??[]})));
     const versions=all('SELECT * FROM sequence_frame_versions WHERE project_id=? ORDER BY rowid DESC',id);
     const byVersion=new Map(versions.map(v=>[v.fingerprint+':'+v.original_id,{...v,geometry:JSON.parse(v.geometry)}]));
-    return {project,draft,plan,shots,byKey,bindings,budget,byVersion};
+    return {project,draft,plan,shots,byKey,bindings,budget,byVersion,config};
   }
   function inspect(id){
     const {plan,shots,byKey,bindings,budget,byVersion}=load(id);
@@ -154,7 +161,90 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     });
     publish();return {approved:rows.length};
   }
+  const alphaVersions=r=>new Map([...r.bindings].flatMap(([key,v])=>{
+    const version=r.byVersion.get(key+':'+v.original_id);
+    return version&&v.approved?[[key,{assetId:v.asset_id,...version}]]:[];
+  }));
+  function audioRows(id,loaded,scope){
+    const {shots,config}=loaded;
+    return shots.filter(q=>(!scope.sceneId||q.sceneId===scope.sceneId)&&(!scope.shotId||q.id===scope.shotId)).flatMap(q=>q.sequences.filter(s=>s.method==='audio'&&(!scope.sequenceId||s.id===scope.sequenceId)).map(seq=>{
+      const key=audioKey(seq,config.language);
+      const saved=get('SELECT * FROM sequence_audio WHERE project_id=? AND sequence_id=? AND key=?',id,seq.id,key);
+      return {seq,shot:q,key,saved};
+    }));
+  }
+  async function prepareAudio(id,scope){
+    const loaded=load(id),rows=audioRows(id,loaded,scope??{});
+    const source=scope?.sourceId?get(`SELECT a.* FROM assets a JOIN scenes s ON s.id=a.scene_id WHERE a.id=? AND s.project_id=? AND a.mime IN ('audio/wav','audio/mpeg')`,scope.sourceId,id):null;
+    if(scope?.sourceId&&(!source||!scope.sequenceId||rows.length!==1))throw err(400,'Choose one audio sequence and a WAV or MP3 from this project.');
+    const todo=rows.filter(x=>source||!x.saved);
+    if(!todo.length)throw err(409,'No new timed audio needs preparation.');
+    if(todo.length>100)throw err(409,'Prepare audio for up to 100 cues at a time.');
+    const owner=get('SELECT scene_id FROM creative_scene_keys WHERE project_id=? AND plan_id=? AND present=1',id,todo[0].shot.sceneId);
+    if(!owner)throw err(409,'The audio scene no longer exists.');
+    const job=randomUUID();
+    if(!lock.acquire('sequence-audio',job))throw err(409,'Wait for the current media job to finish.');
+    try{run('INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?,?,?)',job,owner.scene_id,'Prepare sequence audio','running','Preparing timed audio',0,todo.length,Date.now(),Date.now(),null);}
+    catch(e){lock.release(job);throw e;}
+    const controller=new AbortController(),signal=controller.signal;
+    const task={controller,promise:null};active.set(job,task);publish();
+    task.promise=(async()=>{
+      const failures=[];let done=0,saved=0;
+      try{
+        for(const {seq,shot,key} of todo){
+          signal.throwIfAborted();
+          run('UPDATE jobs SET stage=?,updated=? WHERE id=?','Audio · '+seq.name,Date.now(),job);lock.beat(job);publish();
+          let assetId=source?.id, staged=null;
+          try{
+            const result=await buildAudio(seq,loaded.config.language,{input:source?join(media,source.id):null,signal});
+            signal.throwIfAborted();
+            if(result.bytes){
+              assetId=randomUUID();staged=join(media,assetId+'.part');
+              await writeFile(staged,result.bytes,{mode:0o600,flag:'wx'});
+              await rename(staged,join(media,assetId));
+            }
+            const sceneId=get('SELECT scene_id FROM creative_scene_keys WHERE project_id=? AND plan_id=? AND present=1',id,shot.sceneId)?.scene_id;
+            try{
+              tx(()=>{
+                if(result.bytes)run('INSERT INTO assets VALUES (?,?,?,?,?,?)',assetId,sceneId,seq.name+'.wav','audio/wav',result.bytes.length,Date.now());
+                run(`INSERT INTO sequence_audio VALUES (?,?,?,?,?,?,?) ON CONFLICT(project_id,sequence_id,key) DO UPDATE SET
+                  asset_id=excluded.asset_id,duration=excluded.duration,metadata=excluded.metadata,created=excluded.created`,id,seq.id,key,assetId,result.duration,
+                  JSON.stringify({phones:result.phones??[],captions:result.captions??[]}),Date.now());
+              });
+            }catch(e){if(result.bytes)await rm(join(media,assetId),{force:true});throw e;}
+            saved++;
+          }catch(e){
+            if(signal.aborted)throw e;
+            failures.push(String(e.message??'Unable to create local audio.').slice(0,175));
+          }finally{if(staged)await rm(staged,{force:true}).catch(()=>{});}
+          run('UPDATE jobs SET done=?,updated=? WHERE id=?',++done,Date.now(),job);publish();
+        }
+        const detail=failures.length?saved+' ready, '+failures.length+' need attention. '+failures.slice(0,2).join('; '):null;
+        tx(()=>{
+          run('UPDATE jobs SET state=?,stage=?,detail=?,updated=? WHERE id=?',saved?'completed':'failed',saved?'Audio prepared':'Audio not prepared',detail,Date.now(),job);
+          run('INSERT INTO notices VALUES (?,?,?,?,?,0)',randomUUID(),job,saved?'Sequence audio prepared':'Audio preparation failed',detail??saved+' timed audio cues are ready.',Date.now());
+        });
+      }catch(e){
+        run('UPDATE jobs SET state=?,stage=?,detail=?,updated=? WHERE id=?',signal.aborted?'cancelled':'failed',signal.aborted?'Cancelled':'Audio stopped','Completed audio was preserved.',Date.now(),job);
+      }finally{lock.release(job);active.delete(job);publish();exporter?.kick?.();}
+    })();
+    return {id:job};
+  }
+  function compile(id,scope={},loaded=load(id)){
+    const shots=compileShots(loaded.draft,loaded.plan,alphaVersions(loaded),{...scope,allowAudio:true});
+    const audio=audioRows(id,loaded,scope);
+    return shots.map(shot=>{
+      const rows=audio.filter(a=>a.shot.id===shot.id);
+      const raw=rows.map(({seq,saved})=>{
+        if(!saved)throw err(409,'Prepare timed audio for '+seq.name+' before preview or approval.');
+        const {phones,captions}=JSON.parse(saved.metadata);
+        return {id:seq.id,kind:seq.kind,subjectId:seq.subjectId,src:saved.asset_id,start:seq.start,duration:saved.duration,phones,captions};
+      });
+      const cues=loaded.config.captions===false?[]:raw.flatMap(a=>a.captions.map(c=>({start:Math.min(a.start+a.duration,a.start+c.start),end:Math.min(a.start+a.duration,a.start+c.end),text:c.text}))).filter(c=>c.end>c.start);
+      return {...bindMouth(shot,raw),audio:mixTracks(raw).map(({phones:_p,captions:_c,...x})=>x),cues};
+    });
+  }
   function cancel(id){const job=active.get(id);if(!job)return false;job.controller.abort();return true;}
   async function close(){const tasks=[...active.values()];for(const x of tasks)x.controller.abort();await Promise.allSettled(tasks.map(x=>x.promise));}
-  return {load,inspect,generate,prepare,approveFrames,cancel,close,isSequencePlan};
+  return {load,inspect,generate,prepare,approveFrames,prepareAudio,compile,cancel,close,isSequencePlan};
 }
