@@ -35,5 +35,5 @@ Deferred: remote access/Tailscale, server management/startup/monitoring, advance
 ## Local image generation (feature/local-image-generation)
 Optional, local, free: ComfyUI with Stable Diffusion XL 1.0 and Animagine XL 3.1 only. See [IMAGE-GENERATION.md](IMAGE-GENERATION.md).
 - [x] Milestone 1: ComfyUI connection and settings (loopback only), standard seven-node workflow built in code, SDXL and Animagine prompts, one-scene generation with real progress, targeted cancel, duplicate-job prevention, restart reattach, image validation, drafts with metadata, shared heavy-job lock with the export queue.
-- [ ] Milestone 2 (needs the per-scene asset list): generate asset groups and missing assets, group jobs by model, candidate comparison, large-batch time warning.
+- [x] Milestone 2: per-project asset list derived from the plan (editable), generate missing/scene/selected assets grouped by model, candidate comparison and approval linked to the library and Motion Editor layers, large-batch time warning and confirmation, per-image failure retry. Verified with mock ComfyUI and browser checks; a live multi-image batch has not been run.
 - [ ] Milestone 3: background removal, character consistency (reference images or LoRA), image sequences, layered composition.

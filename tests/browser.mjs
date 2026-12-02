@@ -161,11 +161,14 @@ try {
   await page.getByText('1 of 2 scenes have a preview').waitFor();
   await page.locator('.scene-card').getByText('The roots stir').waitFor();
   await page.getByRole('button',{name:/The roots stir/}).click();
+  await page.getByRole('tab',{name:/Scene picture/}).click();
+  await page.getByRole('button',{name:'Local raster preset'}).click();
   await page.getByRole('button',{name:'Create local raster'}).click();
   await page.getByText('2 of 2 scenes have a preview').waitFor();
   await page.locator('.preview img').waitFor();
   await page.waitForFunction(()=>document.querySelector('.preview img')?.naturalWidth===960);
-  await page.getByRole('button',{name:'Save to library',exact:true}).click();
+  await page.getByRole('tab',{name:/Library & layers/}).click();
+  await page.getByRole('button',{name:'Save this picture to the library'}).click();
   await page.getByLabel('Library title').fill('The Moon');
   await page.getByLabel('License or rights note').fill('Original procedural artwork');
   await page.getByRole('button',{name:'Save asset for review'}).click();

@@ -90,3 +90,10 @@ Planning update: AI-PROVIDERS.md specifies three providers, free-only OpenRouter
 - Fixes found only by live generation: characters are generated portrait and as one figure (landscape gave a sheet of views), and character prompts leave out the scene's environment and camera so the plain background is respected.
 - Not verified: other Mac models or GPUs, ComfyUI versions other than 0.43.0, transparent output (none is produced), long batches, and behaviour with other apps competing for memory.
 - Not implemented (Milestone 2 and later): per-scene asset lists, asset groups and “generate missing assets”, multi-image candidate comparison, background removal, character consistency (reference images or LoRA), image sequences and layered composition.
+
+## Local image generation: Milestone 2 evidence
+- Branch: `feature/image-asset-requirements`, stacked on `feature/local-image-generation`. Not merged.
+- Implemented: Assets needed tab (Visuals → Generate), asset list synced from the creative plan with manual edits preserved, batch planning with image count and measured time estimate, confirmation required above 3 images, images grouped by model, failed images recorded and retried without stopping the batch, candidate strip with enlarge, approve (library plus character layer links) and discard.
+- Checks: 25 image tests against the mock ComfyUI (9 new), full `npm test` 62/62, typecheck, build, browser end-to-end.
+- Live batch on this Mac mini (M1, 16 GB), draft size: two images grouped by model, no errors. SDXL temple background 1024×576 took 169 s; Animagine character 576×1024 took 247 s including the model swap; 416 s total. Both saved to the right assets.
+- Not verified: batches larger than two images and the over-3 confirmation against the real ComfyUI.

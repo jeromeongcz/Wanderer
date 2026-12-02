@@ -58,6 +58,15 @@ export function createComfyClient({baseUrl='http://127.0.0.1:8188',fetchImpl=fet
     }
     return {all:names.length,...found};
   }
+  /** What ComfyUI has beyond the two checkpoints, for the Settings system check. Read-only; nothing is installed or changed. */
+  async function extras(){
+    const info=async node=>{const r=await call(`/object_info/${node}`);return r.ok&&r.data?.[node]?r.data[node]:null;};
+    const options=(d,key)=>{const o=d?.input?.required?.[key]?.[0];return Array.isArray(o)?o.filter(x=>typeof x==='string'):[];};
+    const [ipNode,clipNode,rmNode]=await Promise.all([info('IPAdapterModelLoader'),info('CLIPVisionLoader'),info('LoadBackgroundRemovalModel')]);
+    const [ipFiles,clipFiles,rmFiles]=[options(ipNode,'ipadapter_file'),options(clipNode,'clip_name'),options(rmNode,'bg_removal_name')];
+    return {ipadapterNode:!!ipNode,ipadapterModel:ipFiles.find(n=>/ip-adapter-plus_sdxl_vit-h/i.test(n))??null,
+      clipVision:clipFiles.find(n=>/CLIP-ViT-H-14-laion2B/i.test(n))??null,bgRemovalNode:!!rmNode,bgRemovalModel:rmFiles[0]??null};
+  }
   /** The server accepts a client-chosen UUID, so Wanderer always knows which job is its own. */
   async function submit({workflow,promptId,clientId}){
     const r=await call('/prompt',{method:'POST',body:{prompt:workflow,prompt_id:promptId,client_id:clientId}});
@@ -177,5 +186,5 @@ export function createComfyClient({baseUrl='http://127.0.0.1:8188',fetchImpl=fet
     }finally{if(!listener)channel.close();}
     return channel.finished;
   }
-  return {base,health,checkpoints,submit,job,result,fetchImage,cancel,listen,watch};
+  return {base,health,checkpoints,extras,submit,job,result,fetchImage,cancel,listen,watch};
 }

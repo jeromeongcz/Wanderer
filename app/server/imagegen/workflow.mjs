@@ -91,17 +91,17 @@ export function toTags(...texts){
  */
 export function buildPrompts(model,context){
   if(!models[model])throw new Error('Choose Stable Diffusion XL or Animagine XL.');
-  const {kind='background',art='',shot='',environment='',characters=[],style=''}=context;
+  const {kind='background',art='',shot='',environment='',characters=[],style='',object=''}=context;
   const subject=kind==='character'?characters[0]:null;
   if(models[model].style==='tags'){
     // A character is drawn on a plain background, so the scene's environment and camera are left out of its tags.
-    const tags=[animagineQuality,kind==='background'?'scenery, no humans':subject?'1person, solo, single character, full body, standing, simple background, white background':'no humans',
-      ...(subject?toTags(subject.description,style!=='AI decides'?style:''):toTags(environment,art,shot,style!=='AI decides'?style:''))];
+    const tags=[animagineQuality,kind==='background'?'scenery, no humans':subject?'1person, solo, single character, full body, standing, simple background, white background':'no humans, simple background, white background',
+      ...(subject?toTags(subject.description,style!=='AI decides'?style:''):kind==='object'?toTags(object,style!=='AI decides'?style:''):toTags(environment,art,shot,style!=='AI decides'?style:''))];
     return {positive:tags.join(', '),negative:animagineNegative+(subject?singleFigureNegative:'')};
   }
   const parts=[
     kind==='background'?`Cinematic establishing shot of ${clean(environment)||'the scene'}, no people`:
-      subject?`Full-body illustration of a single character, ${clean(subject.description)||subject.name}, standing, plain background`:'Detailed object, centred, plain background',
+      subject?`Full-body illustration of a single character, ${clean(subject.description)||subject.name}, standing, plain background`:`Detailed illustration of ${clean(object)||'an object'}, centred, plain background`,
     clean(art),clean(shot)&&kind==='background'?clean(shot):'',style&&style!=='AI decides'?`${style} style`:'',
     'dramatic lighting, rich detail, consistent colour palette, no text, no watermark',
   ].filter(Boolean);

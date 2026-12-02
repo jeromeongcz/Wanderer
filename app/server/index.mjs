@@ -17,6 +17,7 @@ import { createPublish } from './publish.mjs';
 import { createGates } from './gates.mjs';
 import { createHeavyLock } from './heavy-lock.mjs';
 import { createImageGen } from './imagegen/engine.mjs';
+import { createRequirements } from './imagegen/requirements.mjs';
 import { createProviders } from './creative/providers.mjs';
 import { formats, kinds } from '../shared/model.ts';
 
@@ -101,14 +102,15 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
   const gates=createGates({store,publish,creative,motion,timeline});
   const heavyLock=createHeavyLock({store});
   const exporter=await createExporter({store,dir,media,publish,motion,sound,creative,timeline,renderer,lock:heavyLock});
-  const imagegen=createImageGen({store,media,publish,lock:heavyLock,exporter,clientOptions:imagegenClient});
+  const requirements=createRequirements({store,publish,artwork});
+  const imagegen=createImageGen({store,media,publish,lock:heavyLock,requirements,exporter,clientOptions:imagegenClient});
   const getJob = id => get('SELECT * FROM jobs WHERE id=?',id);
   const bootstrap = () => {
     const {jobs,notices,unread,...creativeState}=creative.stats();
     const artIds=artwork.jobIds(), soundIds=sound.jobIds(), genIds=imagegen.jobIds(), exp=exporter.stats();
     return ({
     ...creativeState,
-    motion:motion.list(),sound:sound.list(),exports:exp.items,timelines:timeline.list(),publish:publishKits.list(),gates:gates.list(),imagegen:{settings:imagegen.settings(),results:imagegen.results()},series:series.listAll(),
+    motion:motion.list(),sound:sound.list(),exports:exp.items,timelines:timeline.list(),publish:publishKits.list(),gates:gates.list(),imagegen:{settings:imagegen.settings(),results:imagegen.results(),requirements:requirements.list()},series:series.listAll(),
     library:artwork.list(),artLayers:artwork.layers(),
     projects: all('SELECT * FROM projects ORDER BY updated DESC'),
     scenes: timeline.allScenes(),
@@ -387,6 +389,20 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     if(method==='POST'&&match)return reply(res,200,imagegen.prompt(match[1],await jsonBody(req)));
     match=idRoute('scenes','/imagegen/generate').exec(p);
     if(method==='POST'&&match)return reply(res,202,await imagegen.generate(match[1],await jsonBody(req,32_000)));
+    match=idRoute('projects','/asset-list/sync').exec(p);
+    if(method==='POST'&&match)return reply(res,200,requirements.sync(match[1]));
+    match=idRoute('projects','/asset-list').exec(p);
+    if(method==='POST'&&match)return reply(res,201,requirements.add(match[1],await jsonBody(req)));
+    match=idRoute('projects','/imagegen/(plan|batch)').exec(p);
+    if(method==='POST'&&match){
+      const body=await jsonBody(req,32_000);
+      return match[2]==='plan'?reply(res,200,imagegen.planBatch(match[1],body)):reply(res,202,await imagegen.batch(match[1],body));
+    }
+    match=idRoute('asset-list','/(update|delete|approve)').exec(p);
+    if(method==='POST'&&match){
+      const body=await jsonBody(req,16_000);
+      return reply(res,200,match[2]==='update'?requirements.update(match[1],body):match[2]==='delete'?requirements.remove(match[1]):await requirements.approve(match[1],body));
+    }
     match=idRoute('imagegen/results','/(use|discard)').exec(p);
     if(method==='POST'&&match)return reply(res,200,match[2]==='use'?imagegen.use(match[1]):imagegen.discard(match[1]));
     match=idRoute('jobs','/cancel').exec(p);
