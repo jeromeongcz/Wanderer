@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
-import {request,uploadSound} from './api.ts';
+import {request,uploadSound,uploadSequenceFrame} from './api.ts';
 import {Progress} from './progress.tsx';
 import {drawSequence} from '../shared/sequence-frame.ts';
 import type {SequenceShot} from '../shared/sequence-frame.ts';
@@ -12,7 +12,7 @@ type Frame={fingerprint:string;role:string;alpha:boolean;prompt:string;negative:
 type Shot={id:string;sceneId:string;localSceneId:string|null;sceneTitle:string;title:string;seconds:number;sequences:Sequence[]};
 type Decision={id:string;sceneId:string;approved:boolean;ready:boolean;reason?:string};
 type Sheet={shots:Shot[];assets:Frame[];summary:{unsupported:number;missing:number;estimatedSeconds:number;estimate:string;exceedsBudget:boolean};budget:number|null;
-  audio:{id:string;title:string;shotId:string;hasAudio:boolean}[];approvals:{visuals:boolean;compose:boolean;shots:Decision[]}};
+  adjustments:Record<string,{speed:number;intensity:number}>;audio:{id:string;title:string;shotId:string;hasAudio:boolean}[];approvals:{visuals:boolean;compose:boolean;shots:Decision[]}};
 type Preview={seconds:number;shots:(SequenceShot&{playStart:number;playEnd:number;title:string;cues:{start:number;end:number;text:string}[];audio:{src:string;start:number;duration:number;offset:number;gain:number}[]})[]};
 type Scope={sceneId?:string;shotId?:string;sequenceId?:string;frame?:number};
 const media=(id:string)=>'/api/assets/'+encodeURIComponent(id);
@@ -103,6 +103,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
   const scopedShots=sheet?.shots.filter(s=>(!scene||s.sceneId===scene)&&(!shot||s.id===shot))??[];
   const rows=sheet?.assets.filter(frame=>frame.uses.some(u=>(!scene||u.sceneId===scene)&&(!shot||u.shotId===shot)&&(!sequence||u.sequenceId===sequence)))??[];
   const displayAudio=sheet?.audio.filter(a=>scopedShots.some(q=>q.id===a.shotId)&&(!sequence||sequence===a.id))??[];
+  const selectedMotion=scopedShots.flatMap(q=>q.sequences).find(s=>s.id===sequence&&['frames','procedural'].includes(s.method));
   const missing=rows.filter(x=>!x.binding&&!x.candidates.length).length;
   async function act(name:string,path:string,params:unknown,previewMode=false){
     setError('');setStatus('');setWork(name);
@@ -129,12 +130,12 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
     {!sheet&&!error&&<Progress label="Reading approved sequence plan"/>}
     {sheet&&<>
       <div className="direction-grid">
-        <label>Scene<select value={scene} onChange={e=>{setScene(e.target.value);setShot('');setSequence('');setPreview(null);}}>
+        <label>Scene<select aria-label="Scene" value={scene} onChange={e=>{setScene(e.target.value);setShot('');setSequence('');setPreview(null);}}>
           <option value="">All scenes</option>{[...new Map(sheet.shots.map(q=>[q.sceneId,q.sceneTitle]))].map(([id,title])=><option key={id} value={id}>{title}</option>)}
         </select></label>
-        <label>Shot<select value={shot} onChange={e=>{setShot(e.target.value);setSequence('');setPreview(null);}}><option value="">All shots</option>
+        <label>Shot<select aria-label="Shot" value={shot} onChange={e=>{setShot(e.target.value);setSequence('');setPreview(null);}}><option value="">All shots</option>
           {sheet.shots.filter(q=>!scene||q.sceneId===scene).map(q=><option key={q.id} value={q.id}>{q.title} ({q.seconds}s)</option>)}</select></label>
-        {!reviewOnly&&<label>Sequence<select value={sequence} onChange={e=>setSequence(e.target.value)}><option value="">All sequences</option>
+        {!reviewOnly&&<label>Sequence<select aria-label="Sequence" value={sequence} onChange={e=>setSequence(e.target.value)}><option value="">All sequences</option>
           {scopedShots.flatMap(q=>q.sequences).map(s=><option key={s.id} value={s.id}>{s.name} · {s.kind}</option>)}</select></label>}
       </div>
       {!reviewOnly&&view==='Visuals'&&<>
@@ -162,6 +163,13 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
                 {c.prepared?<button type="button" disabled={busy||row.binding?.original_id===c.id} onClick={()=>void act('Approving frame version','/approve-frames',{fingerprint:row.fingerprint,candidateId:c.id})}>Use this version</button>:
                   <button type="button" disabled={busy} onClick={()=>void act('Preparing selected frame','/prepare',{fingerprint:row.fingerprint,candidateId:c.id})}>Prepare this candidate</button>}
               </div>)}
+              <label>Import prepared PNG<input type="file" accept="image/png,.png" disabled={busy||!!upload} onChange={async e=>{
+                const file=e.target.files?.[0];if(!file)return;
+                setWork('Importing prepared frame');setError('');
+                try{await uploadSequenceFrame(project.id,row.fingerprint,file,(done,total)=>setUpload({done,total}));await reload();refresh();setStatus('Frame imported as a candidate. Prepare and approve it before use.');}
+                catch(e){setError((e as Error).message);}
+                finally{setUpload(null);setWork('');}
+              }}/></label>
               <button type="button" disabled={busy} onClick={()=>generate({...use,frame:use.frame},1,!!row.candidates.length)}>Generate {row.candidates.length?'new candidate':'this frame'}</button>
             </details>;
           })}</div>
@@ -169,6 +177,16 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
       </>}
       {!reviewOnly&&view==='Animation'&&tab==='Generate Motion'&&<>
         <p>Motion is assembled from approved frames and the saved timing. Prepare local speech and other timed audio before previewing.</p>
+        {selectedMotion&&<form className="form" key={selectedMotion.id+':'+JSON.stringify(sheet.adjustments[selectedMotion.id]??{})} onSubmit={e=>{
+          e.preventDefault();const form=new FormData(e.currentTarget);
+          void act('Saving motion adjustment','/adjust-motion',{sequenceId:selectedMotion.id,speed:Number(form.get('speed')??1),intensity:Number(form.get('intensity'))});
+        }}><p>{selectedMotion.name} · local corrections keep approved artwork.</p>
+          {selectedMotion.method==='frames'&&<label>Playback speed <input name="speed" aria-label="Motion speed" type="number" min={.5} max={2} step={.05} defaultValue={sheet.adjustments[selectedMotion.id]?.speed??1}/></label>}
+          <label>Motion intensity <input name="intensity" type="number" min={0} max={2} step={.05} defaultValue={sheet.adjustments[selectedMotion.id]?.intensity??1}/></label>
+          <div className="inline"><button type="submit" disabled={busy}>Save motion adjustment</button>
+            <button type="button" disabled={busy} onClick={()=>void act('Resetting motion adjustment','/adjust-motion',{sequenceId:selectedMotion.id,speed:1,intensity:1})}>Reset</button></div>
+        </form>}
+
         <button type="button" disabled={busy||!displayAudio.some(a=>!a.hasAudio)} onClick={()=>void act('Preparing timed audio','/audio',scope)}>Prepare timed audio</button>
         {!!displayAudio.length&&<details><summary>Audio sources</summary>{displayAudio.map(a=>{
           const planShot=sheet.shots.find(q=>q.id===a.shotId);
@@ -184,17 +202,17 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
               finally{setUpload(null);setWork('');}
             }}/></label>}
           </div>;
-        })}{upload&&<Progress label="Uploading recording" done={upload.done} total={upload.total}/>}</details>}
-        <button className="primary" type="button" disabled={busy||!(scene||shot)} onClick={()=>{setTab('Scene Preview');void act('Assembling preview','/preview',{sceneId:scene||undefined,shotId:shot||undefined},true);}}>Generate motion preview</button>
+        })}</details>}
+        <button className="primary" type="button" disabled={busy} onClick={()=>{setTab('Scene Preview');void act('Assembling preview','/preview',{all:!(scene||shot),sceneId:scene||undefined,shotId:shot||undefined},true);}}>Generate motion preview</button>
       </>}
       {(reviewOnly||view==='Animation'&&(tab==='Scene Preview'||tab==='Review & Approval'))&&<>
-        <button className="primary" type="button" disabled={busy||!(scene||shot)} onClick={()=>void act('Assembling preview','/preview',{sceneId:scene||undefined,shotId:shot||undefined},true)}>Preview selected {shot?'shot':'scene'}</button>
+        <button className="primary" type="button" disabled={busy} onClick={()=>void act('Assembling preview','/preview',{all:!(scene||shot),sceneId:scene||undefined,shotId:shot||undefined},true)}>Preview {shot?'selected shot':scene?'selected scene':'all scenes'}</button>
         {preview&&<SequencePlayer key={preview.shots.map(q=>q.id).join('-')} data={preview} format={project.format}/>}
         {(!reviewOnly&&tab==='Review & Approval')&&<button type="button" disabled={busy||!scopeReady.some(q=>q.ready&&!q.approved)} onClick={()=>void act('Approving shot versions','/approve-shots',{sceneId:scene||undefined,shotId:shot||undefined})}>{scene||shot?'Approve selected shots':'Approve all ready shots'}</button>}
         <ol className="art-links">{scopeReady.map(q=><li key={q.id}>{scopedShots.find(s=>s.id===q.id)?.title} · {q.approved?'Approved':q.ready?'Ready to review':q.reason}</li>)}</ol>
       </>}
     </>}
-    {work&&<Progress label={work}/>}
+    {work&&<Progress label={work} done={upload?.done} total={upload?.total}/>}
     {active&&<div className="inline"><Progress label={active.stage} done={active.done} total={active.total}/><button type="button" disabled={!!work} onClick={async()=>{try{await request('/jobs/'+active.id+'/cancel',{});refresh();}catch(e){setError((e as Error).message);}}}>Cancel job</button></div>}
     {current?.detail&&<p className="muted">{current.detail}</p>}
     {status&&<p role="status">{status}</p>}

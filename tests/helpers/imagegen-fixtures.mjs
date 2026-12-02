@@ -98,7 +98,7 @@ export async function app(t,{mock,dir:given}={}){
   t.after(async()=>{await server?.close();if(!given)await rm(dir,{recursive:true,force:true});});
   const post=async(path,body)=>{const r=await fetch(api()+path,{method:'POST',headers:{'x-wanderer':'1','content-type':'application/json'},body:JSON.stringify(body??{})});return {status:r.status,body:await r.json()};};
   const state=()=>fetch(api()+'/state').then(r=>r.json());
-  const f={dir,post,state,get:path=>fetch(api()+path).then(async r=>({status:r.status,body:await r.json()})),
+  const f={dir,post,state,url:()=>api().slice(0,-4),file:path=>fetch(api()+path).then(async r=>{assert.equal(r.status,200);return Buffer.from(await r.arrayBuffer());}),get:path=>fetch(api()+path).then(async r=>({status:r.status,body:await r.json()})),
     stop:async()=>{await server.close();server=null;},restart:async()=>{server=await start({port:0,dir,imagegenClient:{pollMs:30}});}};
   if(mock)await post('/imagegen/settings',{url:mock.url});
   return f;

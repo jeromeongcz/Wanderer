@@ -24,12 +24,13 @@ export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSe
           row.method='unsupported';row.reason='Requires an unavailable '+s.method+' capability';continue;
         }
         if(!['frames','static'].includes(s.method))continue;
-        const count=s.method==='frames'?Math.min(qualityCaps[quality]??8,Math.max(2,s.frameHint||actionCount(s)),Math.max(2,Math.ceil((s.end-s.start)*s.speed*8))):1;
+        const states=[...new Set(s.poses)];
+        const count=s.method==='frames'?Math.min(Math.max(2,states.length),qualityCaps[quality]??8,Math.max(2,s.frameHint||actionCount(s)),Math.max(2,Math.ceil((s.end-s.start)*s.speed*8))):1;
         for(let i=0;i<count;i++){
-          const pose=s.method==='frames'?s.poses[Math.floor(i*s.poses.length/count)]??'':'';
+          const pose=s.method==='frames'?states[Math.floor(i*states.length/count)]??'':'';
           const prompt=compact(subject?.name,subject?.description,Object.entries(spec?.fields??{}).sort().map(([k,v])=>k+': '+v).join('; '),visualStyle,s.perspective,s.description,s.action,s.positive,pose,s.alpha?'Isolated complete subject with clean silhouette, for a transparent layer':'',s.continuity?'Continuity: '+s.continuity:'');
           const negative=compact(style['Negative prompt'],s.negative,'illegible text, inconsistent costume, distorted anatomy');
-          const refs=[...(spec?.referenceIds??[]),...(draft.artDirection?.referenceIds??[])].sort();
+          const refs=[...new Set([...(spec?.referenceIds??[]),...(draft.artDirection?.referenceIds??[])])];
           // Never let an arbitrary reuse label override changed content, framing/perspective or identity.
           const fingerprint=id([s.reuseKey||s.id,s.kind,s.subjectId,s.perspective,s.alpha,s.method,format,prompt,negative,refs,i,count]);
           const existing=assets.get(fingerprint);

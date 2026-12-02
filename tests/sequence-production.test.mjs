@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {app,mockComfy,job,until} from './helpers/imagegen-fixtures.mjs';
 import {forestPlan} from '../benchmarks/sequence-v3/plan.mjs';
-import {describeFrame} from '../app/server/sequence/prepare.mjs';
 import {encodePng} from '../app/server/imagegen/matte.mjs';
 import {configDefault} from '../app/server/creative/schema.mjs';
 
@@ -58,4 +57,19 @@ test('approved sequence uses existing local image jobs; target exactly one frame
   assert.equal(replace.status,202);
   await until(async()=>(await job(f,replace.body.id))?.state==='completed');
   assert.equal((await f.get(base+'/sequences')).body.assets.find(a=>a.fingerprint===after.fingerprint).candidates.length,2);
+});
+
+test('importing a prepared PNG creates a review candidate without invoking ComfyUI or touching the legacy scene picture',async t=>{
+  const f=await app(t);const {base,approve}=await project(f);
+  const approved=await approve();assert.equal(approved.status,200);
+  const report=(await f.get(base+'/sequences')).body, key=report.assets[0].fingerprint;
+  const bytes=encodePng({width:32,height:32,rgba:Buffer.alloc(32*32*4,255)});
+  const route=f.url()+'/api'+base+'/sequences/import/';
+  const upload=key=>fetch(route+key,{method:'POST',headers:{'Content-Type':'image/png','X-Wanderer':'1','X-File-Name':'plate.png'},body:bytes});
+  assert.equal((await upload('0'.repeat(32))).status,404);
+  const saved=await upload(key);assert.equal(saved.status,201,await saved.clone().text());
+  const item=(await f.get(base+'/sequences')).body.assets.find(a=>a.fingerprint===key);
+  assert.equal(item.candidates.length,1);assert.equal(item.binding,null);
+  assert.equal(item.candidates[0].model,'local-import');
+  assert.ok((await f.state()).scenes.every(s=>s.asset_id===null));
 });

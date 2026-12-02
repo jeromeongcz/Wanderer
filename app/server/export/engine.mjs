@@ -99,12 +99,20 @@ export async function createExporter({store,dir,media,publish,motion,sound,creat
   }
   function kick(){
     if(closing||active.size||get("SELECT id FROM export_jobs WHERE state='running'"))return;
-    const row=get(`SELECT j.id,p.manifest,p.timeline_version FROM export_jobs j JOIN export_plans p ON p.job_id=j.id
+    const row=get(`SELECT j.id,j.project_id,p.manifest,p.timeline_version FROM export_jobs j JOIN export_plans p ON p.job_id=j.id
       WHERE j.state='queued' ORDER BY p.priority DESC,j.created,j.rowid LIMIT 1`);
     if(!row)return;
+    const job=row.id,manifest=parse(row.manifest),timelineVersion=row.timeline_version;
+    if(manifest.sequenceVersion&&manifest.sequenceVersion!==sequences?.exportVersion(row.project_id,manifest.options.sceneId)){
+      const detail='Sequence approvals changed before this render started. Review the affected shots and start a new export.';
+      tx(()=>{
+        run("UPDATE export_jobs SET state='failed',stage='Outdated sequence export',detail=?,updated=? WHERE id=?",detail,Date.now(),job);
+        note(job,'Outdated sequence export',detail);
+      });
+      publish();queueMicrotask(kick);return;
+    }
     // A ComfyUI image generation holds the shared heavy-job lock; the export stays queued until it finishes.
     if(lock&&!lock.acquire('export',row.id))return;
-    const job=row.id,manifest=parse(row.manifest),timelineVersion=row.timeline_version;
     const controller=new AbortController();
     run("UPDATE export_jobs SET state='running',stage='Preparing export',updated=? WHERE id=?",Date.now(),job);
     const task={controller,promise:null};
@@ -180,8 +188,10 @@ export async function createExporter({store,dir,media,publish,motion,sound,creat
       FROM export_jobs j LEFT JOIN export_plans p ON p.job_id=j.id ORDER BY j.created DESC,j.rowid DESC LIMIT 150`)
       .map(j=>{
         const options=parse(j.options),result=parse(j.result);
-        return {...j,options,result,sequenceStale:!!(result&&sequences?.has(j.project_id)&&
-          (!result.sequenceVersion||result.sequenceVersion!==sequences.exportVersion(j.project_id,options.sceneId)))};
+        const sequenceProject=sequences?.has(j.project_id);
+        const sequenceStale=!!(result&&(sequenceProject||result.sequenceVersion)&&
+          (!sequenceProject||!result.sequenceVersion||result.sequenceVersion!==sequences.exportVersion(j.project_id,options.sceneId)));
+        return {...j,options,result,sequenceStale};
       });
     return {
       items,

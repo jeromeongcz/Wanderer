@@ -100,3 +100,29 @@ test('audio preparation keys never depend on shot position, duck only overlappin
   assert.deepEqual(result.layers[0].mouthCues.map(x=>x.frame),[0,2,1]);
   assert.equal(result.layers[1].mouthCues,undefined);
 });
+
+test('local motion adjustment changes playback, not image requirements',()=>{
+  const p=verify(forestPlan());
+  for(const q of p.scenes[0].production.shots)q.sequences=q.sequences.filter(s=>s.method!=='layered');
+  const plan=planAssets(p);
+  const frames=new Map(plan.assets.map((x,i)=>[x.fingerprint,{assetId:'p-'+i,digest:x.fingerprint,geometry:{x:0,y:0,width:10,height:40,w:10,h:40}}]));
+  const seq=p.scenes[0].production.shots[0].sequences.find(s=>s.kind==='character');
+  const adjustment=new Map([[seq.id,{speed:1.4,intensity:.5}]]);
+  const before=compileShots(p,plan,frames,{allowAudio:true})[0].layers.find(x=>x.kind==='character');
+  const after=compileShots(p,plan,frames,{allowAudio:true,adjustments:adjustment})[0].layers.find(x=>x.kind==='character');
+  assert.equal(after.speed,1.4);
+  assert.equal(after.travel,before.travel/2);
+  assert.deepEqual(after.frames,before.frames);
+});
+
+import {buildWorkflow,models,validateWorkflow} from '../app/server/imagegen/workflow.mjs';
+test('reference-conditioned graph sends the selected sampler through the validated local adapter',()=>{
+  const checkpoint='sd_xl_base_1.0.safetensors';
+  const reference={filename:'wanderer-ref-00000000-0000-4000-8000-000000000000.png [temp]',adapter:'ip-adapter-plus_sdxl_vit-h.safetensors',clip:'CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors',weight:.65};
+  const req={checkpoint,positive:'Traveler side view',negative:'watermark',width:576,height:1024,seed:3,...models.sdxl.defaults};
+  const graph=buildWorkflow({...req,reference});
+  assert.equal(graph['11'].class_type,'IPAdapterAdvanced');
+  assert.deepEqual(graph['5'].inputs.model,['11',0]);
+  assert.throws(()=>buildWorkflow({...req,reference:{...reference,adapter:'incompatible.safetensors'}}),/ViT-H adapter/);
+  assert.throws(()=>validateWorkflow(graph,{checkpoints:[checkpoint]}),/standard seven-node text-to-image graph/);
+});
