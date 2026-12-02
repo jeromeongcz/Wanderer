@@ -42,26 +42,25 @@ export function AssetsNeededPanel({projectId,scenes,scene,settings,requirements,
   });
   const sceneBody={scope:'scene',sceneId:scene.id,count};
   return <div className="form assets-needed">
-    <div className="line"><div><strong>Assets needed</strong><p className="muted">Built from your plan. Characters and places are shared by every scene that uses them, so each is generated once.</p></div>
-      <div className="inline"><div className="segments" role="group" aria-label="Show">
-        <button aria-pressed={scope==='scene'} onClick={()=>setScope('scene')}>This scene</button><button aria-pressed={scope==='all'} onClick={()=>setScope('all')}>All scenes</button></div></div></div>
-    <div className="asset-counts" aria-label="Image budget">
-      {([['required',counts.required,''],['optional',counts.optional,''],['with images',counts.withImages,''],['approved',counts.approved,counts.approved&&counts.approved===visible.length?'good':''],['missing',counts.missing,counts.missing?'warn':'']] as const).map(([l,n,c])=>
-        <div key={l} className={'stat-tile '+c}><strong>{n}</strong><small>{l}</small></div>)}</div>
+    <div className="asset-toolbar">
+      <div className="segments" role="group" aria-label="Show">
+        <button aria-pressed={scope==='scene'} onClick={()=>setScope('scene')}>This scene</button><button aria-pressed={scope==='all'} onClick={()=>setScope('all')}>All scenes</button></div>
+      <div className="inline asset-actions">
+        <button disabled={!!busy} onClick={()=>void run('Syncing',async()=>{
+          const r=await request<{added:number;updated:number;removed:number}>(`/projects/${projectId}/asset-list/sync`,{});
+          setFeedback(r.added||r.updated||r.removed?`Asset list updated: ${r.added} added, ${r.updated} updated, ${r.removed} removed.`:'The asset list already matches your plan.');})}><RefreshCw size={15}/> Sync from plan</button>
+        <button disabled={!!busy} onClick={()=>setAdding({kind:'object',name:'',description:''})}><Plus size={15}/> Add asset</button>
+        <select aria-label="Candidates per asset" title="Candidates per asset" value={count} onChange={e=>setCount(Number(e.target.value))}>{[1,2,3].map(n=><option key={n} value={n}>{n} candidate{n>1?'s':''}</option>)}</select>
+        <button className="primary" disabled={!!busy||!!active||!status?.connection.ok||!counts.missing} onClick={()=>void generate(scope==='scene'?sceneBody:{scope:'missing',count})}>
+          <ImageIcon size={15}/> Generate missing{counts.missing?` (${counts.missing})`:''}</button></div>
+    </div>
+    {visible.length>0&&<p className="muted asset-summary"><strong>{visible.length}</strong> assets · {counts.required} required · {counts.withImages} with images · {counts.approved} approved · <span className={counts.missing?'warn-text':''}>{counts.missing} missing</span></p>}
     {active&&<div className="provider-card imagegen-active"><div className="line"><strong>{active.name}</strong><small>Elapsed <Elapsed job={active}/></small></div>
       <Progress label={active.stage} done={active.done} total={active.total}/>
       <div className="inline"><button className="subtle" onClick={()=>void run('Cancelling',async()=>{await request(`/jobs/${active.id}/cancel`,{});})}>Cancel</button></div></div>}
-    <div className="inline asset-actions">
-      <button disabled={!!busy} onClick={()=>void run('Syncing',async()=>{
-        const r=await request<{added:number;updated:number;removed:number}>(`/projects/${projectId}/asset-list/sync`,{});
-        setFeedback(r.added||r.updated||r.removed?`Asset list updated: ${r.added} added, ${r.updated} updated, ${r.removed} removed.`:'The asset list already matches your plan.');})}><RefreshCw size={15}/> Sync from plan</button>
-      <button disabled={!!busy} onClick={()=>setAdding({kind:'object',name:'',description:''})}><Plus size={15}/> Add asset</button>
-      <label className="inline">Candidates per asset<select value={count} onChange={e=>setCount(Number(e.target.value))}>{[1,2,3].map(n=><option key={n} value={n}>{n}</option>)}</select></label>
-      <button className="primary" disabled={!!busy||!!active||!status?.connection.ok||!counts.missing} onClick={()=>void generate(scope==='scene'?sceneBody:{scope:'missing',count})}>
-        <ImageIcon size={15}/> Generate missing{counts.missing?` (${counts.missing})`:''}</button>
-    </div>
     {status&&!status.connection.ok&&<p className="message error">{status.connection.error} Set the address in Settings → Image Generation.</p>}
-    {!mine.length&&<p className="muted">No assets yet. Press “Sync from plan” (needs an approved or saved creative plan), or add assets by hand.</p>}
+    {!visible.length&&<div className="asset-empty-state"><ImageIcon size={30}/><strong>{mine.length?'Nothing needed for this scene':'No assets yet'}</strong>
+      <p className="muted">{mine.length?'Switch to All scenes to see the whole project.':'Press “Sync from plan” to list the backgrounds and characters your plan needs, or add assets by hand.'}</p></div>}
     {adding&&<form className="form save-box" onSubmit={e=>{e.preventDefault();void run('Adding',async()=>{await request(`/projects/${projectId}/asset-list`,{...adding,scenes:[scene.id]});setAdding(null);});}}>
       <div className="creative-fields"><label>Type<select value={adding.kind} onChange={e=>setAdding({...adding,kind:e.target.value})}><option value="object">Object / prop</option><option value="character">Character</option><option value="background">Background</option></select></label>
         <label>Name<input required maxLength={80} value={adding.name} onChange={e=>setAdding({...adding,name:e.target.value})}/></label></div>

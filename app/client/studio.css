@@ -714,3 +714,12 @@ dialog.big-image img{max-width:100%;max-height:78vh;border-radius:10px}
 .asset-badge{position:absolute;left:8px;bottom:8px;display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:700;background:var(--good);color:#06130c}
 .candidate{border-radius:12px;background:var(--bg)}
 @media(max-width:700px){.art-steps{grid-template-columns:1fr}.asset-counts{grid-template-columns:repeat(3,minmax(0,1fr))}.asset-card{grid-template-columns:1fr}}
+
+/* decluttered */
+.asset-toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+.asset-toolbar select{min-height:38px}
+.asset-summary{margin:0}
+.art-note{margin:0}
+.asset-empty-state{display:grid;justify-items:center;gap:4px;text-align:center;padding:30px 16px;border:1px dashed var(--border);border-radius:16px;color:var(--muted)}
+.asset-empty-state p{margin:0;max-width:44ch}
+.art-steps{margin-top:2px}
