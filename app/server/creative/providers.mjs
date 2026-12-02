@@ -18,6 +18,18 @@ const effortPattern=/^[a-z][a-z-]{0,19}$/;
 const envBase=()=>Object.fromEntries(Object.entries(process.env).filter(([key])=>
   /^(PATH|HOME|USERPROFILE|LOCALAPPDATA|APPDATA|USER|LOGNAME|LANG|LC_[A-Z]+|TMPDIR|TMP|TEMP|SYSTEMROOT|SystemRoot|XDG_(CONFIG|CACHE|DATA)_HOME)$/.test(key)));
 const cliFailure=(message)=>/rate.?limit|quota|usage.?limit|too many requests|overloaded|\b429\b|out of credits/i.test(message)?limit():fail();
+// Says why Claude Code stopped, so a failed plan can be understood from Jobs. Home paths are shortened and the text is capped.
+export function claudeFailure(source){
+  const text=source?.type==='result'
+    ?[source.subtype!=='success'?source.subtype:null,...(Array.isArray(source.errors)?source.errors:[]),typeof source.result==='string'&&source.is_error?source.result:null].filter(Boolean).join(': ')
+    :String(source?.message??source??'');
+  const whole=source?.type==='result'?JSON.stringify(source):text;
+  const base=cliFailure(whole);
+  if(base.code==='limit')return base;
+  const reason=text.replaceAll(process.env.HOME??'\u0000','~').replace(/\s+/g,' ').trim().slice(0,220);
+  console.error('[creative] Claude Code failed:',reason||'no reason given');
+  return reason?fail(`Claude Code did not return a usable result (${reason}).`):base;
+}
 const n=(x)=>Number.isSafeInteger(x)&&x>=0?x:null;
 function usage(input,output,reasoning){
   if([input,output,reasoning].every(x=>n(x)===null)) return null;
@@ -145,6 +157,7 @@ async function claudeCatalog(){
     finally{clearTimeout(timer);ac.abort();stream?.close();}
   });
 }
+export const planTurns=4;
 async function claudeGenerate(route,prompt,schema,maxOutput,signal){
   return inScratch(async cwd=>{
     const {query}=await sdk();
@@ -154,13 +167,15 @@ async function claudeGenerate(route,prompt,schema,maxOutput,signal){
     if(stop.aborted)abort();else stop.addEventListener('abort',abort,{once:true});
     let stream, model=null;
     try{
-      stream=query({prompt,options:{...claudeOptions(cwd,ac),model:route.model,
+      // Structured output needs more than one turn: the model submits the plan through an internal tool and may have to correct it.
+      // Tools stay disabled, so the extra turns cannot read, write or browse anything.
+      stream=query({prompt,options:{...claudeOptions(cwd,ac),maxTurns:planTurns,model:route.model,
         ...(route.reasoning==='default'?{}:{effort:route.reasoning}),
         outputFormat:{type:'json_schema',schema}}});
       for await(const e of stream){
         if(e.type==='system'&&e.subtype==='init'&&typeof e.model==='string')model=e.model;
         if(e.type==='result'){
-          if(e.subtype!=='success'||e.is_error)throw cliFailure(JSON.stringify(e));
+          if(e.subtype!=='success'||e.is_error)throw claudeFailure(e);
           if(model&&model!==route.model)throw fail('Claude Code reported a different model; the result was not saved.');
           const uses=e.usage;
           return {result:e.structured_output??e.result,actualModel:model,actualReasoning:null,
@@ -168,7 +183,7 @@ async function claudeGenerate(route,prompt,schema,maxOutput,signal){
         }
       }
       throw fail();
-    }catch(e){throw e instanceof CreativeError?e:cliFailure(String(e));}
+    }catch(e){throw e instanceof CreativeError?e:claudeFailure(e);}
     finally{stop.removeEventListener('abort',abort);stream?.close();}
   });
 }

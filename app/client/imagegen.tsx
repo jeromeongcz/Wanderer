@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Check, Dices, ImageIcon, Mountain, Package, RefreshCw, Trash2, User } from 'lucide-react';
+import { Check, Dices, Download, ImageIcon, Mountain, Package, RefreshCw, Trash2, User } from 'lucide-react';
 import { request } from './api.ts';
+import { ComputeConfirmDialog } from './ai-confirm.tsx';
 import { ImageViewer } from './image-viewer.tsx';
 import { Elapsed, Progress } from './progress.tsx';
-import type { ImageGenResult, ImageGenSettings, ImageGenStatus, ImageModel, Job, LibraryEntry, Scene } from '../shared/model.ts';
+import type { ModelFile, SetupGuide, ImageGenResult, ImageGenSettings, ImageGenStatus, ImageModel, Job, LibraryEntry, Scene } from '../shared/model.ts';
 
 const samplers=['dpmpp_2m','euler_ancestral','euler'];
 const schedulers=['karras','normal'];
@@ -20,11 +21,67 @@ export const roles=['Background','Character','Object','Foreground layer','Refere
 
 /** Settings → Image Generation: the user's own ComfyUI, the two supported models and their defaults. */
 /** The server sends the full check; against an older server, the required checkpoints are still listed from what it reports. */
-function systemItems(s:ImageGenStatus){
+function systemItems(s:ImageGenStatus):ImageGenStatus['system']{
   if(s.system?.length)return s.system;
   const need=(id:ImageModel,label:string,file:string)=>({id,label,need:'required',ok:!!s.installed[id],detail:s.installed[id]??`Put ${file} in ComfyUI/models/checkpoints.`});
   return [need('sdxl','Stable Diffusion XL checkpoint','sd_xl_base_1.0.safetensors'),need('animagine','Animagine XL checkpoint','animagine-xl-3.1.safetensors'),
     {id:'restart',label:'Optional add-ons (IP-Adapter, background removal)',need:'optional',ok:false,detail:'Restart the Wanderer server to check these.'}];
+}
+const size=(bytes:number)=>bytes>=1e9?`${(bytes/1e9).toFixed(1)} GB`:`${Math.round(bytes/1e6)} MB`;
+/** Install and Delete for one model file. Both ask first; nothing downloads or disappears without a confirmation. */
+function ModelControls({id,label,model,required,source,recheck,refreshQuietly}:{id:string;label:string;model:ModelFile;required:boolean;source:string|null;recheck:()=>void;refreshQuietly:()=>Promise<void>}){
+  const [asking,setAsking]=useState<'install'|'delete'|null>(null);
+  const [message,setMessage]=useState('');
+  const [error,setError]=useState('');
+  const d=model.download,running=d?.state==='downloading'||d?.state==='verifying';
+  const act=async(action:'install'|'delete'|'cancel')=>{
+    setError('');setMessage('');
+    try{
+      await request(`/imagegen/models/${id}/${action}`,action==='cancel'?{}:{confirm:true});
+      if(action==='delete'){setMessage(`${model.file} was moved to the Trash.`);recheck();}
+      else await refreshQuietly();
+    }catch(e){setError(e instanceof Error?e.message:'That did not work.');}
+  };
+  return <div className="model-controls">
+    {running&&<><Progress label={d.state==='verifying'?'Checking the downloaded file':`Downloading ${size(d.received)} of ${size(d.total)}`} done={d.state==='verifying'?null:d.received} total={d.total}/>
+      {d.state==='downloading'&&<button type="button" className="subtle" onClick={()=>void act('cancel')}>Cancel download</button>}</>}
+    {!running&&<div className="inline">
+      {model.canInstall&&<button type="button" className="primary" onClick={()=>setAsking('install')}><Download size={14}/> Install ({size(model.bytes)})</button>}
+      {model.canDelete&&<button type="button" className="subtle delete-model" aria-label={`Delete ${label}`} onClick={()=>setAsking('delete')}><Trash2 size={14}/> Delete</button>}</div>}
+    {d?.state==='done'&&model.path&&<small role="status" className="good-text">Installed and checked.</small>}
+    {(d?.state==='failed'||d?.state==='cancelled')&&!model.path&&<small className="warn-text" role="status">{d.error}</small>}
+    {message&&<small role="status">{message}</small>}{error&&<small className="error" role="alert">{error}</small>}
+    {asking==='install'&&<ComputeConfirmDialog title={`Install ${label}?`} confirm={`Download ${size(model.bytes)}`} onCancel={()=>setAsking(null)}
+      onConfirm={()=>{setAsking(null);void act('install');}}
+      lines={[`Downloads ${model.file} (${size(model.bytes)}) from ${source?new URL(source).host:'its publisher'}.`,`Saves it to ${model.folder}.`,
+        'The file is kept only if it matches the publisher’s checksum.','By continuing you accept the model’s license. Check it on the source page.']}/>}
+    {asking==='delete'&&<ComputeConfirmDialog title={`Delete ${label}?`} confirm="Move to Trash" onCancel={()=>setAsking(null)}
+      onConfirm={()=>{setAsking(null);void act('delete');}}
+      lines={[`Moves ${model.file} (${size(model.onDisk??model.bytes)}) to the Trash.`,`From ${model.path}.`,
+        required?'This is a required model: images that use it cannot be generated until it is installed again.':'Features that use it stop working until it is installed again.',
+        'Other apps that use this ComfyUI folder lose it too. Disk space is freed only when you empty the Trash.']}/>}
+  </div>;
+}
+/** Step-by-step install help for one missing item. The user does the download; Wanderer never does. */
+function SetupSteps({label,guide,busy,recheck}:{label:string;guide:SetupGuide;busy:boolean;recheck:()=>void}){
+  const [copied,setCopied]=useState('');
+  const copy=async(text:string)=>{
+    try{await navigator.clipboard.writeText(text);setCopied('Copied.');}
+    catch{setCopied('Could not copy. Select the text and copy it yourself.');}
+  };
+  return <details className="setup-steps"><summary>Set up</summary>
+    <div className="form">
+      <small>{guide.use}{guide.size?` Download size: ${guide.size}.`:''} Check the license on the source page first.</small>
+      {guide.command?<><strong>Option 1: run this in Terminal</strong>
+        <textarea readOnly rows={3} aria-label={`Install command for ${label}`} value={guide.command} onFocus={e=>e.currentTarget.select()}/>
+        <div className="inline"><button type="button" className="primary" onClick={()=>void copy(guide.command!)}>Copy command</button>{copied&&<small role="status">{copied}</small>}</div></>
+        :<small>Wanderer could not read ComfyUI’s folders, so no command is shown.</small>}
+      <strong>{guide.command?'Option 2: do it by hand':'Do it by hand'}</strong>
+      <small>{guide.file?<>Download <a href={guide.url??guide.page} target="_blank" rel="noreferrer">{guide.file}</a> and save it with that name in:</>:<>Get it from <a href={guide.page} target="_blank" rel="noreferrer">the project page</a> and put it in:</>}</small>
+      <code className="setup-path">{guide.folder}</code>
+      <small><a href={guide.page} target="_blank" rel="noreferrer">Source page and license</a></small>
+      <div className="inline"><button type="button" disabled={busy} onClick={recheck}><RefreshCw size={14}/> Re-check</button><small className="muted">{guide.after}</small></div>
+    </div></details>;
 }
 export function ImageGenSettingsPanel({settings,refresh}:{settings:ImageGenSettings;refresh:()=>void}){
   const [status,setStatus]=useState<ImageGenStatus|null>(null);
@@ -39,6 +96,10 @@ export function ImageGenSettingsPanel({settings,refresh}:{settings:ImageGenSetti
     finally{setBusy('');}
   };
   useEffect(()=>{void check('Checking ComfyUI');},[settings.url]);
+  // While a model is downloading, the check refreshes itself without disabling the page.
+  const quiet=()=>request<ImageGenStatus>('/imagegen/status').then(setStatus).catch(()=>{});
+  const downloading=!!status?.system?.some(s=>s.manage?.download&&['downloading','verifying'].includes(s.manage.download.state));
+  useEffect(()=>{if(!downloading)return;const t=setInterval(()=>void quiet(),2000);return()=>clearInterval(t);},[downloading]);
   const save=async(body:unknown,label='Saving')=>{
     setBusy(label);setError('');setMessage('');
     try{await request('/imagegen/settings',body);setMessage('Saved.');refresh();}
@@ -49,7 +110,7 @@ export function ImageGenSettingsPanel({settings,refresh}:{settings:ImageGenSetti
   return <section className="panel settings imagegen-settings">
     <h2>Image Generation</h2>
     <div className="imagegen-columns"><div className="imagegen-col">
-    <p>Generate artwork on this computer with your own ComfyUI. It uses no AI tokens and no paid service. Only Stable Diffusion XL and Animagine XL are supported, and Wanderer never downloads models for you.</p>
+    <p>Generate artwork on this computer with your own ComfyUI. It uses no AI tokens and no paid service. Only Stable Diffusion XL and Animagine XL are supported, and Wanderer downloads a model only when you ask it to.</p>
     <div className="imagegen-status">
       <span className={'pill '+(ok?'good':status?'bad':'neutral')}>{busy&&!status?'Checking…':ok?'Connected':status?'Not connected':'Not checked'}</span>
       <small>{ok?`ComfyUI ${status?.connection.version}${status?.connection.device?` · ${status.connection.device}`:''} · memory free ${gb(status?.connection.ramFree)} of ${gb(status?.connection.ramTotal)}`:status?.connection.error??'Press Test Connection.'}</small>
@@ -84,11 +145,14 @@ export function ImageGenSettingsPanel({settings,refresh}:{settings:ImageGenSetti
     </div>
     <aside className="imagegen-col system-check" aria-label="System check">
       <div className="line"><h3>System check</h3><button type="button" disabled={!!busy} onClick={()=>void check('Checking ComfyUI')}><RefreshCw size={15}/> Re-check</button></div>
-      <p className="muted">What Wanderer found in your ComfyUI. Required items are needed to generate; optional items unlock more features. Wanderer never downloads anything.</p>
+      <p className="muted">What Wanderer found in your ComfyUI. Required items are needed to generate; optional items unlock more features. Wanderer downloads only when you press Install and confirm.</p>
       {!status?<p className="muted">Checking…</p>:!ok?<p className="message error">{status.connection.error} Start ComfyUI, then press Re-check.</p>:
       <ul className="model-list">{systemItems(status).map(s=><li key={s.id}>
         <span className={'pill '+(s.ok?'good':s.need==='required'?'bad':'neutral')}>{s.ok?'Ready':s.need==='required'?'Missing':'Not set up'}</span>
-        <div><strong>{s.label}</strong><small className="muted">{s.need}</small><small>{s.detail}</small></div></li>)}</ul>}
+        <div><strong>{s.label}</strong><small className="muted">{s.need}</small><small>{s.detail}</small>
+          {s.manage&&<small className="file-size">{s.manage.onDisk!==null?`${size(s.manage.onDisk)} on disk`:`${size(s.manage.bytes)} download`}</small>}
+          {s.manage&&<ModelControls label={s.label} model={s.manage} id={s.id} required={s.need==='required'} source={s.setup?.page??null} recheck={()=>void check('Checking ComfyUI')} refreshQuietly={quiet}/>}
+          {!s.ok&&s.setup&&<SetupSteps label={s.label} guide={s.setup} busy={!!busy} recheck={()=>void check('Checking ComfyUI')}/>}</div></li>)}</ul>}
     </aside>    </div>
   </section>;
 }

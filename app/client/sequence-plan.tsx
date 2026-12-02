@@ -1,3 +1,4 @@
+import { Layers } from 'lucide-react';
 import {useState} from 'react';
 import { newSequence, sequenceKinds, sequenceMethods } from '../shared/sequences.ts';
 import type { Sequence } from '../shared/sequences.ts';
@@ -5,7 +6,7 @@ import type { Sequence } from '../shared/sequences.ts';
 export function SequencePlan({seconds,items,subjects,change}:{seconds:number;items:Sequence[];subjects:{id:string;name:string}[];change:(items:Sequence[])=>void}){
   const [selected,setSelected]=useState('');
   const patch=(id:string,p:Partial<Sequence>)=>change(items.map(s=>s.id===id?{...s,...p}:s));
-  return <details className="soft-details"><summary>Sequences & timing · {items.length}</summary>
+  return <details className="soft-details"><summary><Layers size={15}/> Sequences & timing · {items.length}</summary>
     <p>Sequences on different tracks can play together. Times are relative to this shot.</p>
     <div aria-label="Planning timeline" className="form">
       {[...new Set(items.map(s=>s.track))].map(track=><div key={track}>
