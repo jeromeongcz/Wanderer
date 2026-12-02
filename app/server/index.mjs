@@ -322,7 +322,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     }
     const planning=idRoute('projects','/creative/(config|draft|generate|approve|unlock|restore)').exec(p);
     if(method==='POST'&&planning){
-      const [,id,op]=planning;const b=await jsonBody(req,op==='draft'?110_000:16_384);
+      const [,id,op]=planning;const b=await jsonBody(req,op==='draft'?650_000:40_000);
       const map={config:'saveConfig',draft:'saveDraft',generate:'generate',approve:'approve',unlock:'unlock',restore:'restore'};
       return reply(res,op==='generate'?202:200,await creative[map[op]](id,b));
     }
@@ -343,6 +343,8 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       if (b.step!==undefined && (!Number.isInteger(b.step) || b.step<0 || b.step>3))
         throw new Fault(400,'Invalid workflow step.');
       if (b.step!==undefined && b.step>project.step) gates.requireStep(project.id,b.step);
+      if ((['premise','kind','format'].some(k=>b[k]!==undefined&&b[k]!==project[k]))&&creative.read(project.id).approved)
+        throw new Fault(409,'Unlock the approved creative plan before changing the concept, content type or aspect ratio.');
       if (b.premise!==undefined && (typeof b.premise!=='string'||b.premise.length>8000))
         throw new Fault(400,'The production notes may not exceed 8,000 characters.');
       let title=project.title,custom=project.title_custom;
@@ -405,6 +407,8 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     }
     match=idRoute('imagegen/results','/(use|unuse|discard|remove-background)').exec(p);
     if(method==='POST'&&match)return reply(res,200,match[2]==='use'?imagegen.use(match[1]):match[2]==='unuse'?imagegen.unuse(match[1]):match[2]==='discard'?imagegen.discard(match[1]):await imagegen.removeBackground(match[1]));
+    match=idRoute('jobs','/creative-retry').exec(p);
+    if(method==='POST'&&match)return reply(res,202,await creative.retry(match[1],await jsonBody(req)));
     match=idRoute('jobs','/cancel').exec(p);
     if (method==='POST'&&match) {
       if(creative.cancel(match[1])||artwork.cancel(match[1])||sound.cancel(match[1])||imagegen.cancel(match[1])||exporter.cancel(match[1])) return reply(res,202,{});

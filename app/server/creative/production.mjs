@@ -1,4 +1,4 @@
-import { randomUUID, createHash } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { CreativeError } from './providers.mjs';
 import { artFields, assetKinds, briefGroups, cameraMoves, capabilities, identityFields, motionFields, referenceUses, scriptFields, shotFields, subjectActions } from '../../shared/creative-v2.ts';
 
@@ -10,7 +10,7 @@ const pick=(value,choices,label)=>{if(!choices.includes(value))bad('Invalid '+la
 const num=(value,min,max,label)=>{if(!Number.isFinite(value)||value<min||value>max)bad('Invalid '+label+'.');return value;};
 const bool=(value,label)=>{if(typeof value!=='boolean')bad('Invalid '+label+'.');return value;};
 const fields=(raw,keys,label)=>{
-  const v=obj(raw,label), entries=Array.isArray(v)?[]:Object.entries(v);
+  const entries=Object.entries(obj(raw,label));
   if(entries.length>keys.length)bad('Too many fields in '+label+'.');
   return Object.fromEntries(entries.map(([k,value])=>[pick(k,keys,label+' field'),text(value,800,k)]).filter(([,v])=>v));
 };
@@ -93,12 +93,13 @@ export function validateProduction(raw,plan,{namespace='legacy',sceneLinks=[],ai
   });
   distinct(scenes.map(s=>s.production.id),'scene');
   distinct(scenes.flatMap(s=>s.production.shots.map(x=>x.id)),'shot');
-  return {...plan,schemaVersion:2,script:asFields(raw.script,scriptFields,'script structure'),props,
+  return {...plan,characters,environments,schemaVersion:2,script:asFields(raw.script,scriptFields,'script structure'),props,
     artDirection:raw.artDirection?spec(raw.artDirection,artFields,ai):blank(),continuity:text(raw.continuity??'',1800,'continuity'),scenes};
 }
 const snapshot=x=>JSON.stringify(Object.fromEntries(Object.entries(x).filter(([key])=>!['locked','approved','revision'].includes(key))));
 function reconcile(old, next, ai, label){
   if(!old)return {...next,revision:1,approved:false,locked:false};
+  if(ai)next={...next,referenceIds:old.referenceIds};
   const changed=snapshot(old)!==snapshot(next);
   if(old.locked&&changed)bad('Unlock '+label+' in a separate save before changing it.');
   if(ai)return {...next,revision:old.revision+(changed?1:0),approved:changed?false:old.approved,locked:old.locked};
@@ -106,7 +107,7 @@ function reconcile(old, next, ai, label){
   return {...next,revision:old.revision+(changed?1:0),approved:changed?false:next.approved,locked:changed?false:next.locked};
 }
 export function guardVisual(before,plan,ai=false){
-  if(!before)return plan;
+  if(!before){before={characters:[],environments:[],props:[]};}
   for(const key of ['characters','environments','props']){
     const get=x=>x.identity??x;
     const existing=new Map((before[key]??[]).map(x=>[get(x).id,x]));
@@ -116,7 +117,7 @@ export function guardVisual(before,plan,ai=false){
       const old=existing.get(get(x).id);
       const incoming=x.identity?{...x.identity,name:x.name,description:x.description}:x;
       const prev=old?.identity?{...old.identity,name:old.name,description:old.description}:old;
-      if(ai&&prev?.approved)return old;
+      if(ai&&prev?.approved){if(x.name!==old.name)bad('The provider changed the name of approved identity '+old.name+'.');return old;}
       const checked=reconcile(prev,incoming,ai,x.name);
       if(!x.identity)return checked;
       const {name,description,...data}=checked;return {name,description,identity:data};

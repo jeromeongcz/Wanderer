@@ -1,3 +1,4 @@
+import { AiConfirmDialog } from './ai-confirm.tsx';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, Bell, Check, ChevronRight, CircleAlert, Clapperboard, Film, Folder, House,
@@ -120,6 +121,7 @@ function JobRow({job,scene,project,open,full,cancel,retry,manage}:{job:Job;scene
       {full&&job.nativeExport&&['queued','paused'].includes(job.state)&&<div className="inline">
         <button className="subtle" onClick={()=>manage(job.state==='queued'?'pause':'resume')}>{job.state==='queued'?'Pause before render':'Resume export'}</button>
         <button className="subtle" onClick={()=>manage('priority')}>Cycle priority ({job.priority??0})</button></div>}
+      {full&&job.creativeRetry&&<button className="subtle" onClick={()=>manage('creative-retry')}>Retry creative request</button>}
       {full&&job.nativeExport&&!!job.saved_plan&&['failed','interrupted','cancelled'].includes(job.state)&&
         <button className="subtle" onClick={()=>manage('retry')}>Retry saved export</button>}
       {full&&open&&<button className="text-button" onClick={open}>{job.route?'Open project':'Open scene'} <ChevronRight size={14}/></button>}
@@ -137,6 +139,7 @@ export function Studio() {
   const [selected,setSelected]=useState(projectFromHash);
   const [selectedScene,setSelectedScene]=useState(()=>{const s=savedView().scene;return s&&s.project===projectFromHash()?s.id:'';});
   const [notes,setNotes]=useState<{project:string;value:string}|null>(null);
+  const [creativeRetry,setCreativeRetry]=useState<Job|null>(null);
   const [dialog,setDialog]=useState<DialogType>(null);
   const [focusedJob,setFocusedJob]=useState('');
   const [jobFilter,setJobFilter]=useState('all');
@@ -260,11 +263,15 @@ export function Studio() {
       return <JobRow key={j.id} job={j} scene={s} project={p} full={full} open={p?()=>open(p):s?()=>openScene(s):undefined}
         cancel={()=>void action('Cancelling job',()=>request('/jobs/'+j.id+'/cancel',{}))}
         retry={()=>choose(s,j.id)}
-        manage={op=>void action('Updating export queue',()=>request('/jobs/'+j.id+'/native',{action:op}))}/>;
+        manage={op=>{if(op==='creative-retry'){setDialog(null);setCreativeRetry(j);}else void action('Updating export queue',()=>request('/jobs/'+j.id+'/native',{action:op}));}}/>;
     })}</ul>;
   }
 
   return <div className={'shell'+(look.sidebar?' narrow':'')}>
+    {creativeRetry?.route&&<AiConfirmDialog ask={{title:'Retry this creative request?',route:[creativeRetry.route.provider,creativeRetry.route.model,creativeRetry.route.reasoning].join(' · '),provider:creativeRetry.route.provider,
+      lines:['Retries only the saved operation. If the plan or route changed, nothing is sent.','The previous attempt may have used tokens. Check provider usage before retrying.'],confirm:'Retry saved request'}}
+      onCancel={()=>setCreativeRetry(null)} onConfirm={()=>{const id=creativeRetry.id;setCreativeRetry(null);void action('Retrying creative request',()=>request('/jobs/'+id+'/creative-retry',{confirm:true}));}}/>}
+
     <header className="header">
       <button className="icon menu" onClick={()=>setLook({...look,sidebar:!look.sidebar})} aria-label="Toggle sidebar"><Menu size={18}/></button>
       <button className="brand" onClick={()=>goto('Home')}><Sparkles className="star" size={28}/><span><b>Wanderer</b><small>AI Cinematic Studio</small></span></button>
@@ -344,7 +351,7 @@ export function Studio() {
           <CreativePlanner key={project.id} project={project} document={state.creative[project.id]} routes={state.aiRoutes}
             limits={state.aiLimits} active={activeAI?.project_id===project.id?activeAI:undefined}
             online={online} dirtyNotes={dirty} refresh={()=>refresh.current()} openAI={()=>{goto('Settings');setSetting('ai');}}
-            work={work} library={state.library} requirements={state.imagegen.requirements.filter(x=>x.project_id===project.id)} images={state.imagegen.results} onApproved={()=>{refresh.current();}} setFormat={f=>update({format:f},'Saving aspect ratio')} onContinue={()=>{if(!pending)jump(1);}}
+            work={work} library={state.library} requirements={state.imagegen.requirements.filter(x=>x.project_id===project.id)} images={state.imagegen.results} onApproved={()=>{refresh.current();}} setKind={kind=>update({kind},'Saving content type')} setFormat={f=>update({format:f},'Saving aspect ratio')} onContinue={()=>{if(!pending)jump(1);}}
             notes={<div className="form story-notes">
               <h3>Story and production notes</h3><p>Describe the idea. Your notes feed the plan.</p>
               {state.series.some(s=>s.episodes.some(e=>e.project_id===project.id))&&<small>Series-linked: an explicit AI draft request includes selected Bible details and approved earlier episodes, never media files.</small>}

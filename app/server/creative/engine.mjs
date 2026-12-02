@@ -52,6 +52,9 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
       scene_position INTEGER, state TEXT NOT NULL, stage TEXT NOT NULL, route TEXT NOT NULL,
       result_meta TEXT, created INTEGER NOT NULL, updated INTEGER NOT NULL, detail TEXT
     );
+    CREATE TABLE IF NOT EXISTS creative_job_inputs (
+      job_id TEXT PRIMARY KEY REFERENCES creative_jobs(id), spec TEXT NOT NULL, fingerprint TEXT NOT NULL
+    );
     CREATE UNIQUE INDEX IF NOT EXISTS one_creative_job ON creative_jobs(state) WHERE state='running';
     CREATE TABLE IF NOT EXISTS creative_notices (
       id TEXT PRIMARY KEY, job_id TEXT NOT NULL REFERENCES creative_jobs(id),
@@ -100,10 +103,10 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     return {
       aiRoutes:routes(),aiLimits:all('SELECT provider FROM creative_limits').map(x=>x.provider),
       creative: Object.fromEntries(all('SELECT project_id FROM creative_plans').map(x=>[x.project_id,read(x.project_id)])),
-      jobs:all('SELECT * FROM creative_jobs ORDER BY created DESC LIMIT 150').map(j=>({
+      jobs:all('SELECT j.*, i.job_id IS NOT NULL AS retryable FROM creative_jobs j LEFT JOIN creative_job_inputs i ON i.job_id=j.id ORDER BY j.created DESC LIMIT 150').map(j=>({
         id:j.id,scene_id:null,project_id:j.project_id,name:processNames.get(j.process)||'Creative Studio',
         process:j.process,state:j.state,stage:j.stage,done:null,total:null,created:j.created,updated:j.updated,detail:j.detail,
-        route:parse(j.route),resultMeta:parse(j.result_meta),
+        route:parse(j.route),creativeRetry:!!j.retryable&&['failed','interrupted','cancelled','limit'].includes(j.state),resultMeta:parse(j.result_meta),
       })),
       notices:all('SELECT * FROM creative_notices ORDER BY created DESC LIMIT 100'),
       unread:get('SELECT count(*) AS count FROM creative_notices WHERE seen=0').count,
@@ -208,7 +211,13 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     if(c.approved){tx(()=>{seedSceneKeys(id,c);run('INSERT OR IGNORE INTO creative_history VALUES (?,?,?,?,?)',id,c.version,stringify(c.draft),c.approved,now());persist(id,{...c,approved:null,version:c.version+1});});publish();}
     return read(id);
   }
-  async function generate(id,body){
+  function retry(job,body){
+    if(body.confirm!==true)throw error(400,'Confirm the retry before sending to the AI provider.');
+    const row=get(`SELECT j.state,j.project_id,i.spec,i.fingerprint FROM creative_jobs j JOIN creative_job_inputs i ON i.job_id=j.id WHERE j.id=?`,job);
+    if(!row||!['failed','cancelled','interrupted','limit'].includes(row.state))throw error(409,'This creative job cannot be retried.');
+    return generate(row.project_id,{...parse(row.spec),force:true},row.fingerprint);
+  }
+  async function generate(id,body,expectedFingerprint=null){
     const p=projectBy(id),c=read(id);requireVersion(body,c);
     if(c.approved)throw error(409,'Unlock the approved plan before making a new draft.');
     if(c.config.mode==='Manual')throw error(409,'Manual mode does not call an AI provider. Edit or import a draft locally.');
@@ -226,9 +235,10 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     if(!route)throw error(400,'Choose and save a default AI route or a process override first.');
     if(get("SELECT id FROM creative_jobs WHERE state='running'"))throw error(409,'Another creative job is already running.');
     const continuity=seriesContext(p);
-    const prompt=target?.prompt??(sourcesMode?buildSourcePrompt(p,c.config):buildPrompt(p,c.config,scene===null?null:c.draft,scene,change,continuity));
+    const prompt=target?.prompt??(sourcesMode?buildSourcePrompt(p,c.config):buildPrompt(p,c.config,scene===null?null:c.draft,scene,change,continuity,scene===null&&body.force?c.draft:null));
     if(Buffer.byteLength(prompt)>28_000)throw error(400,'Shorten the creative brief and source evidence before generation.');
     const key=hash(['creative-production-v2',id,route,prompt]);
+    if(expectedFingerprint&&expectedFingerprint!==key)throw error(409,'The brief, provider route or target changed. Start a new request from Creative Studio.');
     const cached=get('SELECT result FROM creative_cache WHERE key=?',key);
     if(!sourcesMode&&cached&&body.force!==true){
       const raw=parse(cached.result);
@@ -242,6 +252,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
       if(locked)run('DELETE FROM creative_limits WHERE provider=?',route.provider);
       run('INSERT INTO creative_jobs VALUES (?,?,?,?,?,?,?,?,?,?,?)',job,id,process,scene,'running','Checking provider',
         stringify(route),null,now(),now(),null);
+      run('INSERT INTO creative_job_inputs VALUES (?,?,?)',job,stringify({version:c.version,...(target?{target:target.payload}:sourcesMode?{sources:true}:scene!==null?{scene,change}:{})}),key);
     });
     const state={controller,promise:null};
     active.set(job,state);publish();
@@ -273,7 +284,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
         const draft=target?guardVisual(c.draft,target.apply(parsed),true):scene===null?guardVisual(c.draft,validatePlan(result.result,c.config,p.kind,true,validation(id,{ai:true})),true):
           validateScene(result.result,c.draft,scene,c.config,p.kind);
         const latest=read(id),current=projectBy(id);
-        if(latest.version!==c.version||current.premise!==p.premise||current.title!==p.title||latest.approved||seriesContext(current)!==continuity)
+        if(latest.version!==c.version||current.premise!==p.premise||current.title!==p.title||current.kind!==p.kind||current.format!==p.format||latest.approved||seriesContext(current)!==continuity)
           throw error(409,'Project changed while the provider was working. The current plan was preserved.');
         tx(()=>{
           persist(id,{...c,draft,version:c.version+1});
@@ -303,7 +314,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
       }
     });
   }
-  return {stats,read,catalog,signIn,saveRoutes,saveConfig,saveDraft,generate,approve,unlock,restore,recover,
+  return {stats,read,catalog,signIn,saveRoutes,saveConfig,saveDraft,generate,approve,unlock,restore,recover,retry,
     clearLimit(provider){if(!providers.includes(provider))throw error(400,'Unknown provider.');run('DELETE FROM creative_limits WHERE provider=?',provider);publish();},
     mark(id){if(id)run('UPDATE creative_notices SET seen=1 WHERE id=?',id);else run('UPDATE creative_notices SET seen=1');},
     cancel(job){const s=active.get(job);if(!s)return false;s.controller.abort();return true;},
