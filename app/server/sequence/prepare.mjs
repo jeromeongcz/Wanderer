@@ -1,4 +1,4 @@
-import {decodePng} from '../imagegen/matte.mjs';
+import {decodePng,encodePng} from '../imagegen/matte.mjs';
 import {validatePng,ImageError} from '../imagegen/png.mjs';
 
 /** Compute a normalized alpha crop without replacing original RGB pixels or anti-aliased edges. */
@@ -18,4 +18,12 @@ export function describeFrame(bytes,alpha){
   const pad=Math.round(Math.min(w,h)*.014);
   const x=Math.max(0,x0-pad),y=Math.max(0,y0-pad);
   return {w,h,x,y,width:Math.min(w,x1+pad+1)-x,height:Math.min(h,y1+pad+1)-y};
+}
+
+/** Apply the foreground mask returned by a locally installed subject model. */
+export function compositeMask(original,mask){
+  const image=decodePng(original), matte=decodePng(mask);
+  if(image.width!==matte.width||image.height!==matte.height)throw new ImageError('The model mask did not match the artwork dimensions.');
+  for(let i=0;i<image.rgba.length;i+=4)image.rgba[i+3]=Math.round(image.rgba[i+3]*matte.rgba[i]/255);
+  return encodePng(image);
 }

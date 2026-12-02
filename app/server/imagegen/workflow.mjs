@@ -34,7 +34,7 @@ const limit=(value,low,high,name)=>{
   return value;
 };
 /** Standard seven-node workflow: checkpoint, positive and negative text, empty latent, sampler, VAE decode, PreviewImage. */
-export function buildWorkflow({checkpoint,positive,negative,width,height,seed,steps,cfg,sampler,scheduler,denoise=1,reference=null}){
+export function buildWorkflow({checkpoint,positive,negative,width,height,seed,steps,cfg,sampler,scheduler,denoise=1,reference=null,pose=null}){
   const flow={
     1:{class_type:'CheckpointLoaderSimple',inputs:{ckpt_name:checkpoint}},
     2:{class_type:'CLIPTextEncode',inputs:{text:positive,clip:['1',1]}},
@@ -58,13 +58,28 @@ export function buildWorkflow({checkpoint,positive,negative,width,height,seed,st
       weight,weight_type:'linear',combine_embeds:'concat',start_at:0,end_at:1,embeds_scaling:'V only'}};
     flow[5].inputs.model=['11',0];
   }
-  validateWorkflow(flow,{checkpoints:[checkpoint],reference});
+  if(pose){
+    if(!/^wanderer-pose-[0-9a-f-]{36}\.(png|jpg|webp) \[temp\]$/.test(pose.filename)||!poseModel(pose.model))throw new Error('Use a local pose guide and an installed SDXL OpenPose ControlNet.');
+    limit(pose.strength,.1,1,'Pose strength');
+    let next=reference?12:8;
+    const image=String(next++);
+    flow[image]={class_type:'LoadImage',inputs:{image:pose.filename}};
+    const hint=pose.detect?String(next++):image;
+    if(pose.detect)flow[hint]={class_type:'OpenposePreprocessor',inputs:{image:[image,0],detect_body:'enable',detect_hand:'disable',detect_face:'disable',resolution:512}};
+    const loader=String(next++),apply=String(next);
+    flow[loader]={class_type:'ControlNetLoader',inputs:{control_net_name:pose.model}};
+    flow[apply]={class_type:'ControlNetApplyAdvanced',inputs:{positive:['2',0],negative:['3',0],control_net:[loader,0],image:[hint,0],strength:pose.strength,start_percent:0,end_percent:1}};
+    flow[5].inputs.positive=[apply,0];flow[5].inputs.negative=[apply,1];
+  }
+  validateWorkflow(flow,{checkpoints:[checkpoint],reference,pose});
   return flow;
 }
+export const poseModel=name=>typeof name==='string'&&/(?=.*(?:openpose|open.pose))(?=.*(?:sdxl|sd_xl))[^/\\]+\.safetensors$/i.test(name.split(/[\\/]/).at(-1));
 const expectedTypes=['CheckpointLoaderSimple','CLIPTextEncode','CLIPTextEncode','EmptyLatentImage','KSampler','VAEDecode','PreviewImage'];
-export function validateWorkflow(flow,{checkpoints,reference=null}){
+export function validateWorkflow(flow,{checkpoints,reference=null,pose=null}){
   const ids=Object.keys(flow??{});
-  const expect=reference?[...expectedTypes,'LoadImage','IPAdapterModelLoader','CLIPVisionLoader','IPAdapterAdvanced']:expectedTypes;
+  const expect=[...expectedTypes,...(reference?['LoadImage','IPAdapterModelLoader','CLIPVisionLoader','IPAdapterAdvanced']:[]),
+    ...(pose?['LoadImage',...(pose.detect?['OpenposePreprocessor']:[]),'ControlNetLoader','ControlNetApplyAdvanced']:[])];
   if(ids.length!==expect.length||ids.some((id,i)=>id!==String(i+1)||flow[id].class_type!==expect[i]))throw new Error(reference?'The reference workflow must use the validated local graph.':'The image workflow must use the standard seven-node text-to-image graph.');
   const [load,pos,neg,latent,sampler,decode,save]=ids.map(id=>flow[id].inputs);
   if(!checkpoints.includes(load.ckpt_name))throw new Error('The selected checkpoint is not installed.');
@@ -83,7 +98,7 @@ export function validateWorkflow(flow,{checkpoints,reference=null}){
   if(!samplers.includes(sampler.sampler_name))throw new Error('Unsupported sampler.');
   if(!schedulers.includes(sampler.scheduler))throw new Error('Unsupported scheduler.');
   const link=(value,id)=>Array.isArray(value)&&value[0]===id;
-  if(!link(pos.clip,'1')||!link(neg.clip,'1')||!link(sampler.model,reference?'11':'1')||!link(sampler.positive,'2')||!link(sampler.negative,'3')||!link(sampler.latent_image,'4')||!link(decode.samples,'5')||!link(decode.vae,'1')||!link(save.images,'6'))
+  if(!link(pos.clip,'1')||!link(neg.clip,'1')||!link(sampler.model,reference?'11':'1')||!link(sampler.positive,pose?ids.at(-1):'2')||!link(sampler.negative,pose?ids.at(-1):'3')||!link(sampler.latent_image,'4')||!link(decode.samples,'5')||!link(decode.vae,'1')||!link(save.images,'6'))
     throw new Error('The workflow connections are invalid.');
   return true;
 }

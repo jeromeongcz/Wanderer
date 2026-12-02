@@ -1,3 +1,4 @@
+import {poseModel} from './workflow.mjs';
 import { models } from './workflow.mjs';
 
 export class ImageGenError extends Error{
@@ -62,10 +63,11 @@ export function createComfyClient({baseUrl='http://127.0.0.1:8188',fetchImpl=fet
   async function extras(){
     const info=async node=>{const r=await call(`/object_info/${node}`);return r.ok&&r.data?.[node]?r.data[node]:null;};
     const options=(d,key)=>{const o=d?.input?.required?.[key]?.[0];return Array.isArray(o)?o.filter(x=>typeof x==='string'):[];};
-    const [ipNode,clipNode,rmNode,advanced,load,control,pose,inpaint]=await Promise.all(['IPAdapterModelLoader','CLIPVisionLoader','LoadBackgroundRemovalModel',
-      'IPAdapterAdvanced','LoadImage','ControlNetLoader','OpenposePreprocessor','VAEEncodeForInpaint'].map(info));
+    const [ipNode,clipNode,rmNode,advanced,load,control,pose,inpaint,apply,remove,maskImage]=await Promise.all(['IPAdapterModelLoader','CLIPVisionLoader','LoadBackgroundRemovalModel',
+      'IPAdapterAdvanced','LoadImage','ControlNetLoader','OpenposePreprocessor','VAEEncodeForInpaint','ControlNetApplyAdvanced','RemoveBackground','MaskToImage'].map(info));
     const [ipFiles,clipFiles,rmFiles]=[options(ipNode,'ipadapter_file'),options(clipNode,'clip_name'),options(rmNode,'bg_removal_name')];
-    return {ipadapterNode:!!ipNode,referenceNodes:!!ipNode&&!!clipNode&&!!advanced&&!!load,controlNode:!!control,poseNode:!!pose,inpaintNode:!!inpaint,ipadapterModel:ipFiles.find(n=>/ip-adapter-plus_sdxl_vit-h/i.test(n))??null,
+    return {ipadapterNode:!!ipNode,referenceNodes:!!ipNode&&!!clipNode&&!!advanced&&!!load,controlNode:!!control,poseNode:!!pose,poseGraph:!!control&&!!apply&&!!load,
+      poseModel:options(control,'control_net_name').find(poseModel)??null,matteGraph:!!rmNode&&!!remove&&!!maskImage&&!!load,inpaintNode:!!inpaint,ipadapterModel:ipFiles.find(n=>/ip-adapter-plus_sdxl_vit-h/i.test(n))??null,
       clipVision:clipFiles.find(n=>/CLIP-ViT-H-14-laion2B/i.test(n))??null,bgRemovalNode:!!rmNode,bgRemovalModel:rmFiles[0]??null};
   }
   async function uploadReference(bytes,mime,name,signal){

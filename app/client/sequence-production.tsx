@@ -113,7 +113,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
     }catch(e){setError(e instanceof Error?e.message:'The sequence action did not finish.');}
     finally{setWork('');}
   }
-  function generate(params:Scope,n:number,replace=false){
+  function generate(params:Scope&{poseAssetId?:string;poseDetect?:boolean;poseStrength?:number},n:number,replace=false){
     if((replace||n>3)&&!window.confirm(replace?'Generate a new candidate for this frame? The approved version will be kept.':'Generate '+n+' local images? ComfyUI runs one at a time.'))return;
     void act('Generating sequence visuals','',{...params,replace,confirm:replace||n>3});
   }
@@ -161,7 +161,8 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
               {row.candidates.map(c=><div key={c.id} className="form">
                 <img loading="lazy" src={media(c.prepared?.asset_id??c.id)} alt={name+' frame '+(use.frame+1)}/>
                 {c.prepared?<button type="button" disabled={busy||row.binding?.original_id===c.id} onClick={()=>void act('Approving frame version','/approve-frames',{fingerprint:row.fingerprint,candidateId:c.id})}>Use this version</button>:
-                  <button type="button" disabled={busy} onClick={()=>void act('Preparing selected frame','/prepare',{fingerprint:row.fingerprint,candidateId:c.id})}>Prepare this candidate</button>}
+                  <div className="inline"><button type="button" disabled={busy} onClick={()=>void act('Preparing selected frame','/prepare',{fingerprint:row.fingerprint,candidateId:c.id})}>Prepare this candidate</button>
+                    {row.alpha&&<button type="button" disabled={busy} onClick={()=>void act('Segmenting selected frame','/prepare',{fingerprint:row.fingerprint,candidateId:c.id,segment:true})}>Remove complex background (local model)</button>}</div>}
               </div>)}
               <label>Import prepared PNG<input type="file" accept="image/png,.png" disabled={busy||!!upload} onChange={async e=>{
                 const file=e.target.files?.[0];if(!file)return;
@@ -170,6 +171,20 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
                 catch(e){setError((e as Error).message);}
                 finally{setUpload(null);setWork('');}
               }}/></label>
+              {tab==='Generate Visuals'&&row.role==='character'&&<details><summary>Generate with a pose guide</summary>
+                <form className="form" onSubmit={e=>{
+                  e.preventDefault();const data=new FormData(e.currentTarget);
+                  generate({...use,poseAssetId:String(data.get('pose')),poseDetect:data.get('detect')==='on',poseStrength:Number(data.get('strength'))},1,!!row.candidates.length);
+                }}>
+                  <label>Pose guide from project<select name="pose" required defaultValue="" disabled={busy}><option value="">Choose an imported image</option>
+                    {assets.filter(a=>a.scene_id&&sceneIds.has(a.scene_id)&&['image/png','image/jpeg','image/webp'].includes(a.mime)).map(a=><option key={a.id} value={a.id}>{a.name}</option>)}
+                  </select></label>
+                  <label><input type="checkbox" name="detect" disabled={busy}/> Extract a pose from a photo; leave off for an existing pose map</label>
+                  <label>Pose strength<input name="strength" type="number" min={.1} max={1} step={.05} defaultValue={.7}/></label>
+                  {row.uses.length>1&&<p>This requirement is shared. Approving a replacement updates all linked shots.</p>}
+                  <button disabled={busy}>Generate pose-guided candidate</button>
+                </form>
+              </details>}
               <button type="button" disabled={busy} onClick={()=>generate({...use,frame:use.frame},1,!!row.candidates.length)}>Generate {row.candidates.length?'new candidate':'this frame'}</button>
             </details>;
           })}</div>

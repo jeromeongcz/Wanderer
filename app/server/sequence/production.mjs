@@ -4,7 +4,7 @@ import {compileShots} from './assemble.mjs';
 import {createHash,randomUUID} from 'node:crypto';
 import {readFile,writeFile,rename,rm} from 'node:fs/promises';
 import {join} from 'node:path';
-import {describeFrame} from './prepare.mjs';
+import {describeFrame,compositeMask} from './prepare.mjs';
 import {CreativeError} from '../creative/providers.mjs';
 import {generationScope,planAssets} from './assets.mjs';
 
@@ -103,6 +103,15 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     if(frame!==undefined&&(!sequenceId||!Number.isSafeInteger(frame)||frame<0))throw err(400,'Select one sequence and a valid frame.');
     if(sceneId&&!shots.some(q=>q.sceneId===sceneId)||shotId&&!shots.some(q=>q.id===shotId)||sequenceId&&!shots.some(q=>q.sequences.some(s=>s.id===sequenceId)))throw err(404,'Production scope not found.');
     const redo=body?.replace===true;
+    let pose=null;
+    if(body?.poseAssetId){
+      if(frame===undefined)throw err(400,'Pose guidance applies to a single character frame.');
+      const guide=get('SELECT a.id,a.mime,a.bytes FROM assets a JOIN scenes s ON a.scene_id=s.id WHERE a.id=? AND s.project_id=?',body.poseAssetId,id);
+      if(!guide||!['image/png','image/jpeg','image/webp'].includes(guide.mime)||guide.bytes>16*1024*1024)throw err(400,'Choose a valid pose image from this project.');
+      const strength=body.poseStrength??.7;
+      if(typeof strength!=='number'||!Number.isFinite(strength)||strength<.1||strength>1)throw err(400,'Use pose strength from 0.1 to 1.');
+      pose={asset:guide.id,mime:guide.mime,detect:body.poseDetect===true,strength};
+    }
     if(redo&&(frame===undefined||!confirm))throw err(409,'Confirm an explicit frame replacement.');
     const selectable=generationScope(plan,{sceneId,shotId,sequenceId,frame,missingOnly:!redo});
     const rows=selectable.filter(x=>redo||(!byKey.has(x.fingerprint)&&!bindings.has(x.fingerprint)));
@@ -113,17 +122,29 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       const planned=shots.find(q=>q.id===chosen.shotId), seq=planned.sequences.find(s=>s.id===chosen.sequenceId);
       const link=get('SELECT scene_id FROM creative_scene_keys WHERE project_id=? AND plan_id=? AND present=1',id,chosen.sceneId);
       if(!link)throw err(409,'The production scene is no longer available.');
-      return {...x,sceneId:link.scene_id,name:seq.name+' · frame '+(chosen.frame+1)};
+      if(pose&&seq.kind!=='character')throw err(400,'Pose guidance is supported for character frames.');
+      return {...x,pose,sceneId:link.scene_id,name:seq.name+' · frame '+(chosen.frame+1)};
     }),{confirm:confirm===true});
   }
-  async function processFrame(asset,candidate){
+  async function processFrame(asset,candidate,segmentation,signal){
     const original=await readFile(join(media,candidate.id));
     let geometry,assetId=candidate.id,bytes=original;
     try{geometry=describeFrame(bytes,asset.alpha);}catch(e){
-      if(!asset.alpha||candidate.alpha)throw e;
-      const derived=await imagegen.removeBackground(candidate.id);
-      assetId=derived.id;bytes=await readFile(join(media,assetId));
-      geometry=describeFrame(bytes,true);
+      if(!asset.alpha)throw e;
+      if(segmentation){
+        bytes=compositeMask(original,await imagegen.segmentFrame(original,signal));
+        geometry=describeFrame(bytes,true);
+        signal.throwIfAborted();
+        assetId=randomUUID();
+        await writeFile(join(media,assetId),bytes,{mode:0o600,flag:'wx'});
+        try{run('INSERT INTO assets VALUES (?,?,?,?,?,?)',assetId,candidate.sceneId,'Segmented frame.png','image/png',bytes.length,Date.now());}
+        catch(e){await rm(join(media,assetId),{force:true});throw e;}
+      }else{
+        if(candidate.alpha)throw e;
+        const derived=await imagegen.removeBackground(candidate.id);
+        assetId=derived.id;bytes=await readFile(join(media,assetId));
+        geometry=describeFrame(bytes,true);
+      }
     }
     if(['background','midground','foreground'].includes(asset.role))geometry={...geometry,x:0,y:0,width:geometry.w,height:geometry.h};
     return {geometry,assetId,digest:createHash('sha256').update(asset.alpha?bytes:original).digest('hex')};
@@ -136,6 +157,8 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
   function prepare(id,scope){
     const {plan,byKey,byVersion}=load(id);
     if(scope?.candidateId&&!scope.fingerprint)throw err(400,'Select the artwork frame that matches this candidate.');
+    const segment=scope?.segment===true;
+    if(segment&&(!scope.fingerprint||!scope.candidateId))throw err(400,'Choose one unprepared candidate for model-assisted segmentation.');
     const items=scopedAssets(plan,scope).flatMap(asset=>{
       const candidates=byKey.get(asset.fingerprint)??[];
       const candidate=scope?.candidateId?candidates.find(c=>c.id===scope.candidateId):candidates[0];
@@ -158,9 +181,9 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
         for(const {asset,candidate} of items){
           controller.signal.throwIfAborted();lock.beat(job);
           const label=asset.uses[0].sequenceId+' · frame '+(asset.uses[0].frame+1);
-          run('UPDATE jobs SET stage=?,updated=? WHERE id=?','Preparing '+label,Date.now(),job);publish();
+          run('UPDATE jobs SET stage=?,updated=? WHERE id=?',(segment?'Segmenting ':'Preparing ')+label,Date.now(),job);publish();
           try{
-            const result=await processFrame(asset,candidate);
+            const result=await processFrame(asset,candidate,segment,controller.signal);
             controller.signal.throwIfAborted();
             run('INSERT OR IGNORE INTO sequence_frame_versions VALUES (?,?,?,?,?,?,?)',id,asset.fingerprint,candidate.id,result.assetId,JSON.stringify(result.geometry),result.digest,Date.now());
             count++;

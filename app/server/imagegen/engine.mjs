@@ -284,7 +284,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
             try{
               await listener.opened;
               if(!resumed){
-                let reference=null;
+                let reference=null,pose=null;
                 if(item.reference){
                   setProgress(job,total,offset,label+' · preparing local reference');
                   const {asset,mime,...options}=item.reference;
@@ -292,8 +292,14 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
                   const filename=await comfy.uploadReference(await readFile(join(media,asset)),mime,'wanderer-ref-'+promptId+'.'+ext,controller.signal);
                   reference={...options,filename};
                 }
+                if(item.pose){
+                  const {asset,mime,...options}=item.pose;
+                  const ext={'image/png':'png','image/jpeg':'jpg','image/webp':'webp'}[mime];
+                  setProgress(job,total,offset,label+' · preparing pose guide');
+                  pose={...options,filename:await comfy.uploadReference(await readFile(join(media,asset)),mime,'wanderer-pose-'+promptId+'.'+ext,controller.signal)};
+                }
                 const workflow=buildWorkflow({checkpoint:item.checkpoint,positive:item.positive,negative:item.negative,width:item.width,height:item.height,
-                  seed:item.seed+c,steps:item.steps,cfg:item.cfg,sampler:item.sampler,scheduler:item.scheduler,reference});
+                  seed:item.seed+c,steps:item.steps,cfg:item.cfg,sampler:item.sampler,scheduler:item.scheduler,reference,pose});
                 setProgress(job,total,offset,`${label} · queued in ComfyUI`);
                 await submitSafely({comfy,workflow,promptId,clientId,signal:controller.signal});
               }
@@ -381,11 +387,15 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     let health,found;
     try{health=await comfy.health();found=await comfy.checkpoints();}
     catch(e){throw e instanceof ImageGenError?e:err(503,'ComfyUI is not reachable.','unreachable');}
-    const extras=items.some(item=>item.reference)?await comfy.extras():null;
+    const extras=items.some(item=>item.reference||item.pose)?await comfy.extras():null;
     for(const item of items){
       if(item.reference){
         if(!extras?.referenceNodes||!extras.ipadapterModel||!extras.clipVision)throw err(409,'A referenced image needs the IP-Adapter Advanced nodes and matching SDXL ViT-H models. No unconditioned generation was started.','missing_reference_nodes');
         Object.assign(item.reference,{adapter:extras.ipadapterModel,clip:extras.clipVision});
+      }
+      if(item.pose){
+        if(!extras?.poseGraph||!extras.poseModel||item.pose.detect&&!extras.poseNode)throw err(409,'Pose guidance needs an installed SDXL OpenPose ControlNet, and the OpenPose preprocessor if using a photo. No unconditioned job was started.','missing_pose_nodes');
+        item.pose.model=extras.poseModel;
       }
       item.checkpoint=found[item.model];
       if(!item.checkpoint)throw err(409,`${models[item.model].label} is not installed in ComfyUI. Wanderer never downloads models automatically.`,'no_model');
@@ -441,9 +451,33 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       const positive=(row.alpha?'Single isolated subject on a uniform untextured backdrop, clean edges. ':'')+row.prompt;
       if(positive.length>4000||row.negative.length>4000)throw err(400,'Shorten the identity or visual guidance to fit the local model prompt limit.');
       return {sceneId:row.sceneId,requirementId:null,sequenceKey:row.fingerprint,name:row.name,model,quality,kind,positive,negative:row.negative,
-        width,height,seed:randomInt(1,2**32),transparent:row.alpha,count:1,reference,...checkSampling(s.models[model],models[model].label)};
+        width,height,seed:randomInt(1,2**32),transparent:row.alpha,count:1,reference,pose:row.pose??null,...checkSampling(s.models[model],models[model].label)};
     }).sort((a,b)=>modelIds.indexOf(a.model)-modelIds.indexOf(b.model));
     return startJob(items,{name:'Sequence visuals · '+items.length+' images'});
+  }
+
+  async function segmentFrame(bytes,signal){
+    const comfy=client(),extras=await comfy.extras();
+    if(!extras.matteGraph||!extras.bgRemovalModel)throw err(409,'Install a compatible ComfyUI background-removal model and its nodes, or import a transparent PNG.','missing_matte_nodes');
+    const promptId=randomUUID(),clientId=randomUUID();
+    const filename=await comfy.uploadReference(bytes,'image/png','wanderer-ref-'+promptId+'.png',signal);
+    const workflow={
+      1:{class_type:'LoadImage',inputs:{image:filename}},
+      2:{class_type:'LoadBackgroundRemovalModel',inputs:{bg_removal_name:extras.bgRemovalModel}},
+      3:{class_type:'RemoveBackground',inputs:{image:['1',0],bg_removal_model:['2',0]}},
+      4:{class_type:'MaskToImage',inputs:{mask:['3',0]}},
+      5:{class_type:'PreviewImage',inputs:{images:['4',0]}},
+    };
+    const listener=comfy.listen({promptId,clientId,onProgress:()=>{}});
+    try{
+      await listener.opened;signal.throwIfAborted();
+      await submitSafely({comfy,workflow,promptId,clientId,signal});
+      const outcome=await watchSafely({comfy,promptId,clientId,signal,listener});
+      if(outcome.status!=='completed')throw err(502,'ComfyUI did not complete background removal.','matte_failed');
+      const {images}=await comfy.result(promptId);
+      if(!images.length)throw err(502,'ComfyUI did not return a subject mask.','no_mask');
+      return await comfy.fetchImage(images[0]);
+    }finally{listener.close();}
   }
 
   /** Restart recovery: reattach to a job ComfyUI is still running (or already finished); otherwise mark it interrupted. */
@@ -531,7 +565,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     run("UPDATE imagegen_results SET state='discarded' WHERE id=?",r.id);
     publish();return {id:r.id};
   }
-  return {status,saveSettings,settings,prompt,generate,generateSequences,batch,planBatch,recover,use,unuse,discard,removeBackground,results,jobIds,
+  return {status,saveSettings,settings,prompt,generate,generateSequences,segmentFrame,batch,planBatch,recover,use,unuse,discard,removeBackground,results,jobIds,
     cancel(id){const t=active.get(id);if(!t)return false;t.controller.abort(err(409,'Cancelled.','cancelled'));return true;},
     async close(){closing=true;const tasks=[...active.values()];for(const t of tasks)t.controller.abort();await Promise.allSettled(tasks.map(t=>t.promise));},
   };
