@@ -740,3 +740,14 @@ dialog.big-image img{max-width:100%;max-height:78vh;border-radius:10px}
 .scenepic .creative-fields{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1.4fr);gap:12px}
 .scenepic .creative-fields select,.scenepic .creative-fields input{width:100%;min-width:0}
 @media(max-width:900px){.scenepic .creative-fields{grid-template-columns:1fr}}
+
+/* scene picture: compact override */
+.scenepic{display:grid;grid-template-columns:1fr;gap:14px}
+.pic-options{display:grid;grid-template-columns:auto auto auto;gap:14px 28px;justify-content:start;align-items:start}
+.pic-options .segments button{min-height:36px;padding:4px 12px}
+.pic-options .segments small{color:var(--muted);font-weight:400;margin-left:2px}
+.pic-row{display:grid;grid-template-columns:minmax(0,2fr) 110px minmax(0,1.2fr);gap:12px;align-items:end}
+.pic-row select,.pic-row input{width:100%;min-width:0}
+.seed-row{display:flex;gap:6px}.seed-row input{flex:1}
+.pic-summary{display:flex;align-items:center;gap:6px;margin:0}
+@media(max-width:900px){.pic-options{grid-template-columns:1fr}.pic-row{grid-template-columns:1fr 1fr}}

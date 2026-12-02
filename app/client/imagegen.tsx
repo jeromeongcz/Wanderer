@@ -164,30 +164,25 @@ export function LocalImagePanel({scene,format,settings,results,jobs,library,refr
       <div className="inline"><button className="subtle" onClick={()=>void run('Cancelling',async()=>{await request(`/jobs/${active.id}/cancel`,{});})}>Cancel</button></div></div>}
     <fieldset className="form" disabled={!!busy||!!active}>
       <div className="scenepic">
-        <div className="scenepic-controls">
-          <div className="field-block"><span className="field-label">What are you making?</span>
-            <div className="choice-cards" role="group" aria-label="What are you making?">{kindChoices.map(([key,name,hint,Icon])=>
-              <button type="button" key={key} className="choice-card" aria-pressed={kind===key} onClick={()=>pick(key,settings.roleDefaults[key])}>
-                <Icon size={18}/><span><strong>{name}</strong><small>{hint}</small></span></button>)}</div></div>
-          <div className="field-block"><span className="field-label">Picture shape</span>
-            <div className="choice-cards four" role="group" aria-label="Picture shape">{shapeChoices.map(([key,name,hint])=>
-              <button type="button" key={key} className="choice-card compact" aria-pressed={shape===key} onClick={()=>setShape(key)}>
-                <span><strong>{name}</strong><small>{key==='auto'?`${hint} · project is ${format}`:hint}</small></span></button>)}</div></div>
+        <div className="pic-options">
+          <div className="field-block"><span className="field-label">Type</span>
+            <div className="segments" role="group" aria-label="What are you making?">{kindChoices.map(([key,name,,Icon])=>
+              <button type="button" key={key} aria-pressed={kind===key} onClick={()=>pick(key,settings.roleDefaults[key])}><Icon size={14}/> {name}</button>)}</div></div>
+          <div className="field-block"><span className="field-label">Shape</span>
+            <div className="segments" role="group" aria-label="Picture shape">{shapeChoices.map(([key,name,hint])=>
+              <button type="button" key={key} title={key==='auto'?`Follows the type and the project (${format})`:hint} aria-pressed={shape===key} onClick={()=>setShape(key)}>{name}{key!=='auto'&&<small> {hint}</small>}</button>)}</div></div>
           <div className="field-block"><span className="field-label">Quality</span>
-            <div className="choice-cards" role="group" aria-label="Quality">{(['draft','high'] as const).map(q=>
-              <button type="button" key={q} className="choice-card compact" aria-pressed={quality===q} onClick={()=>setQuality(q)}>
-                <span><strong>{q==='draft'?'Draft':'High'}</strong><small>{sizeText(q,format,kind,shape)} · {q==='draft'?'faster':'slower, larger'}</small></span></button>)}</div></div>
-          <div className="creative-fields">
-            <label>Model<select value={model} onChange={e=>pick(kind,e.target.value as ImageModel)}>
-              <option value="sdxl">Stable Diffusion XL: backgrounds, objects</option><option value="animagine">Animagine XL: anime characters</option></select></label>
-            <label>Images<select value={count} onChange={e=>setCount(Number(e.target.value))}>{[1,2,3,4].map(n=><option key={n} value={n}>{n}</option>)}</select></label>
-            <label>Seed <small className="muted">(blank = random)</small><div className="inline"><input type="number" min={0} value={seed} onChange={e=>setSeed(e.target.value)} placeholder="random"/>
-              <button type="button" aria-label="Random seed" title="Random seed" onClick={()=>setSeed(String(Math.floor(Math.random()*4_000_000_000)))}><Dices size={15}/></button></div></label>
-          </div>
+            <div className="segments" role="group" aria-label="Quality">{(['draft','high'] as const).map(q=>
+              <button type="button" key={q} aria-pressed={quality===q} onClick={()=>setQuality(q)}>{q==='draft'?'Draft':'High'} <small>{sizeText(q,format,kind,shape)}</small></button>)}</div></div>
         </div>
-        <figure className="scenepic-frame" aria-label="Output size preview">
-          <div className="frame" style={{aspectRatio:dims(quality,shapeOf(format,kind,shape)).join(' / ')}}><ImageIcon size={26}/></div>
-          <figcaption><strong>{sizeText(quality,format,kind,shape)}</strong><small>{shapeOf(format,kind,shape)} · {quality}</small></figcaption></figure>
+        <div className="pic-row">
+          <label>Model<select value={model} onChange={e=>pick(kind,e.target.value as ImageModel)}>
+            <option value="sdxl">Stable Diffusion XL: backgrounds, objects</option><option value="animagine">Animagine XL: anime characters</option></select></label>
+          <label>Images<select value={count} onChange={e=>setCount(Number(e.target.value))}>{[1,2,3,4].map(n=><option key={n} value={n}>{n}</option>)}</select></label>
+          <label>Seed<span className="seed-row"><input type="number" min={0} value={seed} onChange={e=>setSeed(e.target.value)} placeholder="random"/>
+            <button type="button" aria-label="Random seed" title="Random seed" onClick={()=>setSeed(String(Math.floor(Math.random()*4_000_000_000)))}><Dices size={15}/></button></span></label>
+        </div>
+        <p className="muted pic-summary"><ImageIcon size={14}/> Output <strong>{sizeText(quality,format,kind,shape)}</strong> · {shapeOf(format,kind,shape)} · {quality}</p>
       </div>
       <div className="inline"><button type="button" onClick={()=>void prepare()}>Rebuild from plan</button><small className="muted">{edited?'You edited the prompt, so it will not change on its own.':'Filled automatically from your scene. No AI request.'}</small></div>
       <label>Positive prompt<textarea rows={4} maxLength={4000} value={positive} onChange={e=>{setPositive(e.target.value);setEdited(true);}} placeholder={model==='animagine'?'masterpiece, best quality, 1person, solo, …':'A cinematic moonlit ridge, mist in the valley, …'}/></label>
