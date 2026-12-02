@@ -14,7 +14,7 @@ export function forestPlan({minutes=false}={}){
       sq('foliage','foreground','foliage',{subjectId:'cedar-forest',action:'fast horizontal scroll',perspective:'side profile',reuseKey:'foliage',alpha:true}),
       sq('walk','character','traveler',{subjectId:'traveler',method:'frames',alpha:true,frameHint:8,loop:true,description:'Olive-hooded traveler walks continuously, facing right with steady foot contact.',perspective:'side profile',action:'rightward walk',poses:['left heel contact','left weight drops','right foot passes','left heel lifts','right heel contact','right weight drops','left foot passes','right heel lifts'],reuseKey:'traveler-walk',continuity:'Keep gait phase across the cut at second five.'}),
       ...(close?[sq('reaction','expression','reaction',{subjectId:'traveler',method:'layered',description:'Concerned brow; compatible face detail for the walking frames.',action:'concerned reaction',start:.75})]:[]),
-      sq('lantern-swing','object','lantern',{subjectId:'lantern',method:'layered',action:'swing from hand',reuseKey:'lantern'}),
+      sq('lantern-swing','object','lantern',{subjectId:'lantern',method:'layered',action:'swing from hand',loop:true,reuseKey:'lantern'}),
       sq('ground-fog','environment','mist',{subjectId:'cedar-forest',method:'procedural',action:'soft moving fog'}),
       sq('track-camera','camera','camera',{method:'procedural',action:close?'close-up tracking':'full-body tracking'}),
       sq('voice','narration','voice',{method:'audio',description:narration[+close]}),
