@@ -7,7 +7,7 @@ import type {Asset,Job,Project,Scene} from '../shared/model.ts';
 import type {Sequence} from '../shared/sequences.ts';
 
 type Use={sceneId:string;shotId:string;sequenceId:string;frame:number};
-type Candidate={id:string;alpha:boolean;model:string;prepared:{asset_id:string}|null};
+type Candidate={id:string;alpha:boolean;model:string;prepared:{asset_id:string;digest:string;geometry:{w:number;h:number;x:number;y:number;width:number;height:number}}|null};
 type Frame={fingerprint:string;role:string;alpha:boolean;prompt:string;negative:string;uses:Use[];candidates:Candidate[];binding:{asset_id:string;original_id:string}|null};
 type Shot={id:string;sceneId:string;localSceneId:string|null;sceneTitle:string;title:string;seconds:number;sequences:Sequence[]};
 type Decision={id:string;sceneId:string;approved:boolean;ready:boolean;reason?:string};
@@ -156,6 +156,17 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
         </>}
         {tab==='Generate Visuals'&&<button type="button" className="primary" disabled={busy||!missing} onClick={()=>generate(scope,missing)}>Generate missing frames</button>}
         {tab==='Prepare Assets'&&<button type="button" className="primary" disabled={busy||!rows.some(a=>a.candidates.length&&!a.candidates[0]?.prepared)} onClick={()=>void act('Preparing frames','/prepare',scope)}>Prepare generated frames</button>}
+        {tab==='Review Artwork'&&sequence&&<details><summary>Frame consistency check</summary>
+          {(()=>{
+            const compared=rows.map(row=>row.candidates.find(c=>c.id===row.binding?.original_id&&c.prepared)?.prepared??row.candidates.find(c=>c.prepared)?.prepared).filter(x=>x!==null&&x!==undefined);
+            const sizes=compared.map(p=>p.geometry.height/p.geometry.h);
+            const repeats=compared.length-new Set(compared.map(p=>p.digest)).size;
+            return <><p>{compared.length} of {rows.length} frames available for technical comparison. {repeats>0?repeats+' duplicate prepared frame(s).':'No duplicate prepared frames found.'}
+              {sizes.length>1&&Math.max(...sizes)-Math.min(...sizes)>.22?' Large change in subject height across prepared frames; inspect before approving.':''}</p>
+              <div className="sequence-gallery">{compared.map((p,i)=><img key={p.asset_id+':'+i} loading="lazy" src={media(p.asset_id)} alt={'Prepared comparison '+(i+1)}/>)}</div>
+              <small>Technical checks cannot judge artistic or character consistency.</small></>;
+          })()}
+        </details>}
         {tab==='Review Artwork'&&<button type="button" className="primary" disabled={busy||!rows.some(a=>!a.binding&&a.candidates.some(c=>c.prepared))} onClick={()=>void act('Approving prepared artwork','/approve-frames',scope)}>Approve prepared frames in scope</button>}
         {tab!=='Asset Requirements'&&<details open={!!sequence}><summary>Frame details and versions</summary>
           <div className="sequence-gallery">{rows.map(row=>{
@@ -256,6 +267,11 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
       </>}
       {(reviewOnly||view==='Animation'&&(tab==='Scene Preview'||tab==='Review & Approval'))&&<>
         <button className="primary" type="button" disabled={busy} onClick={()=>void act('Assembling preview','/preview',{all:!(scene||shot),sceneId:scene||undefined,shotId:shot||undefined},true)}>Preview {shot?'selected shot':scene?'selected scene':'all scenes'}</button>
+        {preview&&<details><summary>Read-only production timeline</summary><ol>{preview.shots.map(q=><li key={q.id}>
+          <strong>{q.title}</strong> · {q.playStart.toFixed(2)}s–{q.playEnd.toFixed(2)}s
+          <ul>{[...q.layers.map(l=>({id:l.id,label:l.kind,start:l.start,end:l.end})),...q.audio.map((a,i)=>({id:'audio'+i,label:'audio',start:a.start,end:a.start+a.duration}))].map(t=><li key={t.id}>
+            {t.label} · {(q.playStart+t.start).toFixed(2)}s–{(q.playStart+t.end).toFixed(2)}s
+          </li>)}</ul></li>)}</ol></details>}
         {preview&&<SequencePlayer key={preview.shots.map(q=>q.id).join('-')} data={preview} format={project.format}/>}
         {(!reviewOnly&&tab==='Review & Approval')&&<button type="button" disabled={busy||!scopeReady.some(q=>q.ready&&!q.approved)} onClick={()=>void act('Approving shot versions','/approve-shots',{sceneId:scene||undefined,shotId:shot||undefined})}>{scene||shot?'Approve selected shots':'Approve all ready shots'}</button>}
         <ol className="art-links">{scopeReady.map(q=><li key={q.id}>{scopedShots.find(s=>s.id===q.id)?.title} · {q.approved?'Approved':q.ready?'Ready to review':q.reason}</li>)}</ol>

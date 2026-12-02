@@ -251,7 +251,8 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
   }
   function setVoice(id,body){
     const loaded=load(id);
-    const item=audioRows(id,loaded,{sequenceId:body?.sequenceId}).find(x=>x.seq.kind==='dialogue'&&x.seq.subjectId);
+    if(typeof body?.sequenceId!=='string'||!body.sequenceId)throw err(400,'Select a dialogue sequence.');
+    const item=audioRows(id,loaded,{sequenceId:body.sequenceId}).find(x=>x.seq.kind==='dialogue'&&x.seq.subjectId);
     if(!item||!localVoices.includes(body.voice))throw err(400,'Choose a supported local voice for one character dialogue sequence.');
     if(lock.holder())throw err(409,'Wait for the active media job to finish before changing the voice.');
     run('INSERT INTO sequence_voices VALUES (?,?,?) ON CONFLICT(project_id,identity) DO UPDATE SET voice=excluded.voice',id,item.seq.subjectId,body.voice);

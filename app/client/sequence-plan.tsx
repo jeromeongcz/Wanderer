@@ -1,13 +1,25 @@
+import {useState} from 'react';
 import { newSequence, sequenceKinds, sequenceMethods } from '../shared/sequences.ts';
 import type { Sequence } from '../shared/sequences.ts';
 
 export function SequencePlan({seconds,items,subjects,change}:{seconds:number;items:Sequence[];subjects:{id:string;name:string}[];change:(items:Sequence[])=>void}){
+  const [selected,setSelected]=useState('');
   const patch=(id:string,p:Partial<Sequence>)=>change(items.map(s=>s.id===id?{...s,...p}:s));
   return <details className="soft-details"><summary>Sequences & timing · {items.length}</summary>
     <p>Sequences on different tracks can play together. Times are relative to this shot.</p>
-    {items.map(s=><div key={s.id}><strong>{s.track}</strong> · {s.name} · {s.start}s–{s.end}s
-      <progress aria-label={s.name+' end time'} max={seconds} value={s.end}/></div>)}
-    {items.map(s=><details className="soft-details" key={s.id}><summary>{s.name||'Untitled sequence'} · {s.kind}</summary>
+    <div aria-label="Planning timeline" className="form">
+      {[...new Set(items.map(s=>s.track))].map(track=><div key={track}>
+        <strong>{track||'Untitled track'}</strong>
+        <div style={{position:'relative',minHeight:'2.5rem',borderBottom:'1px solid currentColor'}}>
+          {items.filter(s=>s.track===track).map(s=><button key={s.id} type="button" aria-pressed={selected===s.id}
+            title={s.name+' · '+s.start+'s to '+s.end+'s'} aria-label={s.name+' from '+s.start+' to '+s.end+' seconds'}
+            style={{position:'absolute',left:Math.max(0,Math.min(98,100*s.start/seconds))+'%',width:Math.max(2,100*(s.end-s.start)/seconds)+'%',overflow:'hidden',whiteSpace:'nowrap'}}
+            onClick={()=>setSelected(s.id)}>{s.name||'Untitled sequence'}</button>)}
+        </div>
+      </div>)}
+      <small>0s to {seconds}s. Select a clip, then adjust its start and end below.</small>
+    </div>
+    {items.map(s=><details className="soft-details" key={s.id} open={selected===s.id}><summary>{s.name||'Untitled sequence'} · {s.kind}</summary>
       <div className="direction-grid">
         <label>Name<input value={s.name} maxLength={100} onChange={e=>patch(s.id,{name:e.target.value})}/></label>
         <label>Category<select value={s.kind} onChange={e=>patch(s.id,{kind:e.target.value as Sequence['kind'],subjectId:''})}>{sequenceKinds.map(x=><option key={x}>{x}</option>)}</select></label>
