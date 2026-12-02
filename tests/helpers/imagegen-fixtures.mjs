@@ -26,7 +26,7 @@ function frame(text){
   const head=data.length<126?Buffer.from([0x81,data.length]):Buffer.from([0x81,126,data.length>>8,data.length&255]);
   return Buffer.concat([head,data]);
 }
-export async function mockComfy({checkpoints=['sd_xl_base_1.0.safetensors','animagine-xl-3.1.safetensors'],badImage=false,referenceNodes=false}={}){
+export async function mockComfy({checkpoints=['sd_xl_base_1.0.safetensors','animagine-xl-3.1.safetensors'],badImage=false}={}){
   const state={jobs:new Map(),calls:[],hold:false,gate:null,sockets:new Map(),allSockets:new Set(),submissions:0,failNumbers:new Set(),dropNextSubmit:false,badImage,makeImage:null};
   const release=()=>{state.hold=false;state.gate?.();state.gate=null;};
   async function simulate(job){
@@ -50,18 +50,6 @@ export async function mockComfy({checkpoints=['sd_xl_base_1.0.safetensors','anim
     const body=await new Promise(ok=>{const c=[];req.on('data',d=>c.push(d));req.on('end',()=>ok(Buffer.concat(c).toString()));});
     if(path==='/system_stats')return send(res,200,{system:{comfyui_version:'0.43.0',ram_free:4e9,ram_total:16e9},devices:[{name:'mps'}]});
     if(path==='/object_info/CheckpointLoaderSimple')return send(res,200,{CheckpointLoaderSimple:{input:{required:{ckpt_name:[checkpoints]}}}});
-    const refs={
-      IPAdapterAdvanced:{input:{required:{}}},LoadImage:{input:{required:{}}},
-      IPAdapterModelLoader:{input:{required:{ipadapter_file:[['ip-adapter-plus_sdxl_vit-h.safetensors']]}}},
-      CLIPVisionLoader:{input:{required:{clip_name:[['CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors']]}}},
-    };
-    const node=path.split('/').at(-1);
-    if(referenceNodes&&path.startsWith('/object_info/')&&refs[node])return send(res,200,{[node]:refs[node]});
-    if(path==='/upload/image'&&referenceNodes&&req.method==='POST'){
-      const name=/filename="(wanderer-ref-[a-f0-9-]+\.(?:png|jpg|webp))"/.exec(body)?.[1];
-      if(!name||!body.includes('name="type"')||!body.includes('temp'))return send(res,400,{error:'bad reference'});
-      state.calls.push(['reference',name]);return send(res,200,{name,type:'temp',subfolder:''});
-    }
     if(path==='/prompt'&&req.method==='POST'){
       state.submissions++;
       const data=JSON.parse(body);

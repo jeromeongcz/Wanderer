@@ -18,8 +18,8 @@ export function CompositionReview({scenes,timeline,motion,sound,assets,planSecon
   const avg=rows.length?total/rows.length:0;
   const missing=scenes.filter(s=>!assets.some(a=>a.id===s.asset_id));
   const unapproved=scenes.filter(s=>{const m=motion[s.id];return !m||m.approved==null||m.stale;});
-  const silent=scenes.filter(s=>!(sound[s.id]?.tracks.some(t=>t.slot==='voice')||sound[s.id]?.dialogue?.some(c=>c.gain>0)));
-  const captionGap=scenes.filter(s=>sound[s.id]?.spec.captions&&!(sound[s.id]?.tracks.some(t=>t.slot==='voice'&&t.captions.length)||sound[s.id]?.dialogue?.some(c=>c.gain>0&&c.caption)));
+  const silent=scenes.filter(s=>!(sound[s.id]?.tracks.some(t=>t.slot==='voice')));
+  const captionGap=scenes.filter(s=>sound[s.id]?.spec.captions&&!sound[s.id]?.tracks.some(t=>t.slot==='voice'&&t.captions.length));
   const long=rows.filter(r=>avg>0&&r.sec>avg*2&&rows.length>2);
   const lastFull=exports.filter(e=>e.state==='completed'&&!e.options.sceneId).sort((a,b)=>b.updated-a.updated)[0];
   const stale=!!lastFull&&(lastFull.result?.timelineVersion??0)!==(timeline?.version??0);

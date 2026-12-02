@@ -9,7 +9,7 @@ const FIRST=['Approve the creative plan in Creative Studio first.','Every scene 
  *  3 Export & Publish     <- the composition is approved for the current timeline
  * Going back is always allowed. Rules live here so the browser cannot skip them.
  */
-export function createGates({store,publish,creative,motion,timeline,visualProduction,animationV2}){
+export function createGates({store,publish,creative,motion,timeline}){
   const {get,all,run}=store;
   store.exec(`CREATE TABLE IF NOT EXISTS compose_approvals (
     project_id TEXT PRIMARY KEY REFERENCES projects(id), version INTEGER NOT NULL, approved INTEGER NOT NULL)`);
@@ -17,8 +17,7 @@ export function createGates({store,publish,creative,motion,timeline,visualProduc
     const plan=creative.read(id).approved!=null;
     const scenes=timeline.selected(id);
     const visuals=plan&&scenes.length>0&&scenes.every(s=>{
-      if(animationV2?.has(s.id))return animationV2.ready(s.id);
-      if(!s.asset_id||(visualProduction&&!visualProduction.readyForAnimation(s.id)))return false;
+      if(!s.asset_id)return false;
       const m=motion.read(s.id);
       return m.approved!=null&&!m.stale;
     });

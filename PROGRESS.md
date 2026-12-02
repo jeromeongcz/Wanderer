@@ -100,16 +100,3 @@ Planning update: AI-PROVIDERS.md specifies three providers, free-only OpenRouter
 
 ## Creative Studio V2
 The five Creative Studio workspaces now share a single versioned production plan. Development was limited to Creative Studio and compatibility adapters. See [CS-01 through CS-12 and verification](ROADMAP-CREATIVE-STUDIO-V2.md). The release branch is `feature/creative-studio-v2`; main was not changed by this work. Live provider acceptance and shot-level production execution remain outside this verified integration.
-
-## Visuals & Animation V2
-- Visuals [PR #18](https://github.com/jeromeongcz/Wanderer/pull/18) is based on `main`; Animation [PR #19](https://github.com/jeromeongcz/Wanderer/pull/19) is stacked on Visuals. Both remain unmerged.
-- Animation now supports prepared layered attachments, pose/expression swaps, local Flite mouth sprites and manual timed caption editing. Tested with native HyperFrames video, real local audio, and an SRT cue. No model calls.
-- See [the Visuals & Animation V2 roadmap](ROADMAP-VISUALS-ANIMATION-V2.md) for evidence, unimplemented items and outstanding M1/ComfyUI verification.
-- Animation follow-up also adds deterministic 2D camera presets and effect keyframes, and skips hidden artwork not used by pose or mouth cues in preview and native rendering.
-- Voice & Audio adds local, non-destructive per-slot trims, start alignment, mute, and on-demand waveforms. Captions and prepared mouth shapes follow the same source clock in previews and native HyperFrames export.
-- Voice & Audio also supports a separate timed dialogue lane that preserves narration and source recordings. Speaker labels and editable captions pass into the native export.
-- Installed Flite dialogue voices can be selected per line and reused; prepared mouths can follow phoneme timing for generated dialogue.
-- Multiple prepared mouths can now follow separate generated speakers in the same shot. Verified both character mouths in the actual native export; older one-mouth setups remain compatible.
-- Imported WAV and MP3 dialogue can drive prepared mouths after one local volume analysis in Jobs. Verified in browser and in a five-second native export with a trimmed MP3 and a second, separately generated speaker. No phoneme recognition for imports or external provider calls.
-- A layered walk preset now creates synchronized editable body/limb tracks in Character Animation without replacing authored tracks. Verified 90 tests, mobile browser save and a native 720p video. It requires prepared body and leg artwork and does not add skeletal IK.
-- Character Animation now includes two-joint inverse kinematics for prepared limbs, and Voice & Audio can generate imported speech-sound cues locally using optional Rhubarb Lip Sync. Both use existing preview/export and saved versions. ComfyUI was deliberately excluded.

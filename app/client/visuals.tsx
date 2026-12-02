@@ -33,7 +33,7 @@ export function SceneApproval({scenes,asset,motion,sound,current,select,openTab}
   motion:Record<string,MotionRecord>;sound:Record<string,SceneSound>;current?:string;select:(id:string)=>void;openTab:(t:VTab)=>void}){
   const rows=scenes.map(s=>{
     const m=motion[s.id];
-    const art=!!asset(s),moved=!!m&&m.approved!=null&&!m.stale,audio=!!(sound[s.id]?.tracks.length||sound[s.id]?.dialogue?.length);
+    const art=!!asset(s),moved=!!m&&m.approved!=null&&!m.stale,audio=(sound[s.id]?.tracks.length??0)>0;
     return {s,art,moved,audio,ready:art&&moved};
   });
   const ready=rows.filter(r=>r.ready).length;

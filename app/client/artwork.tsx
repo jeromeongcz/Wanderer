@@ -9,8 +9,8 @@ import type { ArtLayer, Asset, ImageGenRequirement, ImageGenResult, ImageGenSett
 const roles=['Background','Character','Object','Foreground layer','Reference sheet','Expression sheet','Action sheet','Motion clip','Other'];
 const presets=['Moonlit Ridge','Mist on the River','Foreground Foliage'];
 const imgUrl=(id:string)=>'/api/assets/'+id;
-export function Artwork({scene,asset,library,layers,job,refresh,format,imagegen,jobs,scenes,shot}:{scene:Scene;asset?:Asset;library:LibraryEntry[];layers:ArtLayer[];job?:Job;refresh:()=>void;
-  format:string;imagegen:{settings:ImageGenSettings;results:ImageGenResult[];requirements:ImageGenRequirement[]};jobs:Job[];scenes:Scene[];shot?:string}){
+export function Artwork({scene,asset,library,layers,job,refresh,format,imagegen,jobs,scenes}:{scene:Scene;asset?:Asset;library:LibraryEntry[];layers:ArtLayer[];job?:Job;refresh:()=>void;
+  format:string;imagegen:{settings:ImageGenSettings;results:ImageGenResult[];requirements:ImageGenRequirement[]};jobs:Job[];scenes:Scene[]}){
   const [whats,setWhats]=useState<'assets'|'procedural'|'ai'|'prompt'|'reuse'|'save'>('assets');
   const [preset,setPreset]=useState(presets[0]);
   const [seed,setSeed]=useState(138);
@@ -57,7 +57,7 @@ export function Artwork({scene,asset,library,layers,job,refresh,format,imagegen,
     </form>}
     {whats==='assets'&&<AssetsNeededPanel projectId={scene.project_id} scenes={scenes} scene={scene} settings={imagegen.settings} requirements={imagegen.requirements??[]}
       results={imagegen.results} jobs={jobs} library={library} refresh={refresh} setFeedback={setFeedback} setError={setError}/>}
-    {whats==='ai'&&<LocalImagePanel shot={shot} scene={scene} format={format} settings={imagegen.settings} results={imagegen.results} jobs={jobs} library={library}
+    {whats==='ai'&&<LocalImagePanel scene={scene} format={format} settings={imagegen.settings} results={imagegen.results} jobs={jobs} library={library}
       refresh={refresh} setFeedback={setFeedback} setError={setError}/>}
     {whats==='prompt'&&<div className="form"><p>Copy this prompt to your own generator, then use Import Preview. Wanderer won’t send the prompt for you.</p>
       <button disabled={!!busy} onClick={()=>void go<{text:string}>('Preparing artwork prompt',path+'prompt',{},r=>setPrompt(r.text))}>Prepare local prompt</button>

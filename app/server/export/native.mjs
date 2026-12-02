@@ -5,8 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { CreativeError } from '../creative/providers.mjs';
 import { qcArgs, qualityReport } from './quality.mjs';
-import { dialogueCaptions,dialogueLength,sceneCaptions,voiceBusGain } from '../../shared/sound.ts';
-import { nativeAudio,nativeDialogue } from '../audio/native-track.mjs';
+import { nativeAudio } from '../audio/native-track.mjs';
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'../../..');
 const cli=join(root,'node_modules','hyperframes','dist','cli.js');
@@ -75,10 +74,10 @@ export function subtitleFile(timeline){
   const cues=[];
   for(const s of timeline){
     const snd=s.sound,voice=snd?.tracks.find(t=>t.slot==='voice');
-    if(!snd?.spec.captions)continue;
-    for(const c of [...sceneCaptions(snd.spec,voice),...dialogueCaptions(snd)].sort((a,b)=>a.start-b.start)){
-      const start=Math.min(s.seconds,Math.max(0,c.start));
-      const end=Math.min(s.seconds,Math.max(start,c.end));
+    if(!snd?.spec.captions||!voice)continue;
+    for(const c of voice.captions){
+      const start=Math.min(s.seconds,Math.max(0,c.start+snd.spec.voiceOffset));
+      const end=Math.min(s.seconds,Math.max(start,c.end+snd.spec.voiceOffset));
       const text=c.text.replace(/[<>\r\n]/g,' ').trim();
       if(text&&end-start>.025)cues.push({start:s.start+start,end:s.start+end,text});
     }
@@ -132,14 +131,6 @@ export async function renderNative(snapshot,{dir,media,signal,progress}){
         if(layer.role==='Character'||layer.role==='Object')shot.cast.push({id:layer.id,src});
       }
     }
-    if(s.layered){
-      shot.layered=[];
-      for(const [j,q] of s.layered.entries()){
-        const sources={};
-        for(const [k,[id,a]] of Object.entries(q.assets).entries())sources[id]=await stage(a,prefix+'-shot'+j+'-image'+k);
-        shot.layered.push({doc:q.doc,composition:q.composition,sources});
-      }
-    }
     if(shot.sound){
       for(const [j,t] of shot.sound.tracks.entries()){
         t.src=await stage(t.asset,prefix+'-audio'+j);
@@ -150,15 +141,8 @@ export async function renderNative(snapshot,{dir,media,signal,progress}){
           if(!base||!Number.isFinite(d)||d<=0)throw fail('An attached audio track is unreadable.');
           t.duration=d;
         }
-        const trim=shot.sound.spec.timing?.[t.slot];
-        if(trim&&!trim.muted&&(trim.in>=t.duration||trim.out!=null&&trim.out>t.duration+.01))
-          throw fail('An audio trim exceeds its source file. Review the scene audio timing and retry.');
         delete t.asset;
       }
-    }
-    for(const [j,c] of (shot.sound?.dialogue??[]).entries()){
-      if(c.start+dialogueLength(c)>shot.seconds+.01)throw fail('A dialogue clip extends past the end of its scene. Review the scene audio timing.');
-      c.src=await stage(c.asset,prefix+'-dialogue'+j);delete c.asset;
     }
     scenes.push(shot);
   }
@@ -173,7 +157,6 @@ export async function renderNative(snapshot,{dir,media,signal,progress}){
   }
   progress('Packaging native HyperFrames');
   const {outputFiles}=await build({stdin:{resolveDir:root,loader:'ts',contents:`
-    import {drawAnimationV2} from './app/shared/animation-v2.ts';
     import {drawMotion} from './app/shared/draw-motion.ts';
     import {drawEffects} from './app/shared/draw-effects.ts';
     import type {FrameAssets} from './app/shared/draw-motion.ts';
@@ -192,10 +175,7 @@ export async function renderNative(snapshot,{dir,media,signal,progress}){
       if(s.art.background)out.background=await read(s.art.background);
       for(const x of s.cast)out.subjects.set(x.id,await read(x.src));
       for(const x of s.foreground)out.foreground.push(await read(x));
-      const layerImages=new Map<string,HTMLImageElement>();
-      for(const q of s.layered??[])for(const [id,src] of Object.entries(q.sources))
-        layerImages.set(id,await read(src as string));
-      return {out,layerImages};
+      return out;
     }));
     const clock={t:0};
     function frame(){
@@ -203,12 +183,7 @@ export async function renderNative(snapshot,{dir,media,signal,progress}){
       const index=Math.max(0,sceneData.findLastIndex(s=>t+1e-7>=s.start));
       const s=sceneData[index],q=t-s.start;
       ctx.clearRect(0,0,${w},${h});
-      if(s.layered){
-        let remaining=q,shot=s.layered.at(-1)!;
-        for(const item of s.layered){shot=item;if(remaining<item.doc.seconds)break;remaining-=item.doc.seconds;}
-        drawAnimationV2(ctx,shot.composition,shot.doc,loaded[index]!.layerImages,${w},${h},remaining,undefined,{sound:s.sound,time:q});
-        drawEffects(ctx,${w},${h},s.sound,q);
-      }else if(s.kind==='raster')drawMotion(ctx,${w},${h},s.motion,loaded[index]!.out,q);
+      if(s.kind==='raster')drawMotion(ctx,${w},${h},s.motion,loaded[index]!,q);
       else drawEffects(ctx,${w},${h},s.sound,q);
       if(${JSON.stringify(snapshot.options.transition)}==='Dip to black'){
         const length=Math.min(.22,s.seconds/3);
@@ -226,9 +201,7 @@ export async function renderNative(snapshot,{dir,media,signal,progress}){
     if(s.art.video)mediaMarkup+=`<video id="video-${i}" src="${s.art.video}" class="clip picture" data-start="${sec(s.start)}" data-media-start="${sec(s.mediaStart)}" data-duration="${sec(s.seconds)}" data-track-index="1" muted playsinline></video>`;
     if(s.sound){
       const voice=s.sound.tracks.find(t=>t.slot==='voice');
-      const gain=voiceBusGain(s.sound),mix={...s.sound.spec,voiceGain:gain};
-      for(const t of s.sound.tracks)mediaMarkup+=nativeAudio({...t,voiceDuration:voice?.duration},mix,s.seconds,s.start,'s'+i);
-      for(const [j,c] of (s.sound.dialogue??[]).entries())mediaMarkup+=nativeDialogue(c,gain,s.seconds,s.start,'s'+i+'-dialogue-'+j);
+      for(const t of s.sound.tracks)mediaMarkup+=nativeAudio({...t,voiceDuration:voice?.duration},s.sound.spec,s.seconds,s.start,'s'+i);
     }
   }
   await writeFile(join(dir,'index.html'),`<!doctype html><html lang="en"><head><meta charset="utf-8">

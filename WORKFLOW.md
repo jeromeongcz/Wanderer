@@ -49,6 +49,3 @@ Schema version 2 (`PRAGMA user_version`) converts the stored step of every exist
 | Compose and Refine | timeline editor, versions, undo/redo | timeline strip, local quality review | multitrack video/audio/caption/overlay tracks, split clips, transitions per cut, timeline zoom, audio mixing at composition level, natural-language edits |
 | Export & Publish | local export, queue, SRT, quality checks | file size, publishing kit | AI metadata, thumbnail rendering, platform publishing integrations |
 | Progress/AI | global progress, jobs, notifications, AI switcher | “Publishing metadata” process route | live provider verification (not authorized) |
-
-### Visuals V2 integration
-The Visuals and Animation tabs inside the same production step share the selected scene and shot. Visuals adds approved-plan asset work, protected library versions, optional ComfyUI reference conditioning, local artwork refinement, a non-destructive layered Scene Builder, and independent artwork review. Existing Animation tools and scene-based export are unchanged; editable shot compositions are not flattened or sent to the legacy renderer automatically. See [Visuals V2 acceptance and limitations](ROADMAP-VISUALS-ANIMATION-V2.md).
