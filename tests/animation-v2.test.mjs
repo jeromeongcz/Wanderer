@@ -8,7 +8,7 @@ import {start} from '../app/server/index.mjs';
 import {configDefault} from '../app/shared/creative.ts';
 import {newIdentity,newScene} from '../app/shared/creative-v2.ts';
 import {draftLayer} from '../app/shared/visual-production.ts';
-import {defaultTimeline,defaultClip,defaultKey,neutral,composePose,inspectAnimation,easing,transformsAt} from '../app/shared/animation-v2.ts';
+import {defaultTimeline,defaultClip,defaultKey,neutral,composePose,inspectAnimation,easing,transformsAt,cameraPreset,effectLookAt,animationAssetIds} from '../app/shared/animation-v2.ts';
 import {defaultSound} from '../app/shared/sound.ts';
 import {synthAmbience} from '../app/server/audio/engine.mjs';
 import {validateAnimationV2} from '../app/server/animation-v2.mjs';
@@ -39,11 +39,13 @@ test('pose images swap without moving the target and layered attachments inherit
   const child={...draftLayer('arm','Arm','Character'),id:'arm',x:.7,y:.5,identityId:'person'};
   const variant={...draftLayer('arm-wave','Prepared wave','Character'),id:'wave',visible:false,x:.1,identityId:'person'};
   const prop={...draftLayer('lantern','Lantern','Object'),id:'lantern',x:.8,y:.5};
-  const art={layers:[parent,child,variant,prop]};
+  const unneeded={...variant,id:'unused',assetId:'offline-original'};
+  const art={layers:[parent,child,variant,prop,unneeded]};
   const doc={...defaultTimeline(4),tracks:[track('body',4,{rotation:180,x:.2})],character:{
     attachments:[{child:'arm',parent:'body'},{child:'lantern',parent:'arm'}],
     poses:[{target:'arm',cues:[{time:2,source:'wave'},{time:3,source:'arm'}]}]}};
   const validated=validateAnimationV2(doc,4,art);
+  assert.deepEqual(animationAssetIds(art,validated),['body','arm','arm-wave','lantern']);
   const [b,a,v,p]=composePose(art,validated,2,2).layers;
   assert.ok(Math.abs(b.x-.6)<1e-7);
   assert.ok(Math.abs(a.x-.6)<1e-7);
@@ -71,6 +73,20 @@ test('prepared mouth sprites follow local phonemes at the scene time and offset'
   assert.throws(()=>validateAnimationV2(doc,1,{layers:art.layers.map(l=>l.id==='open'?{...l,visible:true}:l)}),/hidden mouth image/);
 });
 
+test('camera presets produce keyframes; seeded effect look uses validated local time and easing',()=>{
+  const art={layers:[draftLayer('bg','Moonlit ridge','Background')]};
+  const fx={id:'f',effect:'Fog',start:1,end:4,seed:11,intensity:0,speed:1,angle:0,opacity:0,color:'#ddddff',plane:'front',
+    keys:[{time:2,intensity:1,opacity:.6,easing:'Linear'}]};
+  const camera=track('camera',4,{});
+  camera.clips[0].keys=cameraPreset('Push in',4);
+  const raw={...defaultTimeline(4),tracks:[camera],effects:[fx]};
+  const doc=validateAnimationV2(raw,4,art);
+  assert.equal(doc.tracks[0].clips[0].keys[1].transform.scale,1.28);
+  assert.deepEqual(effectLookAt(doc.effects[0],2),{intensity:.5,opacity:.3});
+  assert.deepEqual(effectLookAt(doc.effects[0],3.5),{intensity:1,opacity:.6});
+  const invalid=structuredClone(raw);invalid.effects[0].keys.push({...fx.keys[0]});
+  assert.throws(()=>validateAnimationV2(invalid,4,art),/unique effect keyframe/);
+});
 function sprite(paint){
   const size=128,stride=size*4+1,raw=Buffer.alloc(size*stride);
   for(let y=0;y<size;y++)for(let x=0;x<size;x++)raw.set(paint(x,y),y*stride+x*4+1);
@@ -149,7 +165,7 @@ test('layered shot reapproval and actual export queue manifest',async t=>{
   const animation=path+'/animation-v2';
   const doc={...defaultTimeline(3),tracks:[track(layers[1].id,3,{x:.14,rotation:7}),track(layers[2].id,3,{x:-.12,y:.11,rotation:-5}),track('camera',3,{scale:1.12})],
     character:{attachments:[{child:layers[2].id,parent:layers[1].id}],poses:[{target:layers[2].id,cues:[{time:1.5,source:layers[3].id}]}]},
-    effects:[{id:'warm-dust',effect:'Embers',start:0,end:3,seed:31,intensity:.57,speed:.7,angle:36,opacity:.65,color:'#efbb76',plane:'front'}]};
+    effects:[{id:'warm-dust',effect:'Embers',start:0,end:3,seed:31,intensity:.57,speed:.7,angle:36,opacity:.65,color:'#efbb76',plane:'front',keys:[{time:0,intensity:.35,opacity:.33,easing:'Linear'},{time:2,intensity:.65,opacity:.72,easing:'Ease In Out'}]}]};
   const m=await req(animation,{op:'save',shot,version:0,visualVersion:a.data.version,doc});
   assert.equal(m.status,200,JSON.stringify(m.data));
   let version=1;

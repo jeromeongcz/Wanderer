@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {request} from './api.ts';
 import {Progress} from './progress.tsx';
-import {applyPreset,boundaries,clamp,defaultClip,defaultKey,drawAnimationV2,easings,effectsV2,inspectAnimation,neutral,presetsV2,transformsAt} from '../shared/animation-v2.ts';
+import {animationAssetIds,applyPreset,boundaries,cameraPreset,cameraPresets,clamp,defaultClip,defaultKey,drawAnimationV2,easings,effectLookAt,effectsV2,inspectAnimation,neutral,presetsV2,transformsAt} from '../shared/animation-v2.ts';
 import type {AnimationRecord,AnimationSpec,CharacterSetup,Clip,Effect,Keyframe,Track,Transform} from '../shared/animation-v2.ts';
 import {frameSize} from '../shared/visual-production.ts';
 import type {SceneSound} from '../shared/sound.ts';
@@ -26,6 +26,8 @@ export function AnimationV2Editor({sceneId,shot,format,view,visible,audioVersion
   const [decoded,setDecoded]=useState(0),[loading,setLoading]=useState(false),[zoom,setZoom]=useState(1),[snap,setSnap]=useState(true),[showOriginal,setShowOriginal]=useState(false);
   const [solo,setSolo]=useState(false),[audioOn,setAudioOn]=useState(false),[confirm,setConfirm]=useState(false),[remove,setRemove]=useState(false);
   const [subject,setSubject]=useState('');
+  const [cameraChoice,setCameraChoice]=useState<typeof cameraPresets[number]>('Push in');
+  const [cameraConfirm,setCameraConfirm]=useState(false);
   const [preset,setPreset]=useState<typeof presetsV2[number]>('Slide');
   const canvas=useRef<HTMLCanvasElement>(null),clock=useRef(0),images=useRef(new Map<string,HTMLImageElement>());
   const voice=useRef<HTMLAudioElement>(null),bed=useRef<HTMLAudioElement>(null),fx=useRef<HTMLAudioElement>(null);
@@ -52,10 +54,8 @@ export function AnimationV2Editor({sceneId,shot,format,view,visible,audioVersion
   useEffect(()=>{if(visible&&!record)void sync(true);},[visible,sceneId,shot]);
   useEffect(()=>{if(visible&&record&&!dirty)void sync();},[visible,audioVersion,artMarker]);
   useEffect(()=>{if(!visible){setPlaying(false);pointer.current=null;}},[visible]);
-  const poseSources=new Set(doc?.character?.poses.flatMap(p=>p.cues.map(c=>c.source)));
   const lip=doc?.character?.lipSync;
-  if(lip){poseSources.add(lip.open);if(lip.round)poseSources.add(lip.round);}
-  const assetKey=[...new Set(record?.composition.layers.filter(l=>l.visible||poseSources.has(l.id)).map(l=>l.assetId)??[])].join(',');
+  const assetKey=record?animationAssetIds(record.composition,doc).join(','):'';
   useEffect(()=>{
     if(!visible||!assetKey)return;
     let live=true;const ids=assetKey.split(',');
@@ -99,7 +99,7 @@ export function AnimationV2Editor({sceneId,shot,format,view,visible,audioVersion
     apply(voice.current,q,result.voiceGain);apply(bed.current,sceneTime,result.bedGain*(hasVoice?result.ducking:1));apply(fx.current,sceneTime,result.effectGain);
   },[result,time,playing,audioOn,visible,record?.sceneOffset]);
   function edit(value:AnimationSpec){
-    if(!doc)return;invalidatePreview?.();setPast(v=>[...v.slice(-29),doc]);setFuture([]);setDoc(value);setMessage('');setConfirm(false);
+    if(!doc)return;invalidatePreview?.();setPast(v=>[...v.slice(-29),doc]);setFuture([]);setDoc(value);setMessage('');setConfirm(false);setCameraConfirm(false);
   }
   const editTrack=(p:Partial<Track>)=>doc&&track&&edit({...doc,tracks:doc.tracks.map(r=>r.id===track.id?{...r,...p}:r)});
   const editClip=(p:Partial<Clip>)=>track&&clip&&editTrack({clips:track.clips.map(c=>c.id===clip.id?{...c,...p}:c)});
@@ -141,6 +141,18 @@ export function AnimationV2Editor({sceneId,shot,format,view,visible,audioVersion
   if(!record||!doc)return <section className="panel form" aria-label="Layered motion editor">{error?<p role="alert">{error}</p>:<Progress label={pending||'Loading animation'}/>}
     {error&&<button onClick={()=>void sync(true)}>Retry loading</button>}</section>;
   const options=[...record.composition.layers.map(l=>({id:l.id,name:l.title})),{id:'camera',name:'2D Camera'}];
+  const cameraTrack=doc.tracks.find(t=>t.target==='camera');
+  const cameraClip=cameraTrack?.clips.find(c=>c.id===clipId)??cameraTrack?.clips[0];
+  function applyCamera(){
+    if(!doc||cameraTrack?.locked)return;
+    const current=cameraClip??defaultClip(doc.seconds);
+    const next={...current,keys:cameraPreset(cameraChoice,current.end-current.start)};
+    const target=cameraTrack
+      ?{...cameraTrack,clips:cameraClip?cameraTrack.clips.map(c=>c.id===cameraClip.id?next:c):[next]}
+      :{id:crypto.randomUUID(),target:'camera',name:'2D Camera',hidden:false,locked:false,clips:[next]};
+    edit({...doc,tracks:[...doc.tracks.filter(t=>t.id!==target.id),target]});
+    setSelected(target.id);setClipId(current.id);setKeyId('');
+  }
   const setup:CharacterSetup=doc.character??{attachments:[],poses:[]};
   const actorLayers=record.composition.layers.filter(l=>l.visible&&!['Background','Environment'].includes(l.kind));
   const actor=actorLayers.find(x=>x.id===(subject||track?.target))??actorLayers[0];
@@ -291,6 +303,10 @@ export function AnimationV2Editor({sceneId,shot,format,view,visible,audioVersion
       </fieldset>}
       {view==='effects'&&<fieldset className="form"><legend>Keyframed 2D camera and deterministic effects</legend>
         <p>Use the 2D Camera track for pan, tilt-like framing, zoom, rotation and layer-depth parallax. No 3D movement or optical focus is simulated.</p>
+        <div className="inline"><label>Camera preset<select value={cameraChoice} onChange={e=>{setCameraChoice(e.target.value as typeof cameraChoice);setCameraConfirm(false);}}>
+          {cameraPresets.map(p=><option key={p}>{p}</option>)}</select></label>
+          <button disabled={cameraTrack?.locked} onClick={()=>cameraClip?setCameraConfirm(true):applyCamera()}>Apply camera preset</button>
+          {cameraConfirm&&<><small>Replace the camera clip’s keyframes? Undo remains available.</small><button onClick={applyCamera}>Replace camera keyframes</button><button onClick={()=>setCameraConfirm(false)}>Keep current keys</button></>}</div>
         <label>Add effect track<select value="" onChange={e=>edit({...doc,effects:[...doc.effects,freshEffect(e.target.value as Effect['effect'],seconds)]})}><option disabled value="">Choose effect</option>{effectsV2.map(x=><option key={x}>{x}</option>)}</select></label>
         {doc.effects.map(effect=>{
           const set=(p:Partial<Effect>)=>edit({...doc,effects:doc.effects.map(x=>x.id===effect.id?{...x,...p}:x)});
@@ -298,6 +314,22 @@ export function AnimationV2Editor({sceneId,shot,format,view,visible,audioVersion
             {(['start','end','seed','intensity','speed','angle','opacity'] as const).map(k=><label key={k}>{k}<input type="number" step={k==='seed'?1:.01} value={effect[k]} onChange={e=>{if(e.target.value)set({[k]:Number(e.target.value)});}}/></label>)}
             <label>Color<input type="color" value={effect.color} onChange={e=>set({color:e.target.value})}/></label>
             <label>Plane<select value={effect.plane} onChange={e=>set({plane:e.target.value as Effect['plane']})}><option value="back">Behind other layers</option><option value="front">Foreground</option></select></label></div>
+            <p className="muted">Animate effect strength and opacity using keyframes relative to the effect’s start. Camera shake uses strength only.</p>
+            <button disabled={time<effect.start||time>=effect.end||(effect.keys?.length??0)>=32} onClick={()=>{
+              const t=clamp(capTime(time-effect.start),0,effect.end-effect.start);
+              const look=effectLookAt(effect,effect.start+t);
+              set({keys:[...(effect.keys??[]).filter(k=>Math.abs(k.time-t)>=.001),{time:t,...look,easing:'Ease In Out' as const}].sort((a,b)=>a.time-b.time)});
+            }}>Add effect keyframe at playhead</button>
+            {effect.keys?.map((k,i)=>{
+              const patch=(change:Partial<typeof k>)=>set({keys:effect.keys?.map((x,j)=>i===j?{...x,...change}:x).sort((a,b)=>a.time-b.time)});
+              return <div className="v2-values" key={i}>
+                <label>Effect time (seconds)<input type="number" min={0} max={effect.end-effect.start} value={fmt(k.time)} step=".01" onChange={e=>{if(e.target.value)patch({time:Number(e.target.value)});}}/></label>
+                <label>Effect keyframe strength<input type="number" min={0} max={1} step=".01" value={fmt(k.intensity)} onChange={e=>{if(e.target.value)patch({intensity:Number(e.target.value)});}}/></label>
+                {effect.effect!=='Shake'&&<label>Effect keyframe opacity<input type="number" min={0} max={1} step=".01" value={fmt(k.opacity)} onChange={e=>{if(e.target.value)patch({opacity:Number(e.target.value)});}}/></label>}
+                <label>Effect easing<select value={k.easing} onChange={e=>patch({easing:e.target.value as typeof k.easing})}>{easings.map(x=><option key={x}>{x}</option>)}</select></label>
+                <button onClick={()=>set({keys:effect.keys?.filter((_,j)=>i!==j)})}>Remove effect keyframe {i+1}</button>
+              </div>;
+            })}
             <button onClick={()=>edit({...doc,effects:doc.effects.filter(x=>x.id!==effect.id)})}>Remove effect track</button></details>;
         })}
       </fieldset>}

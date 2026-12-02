@@ -50,8 +50,15 @@ export function validateAnimationV2(raw,seconds,composition,previous=null){
     const start=number(row.start,0,seconds-.001,'effect start'),end=number(row.end,start+.001,seconds,'effect end');
     if(!Number.isSafeInteger(row.seed)||row.seed<0||row.seed>0xffffffff)invalid('effect seed');
     if(typeof row.color!=='string'||!/^#[A-Fa-f0-9]{6}$/.test(row.color))invalid('effect color');
+    const keys=row.keys===undefined?undefined:array(row.keys,32,'effect keyframes').map(k=>{
+      if(!k)invalid('effect keyframe');
+      return {time:number(k.time,0,end-start+1e-8,'effect keyframe time'),intensity:number(k.intensity,0,1,'effect keyframe intensity'),
+        opacity:number(k.opacity,0,1,'effect keyframe opacity'),easing:chosen(k.easing,easings,'effect easing')};
+    }).sort((a,b)=>a.time-b.time);
+    if(keys?.some((k,i)=>i&&k.time-keys[i-1].time<.001))invalid('unique effect keyframe timing');
     return {id:id(row.id,'effect ID'),effect:chosen(row.effect,effectsV2,'effect'),start,end,seed:row.seed,intensity:number(row.intensity,0,1,'effect intensity'),
-      speed:number(row.speed,.1,5,'effect speed'),angle:number(row.angle,-180,180,'effect angle'),opacity:number(row.opacity,0,1,'effect opacity'),color:row.color,plane:chosen(row.plane,['back','front'],'effect plane')};
+      speed:number(row.speed,.1,5,'effect speed'),angle:number(row.angle,-180,180,'effect angle'),opacity:number(row.opacity,0,1,'effect opacity'),color:row.color,
+      plane:chosen(row.plane,['back','front'],'effect plane'),...(keys?.length?{keys}:{})};
   }),'effect ID');
   if(tracks.flatMap(x=>x.clips).flatMap(x=>x.keys).length>1000)invalid('keyframe budget (maximum 1,000 per shot)');
   let character;

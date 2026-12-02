@@ -2,6 +2,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { mkdir,mkdtemp,readdir,rename,rm,stat,writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { CreativeError } from '../creative/providers.mjs';
+import { animationAssetIds } from '../../shared/animation-v2.ts';
 import { motionDefault } from '../../shared/motion.ts';
 import { renderNative } from './native.mjs';
 
@@ -61,7 +62,7 @@ export async function createExporter({store,dir,media,publish,motion,sound,creat
       const planned=link?shots?.[link.position]?.seconds:null;
       const fixedLength=scene.duration!==null||!!planned||(!video&&!!m.approved);
       const seconds=scene.duration??planned??(!video&&m.approved?m.spec.seconds:4);
-      const layers=video?[]:all(`SELECT l.id,l.role,a.id AS asset_id,a.mime FROM artwork_layers e JOIN library_entries l ON e.item_id=l.id
+      const layers=video||layered?[]:all(`SELECT l.id,l.role,a.id AS asset_id,a.mime FROM artwork_layers e JOIN library_entries l ON e.item_id=l.id
         JOIN assets a ON a.id=l.asset_id WHERE e.scene_id=? AND l.approved IS NOT NULL AND a.mime LIKE 'image/%'
         AND l.role IN ('Foreground layer','Character','Object') ORDER BY e.rowid`,scene.id)
         .map(l=>({id:l.id,role:l.role,asset:{id:l.asset_id,mime:l.mime}}));
@@ -70,7 +71,7 @@ export async function createExporter({store,dir,media,publish,motion,sound,creat
       if(layered&&(scene.trim_in||Math.abs(layered.reduce((n,q)=>n+q.doc.seconds,0)-seconds)>1e-6))
         throw err(409,'Restore the planned duration before exporting layered motion. Legacy trim does not change saved keyframes.');
       return {id:scene.id,asset:layered?null:asset,layers:layered?[]:layers,seconds,fixedLength,mediaStart:video?scene.trim_in:0,motion:applied,
-        ...(layered?{layered:layered.map(q=>({...q,assets:Object.fromEntries(q.composition.layers.map(l=>[l.assetId,baseAsset(l.assetId)]))}))}:{}),sound:{spec:soundData.spec,tracks}};
+        ...(layered?{layered:layered.map(q=>({...q,assets:Object.fromEntries(animationAssetIds(q.composition,q.doc).map(id=>[id,baseAsset(id)]))}))}:{}),sound:{spec:soundData.spec,tracks}};
     });
     return {format:project.format,options:opts,scenes};
   }

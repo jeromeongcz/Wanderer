@@ -7,12 +7,14 @@ export const easings=['Linear','Ease In','Ease Out','Ease In Out','Bounce','Elas
 export type Easing=typeof easings[number];
 export const boundaries=['Hold','Fade','From left','From right','From below','From above'] as const;
 export const presetsV2=['Still','Breathe','Hover','Slide','Turn','Reach','React','Swim','Walk (flat)','Run (flat)'] as const;
+export const cameraPresets=['Static','Pan right','Tilt up','Push in','Pull back','Drift'] as const;
 export const effectsV2=['Fog','Rain','Snow','Embers','Particles','Glow','Shake'] as const;
 export type Transform={x:number;y:number;scale:number;rotation:number;opacity:number;anchorX:number;anchorY:number;visible:boolean};
 export type Keyframe={id:string;time:number;easing:Easing;transform:Transform};
 export type Clip={id:string;start:number;end:number;intro:typeof boundaries[number];outro:typeof boundaries[number];entrance:number;exit:number;loop:boolean;speed:number;intensity:number;keys:Keyframe[]};
 export type Track={id:string;target:string;name:string;hidden:boolean;locked:boolean;clips:Clip[]};
-export type Effect={id:string;effect:typeof effectsV2[number];start:number;end:number;seed:number;intensity:number;speed:number;angle:number;opacity:number;color:string;plane:'back'|'front'};
+export type EffectKey={time:number;intensity:number;opacity:number;easing:Easing};
+export type Effect={id:string;effect:typeof effectsV2[number];start:number;end:number;seed:number;intensity:number;speed:number;angle:number;opacity:number;color:string;plane:'back'|'front';keys?:EffectKey[]};
 export type Attachment={child:string;parent:string};
 export type PoseCue={time:number;source:string};
 export type PoseTrack={target:string;cues:PoseCue[]};
@@ -76,6 +78,11 @@ export function poseTrack(track:Track|undefined,t:number):Transform{
   const clip=track.clips.find(c=>t>=c.start&&t<c.end)??track.clips.find(c=>Math.abs(t-c.end)<.00001);
   return clip?transformsAt(clip,t):neutral;
 }
+export function animationAssetIds(doc:Composition,animation?:AnimationSpec|null){
+  const setup=animation?.character,used=new Set(setup?.poses.flatMap(p=>p.cues.map(c=>c.source)));
+  if(setup?.lipSync){used.add(setup.lipSync.open);if(setup.lipSync.round)used.add(setup.lipSync.round);}
+  return [...new Set(doc.layers.filter(l=>l.visible||used.has(l.id)).map(l=>l.assetId))];
+}
 export function composePose(doc:Composition,animation:AnimationSpec,t:number,aspect=1,solo?:string,speech?:SpeechFrame):Composition{
   const active=new Map(animation.tracks.map(track=>[track.target,track])),camera=poseTrack(active.get('camera'),t);
   const rotation=camera.visible?camera.rotation*Math.PI/180:0,zoom=camera.visible?clamp(camera.scale,.15,7):1;
@@ -129,32 +136,49 @@ function rand(seed:number,i:number){
   let t=(seed+Math.imul(i+1,0x6d2b79f5))|0;t=Math.imul(t^(t>>>15),t|1);t^=t+Math.imul(t^(t>>>7),t|61);
   return ((t^(t>>>14))>>>0)/4294967296;
 }
+export function effectLookAt(effect:Effect,time:number){
+  const keys=effect.keys??[];
+  const at=time-effect.start;
+  const index=keys.findIndex(k=>k.time>at);
+  const a=index<0?keys.at(-1):keys[index-1],b=index<0?undefined:keys[index];
+  const from=a??{time:0,intensity:effect.intensity,opacity:effect.opacity};
+  const q=b&&b.time>from.time?easing(b.easing,(at-from.time)/(b.time-from.time)):0;
+  return {intensity:clamp(from.intensity+((b?.intensity??from.intensity)-from.intensity)*q),
+    opacity:clamp(from.opacity+((b?.opacity??from.opacity)-from.opacity)*q)};
+}
 function drawV2Effect(ctx:CanvasRenderingContext2D,e:Effect,time:number,w:number,h:number){
   if(time<e.start||time>=e.end||e.effect==='Shake')return;
-  const t=(time-e.start)*e.speed, count=Math.round(8+e.intensity*62);
-  ctx.save();ctx.fillStyle=e.color;ctx.strokeStyle=e.color;ctx.globalAlpha=clamp(e.opacity*e.intensity,.0,.85);
+  const t=(time-e.start)*e.speed,look=effectLookAt(e,time),count=70;
+  ctx.save();ctx.fillStyle=e.color;ctx.strokeStyle=e.color;ctx.globalAlpha=clamp(look.opacity*look.intensity,0,.85);
   if(e.effect==='Glow'||e.effect==='Fog'){
     const x=w*(.5+Math.sin(t*.31)*.23),y=h*(e.effect==='Fog'?.67:.43);
     const g=ctx.createRadialGradient(x,y,0,x,y,Math.max(w,h)*(e.effect==='Fog'?.75:.42));
     g.addColorStop(0,e.color);g.addColorStop(1,e.color+'00');ctx.fillStyle=g;ctx.fillRect(0,0,w,h);ctx.restore();return;
   }
-  ctx.beginPath();ctx.lineWidth=Math.max(1,w/1000);
-  for(let i=0;i<count;i++){
+  ctx.lineWidth=Math.max(1,w/1000);
+  // Stable positions; ramp newly visible particles at the density boundary.
+  const rawDensity=Math.min(count,8+look.intensity*62),density=e.keys?.length?rawDensity:Math.round(rawDensity),whole=Math.floor(density);
+  ctx.beginPath();
+  const point=(i:number)=>{
     const fall=e.effect==='Rain'?.56:e.effect==='Snow'?.13:-.13;
     const vx=Math.sin(e.angle*Math.PI/180)*.16;
     const x=((rand(e.seed,i*3)+t*vx)%1+1)%1*w;
     const y=((rand(e.seed,i*3+1)+t*fall*(.55+rand(e.seed,i*3+2)))%1+1)%1*h;
     if(e.effect==='Rain'){ctx.moveTo(x,y);ctx.lineTo(x-vx*50,y-h*.035);}
     else{const r=(.9+rand(e.seed,i*3+2)*2.7)*h/720;ctx.moveTo(x+r,y);ctx.arc(x,y,r,0,6.2832);}
-  }
-  if(e.effect==='Rain')ctx.stroke();else ctx.fill();ctx.restore();
+  };
+  for(let i=0;i<whole;i++)point(i);
+  if(e.effect==='Rain')ctx.stroke();else ctx.fill();
+  if(density>whole){ctx.globalAlpha*=density-whole;ctx.beginPath();point(whole);if(e.effect==='Rain')ctx.stroke();else ctx.fill();}
+  ctx.restore();
 }
 type Art=CanvasImageSource&{width:number;height:number};
 export function drawAnimationV2(ctx:CanvasRenderingContext2D,doc:Composition,spec:AnimationSpec,images:ReadonlyMap<string,Art>,w:number,h:number,t:number,solo?:string,speech?:SpeechFrame){
   const composition=composePose(doc,spec,t,w/h,solo,speech);
   const shake=spec.effects.filter(e=>e.effect==='Shake'&&t>=e.start&&t<e.end).reduce((out,e)=>{
-    out.x+=Math.sin((t-e.start)*e.speed*73+e.seed)*e.intensity*.014;
-    out.y+=Math.cos((t-e.start)*e.speed*54+e.seed)*e.intensity*.01;return out;
+    const intensity=e.keys?.length?effectLookAt(e,t).intensity:e.intensity;
+    out.x+=Math.sin((t-e.start)*e.speed*73+e.seed)*intensity*.014;
+    out.y+=Math.cos((t-e.start)*e.speed*54+e.seed)*intensity*.01;return out;
   },{x:0,y:0});
   if(shake.x||shake.y)composition.layers=composition.layers.map(l=>({...l,x:l.x+shake.x,y:l.y+shake.y}));
   renderComposition(ctx,composition,images,w,h,(position,index)=>{
@@ -173,6 +197,15 @@ export function applyPreset(name:typeof presetsV2[number],length:number):Keyfram
     return [k(0,{x:-.22}),k(.25,{x:-.1,y:jump,rotation:3}),k(.5,{}),k(.75,{x:.12,y:jump,rotation:-3}),k(1,{x:.24})];
   }
   return [k(0,{}),k(.25,{scale:1.03,y:name==='Hover'?-.06:-.012}),k(.55,{}),k(.77,{scale:1.03,y:name==='Hover'?-.06:-.012}),k(1,{})];
+}
+export function cameraPreset(name:typeof cameraPresets[number],seconds:number):Keyframe[]{
+  const key=(time:number,patch:Partial<Transform>)=>defaultKey(time,{...neutral,...patch});
+  if(name==='Static')return [key(0,{})];
+  if(name==='Pan right')return [key(0,{x:.10,scale:1.22}),key(seconds,{x:-.10,scale:1.22})];
+  if(name==='Tilt up')return [key(0,{y:-.09,scale:1.22}),key(seconds,{y:.09,scale:1.22})];
+  if(name==='Push in')return [key(0,{}),key(seconds,{scale:1.28})];
+  if(name==='Pull back')return [key(0,{scale:1.28}),key(seconds,{})];
+  return [key(0,{x:-.04,scale:1.14}),key(seconds*.55,{x:.02,y:-.015,scale:1.18}),key(seconds,{x:.04,scale:1.14})];
 }
 export function inspectAnimation(doc:Composition,spec:AnimationSpec){
   const samples=Array.from({length:61},(_,i)=>composePose(doc,spec,i*spec.seconds/60));

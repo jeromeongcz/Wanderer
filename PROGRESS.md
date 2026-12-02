@@ -105,3 +105,4 @@ The five Creative Studio workspaces now share a single versioned production plan
 - Visuals [PR #18](https://github.com/jeromeongcz/Wanderer/pull/18) is based on `main`; Animation [PR #19](https://github.com/jeromeongcz/Wanderer/pull/19) is stacked on Visuals. Both remain unmerged.
 - Animation now supports prepared layered attachments, pose/expression swaps, local Flite mouth sprites and manual timed caption editing. Tested with native HyperFrames video, real local audio, and an SRT cue. No model calls.
 - See [the Visuals & Animation V2 roadmap](ROADMAP-VISUALS-ANIMATION-V2.md) for evidence, unimplemented items and outstanding M1/ComfyUI verification.
+- Animation follow-up also adds deterministic 2D camera presets and effect keyframes, and skips hidden artwork not used by pose or mouth cues in preview and native rendering.

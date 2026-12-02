@@ -99,6 +99,13 @@ try{
   await animations.getByRole('tab',{name:'Character Animation'}).click();
   await motion.getByLabel('Set pose at frame').selectOption({label:'Foliage pose source'});
   await motion.getByRole('button',{name:/Remove pose change at/}).waitFor();
+  await animations.getByRole('tab',{name:'Camera & Effects'}).click();
+  await motion.getByRole('button',{name:'Apply camera preset'}).click();
+  await motion.getByRole('button',{name:'2D Camera',exact:true}).waitFor();
+  await motion.getByLabel('Add effect track').selectOption('Fog');
+  await motion.getByText('Fog · 0–30s',{exact:true}).click();
+  await motion.getByRole('button',{name:'Add effect keyframe at playhead'}).click();
+  await motion.getByLabel('Effect keyframe strength').fill('.70');
   await motion.getByRole('button',{name:'Save animation version'}).click();
   await motion.getByText('Animation saved.',{exact:true}).waitFor();
   await page.getByRole('tablist',{name:'Animation tabs'}).getByRole('tab',{name:'Review & Approval'}).click();
