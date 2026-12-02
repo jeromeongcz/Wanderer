@@ -16,6 +16,7 @@ import { ImageGenSettingsPanel } from './imagegen.tsx';
 import { CompositionReview } from './compose.tsx';
 import { StepBar } from './step-bar.tsx';
 import { PublishKitPanel } from './publish.tsx';
+import { AnimationV2Editor } from './animation-v2.tsx';
 import { VisualBuilder } from './visual-builder.tsx';
 import { LibraryV2, ProductionAssets, RefineV2, useVisualAnalysis } from './visual-production.tsx';
 import { CharacterAnimation, SceneApproval, vtabs } from './visuals.tsx';
@@ -240,6 +241,9 @@ export function Studio() {
   const currentShot=scene&&productionShots.some(q=>q.id===shotByScene[scene.id])?shotByScene[scene.id]!: 'scene';
   const setShot=(value:string)=>{if(scene)setShotByScene(all=>({...all,[scene.id]:value}));};
   const visualReview=workspace==='visual'&&vtab==='visual-review';
+  const compositionForMotion=scene&&production.analysis?.shotStatus[scene.id+':'+currentShot];
+  const [motionRenderId,setMotionRenderId]=useState('');
+  const motionRender=state.exports.find(e=>e.id===motionRenderId&&e.project_id===project?.id&&e.options.sceneId===scene?.id);
   const refreshProduction=()=>{refresh.current();production.reload();};
   function open(p:Project,s?:Scene) {
     history.replaceState(null,'','#project='+p.id);
@@ -449,15 +453,22 @@ export function Studio() {
                 asset={asset} library={state.library} analysis={production.analysis} visible={workspace==='visual'&&(vtab==='builder'||vtab==='visual-review')} review={visualReview}
                 addRequest={requestedLayer?.scene===scene.id&&requestedLayer?.shot===currentShot?requestedLayer:undefined}
                 refresh={refreshProduction} open={()=>setVtab('builder')} continueToMotion={()=>{setWorkspace('animation');setAtab('motion');}}/></div>
-              <div hidden={workspace!=='animation'||atab!=='motion'}><MotionEditor key={scene.id} project={project} scene={scene} asset={asset} library={state.library} links={state.artLayers}
+              {compositionForMotion&&<div hidden={workspace!=='animation'||atab==='audio'}><AnimationV2Editor key={scene.id+':'+currentShot} sceneId={scene.id}
+                shot={currentShot} format={project.format} view={atab==='audio'||atab==='visuals'?'motion':atab} visible={workspace==='animation'&&atab!=='audio'}
+                audioVersion={state.sound[scene.id]?.version??0} artMarker={JSON.stringify(compositionForMotion)} refresh={refreshProduction} open={setAtab}
+                invalidatePreview={()=>setMotionRenderId('')} renderBusy={!!pending||!!motionRender&&['queued','paused','running'].includes(motionRender.state)}
+                previewVideo={motionRender?.state==='completed'?'/api/exports/'+motionRender.id+'/mp4':undefined}
+                renderPreview={()=>void action('Preparing layered scene render',()=>request<{id:string}>('/projects/'+project.id+'/export',
+                  {resolution:'720p',fps:24,quality:'draft',captions:'embedded',transition:'Cut',sceneId:scene.id}),r=>setMotionRenderId(r.id))}/></div>}
+              <div hidden={!!compositionForMotion||workspace!=='animation'||atab!=='motion'}><MotionEditor key={scene.id} project={project} scene={scene} asset={asset} library={state.library} links={state.artLayers}
                 saved={state.motion[scene.id]} sound={state.sound[scene.id]} refresh={()=>refresh.current()}/></div>
-              <div hidden={workspace!=='animation'||atab!=='character'}><CharacterAnimation openTab={openProductionTab}/></div>
-              <div hidden={workspace!=='animation'||(atab!=='effects'&&atab!=='audio')}><SoundEditor key={scene.id} scene={scene} saved={state.sound[scene.id]} seconds={state.motion[scene.id]?.spec.seconds??4}
+              <div hidden={!!compositionForMotion||workspace!=='animation'||atab!=='character'}><CharacterAnimation openTab={openProductionTab}/></div>
+              <div hidden={workspace!=='animation'||(atab!=='effects'&&atab!=='audio')||(!!compositionForMotion&&atab==='effects')}><SoundEditor key={scene.id} scene={scene} saved={state.sound[scene.id]} seconds={state.motion[scene.id]?.spec.seconds??4}
                 job={busyScene} refresh={()=>refresh.current()} part={atab==='audio'?'audio':'effects'}/></div>
-              <section hidden={workspace!=='animation'||atab!=='motion-preview'} className="panel form"><h2>Scene Preview</h2><p>The scene player above shows current legacy media. The Motion Editor previews saved local motion; layered V2 compositions are reviewed separately in Visuals.</p>
+              <section hidden={!!compositionForMotion||workspace!=='animation'||atab!=='motion-preview'} className="panel form"><h2>Scene Preview</h2><p>The scene player above shows current legacy media. The Motion Editor previews saved local motion; layered V2 compositions are reviewed separately in Visuals.</p>
                 <button onClick={()=>setAtab('motion')}>Preview motion</button></section>
             </>}
-            <div hidden={workspace!=='animation'||atab!=='approve'}><SceneApproval scenes={scenes} asset={byScene} motion={state.motion} sound={state.sound} current={scene?.id}
+            <div hidden={!!compositionForMotion||workspace!=='animation'||atab!=='approve'}><SceneApproval scenes={scenes} asset={byScene} motion={state.motion} sound={state.sound} current={scene?.id}
               select={setSelectedScene} openTab={openProductionTab}/></div>
           </div>}
           {project.step===2&&<CompositionReview scenes={scenes} timeline={state.timelines[project.id]} motion={state.motion} sound={state.sound}
