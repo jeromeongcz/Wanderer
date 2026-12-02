@@ -676,3 +676,16 @@ dialog.big-image img{max-width:100%;max-height:78vh;border-radius:10px}
 .imagegen-col{display:grid;gap:14px;min-width:0}
 .system-check{padding:14px;border:1px solid var(--border);border-radius:14px}
 @media(max-width:900px){.imagegen-columns{grid-template-columns:1fr}}
+
+/* artwork flow */
+.art-flow{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.art-flow li{display:flex;gap:9px;align-items:center;padding:9px 11px;border:1px solid var(--border);border-radius:12px}
+.art-flow li>div{display:grid;min-width:0}.art-flow small{color:var(--muted)}
+.art-flow li.done{border-color:var(--good)}
+.art-flow-n{display:grid;place-items:center;width:24px;height:24px;border-radius:50%;border:1px solid var(--border);font-size:12px;flex:none}
+.art-flow li.done .art-flow-n{background:var(--good);border-color:var(--good);color:#06130c}
+.art-ready{display:flex;flex-wrap:wrap;gap:8px}
+.ok-chip{color:var(--good);border-color:var(--good)}
+.art-tabs button{min-height:40px;padding-inline:16px;font-weight:600}
+.art-methods{padding:4px 0 2px;border-bottom:1px solid var(--border);padding-bottom:10px}
+@media(max-width:700px){.art-flow{grid-template-columns:repeat(2,minmax(0,1fr))}}

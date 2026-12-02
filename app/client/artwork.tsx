@@ -11,7 +11,7 @@ const presets=['Moonlit Ridge','Mist on the River','Foreground Foliage'];
 const imgUrl=(id:string)=>'/api/assets/'+id;
 export function Artwork({scene,asset,library,layers,job,refresh,format,imagegen,jobs,scenes}:{scene:Scene;asset?:Asset;library:LibraryEntry[];layers:ArtLayer[];job?:Job;refresh:()=>void;
   format:string;imagegen:{settings:ImageGenSettings;results:ImageGenResult[];requirements:ImageGenRequirement[]};jobs:Job[];scenes:Scene[]}){
-  const [whats,setWhats]=useState<'assets'|'procedural'|'ai'|'prompt'|'reuse'|'save'>(()=>(imagegen.requirements??[]).some(r=>r.project_id===scene.project_id)?'assets':'procedural');
+  const [whats,setWhats]=useState<'assets'|'procedural'|'ai'|'prompt'|'reuse'|'save'>('assets');
   const [preset,setPreset]=useState(presets[0]);
   const [seed,setSeed]=useState(138);
   const [prompt,setPrompt]=useState('');
@@ -33,11 +33,33 @@ export function Artwork({scene,asset,library,layers,job,refresh,format,imagegen,
     finally{setBusy('');refresh();}
   };
   const path='/scenes/'+scene.id+'/artwork/';
+  const group=whats==='assets'?'plan':whats==='reuse'||whats==='save'?'library':'picture';
+  const reqs=(imagegen.requirements??[]).filter(r=>r.project_id===scene.project_id);
+  const imagesOf=(r:ImageGenRequirement)=>imagegen.results.some(x=>x.requirement_id===r.id);
+  const bg=reqs.find(r=>r.kind==='background'&&r.scenes.includes(scene.id));
+  const sceneChars=reqs.filter(r=>r.kind==='character'&&r.scenes.includes(scene.id));
+  const required=reqs.filter(r=>r.required);
+  const flow=[{label:'assets planned',value:String(reqs.length),done:reqs.length>0},
+    {label:'with images',value:`${reqs.filter(r=>r.chosen_asset_id||imagesOf(r)).length} of ${reqs.length}`,done:reqs.length>0&&required.every(r=>r.chosen_asset_id||imagesOf(r))},
+    {label:'approved',value:`${reqs.filter(r=>r.chosen_asset_id).length} of ${reqs.length}`,done:reqs.length>0&&required.every(r=>r.chosen_asset_id)},
+    {label:'in this scene',value:`${linked.length} layer${linked.length===1?'':'s'}`,done:!!asset||linked.length>0}];
   return <section className="panel artwork-panel" aria-label="Scene artwork tools">
-    <div className="line"><div><h2>Artwork &amp; Assets</h2><p className="muted">Create locally, bring in your own illustration, or reuse an approved asset.</p></div>
+    <div className="line"><div><h2>Artwork &amp; Assets</h2><p className="muted">Plan what the story needs, make it on this computer, approve it, then it appears in your scenes.</p></div>
       <span className="tag">No AI tokens used</span></div>
-    <div className="segments">{([['assets','Assets needed'],['procedural','Local artwork'],['ai','Local AI image'],['prompt','Image prompt'],['reuse','Reuse asset'],['save','Save to library']] as const)
-      .map(([key,label])=><button key={key} disabled={!!busy} aria-pressed={whats===key} onClick={()=>{setWhats(key);setError('');setFeedback('');}}>{label}</button>)}</div>
+    <ol className="art-flow" aria-label="Artwork progress for this project">
+      {flow.map((s,i)=><li key={s.label} className={s.done?'done':''}><span className="art-flow-n">{s.done?<Check size={13}/>:i+1}</span><div><strong>{s.value}</strong><small>{s.label}</small></div></li>)}
+    </ol>
+    <div className="art-ready" aria-label="This scene">
+      <span className={'chip '+(asset?'ok-chip':'warn-chip')}>{asset?'Scene picture set':'No scene picture yet'}</span>
+      <span className={'chip '+(bg?(bg.chosen_asset_id?'ok-chip':'warn-chip'):'')}>{bg?`Background: ${bg.chosen_asset_id?'approved':imagesOf(bg)?'to review':'missing'}`:'Background: not in the asset list'}</span>
+      <span className={'chip '+(sceneChars.length&&sceneChars.every(c=>c.chosen_asset_id)?'ok-chip':sceneChars.length?'warn-chip':'')}>Characters: {sceneChars.filter(c=>c.chosen_asset_id).length} of {sceneChars.length} approved</span>
+    </div>
+    <div className="segments art-tabs" role="tablist" aria-label="Artwork steps">{([['plan','1  Plan assets','assets'],['picture','2  Scene picture','ai'],['library','3  Library & layers','reuse']] as const)
+      .map(([key,label,first])=><button key={key} role="tab" aria-selected={group===key} aria-pressed={group===key} disabled={!!busy} onClick={()=>{if(group!==key)setWhats(first);setError('');setFeedback('');}}>{label}</button>)}</div>
+    {group==='picture'&&<div className="segments art-methods" aria-label="How to make the scene picture">{([['ai','Generate with ComfyUI'],['procedural','Local raster preset'],['prompt','Prompt for another tool']] as const)
+      .map(([key,label])=><button key={key} disabled={!!busy} aria-pressed={whats===key} onClick={()=>{setWhats(key);setError('');setFeedback('');}}>{label}</button>)}</div>}
+    {group==='library'&&<div className="segments art-methods" aria-label="Library actions">{([['reuse','Reuse an approved asset'],['save','Save this picture to the library']] as const)
+      .map(([key,label])=><button key={key} disabled={!!busy} aria-pressed={whats===key} onClick={()=>{setWhats(key);setError('');setFeedback('');}}>{label}</button>)}</div>}
     {busy&&<Progress label={busy}/>}
     {feedback&&<p role="status">{feedback}</p>}
     {error&&<p className="error" role="alert">{error}</p>}
