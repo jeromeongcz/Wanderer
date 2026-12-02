@@ -1,6 +1,6 @@
 # Visuals & Animation V2
 
-Repository: Wanderer. The required Creative Studio V2 handoff is [PR #17](https://github.com/jeromeongcz/Wanderer/pull/17). At audit, main is `1cec33b` and does not contain it; the local Visuals working branch uses the verified PR #17 tree. Do not publish a PR to a different base or merge without explicit approval.
+Repository: Wanderer. The required Creative Studio V2 handoff is [PR #17](https://github.com/jeromeongcz/Wanderer/pull/17). The initial audit used Creative Studio’s verified PR tree; PR #17 has since landed on main. Visuals and Animation remain in stacked, unmerged pull requests. Do not publish a PR to a different base or merge without explicit approval.
 
 ## Baseline
 Reuse the existing approved creative plan and stable scene mapping, requirement list, SDXL/Animagine ComfyUI queue, targeted cancel/reattach, native heavy-job lock, local procedural artwork, PNG matte, deduplicating library, current motion/audio and HyperFrames pipeline. Baseline requirements were name/scene based; there was no shot composition store or independent visual approval. Existing motion implementation is unchanged until the separate approval gate.
@@ -13,7 +13,7 @@ Reuse the existing approved creative plan and stable scene mapping, requirement 
 - [ ] V-05 Layered Scene Builder
 - [ ] V-06 Visual Review and Approval
 
-## Animation on feature/animation-v2 (not started; requires approval)
+## Animation on feature/animation-v2
 - [ ] A-01 Motion Editor
 - [ ] A-02 Character and Object Animation
 - [ ] A-03 Camera and Environmental Effects
@@ -31,7 +31,7 @@ Reuse the existing approved creative plan and stable scene mapping, requirement 
 - [ ] VA-07 UX and accessibility
 - [ ] VA-08 Compatibility and real visual verification
 
-Stop after Visuals review; do not start Animation V2 before approval.
+The Visuals-to-Animation approval gate was satisfied before work began on PR #19. Neither branch is authorized to merge into main.
 
 ## Visuals implementation and evidence
 
@@ -70,3 +70,9 @@ Branch `feature/animation-v2` builds on [Visuals PR #18](https://github.com/jero
 - 82 automated tests, TypeScript, production build and Chromium browser checks, including 390px layout, artwork-to-keyframe handoff, visible changed canvas frames, shot approval and existing workspace regression.
 - Actual HyperFrames export: 3 seconds, 1280×720, 24 fps / 72 frames, two independently animated foreground layers, 2D camera push and deterministic embers. The 16 GB M1 Mac mini was not used or benchmarked. The clip has no audio; it is evidence of visible layering and timing, not natural human animation. No model or image generation service was called.
 - Legacy clips and existing motion/audio data remain usable. The scene runtime still describes these additions as 2D, not 3D. A legacy composition trim/duration override is not silently applied to V2 keyframes; restore matching durations before exporting. No merge is authorized.
+
+## Animation V2 follow-up: layered characters, lip sync, captions
+- **A-02:** prepared 2D parts can follow parent pivots and still keep independent keyframes; child translation, scale, rotation, opacity and visibility inherit down the chain. Stable layer references and compatible identity/kind validation prevent accidental cycles or duplicate visible pose sources. At the playhead, replace the active image with a prepared hidden pose/expression image. An optional mouth layer can switch among closed, open and rounded images using the existing Flite voice’s actual phoneme timing. The same evaluator is used by interactive preview and native HyperFrames. No anatomy inference, mesh deformation, inverse kinematics or recording-to-phoneme inference is provided.
+- **A-04/A-05/A-06:** manually edit voice-relative caption cues in Voice & Audio. Edits preserve voice bytes and apply to the preview and native SRT/embedded subtitle path. The server checks cue timing, overlap and voice revisions. Audio replacement, detachment and caption edits now version scene sound so affected approvals and previews are refreshed. A configured lip-sync layer cannot be approved without a voice track with phonemes.
+- **Evidence:** 84 automated tests, TypeScript, production build, desktop/390px Visuals/Animation browser workflow (including pose and caption controls), and legacy browser regression. A native 3-second HyperFrames render (1280×720, 24 fps, 72 frames, approximately 9 s render time) includes attached 2D layers, a hidden pose variant, a stylized sprite mouth, local Flite narration and an edited SRT cue. No LLM, external image generation or paid calls.
+- **Still open:** hardware-specific live ComfyUI/IP-Adapter and memory checks on the M1, additional generation and neural refinement workflows, advanced rigging, multitrack/waveform audio, multiple timed speakers, and outstanding advanced timeline/editor and acceptance items. No unchecked roadmap item is being represented as fully complete by this slice.

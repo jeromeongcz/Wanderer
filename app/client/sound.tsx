@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { request, uploadSound } from './api.ts';
 import { Progress } from './progress.tsx';
 import { defaultSound,effects,slots } from '../shared/sound.ts';
-import type { SceneSound, Slot, SoundSpec } from '../shared/sound.ts';
+import type { Caption, SceneSound, Slot, SoundSpec } from '../shared/sound.ts';
 import type { Job,Scene } from '../shared/model.ts';
 
 const blank:SceneSound={version:0,tracks:[],spec:defaultSound};
@@ -30,6 +30,7 @@ export function SoundEditor({scene,saved,seconds,job,refresh,part='all'}:{
       const r=await request<SceneSound&{reused?:boolean}>(route+op,value);
       if(op==='save'){setBase(r.version);setSpec(r.spec);setStatus('Effects and mix saved. Play motion to audition.');}
       if(op==='synthesize')setStatus(r.reused?'Existing track reused.':'Local sound job started.');
+      if(op==='captions')setStatus('Captions saved. Check them in Scene Preview.');
       if(op==='remove')setStatus('Track detached. Its original asset was kept.');
     }catch(e){setError(e instanceof Error?e.message:'Sound action failed.');}
     finally{setBusy('');refresh();}
@@ -69,6 +70,8 @@ export function SoundEditor({scene,saved,seconds,job,refresh,part='all'}:{
       catch(x){setError(x instanceof Error?x.message:'Could not import the track.');}
       finally{setBusy('');setProgress(null);refresh();}
     }}/>
+    {data.tracks.find(t=>t.slot==='voice')&&<CaptionEditor key={data.version} data={data} limited={limited}
+      save={cues=>void act('Saving captions','captions',{version:data.version,track:data.tracks.find(t=>t.slot==='voice')?.id,cues})}/>}
     {slots.map(slot=>{
       const t=data.tracks.find(row=>row.slot===slot);
       return <div className="source-row" key={slot}>
@@ -79,4 +82,26 @@ export function SoundEditor({scene,saved,seconds,job,refresh,part='all'}:{
     })}
     </>}
   </section>;
+}
+
+function CaptionEditor({data,limited,save}:{data:SceneSound;limited:boolean;save:(value:Caption[])=>void}){
+  const voice=data.tracks.find(t=>t.slot==='voice')!;
+  const [cues,setCues]=useState<Caption[]>(voice.captions);
+  const dirty=JSON.stringify(cues)!==JSON.stringify(voice.captions);
+  const edit=(i:number,change:Partial<Caption>)=>setCues(rows=>rows.map((x,j)=>i===j?{...x,...change}:x));
+  return <details className="soft-details"><summary>Edit captions</summary><fieldset className="form" disabled={limited}>
+    <legend>Scene captions</legend>
+    <p className="muted">Times are relative to the start of the voice recording. The mix’s Voice start offset is applied in Scene Preview and subtitle export.</p>
+    {cues.map((cue,i)=><div className="v2-values" key={i}>
+      <label>Caption {i+1}<input value={cue.text} maxLength={120} onChange={e=>edit(i,{text:e.target.value})}/></label>
+      <label>Start (seconds)<input aria-label={'Caption '+(i+1)+' start'} type="number" min={0} max={voice.duration??60} step=".01" value={cue.start} onChange={e=>edit(i,{start:Number(e.target.value)})}/></label>
+      <label>End (seconds)<input aria-label={'Caption '+(i+1)+' end'} type="number" min={0} max={voice.duration??60} step=".01" value={cue.end} onChange={e=>edit(i,{end:Number(e.target.value)})}/></label>
+      <button onClick={()=>setCues(rows=>rows.filter((_,j)=>i!==j))}>Remove caption {i+1}</button>
+    </div>)}
+    <div className="inline"><button disabled={cues.length>=100||((cues.at(-1)?.end??0)+.03)>(voice.duration??60)} onClick={()=>{
+      const start=cues.at(-1)?.end??0;setCues([...cues,{text:'',start,end:Math.min(voice.duration??60,start+2)}]);
+    }}>Add caption</button>
+    <button disabled={!dirty} onClick={()=>setCues(voice.captions)}>Discard caption edits</button>
+    <button className="primary" disabled={!dirty} onClick={()=>save(cues)}>Save captions</button></div>
+  </fieldset></details>;
 }

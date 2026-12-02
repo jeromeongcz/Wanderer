@@ -3,11 +3,14 @@ import {test} from 'node:test';
 import {mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
+import {crc32,deflateSync} from 'node:zlib';
 import {start} from '../app/server/index.mjs';
 import {configDefault} from '../app/shared/creative.ts';
 import {newIdentity,newScene} from '../app/shared/creative-v2.ts';
 import {draftLayer} from '../app/shared/visual-production.ts';
 import {defaultTimeline,defaultClip,defaultKey,neutral,composePose,inspectAnimation,easing,transformsAt} from '../app/shared/animation-v2.ts';
+import {defaultSound} from '../app/shared/sound.ts';
+import {synthAmbience} from '../app/server/audio/engine.mjs';
 import {validateAnimationV2} from '../app/server/animation-v2.mjs';
 
 const track=(target,end,patch)=>({id:'track-'+target,target,name:'Fixture '+target,locked:false,hidden:false,
@@ -31,6 +34,54 @@ test('deterministic layer, camera and per-subject fade; invalid easing/overlap c
   wrong.tracks[0].clips.push({...defaultClip(4),start:1});
   assert.throws(()=>validateAnimationV2(wrong,4,art),/overlapping clips/);
 });
+test('pose images swap without moving the target and layered attachments inherit the rig pivot',()=>{
+  const parent={...draftLayer('body','Body','Character'),id:'body',x:.5,y:.5,identityId:'person'};
+  const child={...draftLayer('arm','Arm','Character'),id:'arm',x:.7,y:.5,identityId:'person'};
+  const variant={...draftLayer('arm-wave','Prepared wave','Character'),id:'wave',visible:false,x:.1,identityId:'person'};
+  const prop={...draftLayer('lantern','Lantern','Object'),id:'lantern',x:.8,y:.5};
+  const art={layers:[parent,child,variant,prop]};
+  const doc={...defaultTimeline(4),tracks:[track('body',4,{rotation:180,x:.2})],character:{
+    attachments:[{child:'arm',parent:'body'},{child:'lantern',parent:'arm'}],
+    poses:[{target:'arm',cues:[{time:2,source:'wave'},{time:3,source:'arm'}]}]}};
+  const validated=validateAnimationV2(doc,4,art);
+  const [b,a,v,p]=composePose(art,validated,2,2).layers;
+  assert.ok(Math.abs(b.x-.6)<1e-7);
+  assert.ok(Math.abs(a.x-.6)<1e-7);
+  assert.ok(Math.abs(a.y-.9)<1e-7);
+  assert.ok(Math.abs(p.y-1.1)<1e-7);
+  assert.equal(a.rotation,90);
+  assert.equal(a.assetId,'arm-wave');
+  assert.equal(v.visible,false);
+  assert.equal(composePose(art,validated,3).layers[1].assetId,'arm');
+  const cyclic=structuredClone(doc);cyclic.character.attachments.push({child:'body',parent:'arm'});
+  assert.throws(()=>validateAnimationV2(cyclic,4,art),/cyclic/);
+  const duplicate=structuredClone(doc);duplicate.character.poses[0].cues[1].time=2;
+  assert.throws(()=>validateAnimationV2(duplicate,4,art),/unique pose cue/);
+  assert.throws(()=>validateAnimationV2(doc,4,{layers:[parent,child,{...variant,visible:true},prop]}),/hidden layer/);
+  assert.throws(()=>validateAnimationV2(doc,4,{layers:[parent,child,{...variant,identityId:'other'},prop]}),/same kind and identity/);
+});
+test('prepared mouth sprites follow local phonemes at the scene time and offset',()=>{
+  const layer=(id,visible)=>({...draftLayer(id,id,'Character'),id,visible,identityId:'face'});
+  const art={layers:[layer('closed',true),layer('open',false),layer('round',false)]};
+  const doc=validateAnimationV2({...defaultTimeline(1),character:{attachments:[],poses:[],lipSync:{target:'closed',open:'open',round:'round'}}},1,art);
+  const sound={spec:{...defaultSound,voiceOffset:.5},tracks:[{slot:'voice',phones:[[0,.18,'pau'],[.18,.36,'aa'],[.36,.54,'oo'],[.54,.72,'uw']]}]};
+  assert.equal(composePose(art,doc,0,1,undefined,{sound,time:.56}).layers[0].assetId,'closed');
+  assert.equal(composePose(art,doc,0,1,undefined,{sound,time:.77}).layers[0].assetId,'open');
+  assert.equal(composePose(art,doc,0,1,undefined,{sound,time:1.13}).layers[0].assetId,'round');
+  assert.throws(()=>validateAnimationV2(doc,1,{layers:art.layers.map(l=>l.id==='open'?{...l,visible:true}:l)}),/hidden mouth image/);
+});
+
+function sprite(paint){
+  const size=128,stride=size*4+1,raw=Buffer.alloc(size*stride);
+  for(let y=0;y<size;y++)for(let x=0;x<size;x++)raw.set(paint(x,y),y*stride+x*4+1);
+  const head=Buffer.alloc(13);head.writeUInt32BE(size);head.writeUInt32BE(size,4);head[8]=8;head[9]=6;
+  const chunk=(name,data)=>{
+    const n=Buffer.alloc(4),c=Buffer.alloc(4),payload=Buffer.concat([Buffer.from(name),data]);
+    n.writeUInt32BE(data.length);c.writeUInt32BE(crc32(payload));return Buffer.concat([n,payload,c]);
+  };
+  return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',head),chunk('IDAT',deflateSync(raw)),chunk('IEND',Buffer.alloc(0))]);
+}
+const ellipse=(x,y,cx,cy,rx,ry)=>((x-cx)/rx)**2+((y-cy)/ry)**2<1;
 test('layered shot reapproval and actual export queue manifest',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'wanderer-av2-test-'));
   const output=process.env.WANDERER_AV2_SAMPLE;
@@ -66,36 +117,90 @@ test('layered shot reapproval and actual export queue manifest',async t=>{
     return (await state()).scenes.find(x=>x.id===s.id).asset_id;
   };
   const background=await pixels('Moonlit Ridge',158),field=await pixels('Foreground Foliage',671);
+  const variation=await pixels('Foreground Foliage',991);
   await pixels('Moonlit Ridge',158);
   const layers=[{...draftLayer(background,'Moonlit valley','Background'),scale:1.09,depth:-.6},
     {...draftLayer(field,'Left foreground','Foreground'),width:.56,height:1.08,x:.21,y:.65,scale:1.35,depth:.45},
-    {...draftLayer(field,'Right foreground','Foreground'),width:.48,height:1,x:.85,y:.57,scale:1.42,depth:.8}];
+    {...draftLayer(field,'Right foreground','Foreground'),width:.48,height:1,x:.85,y:.57,scale:1.42,depth:.8},
+    {...draftLayer(variation,'Alternate foliage pose','Foreground'),visible:false}];
+  if(output){
+    const upload=async(name,png)=>{
+      const response=await fetch(root+path+'/import',{method:'POST',headers:{'x-wanderer':'1','content-type':'image/png','x-file-name':name},body:png});
+      assert.equal(response.status,201);return (await response.json()).id;
+    };
+    const headArt=await upload('moon-spirit.png',sprite((x,y)=>{
+      if(!ellipse(x,y,64,65,59,59))return [0,0,0,0];
+      if(ellipse(x,y,48,51,5,8)||ellipse(x,y,80,51,5,8))return [25,49,90,255];
+      const v=Math.max(0,1-Math.hypot((x-47)/100,(y-38)/100));
+      return [112+v*101,148+v*88,201+v*49,255];
+    }));
+    const mouthArt=async (name,rx,ry)=>upload(name+'.png',sprite((x,y)=>{
+      if(!ellipse(x,y,64,64,rx,ry))return [0,0,0,0];
+      return y<64&&ry>6&&ellipse(x,y,64,62,rx*.78,ry*.45)?[232,223,217,255]:[45,25,65,255];
+    }));
+    const front=[headArt,await mouthArt('closed',40,5),await mouthArt('open',37,24),await mouthArt('rounded',22,28)];
+    for(const [i,asset] of front.entries()){
+      const base=draftLayer(asset,['Moon spirit','Closed mouth','Open mouth','Rounded mouth'][i],'Character');
+      layers.push({...base,x:.53,y:i===0?.51:.556,width:i===0?.23:.092,height:i===0?.40:.14,visible:i<2,depth:.38});
+    }
+  }
   const a=await req(path+'/visual-composition',{op:'save',version:0,shot,doc:{layers}});
   assert.equal(a.status,200,JSON.stringify(a.data));
   const animation=path+'/animation-v2';
   const doc={...defaultTimeline(3),tracks:[track(layers[1].id,3,{x:.14,rotation:7}),track(layers[2].id,3,{x:-.12,y:.11,rotation:-5}),track('camera',3,{scale:1.12})],
+    character:{attachments:[{child:layers[2].id,parent:layers[1].id}],poses:[{target:layers[2].id,cues:[{time:1.5,source:layers[3].id}]}]},
     effects:[{id:'warm-dust',effect:'Embers',start:0,end:3,seed:31,intensity:.57,speed:.7,angle:36,opacity:.65,color:'#efbb76',plane:'front'}]};
   const m=await req(animation,{op:'save',shot,version:0,visualVersion:a.data.version,doc});
   assert.equal(m.status,200,JSON.stringify(m.data));
-  const approve=()=>req(animation,{op:'approve',shot,version:1,visualVersion:a.data.version,confirm:true});
+  let version=1;
+  const approve=()=>req(animation,{op:'approve',shot,version,visualVersion:a.data.version,confirm:true});
   assert.equal((await approve()).status,409);
   const yes=await req(path+'/visual-composition',{op:'approve',shot,version:a.data.version,confirm:true});assert.equal(yes.status,200,JSON.stringify(yes.data));
   assert.equal((await approve()).status,200);
   assert.equal((await state()).gates[id].visuals,true);
-  const options={resolution:'720p',fps:24,quality:'draft',captions:'off',transition:'Cut',sceneId:s.id};
+  if(output){
+    const speech=await req(path+'/sound/synthesize',{slot:'voice',text:'The valley is still.'});
+    assert.equal(speech.status,202,JSON.stringify(speech.data));
+    await until(async()=>{const j=(await state()).jobs.find(x=>x.id===speech.data.id);if(j?.state==='failed')assert.fail(j.detail);return j?.state==='completed';});
+    assert.equal((await req(animation+'?shot='+shot)).data.stale,true);
+    doc.character.attachments.push({child:layers[5].id,parent:layers[4].id});
+    doc.character.lipSync={target:layers[5].id,open:layers[6].id,round:layers[7].id};
+    doc.tracks.push(track(layers[4].id,3,{rotation:9,x:.045}));
+    const talking=await req(animation,{op:'save',shot,version,visualVersion:a.data.version,doc});
+    assert.equal(talking.status,200,JSON.stringify(talking.data));version=talking.data.version;
+    assert.equal(talking.data.doc.character.lipSync.target,layers[5].id);
+  }else{
+    const uploaded=await fetch(root+path+'/sound/import/voice',{method:'POST',headers:{'x-wanderer':'1','content-type':'audio/wav','x-file-name':'fixture.wav'},body:synthAmbience(2)});
+    assert.equal(uploaded.status,201);
+  }
+  assert.equal((await req(animation+'?shot='+shot)).data.stale,true);
+  assert.equal((await approve()).status,200);
+  const sound=(await state()).sound[s.id],voice=sound.tracks.find(t=>t.slot==='voice');
+  const cues=[{start:.1,end:Math.min(voice.duration??1.2,1.2),text:'The valley is still.'}];
+  const changed=await req(path+'/sound/captions',{version:sound.version,track:voice.id,cues});
+  assert.equal(changed.status,200,JSON.stringify(changed.data));
+  assert.equal((await req(animation+'?shot='+shot)).data.stale,true);
+  assert.equal((await approve()).status,200);
+  assert.equal((await state()).gates[id].visuals,true);
+  const options={resolution:'720p',fps:24,quality:'draft',captions:'srt',transition:'Cut',sceneId:s.id};
   const run=await req(base+'/export',options);assert.equal(run.status,202,JSON.stringify(run.data));
   if(output){
     const result=await until(async()=>{const e=(await state()).exports.find(x=>x.id===run.data.id);if(['failed','cancelled','interrupted'].includes(e?.state))assert.fail(e.detail);return e?.state==='completed'&&e;},130_000);
     assert.equal(result.result.frames,72);
     assert.equal(result.result.seconds,3);
+    assert.equal(result.result.audio,true);
+    const subtitles=await fetch(root+'/exports/'+result.id+'/srt');assert.equal(subtitles.status,200);
+    const srt=await subtitles.text();assert.match(srt,/00:00:00,100 -->/);assert.match(srt,/The valley is still/);
+    await writeFile(output+'.srt',srt);
     const mp4=await fetch(root+'/exports/'+result.id+'/mp4');assert.equal(mp4.status,200);
     await writeFile(output,Buffer.from(await mp4.arrayBuffer()));
     console.log('Native V2 sample',JSON.stringify(result.result));
   }else{
     await until(()=>manifest);
     assert.equal(manifest.scenes[0].layered.length,1);
-    assert.equal(Object.keys(manifest.scenes[0].layered[0].assets).length,2);
+    assert.equal(Object.keys(manifest.scenes[0].layered[0].assets).length,3);
     assert.equal(manifest.scenes[0].layered[0].doc.tracks.length,3);
+    assert.deepEqual(manifest.scenes[0].sound.tracks.find(t=>t.slot==='voice').captions,cues);
   }
   const update=await req(path+'/visual-composition',{op:'save',shot,version:a.data.version,doc:{layers:layers.map((l,i)=>i?l:{...l,x:.51})}});
   assert.equal(update.status,200);

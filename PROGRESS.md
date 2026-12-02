@@ -100,3 +100,8 @@ Planning update: AI-PROVIDERS.md specifies three providers, free-only OpenRouter
 
 ## Creative Studio V2
 The five Creative Studio workspaces now share a single versioned production plan. Development was limited to Creative Studio and compatibility adapters. See [CS-01 through CS-12 and verification](ROADMAP-CREATIVE-STUDIO-V2.md). The release branch is `feature/creative-studio-v2`; main was not changed by this work. Live provider acceptance and shot-level production execution remain outside this verified integration.
+
+## Visuals & Animation V2
+- Visuals [PR #18](https://github.com/jeromeongcz/Wanderer/pull/18) is based on `main`; Animation [PR #19](https://github.com/jeromeongcz/Wanderer/pull/19) is stacked on Visuals. Both remain unmerged.
+- Animation now supports prepared layered attachments, pose/expression swaps, local Flite mouth sprites and manual timed caption editing. Tested with native HyperFrames video, real local audio, and an SRT cue. No model calls.
+- See [the Visuals & Animation V2 roadmap](ROADMAP-VISUALS-ANIMATION-V2.md) for evidence, unimplemented items and outstanding M1/ComfyUI verification.

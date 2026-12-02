@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {request} from './api.ts';
 import {Progress} from './progress.tsx';
 import {applyPreset,boundaries,clamp,defaultClip,defaultKey,drawAnimationV2,easings,effectsV2,inspectAnimation,neutral,presetsV2,transformsAt} from '../shared/animation-v2.ts';
-import type {AnimationRecord,AnimationSpec,Clip,Effect,Keyframe,Track,Transform} from '../shared/animation-v2.ts';
+import type {AnimationRecord,AnimationSpec,CharacterSetup,Clip,Effect,Keyframe,Track,Transform} from '../shared/animation-v2.ts';
 import {frameSize} from '../shared/visual-production.ts';
 import type {SceneSound} from '../shared/sound.ts';
 import {drawEffects} from '../shared/draw-effects.ts';
@@ -25,6 +25,7 @@ export function AnimationV2Editor({sceneId,shot,format,view,visible,audioVersion
   const [clipId,setClipId]=useState(''),[keyId,setKeyId]=useState(''),[time,setTime]=useState(0),[playing,setPlaying]=useState(false),[loop,setLoop]=useState(false);
   const [decoded,setDecoded]=useState(0),[loading,setLoading]=useState(false),[zoom,setZoom]=useState(1),[snap,setSnap]=useState(true),[showOriginal,setShowOriginal]=useState(false);
   const [solo,setSolo]=useState(false),[audioOn,setAudioOn]=useState(false),[confirm,setConfirm]=useState(false),[remove,setRemove]=useState(false);
+  const [subject,setSubject]=useState('');
   const [preset,setPreset]=useState<typeof presetsV2[number]>('Slide');
   const canvas=useRef<HTMLCanvasElement>(null),clock=useRef(0),images=useRef(new Map<string,HTMLImageElement>());
   const voice=useRef<HTMLAudioElement>(null),bed=useRef<HTMLAudioElement>(null),fx=useRef<HTMLAudioElement>(null);
@@ -39,14 +40,22 @@ export function AnimationV2Editor({sceneId,shot,format,view,visible,audioVersion
   const moveClock=(q:number)=>{const n=clamp(q,0,lastFrame/fps);clock.current=n;setTime(n);};
   const sync=async(initial=false)=>{
     setPending(initial?'Loading layered animation':'Checking artwork and audio versions');setError('');
-    try{const r=await request<AnimationRecord&{sound?:SceneSound}>(path+query);setRecord(r);setDoc(current=>initial||JSON.stringify(current)===JSON.stringify(record?.doc)?r.doc:current);}
+    try{
+      const r=await request<AnimationRecord&{sound?:SceneSound}>(path+query);
+      if(record&&(record.version!==r.version||record.visualVersion!==r.visualVersion||record.sceneOffset!==r.sceneOffset||
+        record.sound?.version!==r.sound?.version||r.stale))invalidatePreview?.();
+      setRecord(r);setDoc(current=>initial||JSON.stringify(current)===JSON.stringify(record?.doc)?r.doc:current);
+    }
     catch(e){setError(exception(e));}
     finally{setPending('');}
   };
   useEffect(()=>{if(visible&&!record)void sync(true);},[visible,sceneId,shot]);
   useEffect(()=>{if(visible&&record&&!dirty)void sync();},[visible,audioVersion,artMarker]);
   useEffect(()=>{if(!visible){setPlaying(false);pointer.current=null;}},[visible]);
-  const assetKey=[...new Set(record?.composition.layers.filter(l=>l.visible).map(l=>l.assetId)??[])].join(',');
+  const poseSources=new Set(doc?.character?.poses.flatMap(p=>p.cues.map(c=>c.source)));
+  const lip=doc?.character?.lipSync;
+  if(lip){poseSources.add(lip.open);if(lip.round)poseSources.add(lip.round);}
+  const assetKey=[...new Set(record?.composition.layers.filter(l=>l.visible||poseSources.has(l.id)).map(l=>l.assetId)??[])].join(',');
   useEffect(()=>{
     if(!visible||!assetKey)return;
     let live=true;const ids=assetKey.split(',');
@@ -75,7 +84,7 @@ export function AnimationV2Editor({sceneId,shot,format,view,visible,audioVersion
   useEffect(()=>{
     const ctx=canvas.current?.getContext('2d'),palette=record?.composition;
     if(!ctx||!doc||!palette||!visible)return;
-    drawAnimationV2(ctx,palette,showOriginal?{...doc,tracks:[],effects:[]}:doc,images.current,w,h,frame/fps,solo?track?.target:undefined);
+    drawAnimationV2(ctx,palette,showOriginal?{...doc,tracks:[],effects:[],character:undefined}:doc,images.current,w,h,frame/fps,solo?track?.target:undefined,{sound:record.sound,time:frame/fps+record.sceneOffset});
     drawEffects(ctx,w,h,record.sound,frame/fps+record.sceneOffset);
   },[record,doc,decoded,frame,fps,w,h,visible,showOriginal,solo,track?.target]);
   useEffect(()=>{
@@ -108,6 +117,7 @@ export function AnimationV2Editor({sceneId,shot,format,view,visible,audioVersion
     setPending(op==='approve'?'Checking and approving shot':'Saving animation version');setError('');
     try{
       const r=await request<AnimationRecord&{sound?:SceneSound}>(path,{op,shot,doc,version:record.version,visualVersion:record.visualVersion,...extras});
+      if(op!=='approve'||record.sound?.version!==r.sound?.version||record.sceneOffset!==r.sceneOffset)invalidatePreview?.();
       setRecord(r);setDoc(r.doc);setConfirm(false);setMessage(op==='approve'?'Animation approved.':'Animation saved.');refresh();
     }catch(e){setError(exception(e));}finally{setPending('');}
   }
@@ -131,6 +141,25 @@ export function AnimationV2Editor({sceneId,shot,format,view,visible,audioVersion
   if(!record||!doc)return <section className="panel form" aria-label="Layered motion editor">{error?<p role="alert">{error}</p>:<Progress label={pending||'Loading animation'}/>}
     {error&&<button onClick={()=>void sync(true)}>Retry loading</button>}</section>;
   const options=[...record.composition.layers.map(l=>({id:l.id,name:l.title})),{id:'camera',name:'2D Camera'}];
+  const setup:CharacterSetup=doc.character??{attachments:[],poses:[]};
+  const actorLayers=record.composition.layers.filter(l=>l.visible&&!['Background','Environment'].includes(l.kind));
+  const actor=actorLayers.find(x=>x.id===(subject||track?.target))??actorLayers[0];
+  const parent=setup.attachments.find(a=>a.child===actor?.id)?.parent??'';
+  const cues=setup.poses.find(p=>p.target===actor?.id)?.cues??[];
+  const mouthSources=actor?.kind==='Character'?record.composition.layers.filter(l=>!l.visible&&l.kind===actor.kind&&l.identityId===actor.identityId):[];
+  const recordedVoice=record.sound?.tracks.find(t=>t.slot==='voice');
+  const havePhonemes=!!recordedVoice?.phones.length;
+  const captionCount=record.sound?.spec.captions?(recordedVoice?.captions??[]).filter(c=>
+    c.end+result.offset>record.sceneOffset&&c.start+result.offset<record.sceneOffset+seconds).length:0;
+  const candidates=actorLayers.filter(l=>{
+    if(!actor||l.id===actor.id||l.identityId&&actor.identityId&&l.identityId!==actor.identityId&&actor.kind!=='Object')return false;
+    let node:string|undefined=l.id;
+    while(node){if(node===actor.id)return false;node=setup.attachments.find(a=>a.child===node)?.parent;}
+    return true;
+  });
+  const editCues=(next:typeof cues)=>{
+    if(actor)edit({...doc,character:{...setup,poses:[...setup.poses.filter(p=>p.target!==actor.id),...(next.length?[{target:actor.id,cues:next}]:[])]}});
+  };
   return <section className="panel form av2" aria-label={view==='approve'?'Animation review':'Layered motion editor'} onKeyDown={e=>{
     if(!['INPUT','SELECT','TEXTAREA','BUTTON'].includes((e.target as HTMLElement).tagName)&&e.key===' '){e.preventDefault();setPlaying(x=>!x);}
   }}>
@@ -138,7 +167,7 @@ export function AnimationV2Editor({sceneId,shot,format,view,visible,audioVersion
       <small>{record.version?'Version '+record.version:'New timeline'} · {dirty?'Unsaved draft':record.stale?'Needs reapproval':record.approvedVersion?'Approved':'Draft'}</small></div>
     {!record.artApproved&&<p className="muted">You can plan motion now. Approval requires current artwork approval for this shot.</p>}
     {error&&<p className="error" role="alert">{error}</p>}{message&&<p role="status">{message}</p>}{(pending||loading)&&<Progress label={pending||'Loading layer artwork'}/>}
-    {view==='character'&&<p>Available: independent 2D layers, anchors, rotations and procedural flat-image presets. Whole-image Walk and Run are stylized motion, not anatomical animation. Pose sequences, skeletal rigs, and facial controls are not enabled here.</p>}
+    {view==='character'&&<p>Animate separate body parts with layer attachments, or switch among prepared pose and expression images. Flat Walk and Run are stylized whole-image presets. This editor does not generate poses, deform meshes, or use inverse kinematics.</p>}
     <div className="v2-canvas-wrap"><canvas ref={canvas} width={w} height={h} aria-label="Animation V2 canvas" className={view==='motion'||view==='character'?'edit':''}
       onPointerDown={e=>{
         if(!track||track.target==='camera'||track.locked||!clip||playing||!['motion','character'].includes(view))return;
@@ -164,6 +193,32 @@ export function AnimationV2Editor({sceneId,shot,format,view,visible,audioVersion
     <div hidden>{result.voice&&<audio ref={voice} src={src(result.voice)} preload={audioOn?'metadata':'none'}/>}
       {result.bed&&<audio ref={bed} src={src(result.bed)} preload={audioOn?'metadata':'none'}/>}
       {result.effect&&<audio ref={fx} src={src(result.effect)} preload={audioOn?'metadata':'none'}/>}</div>
+    {view==='character'&&<fieldset className="form"><legend>Layer attachments and pose changes</legend>
+      {!actor?<p>Add a visible character, prop, or other subject layer in Scene Builder first.</p>:<>
+        <label>Character or object layer<select value={actor.id} onChange={e=>setSubject(e.target.value)}>{actorLayers.map(l=><option key={l.id} value={l.id}>{l.title}</option>)}</select></label>
+        <label>Attach to parent layer<select value={parent} onChange={e=>edit({...doc,character:{...setup,attachments:[...setup.attachments.filter(a=>a.child!==actor.id),...(e.target.value?[{child:actor.id,parent:e.target.value}]:[])]}})}>
+          <option value="">Independent layer</option>{candidates.map(l=><option key={l.id} value={l.id}>{l.title}</option>)}</select></label>
+        <p className="muted">Set the parent’s pivot in Scene Builder. Its motion carries attached layers along, and each part can still have independent keyframes.</p>
+        <label>Set pose at frame {frame+1}<select value="" disabled={lip?.target===actor.id} onChange={e=>{
+          if(!e.target.value)return;const t=frame/fps;
+          editCues([...cues.filter(c=>Math.abs(c.time-t)>=.001),{time:t,source:e.target.value}].sort((a,b)=>a.time-b.time));
+        }}><option value="" disabled>Choose a prepared pose image</option><option value={actor.id}>Original artwork</option>
+          {record.composition.layers.filter(l=>!l.visible&&l.kind===actor.kind&&l.identityId===actor.identityId).map(l=><option key={l.id} value={l.id}>{l.title}</option>)}</select></label>
+        <p className="muted">Add pose, blink, or expression artwork as hidden layers of the same kind and identity. The cue swaps the image, not the subject’s timing or transform.</p>
+        {cues.map(c=><div className="inline" key={c.time}><button onClick={()=>moveClock(c.time)}>{fmt(c.time)}s · {record.composition.layers.find(l=>l.id===c.source)?.title??'Missing pose artwork'}</button>
+          <button onClick={()=>editCues(cues.filter(x=>x.time!==c.time))} aria-label={'Remove pose change at '+fmt(c.time)+' seconds'}>Remove pose cue</button></div>)}
+        {actor.kind==='Character'&&<details className="soft-details"><summary>Prepared mouth lip sync</summary>
+          <p className="muted">Select the visible closed-mouth layer, then choose a hidden open-mouth image. Use local narration with phoneme timing. Imported recordings do not automatically get phonemes.</p>
+          {!havePhonemes&&<p>No local narration timing is available for this scene.</p>}
+          {lip&&lip.target!==actor.id?<p>One mouth is linked to the scene’s single voice track. Open its layer to edit it.</p>:<>
+            <label>Open-mouth image<select value={lip?.open??''} disabled={!!cues.length} onChange={e=>edit({...doc,character:{...setup,lipSync:e.target.value?{target:actor.id,open:e.target.value}:undefined}})}>
+              <option value="">Off</option>{mouthSources.map(l=><option key={l.id} value={l.id}>{l.title}</option>)}</select></label>
+            {lip&&<label>Rounded-mouth image<select value={lip.round??''} onChange={e=>edit({...doc,character:{...setup,lipSync:{...lip,round:e.target.value||undefined}}})}>
+              <option value="">Use open-mouth image</option>{mouthSources.filter(l=>l.id!==lip.open).map(l=><option key={l.id} value={l.id}>{l.title}</option>)}</select></label>}
+          </>}
+        </details>}
+      </>}
+    </fieldset>}
     {view!=='approve'&&view!=='motion-preview'&&<>
       <div className="inline">
         <label>Add track<select value="" onChange={e=>{const x=options.find(x=>x.id===e.target.value);if(x)startTrack(x.id,x.name);}}><option value="" disabled>Choose layer or camera</option>
@@ -249,12 +304,14 @@ export function AnimationV2Editor({sceneId,shot,format,view,visible,audioVersion
     </>}
     {(view==='approve'||view==='motion-preview')&&<section className="panel form" aria-label="Motion visibility inspection">
       <h3>Motion inspection</h3><p className="muted">Samples calculated transforms and framing. Static shots are valid. These numbers do not measure rendered optical flow or artistic quality.</p>
-      <ul>{inspection.map(x=><li key={x.id}>{x.name}: {fmt(x.position*100)}% travel · {fmt(x.rotation)}° rotation · {fmt(x.scale)} scale change · {fmt(x.opacity*100)}% opacity change · {x.visible}/{x.total} in-frame samples · {fmt(x.active)}s active</li>)}</ul>
+      <p className="muted">{captionCount} caption{captionCount===1?'':'s'} overlap this {shot==='scene'?'scene':'shot'}. {recordedVoice?(recordedVoice.duration==null?'The length of this imported recording is not verified here.':'Voice starts at '+fmt(result.offset)+'s on the scene clock.'):'No voice track is attached.'}</p>
+      <ul>{inspection.map(x=><li key={x.id}>{x.name}: {fmt(x.position*100)}% travel · {fmt(x.rotation)}° rotation · {fmt(x.scale)} scale change · {fmt(x.opacity*100)}% opacity change · {x.visible}/{x.total} in-frame samples · {fmt(x.active)}s active{x.poseChanges>0?' · '+x.poseChanges+' pose cues':''}</li>)}</ul>
       {view==='motion-preview'&&renderPreview&&<><button disabled={!!renderBusy||dirty||record.stale||record.approvedVersion!==record.version||!record.version} onClick={renderPreview}>Draft render approved scene</button>
         {renderBusy&&<Progress label="Rendering scene in Jobs"/>}{previewVideo&&!dirty&&!record.stale&&<video controls playsInline preload="metadata" src={previewVideo}/>}</>}
+      {view==='approve'&&lip&&!havePhonemes&&<p className="error">Lip sync needs local narration with phoneme timing. Add it in Voice &amp; Audio or turn off lip sync.</p>}
       {view==='approve'&&<><label className="checkline"><input type="checkbox" checked={confirm} onChange={e=>setConfirm(e.target.checked)}/> I reviewed the current animation and timing</label>
         <div className="inline"><button onClick={()=>open('motion')}>Return to Motion Editor</button>
-          <button className="primary" disabled={!confirm||dirty||!record.artApproved||!record.version||!!pending} onClick={()=>void save('approve',{confirm:true})}>{shot==='scene'?'Approve scene animation':'Approve shot animation'}</button></div></>}
+          <button className="primary" disabled={!confirm||dirty||!record.artApproved||!record.version||!!pending||!!lip&&!havePhonemes} onClick={()=>void save('approve',{confirm:true})}>{shot==='scene'?'Approve scene animation':'Approve shot animation'}</button></div></>}
     </section>}
     <div className="inline"><button disabled={!past.length} onClick={()=>{setFuture([doc,...future]);setDoc(past.at(-1)!);setPast(past.slice(0,-1));}}>Undo</button>
       <button disabled={!future.length} onClick={()=>{setPast([...past,doc]);setDoc(future[0]!);setFuture(future.slice(1));}}>Redo</button>

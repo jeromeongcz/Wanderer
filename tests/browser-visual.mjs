@@ -4,6 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {chromium} from 'playwright-core';
 import {start} from '../app/server/index.mjs';
+import {synthAmbience} from '../app/server/audio/engine.mjs';
 import {newIdentity,newScene} from '../app/shared/creative-v2.ts';
 
 const dir=await mkdtemp(join(tmpdir(),'wanderer-visual-browser-'));
@@ -66,6 +67,9 @@ try{
   await switcher.getByRole('button',{name:/^Visuals/}).click();
   assert.equal(await page.getByLabel('Production shot').inputValue(),p.shots[0].id);
   assert.equal(await builder.getByLabel('Scale',{exact:true}).inputValue(),'2.25');
+  await builder.getByRole('button',{name:'Duplicate layer'}).click();
+  await builder.getByLabel('Layer name').fill('Foliage pose source');
+  await builder.getByRole('checkbox',{name:'Visible',exact:true}).uncheck();
   await builder.getByRole('button',{name:'Save composition'}).click();
   await builder.getByText('Composition saved.',{exact:true}).waitFor();
   const edited=await canvas.evaluate(c=>c.toDataURL());
@@ -91,14 +95,29 @@ try{
   const motionStart=await motionCanvas.evaluate(c=>c.toDataURL());
   await motion.getByRole('button',{name:'Jump to end'}).click();
   await page.waitForFunction(from=>document.querySelector('canvas[aria-label="Animation V2 canvas"]')?.toDataURL()!==from,motionStart);
+  const animations=page.getByRole('tablist',{name:'Animation tabs'});
+  await animations.getByRole('tab',{name:'Character Animation'}).click();
+  await motion.getByLabel('Set pose at frame').selectOption({label:'Foliage pose source'});
+  await motion.getByRole('button',{name:/Remove pose change at/}).waitFor();
   await motion.getByRole('button',{name:'Save animation version'}).click();
   await motion.getByText('Animation saved.',{exact:true}).waitFor();
   await page.getByRole('tablist',{name:'Animation tabs'}).getByRole('tab',{name:'Review & Approval'}).click();
+  await animations.getByRole('tab',{name:'Voice & Audio'}).click();
+  const chooser=page.waitForEvent('filechooser');
+  await page.getByRole('button',{name:'Import voice'}).click();
+  await (await chooser).setFiles({name:'voice-fixture.wav',mimeType:'audio/wav',buffer:synthAmbience(2)});
+  await page.getByText('Sound track imported.',{exact:true}).waitFor();
+  await page.getByText('Edit captions',{exact:true}).click();
+  await page.getByRole('button',{name:'Add caption'}).click();
+  await page.getByLabel('Caption 1',{exact:true}).fill('The night settles.');
+  await page.getByRole('button',{name:'Save captions'}).click();
+  await page.getByText('Captions saved. Check them in Scene Preview.',{exact:true}).waitFor();
+  await animations.getByRole('tab',{name:'Review & Approval'}).click();
   const motionReview=page.getByRole('region',{name:'Animation review'});
   await motionReview.getByRole('checkbox',{name:'I reviewed the current animation and timing'}).check();
   await motionReview.getByRole('button',{name:'Approve shot animation'}).click();
   await motionReview.getByText('Animation approved.',{exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),390);
   assert.deepEqual(errors,[]);
-  console.log('Real local visual: procedural ridge + alpha foliage, shot selection, persisted transforms and artwork approval, desktop/390px, same visual canvas pixels, keyframed motion changes pixels and passes shot approval.');
+  console.log('Real local visual: procedural ridge + alpha foliage, shot selection, persisted transforms and artwork approval, desktop/390px, same visual canvas pixels, keyframed motion changes pixels, character pose and caption controls persist, and shot approval passes.');
 }finally{await browser?.close();await server.close();await rm(dir,{recursive:true,force:true});}

@@ -304,10 +304,10 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       return rangeResponse(req,res,exporter.file(exported[1],exported[2]),exported[2]==='mp4'?'video/mp4':'text/plain; charset=utf-8');
     const audioUpload=idRoute('scenes','/sound/import/(voice|bed|effect)').exec(p);
     if(method==='POST'&&audioUpload)return receive(req,res,audioUpload[1],url,audioUpload[2]);
-    const soundAction=idRoute('scenes','/sound/(save|synthesize|remove)').exec(p);
+    const soundAction=idRoute('scenes','/sound/(save|synthesize|remove|captions)').exec(p);
     if(method==='POST'&&soundAction){
-      const [,id,op]=soundAction,b=await jsonBody(req);
-      return reply(res,op==='synthesize'?202:200,op==='save'?sound.save(id,b):op==='remove'?sound.remove(id,b.slot):sound.synth(id,b));
+      const [,id,op]=soundAction,b=await jsonBody(req,op==='captions'?80_000:16_384);
+      return reply(res,op==='synthesize'?202:200,op==='save'?sound.save(id,b):op==='remove'?sound.remove(id,b.slot):op==='captions'?sound.saveCaptions(id,b):sound.synth(id,b));
     }
     const moving=idRoute('scenes','/motion/(save|approve)').exec(p);
     if(method==='POST'&&moving){

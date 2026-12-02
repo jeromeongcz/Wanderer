@@ -66,7 +66,17 @@ test('server synthesizes, caches and stores local tracks and keeps picture on WA
   const saved=await state();
   assert.equal(saved.scenes[0].asset_id,keep);
   assert.equal(saved.sound[scene.id].tracks.find(t=>t.slot==='voice').asset_id,sound);
-  assert.equal((await post(p+'/sound/save',{version:0,spec:{...defaultSound,effect:'Rain'}}))[0],200);
+  const version=saved.sound[scene.id].version;
+  const voice=saved.sound[scene.id].tracks.find(t=>t.slot==='voice');
+  const cues=[{start:.1,end:.6,text:'The forest remembers.'}];
+  assert.equal((await post(p+'/sound/captions',{version,track:voice.id,cues:[...cues,{start:.5,end:.8,text:'Overlap'}]}))[0],400);
+  const [captionStatus,captioned]=await post(p+'/sound/captions',{version,track:voice.id,cues});
+  assert.equal(captionStatus,200);
+  assert.equal(captioned.version,version+1);
+  assert.deepEqual(captioned.tracks.find(t=>t.slot==='voice').captions,cues);
+  assert.equal(captioned.tracks.find(t=>t.slot==='voice').asset_id,sound);
+  assert.equal((await post(p+'/sound/captions',{version,track:voice.id,cues:[]}))[0],409);
+  assert.equal((await post(p+'/sound/save',{version:captioned.version,spec:{...defaultSound,effect:'Rain'}}))[0],200);
   assert.equal((await state()).sound[scene.id].spec.effect,'Rain');
   assert.equal((await post(p+'/sound/save',{version:0,spec:defaultSound}))[0],409);
 });

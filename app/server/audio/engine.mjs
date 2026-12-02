@@ -108,11 +108,35 @@ export function createSound({store,media,publish}){
       id,JSON.stringify(cfg),c.version+1);
     publish();return read(id);
   }
+  function bump(id){
+    run('INSERT INTO scene_sound VALUES (?,?,1) ON CONFLICT(scene_id) DO UPDATE SET version=version+1',id,JSON.stringify(defaultSound));
+  }
+  function saveCaptions(id,b){
+    exists(id);
+    const c=read(id),voice=c.tracks.find(t=>t.slot==='voice');
+    if(!voice||b.track!==voice.id||b.version!==c.version)throw err(409,'The scene audio changed. Reload captions before saving.');
+    if(get("SELECT id FROM jobs WHERE scene_id=? AND state='running'",id))throw err(409,'Wait for the active scene job before saving captions.');
+    if(!Array.isArray(b.cues)||b.cues.length>100)throw err(400,'Use at most 100 captions per scene.');
+    const max=voice.duration??60;
+    const cues=b.cues.map((x,i)=>{
+      const text=typeof x?.text==='string'?x.text.trim().replace(/\s+/g,' '):'';
+      if(!text||text.length>120||!check(x?.start,0,max)||!check(x?.end,x.start+.03,max))
+        throw err(400,'Caption '+(i+1)+' needs text (up to 120 characters) and valid voice-relative start and end times.');
+      if(i>0&&x.start<b.cues[i-1].end-1e-8)throw err(400,'Put captions in timing order without overlaps.');
+      return {start:x.start,end:x.end,text};
+    });
+    tx(()=>{
+      run('UPDATE sound_tracks SET captions=? WHERE scene_id=? AND slot=?',JSON.stringify(cues),id,'voice');
+      bump(id);
+    });
+    publish();return read(id);
+  }
   function writeTrack(scene,slot,asset,{duration=null,phones=[],captions=[],text=null,cacheKey=null}={}){
     if(!slots.includes(slot))throw err(400,'Choose a sound track.');
     run(`INSERT INTO sound_tracks VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(scene_id,slot) DO UPDATE SET
       asset_id=excluded.asset_id,duration=excluded.duration,phones=excluded.phones,captions=excluded.captions,text=excluded.text,cache_key=excluded.cache_key`,
       randomUUID(),scene,slot,asset,duration,JSON.stringify(phones),JSON.stringify(captions),text,cacheKey);
+    bump(scene);
   }
   const note=(id,title,detail)=>run('INSERT INTO notices VALUES (?,?,?,?,?,0)',randomUUID(),id,title,detail,Date.now());
   function synth(scene,b){
@@ -166,9 +190,9 @@ export function createSound({store,media,publish}){
   }
   function remove(scene,slot){
     exists(scene);if(!slots.includes(slot))throw err(400,'Choose a track.');
-    run('DELETE FROM sound_tracks WHERE scene_id=? AND slot=?',scene,slot);publish();return {};
+    tx(()=>{if(run('DELETE FROM sound_tracks WHERE scene_id=? AND slot=?',scene,slot).changes)bump(scene);});publish();return {};
   }
-  return {read,list,jobIds,save,synth,writeTrack,remove,
+  return {read,list,jobIds,save,saveCaptions,synth,writeTrack,remove,
     cancel(id){const t=active.get(id);if(!t)return false;t.controller.abort();return true;},
     async close(){const rows=[...active.values()];for(const t of rows)t.controller.abort();await Promise.allSettled(rows.map(t=>t.promise));}};
 }

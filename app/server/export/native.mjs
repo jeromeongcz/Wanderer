@@ -198,7 +198,7 @@ export async function renderNative(snapshot,{dir,media,signal,progress}){
       if(s.layered){
         let remaining=q,shot=s.layered.at(-1)!;
         for(const item of s.layered){shot=item;if(remaining<item.doc.seconds)break;remaining-=item.doc.seconds;}
-        drawAnimationV2(ctx,shot.composition,shot.doc,loaded[index]!.layerImages,${w},${h},remaining);
+        drawAnimationV2(ctx,shot.composition,shot.doc,loaded[index]!.layerImages,${w},${h},remaining,undefined,{sound:s.sound,time:q});
         drawEffects(ctx,${w},${h},s.sound,q);
       }else if(s.kind==='raster')drawMotion(ctx,${w},${h},s.motion,loaded[index]!.out,q);
       else drawEffects(ctx,${w},${h},s.sound,q);

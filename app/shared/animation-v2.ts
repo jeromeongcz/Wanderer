@@ -1,5 +1,7 @@
 import {renderComposition} from './visual-production.ts';
-import type {Composition} from './visual-production.ts';
+import type {Composition,Layer} from './visual-production.ts';
+import {mouthAt} from './sound.ts';
+import type {SceneSound} from './sound.ts';
 
 export const easings=['Linear','Ease In','Ease Out','Ease In Out','Bounce','Elastic'] as const;
 export type Easing=typeof easings[number];
@@ -11,7 +13,13 @@ export type Keyframe={id:string;time:number;easing:Easing;transform:Transform};
 export type Clip={id:string;start:number;end:number;intro:typeof boundaries[number];outro:typeof boundaries[number];entrance:number;exit:number;loop:boolean;speed:number;intensity:number;keys:Keyframe[]};
 export type Track={id:string;target:string;name:string;hidden:boolean;locked:boolean;clips:Clip[]};
 export type Effect={id:string;effect:typeof effectsV2[number];start:number;end:number;seed:number;intensity:number;speed:number;angle:number;opacity:number;color:string;plane:'back'|'front'};
-export type AnimationSpec={seconds:number;fps:24|30;tracks:Track[];effects:Effect[]};
+export type Attachment={child:string;parent:string};
+export type PoseCue={time:number;source:string};
+export type PoseTrack={target:string;cues:PoseCue[]};
+export type LipSync={target:string;open:string;round?:string};
+export type CharacterSetup={attachments:Attachment[];poses:PoseTrack[];lipSync?:LipSync};
+type SpeechFrame={sound?:SceneSound;time:number};
+export type AnimationSpec={seconds:number;fps:24|30;tracks:Track[];effects:Effect[];character?:CharacterSetup};
 export type AnimationRecord={doc:AnimationSpec;version:number;composition:Composition;visualVersion:number;artApproved:boolean;approvedVersion:number|null;stale:boolean;
   sceneOffset:number;suggestions:{target:string;name:string;preset:typeof presetsV2[number];start:number;end:number;entrance:number;exit:number;intensity:number;speed:number;loop:boolean}[];history:{version:number;created:number;approved:boolean}[];audio:{voice?:string;offset:number;bed?:string;effect?:string;voiceGain:number;bedGain:number;effectGain:number;mute:boolean;ducking:number}};
 export const neutral:Transform={x:0,y:0,scale:1,rotation:0,opacity:1,anchorX:0,anchorY:0,visible:true};
@@ -68,19 +76,53 @@ export function poseTrack(track:Track|undefined,t:number):Transform{
   const clip=track.clips.find(c=>t>=c.start&&t<c.end)??track.clips.find(c=>Math.abs(t-c.end)<.00001);
   return clip?transformsAt(clip,t):neutral;
 }
-export function composePose(doc:Composition,animation:AnimationSpec,t:number,aspect=1,solo?:string):Composition{
+export function composePose(doc:Composition,animation:AnimationSpec,t:number,aspect=1,solo?:string,speech?:SpeechFrame):Composition{
   const active=new Map(animation.tracks.map(track=>[track.target,track])),camera=poseTrack(active.get('camera'),t);
   const rotation=camera.visible?camera.rotation*Math.PI/180:0,zoom=camera.visible?clamp(camera.scale,.15,7):1;
-  return {layers:doc.layers.map(l=>{
-    const move=poseTrack(active.get(l.id),t);
-    const dx=l.x+move.x-.5,dy=l.y+move.y-.5;
+  const byId=new Map(doc.layers.map(l=>[l.id,l]));
+  const parents=new Map(animation.character?.attachments.map(a=>[a.child,a.parent]));
+  const poses=new Map(animation.character?.poses.map(p=>[p.target,p.cues]));
+  const lip=animation.character?.lipSync;
+  const voice=speech?.sound?.tracks.find(t=>t.slot==='voice');
+  const mouth=voice?.phones.length&&speech?.sound?mouthAt(voice.phones,speech.time-speech.sound.spec.voiceOffset):null;
+  const cache=new Map<string,{layer:Layer;factor:number;angle:number;alpha:number;shown:boolean}>();
+  const evaluate=(base:Layer,seen=new Set<string>()):NonNullable<ReturnType<typeof cache.get>>=>{
+    const saved=cache.get(base.id);if(saved)return saved;
+    const move=poseTrack(active.get(base.id),t);
+    let choice:PoseCue|undefined;
+    for(const cue of poses.get(base.id)??[]){if(cue.time>t+1e-8)break;choice=cue;}
+    const sourceId=lip?.target===base.id&&mouth?(mouth.open<.22?base.id:mouth.width<.79?lip.round??lip.open:lip.open):choice?.source;
+    const source=sourceId?byId.get(sourceId):undefined;
+    const original={...base,assetId:source?.assetId??base.assetId,crop:source?source.crop:base.crop};
+    const entry={layer:{...original,x:base.x+move.x,y:base.y+move.y},factor:move.scale,
+      angle:move.rotation,alpha:move.opacity,shown:base.visible&&move.visible};
+    const parent=byId.get(parents.get(base.id)??'');
+    if(parent&&!seen.has(parent.id)&&parent.id!==base.id){
+      const upstream=evaluate(parent,new Set([...seen,base.id]));
+      const rad=upstream.angle*Math.PI/180;
+      const dx=entry.layer.x-parent.x,dy=entry.layer.y-parent.y;
+      entry.layer.x=upstream.layer.x+(dx*Math.cos(rad)-dy*Math.sin(rad)/aspect)*upstream.factor;
+      entry.layer.y=upstream.layer.y+(dx*Math.sin(rad)*aspect+dy*Math.cos(rad))*upstream.factor;
+      entry.factor*=upstream.factor;entry.angle+=upstream.angle;entry.alpha*=upstream.alpha;entry.shown&&=upstream.shown;
+    }
+    entry.layer={...entry.layer,anchorX:clamp(base.anchorX+move.anchorX),anchorY:clamp(base.anchorY+move.anchorY)};
+    cache.set(base.id,entry);return entry;
+  };
+  const inSolo=(l:Layer)=>{
+    if(!solo||l.kind==='Background'||l.kind==='Environment')return true;
+    const seen=new Set<string>();let current:string|undefined=l.id;
+    while(current&&!seen.has(current)){if(current===solo)return true;seen.add(current);current=parents.get(current);}
+    return false;
+  };
+  return {layers:doc.layers.map(base=>{
+    const {layer:l,factor,angle,alpha,shown}=evaluate(base);
+    const dx=l.x-.5,dy=l.y-.5;
     const x=dx*Math.cos(rotation)-dy*Math.sin(rotation)/aspect;
     const y=dx*Math.sin(rotation)*aspect+dy*Math.cos(rotation);
     const parallax=1+clamp(l.depth,-1,1)*.5;
     return {...l,x:.5+x*zoom+(camera.visible?camera.x*parallax:0),y:.5+y*zoom+(camera.visible?camera.y*parallax:0),
-      scale:clamp(l.scale*move.scale*zoom,.02,35),rotation:l.rotation+move.rotation+(camera.visible?camera.rotation:0),
-      opacity:clamp(l.opacity*move.opacity),anchorX:clamp(l.anchorX+move.anchorX),anchorY:clamp(l.anchorY+move.anchorY),
-      visible:l.visible&&move.visible&&(!solo||solo===l.id||l.kind==='Background'||l.kind==='Environment')};
+      scale:clamp(l.scale*factor*zoom,.02,35),rotation:l.rotation+angle+(camera.visible?camera.rotation:0),
+      opacity:clamp(l.opacity*alpha),visible:shown&&inSolo(l)};
   })};
 }
 function rand(seed:number,i:number){
@@ -108,8 +150,8 @@ function drawV2Effect(ctx:CanvasRenderingContext2D,e:Effect,time:number,w:number
   if(e.effect==='Rain')ctx.stroke();else ctx.fill();ctx.restore();
 }
 type Art=CanvasImageSource&{width:number;height:number};
-export function drawAnimationV2(ctx:CanvasRenderingContext2D,doc:Composition,spec:AnimationSpec,images:ReadonlyMap<string,Art>,w:number,h:number,t:number,solo?:string){
-  const composition=composePose(doc,spec,t,w/h,solo);
+export function drawAnimationV2(ctx:CanvasRenderingContext2D,doc:Composition,spec:AnimationSpec,images:ReadonlyMap<string,Art>,w:number,h:number,t:number,solo?:string,speech?:SpeechFrame){
+  const composition=composePose(doc,spec,t,w/h,solo,speech);
   const shake=spec.effects.filter(e=>e.effect==='Shake'&&t>=e.start&&t<e.end).reduce((out,e)=>{
     out.x+=Math.sin((t-e.start)*e.speed*73+e.seed)*e.intensity*.014;
     out.y+=Math.cos((t-e.start)*e.speed*54+e.seed)*e.intensity*.01;return out;
@@ -139,6 +181,6 @@ export function inspectAnimation(doc:Composition,spec:AnimationSpec){
     const range=(key:'x'|'y'|'scale'|'rotation'|'opacity')=>Math.max(...pts.map(p=>p[key]))-Math.min(...pts.map(p=>p[key]));
     const track=spec.tracks.find(x=>x.target===l.id),visible=pts.filter(p=>p.visible&&p.opacity>.03&&p.x+p.width*p.scale/2>0&&p.y+p.height*p.scale/2>0&&p.x-p.width*p.scale/2<1&&p.y-p.height*p.scale/2<1).length;
     return {id:l.id,name:l.title,position:Math.hypot(range('x'),range('y')),rotation:range('rotation'),scale:range('scale'),opacity:range('opacity'),
-      visible,total:samples.length,active:track&&!track.hidden?track.clips.reduce((n,c)=>n+c.end-c.start,0):0};
+      visible,total:samples.length,poseChanges:spec.character?.poses.find(p=>p.target===l.id)?.cues.length??0,active:track&&!track.hidden?track.clips.reduce((n,c)=>n+c.end-c.start,0):0};
   });
 }

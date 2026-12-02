@@ -54,7 +54,55 @@ export function validateAnimationV2(raw,seconds,composition,previous=null){
       speed:number(row.speed,.1,5,'effect speed'),angle:number(row.angle,-180,180,'effect angle'),opacity:number(row.opacity,0,1,'effect opacity'),color:row.color,plane:chosen(row.plane,['back','front'],'effect plane')};
   }),'effect ID');
   if(tracks.flatMap(x=>x.clips).flatMap(x=>x.keys).length>1000)invalid('keyframe budget (maximum 1,000 per shot)');
-  return {seconds,fps:chosen(raw.fps,[24,30],'frame rate'),tracks,effects};
+  let character;
+  if(raw.character!==undefined){
+    const layers=new Map(composition.layers.map(l=>[l.id,l]));
+    const canAttach=l=>l&&l.visible&&!['Background','Environment'].includes(l.kind);
+    const c=raw.character;
+    if(!c||typeof c!=='object'||Array.isArray(c))invalid('character setup');
+    const attachments=array(c.attachments,31,'layer attachments').map(a=>{
+      const child=layers.get(a?.child),parent=layers.get(a?.parent);
+      if(!canAttach(child)||!canAttach(parent)||child.id===parent.id)invalid('attachment; choose two visible subject layers');
+      if(child.identityId&&parent.identityId&&child.identityId!==parent.identityId&&child.kind!=='Object')invalid('attachment crosses character identities');
+      return {child:child.id,parent:parent.id};
+    });
+    const parents=new Map(attachments.map(a=>[a.child,a.parent]));
+    if(parents.size!==attachments.length)invalid('multiple attachment parents');
+    for(const child of parents.keys()){
+      const path=new Set();let layer=child;
+      while(layer){if(path.has(layer))invalid('cyclic layer attachment');path.add(layer);layer=parents.get(layer);}
+    }
+    const poses=array(c.poses,24,'pose tracks').map(p=>{
+      const target=layers.get(p?.target);
+      if(!canAttach(target))invalid('pose target');
+      const cues=array(p.cues,96,'pose cues').map(cue=>{
+        const source=layers.get(cue?.source);
+        if(!source||source.kind!==target.kind||target.identityId!==source.identityId||source.id!==target.id&&source.visible)
+          invalid('pose source; use the original or a hidden layer of the same kind and identity');
+        return {time:number(cue.time,0,seconds-.001,'pose cue time'),source:source.id};
+      }).sort((a,b)=>a.time-b.time);
+      if(!cues.length||cues.some((cue,i)=>i&&cue.time-cues[i-1].time<.001))invalid('unique pose cue timing');
+      return {target:target.id,cues};
+    });
+    if(new Set(poses.map(p=>p.target)).size!==poses.length)invalid('duplicate pose track');
+    if(poses.reduce((n,p)=>n+p.cues.length,0)>256)invalid('pose cue budget');
+    let lipSync;
+    if(c.lipSync!==undefined){
+      const target=layers.get(c.lipSync?.target);
+      const checkSource=id=>{
+        const source=layers.get(id);
+        if(!source||source.visible||source.kind!==target.kind||source.identityId!==target.identityId)invalid('lip-sync source; choose a hidden mouth image of the same kind and identity');
+        return source.id;
+      };
+      if(!canAttach(target)||target.kind!=='Character')invalid('lip-sync target; choose a visible character mouth layer');
+      const open=checkSource(c.lipSync.open),round=c.lipSync.round===undefined?undefined:checkSource(c.lipSync.round);
+      if(round===open)invalid('distinct open and rounded mouth images');
+      if(poses.some(p=>p.target===target.id))invalid('remove manual pose cues from the lip-sync mouth layer first');
+      lipSync={target:target.id,open,...(round?{round}:{})};
+    }
+    if(attachments.length||poses.length||lipSync)character={attachments,poses,...(lipSync?{lipSync}:{})};
+  }
+  return {seconds,fps:chosen(raw.fps,[24,30],'frame rate'),tracks,effects,...(character?{character}:{})};
 }
 export function createAnimationV2({store,creative,visualProduction,sound,publish}){
   const {get,all,run,tx}=store;
@@ -107,6 +155,8 @@ export function createAnimationV2({store,creative,visualProduction,sound,publish
     if(body.op==='approve'){
       if(!before.artApproved||!before.version)fail(409,'Approve current artwork and save the timeline first.');
       validateAnimationV2(before.doc,c.seconds,before.composition);
+      if(before.doc.character?.lipSync&&!c.sceneAudio.tracks.some(t=>t.slot==='voice'&&t.phones.length))
+        fail(409,'Lip sync needs phoneme timing. Synthesize local narration or disable lip sync for this shot.');
       if(!inspectAnimation(before.composition,before.doc).some(x=>x.visible>0))fail(409,'All artwork is hidden or outside the frame.');
       if(body.confirm!==true)fail(400,'Confirm the visual and timing review before approving.');
       run('UPDATE animation_head_v2 SET approved_version=?,signature=? WHERE scene_id=? AND shot_id=?',before.version,c.sig,scene,shot);
