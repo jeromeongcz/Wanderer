@@ -108,3 +108,6 @@ See [the V3 roadmap](ROADMAP-PROMPT-DRIVEN-PRODUCTION.md) for the retained basel
 ### Automated sequence production V3 preview
 
 The integration branch adds an opt-in timed-sequence workspace, not a replacement for existing V2 projects. The 60-second app-path acceptance video finished 1,440 native HyperFrames frames at 720p/24 fps from 12 shots across six scenes. It reused 11 prepared art assets, rendered local English speech and ambience, and kept captions in time. The local ComfyUI protocol fixture exercised the real queue and asset persistence without claiming live image inference. The latest verified render took about 95 seconds on Linux. Local Apple Silicon measurements, real generation and artistic sign-off remain open; see the V3 roadmap for capability-level limits.
+
+### V3 feature follow-through
+Implemented the bounded continuation, local pose/matte paths, frame comparison, optional character-relative layer anchors, split character voice settings and recorded phonetic timing described in the V3 roadmap. Live acceptance and Mac testing are deferred; this is not a release sign-off.
