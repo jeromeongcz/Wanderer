@@ -1,0 +1,42 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {app,mockComfy,job,until} from './helpers/imagegen-fixtures.mjs';
+import {forestPlan} from '../benchmarks/sequence-v3/plan.mjs';
+import {configDefault} from '../app/server/creative/schema.mjs';
+
+async function project(f){
+  const {body:{id}}=await f.post('/projects',{title:'Forest',kind:'Folklore',format:'16:9',premise:'A lantern in the forest.'});
+  const base='/projects/'+id;
+  const cfg={...configDefault,duration:8,quality:'Draft',details:{research:'disabled',fields:{'Production plan format':'Sequences'}}};
+  assert.equal((await f.post(base+'/creative/config',{version:0,config:cfg})).status,200);
+  const draft=forestPlan();
+  for(const q of draft.scenes[0].production.shots)q.sequences=q.sequences.filter(s=>['background','character','camera','narration','environment'].includes(s.kind));
+  const saved=await f.post(base+'/creative/draft',{version:1,draft});assert.equal(saved.status,200,JSON.stringify(saved.body));
+  return {base,draft,approve:()=>f.post(base+'/creative/approve',{version:saved.body.version,continue:true})};
+}
+
+test('approved sequence uses existing local image jobs; target exactly one frame and keep unfinished work',async t=>{
+  const mock=await mockComfy();t.after(()=>mock.close());
+  const f=await app(t,{mock});
+  const {base,draft,approve}=await project(f);
+  assert.equal((await f.get(base+'/sequences')).status,409);
+  assert.equal((await approve()).status,200);
+  const shown=await f.get(base+'/sequences');
+  assert.equal(shown.status,200);
+  assert.equal(shown.body.assets.length,5);
+  assert.equal((await f.post(base+'/sequences',{})).status,409,'large batches need confirmation');
+  const q=draft.scenes[0].production.shots[1], seq=q.sequences.find(s=>s.kind==='character');
+  const request={shotId:q.id,sequenceId:seq.id,frame:2};
+  const started=await f.post(base+'/sequences',request);
+  assert.equal(started.status,202,JSON.stringify(started.body));
+  await until(async()=>(await job(f,started.body.id))?.state==='completed');
+  const after=(await f.get(base+'/sequences')).body.assets.find(a=>a.candidates.length);
+  assert.equal(after.uses.length,2);
+  assert.equal(after.uses[1].frame,2);
+  assert.equal(mock.state.submissions,1);
+  assert.equal((await f.post(base+'/sequences',request)).status,409,'an existing candidate prevents needless regeneration');
+  const replace=await f.post(base+'/sequences',{...request,replace:true,confirm:true});
+  assert.equal(replace.status,202);
+  await until(async()=>(await job(f,replace.body.id))?.state==='completed');
+  assert.equal((await f.get(base+'/sequences')).body.assets.find(a=>a.fingerprint===after.fingerprint).candidates.length,2);
+});

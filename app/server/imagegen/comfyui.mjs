@@ -21,11 +21,11 @@ export function loopbackUrl(value){
 
 export function createComfyClient({baseUrl='http://127.0.0.1:8188',fetchImpl=fetch,WebSocketImpl=globalThis.WebSocket,timeoutMs=8000,pollMs=1500}={}){
   const base=loopbackUrl(baseUrl);
-  async function call(path,{method='GET',body,json=true,limit=8*1024*1024,timeout=timeoutMs}={}){
+  async function call(path,{method='GET',body,form,json=true,signal,limit=8*1024*1024,timeout=timeoutMs}={}){
     let response;
     try{
-      response=await fetchImpl(base+path,{method,redirect:'error',signal:AbortSignal.timeout(timeout),
-        ...(body===undefined?{}:{headers:{'content-type':'application/json'},body:JSON.stringify(body)})});
+      response=await fetchImpl(base+path,{method,redirect:'error',signal:signal?AbortSignal.any([signal,AbortSignal.timeout(timeout)]):AbortSignal.timeout(timeout),
+        ...(form?{body:form}:body===undefined?{}:{headers:{'content-type':'application/json'},body:JSON.stringify(body)})});
     }catch(e){
       throw new ImageGenError(503,`ComfyUI is not reachable at ${base}. Start ComfyUI and try again.`,'unreachable');
     }
@@ -62,10 +62,19 @@ export function createComfyClient({baseUrl='http://127.0.0.1:8188',fetchImpl=fet
   async function extras(){
     const info=async node=>{const r=await call(`/object_info/${node}`);return r.ok&&r.data?.[node]?r.data[node]:null;};
     const options=(d,key)=>{const o=d?.input?.required?.[key]?.[0];return Array.isArray(o)?o.filter(x=>typeof x==='string'):[];};
-    const [ipNode,clipNode,rmNode]=await Promise.all([info('IPAdapterModelLoader'),info('CLIPVisionLoader'),info('LoadBackgroundRemovalModel')]);
+    const [ipNode,clipNode,rmNode,advanced,load,control,pose,inpaint]=await Promise.all(['IPAdapterModelLoader','CLIPVisionLoader','LoadBackgroundRemovalModel',
+      'IPAdapterAdvanced','LoadImage','ControlNetLoader','OpenposePreprocessor','VAEEncodeForInpaint'].map(info));
     const [ipFiles,clipFiles,rmFiles]=[options(ipNode,'ipadapter_file'),options(clipNode,'clip_name'),options(rmNode,'bg_removal_name')];
-    return {ipadapterNode:!!ipNode,ipadapterModel:ipFiles.find(n=>/ip-adapter-plus_sdxl_vit-h/i.test(n))??null,
+    return {ipadapterNode:!!ipNode,referenceNodes:!!ipNode&&!!clipNode&&!!advanced&&!!load,controlNode:!!control,poseNode:!!pose,inpaintNode:!!inpaint,ipadapterModel:ipFiles.find(n=>/ip-adapter-plus_sdxl_vit-h/i.test(n))??null,
       clipVision:clipFiles.find(n=>/CLIP-ViT-H-14-laion2B/i.test(n))??null,bgRemovalNode:!!rmNode,bgRemovalModel:rmFiles[0]??null};
+  }
+  async function uploadReference(bytes,mime,name,signal){
+    const form=new FormData();
+    form.append('image',new Blob([bytes],{type:mime}),name);
+    form.append('type','temp');form.append('overwrite','false');
+    const r=await call('/upload/image',{method:'POST',form,signal,timeout:30_000,limit:32_768});
+    if(!r.ok||r.data?.type!=='temp'||r.data?.name!==name||r.data?.subfolder)throw new ImageGenError(502,'ComfyUI did not accept the temporary reference image.','reference-upload');
+    return name+' [temp]';
   }
   /** The server accepts a client-chosen UUID, so Wanderer always knows which job is its own. */
   async function submit({workflow,promptId,clientId}){
@@ -186,5 +195,5 @@ export function createComfyClient({baseUrl='http://127.0.0.1:8188',fetchImpl=fet
     }finally{if(!listener)channel.close();}
     return channel.finished;
   }
-  return {base,health,checkpoints,extras,submit,job,result,fetchImage,cancel,listen,watch};
+  return {base,health,checkpoints,extras,uploadReference,submit,job,result,fetchImage,cancel,listen,watch};
 }
