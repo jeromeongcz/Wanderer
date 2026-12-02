@@ -62,19 +62,30 @@ export function removeBackground(buffer,{tolerance=46}={}){
   const border=[];
   for(let x=0;x<width;x++){border.push(x,(height-1)*width+x);}
   for(let y=1;y<height-1;y++){border.push(y*width,y*width+width-1);}
-  const bg=[0,1,2].map(c=>median(border.map(i=>rgba[i*4+c])));
+  // The backdrop colour is the most common colour on the border. The subject may touch an edge (feet at the bottom),
+  // so only a share of the border has to be backdrop, not all of it.
+  const bins=new Map();
+  for(const i of border){const k=((rgba[i*4]>>4)<<8)|((rgba[i*4+1]>>4)<<4)|(rgba[i*4+2]>>4);bins.set(k,(bins.get(k)??[]).concat(i));}
+  const top=[...bins.values()].sort((x,y)=>y.length-x.length)[0];
+  const bg=[0,1,2].map(c=>median(top.map(i=>rgba[i*4+c])));
   const dist=i=>Math.hypot(rgba[i*4]-bg[0],rgba[i*4+1]-bg[1],rgba[i*4+2]-bg[2]);
-  const plain=border.filter(i=>dist(i)<=tolerance).length/border.length;
-  if(plain<0.85)throw new ImageError('The background is not plain enough to remove automatically. Generate the image again, or use a background-removal model.');
+  // Backdrops are often a soft gradient (white at the top, grey at the floor), so a pixel also counts as backdrop when it is a
+  // light, nearly colourless pixel that continues smoothly from a pixel already removed. Outlines stop the spread.
+  const light=i=>{const r=rgba[i*4],g=rgba[i*4+1],b=rgba[i*4+2],hi=Math.max(r,g,b),lo=Math.min(r,g,b);return hi>=150&&(hi-lo)/hi<=0.12;};
+  const isSeed=i=>dist(i)<=tolerance||light(i);
+  const plain=border.filter(isSeed).length/border.length;
+  if(plain<0.25)throw new ImageError('The background is not plain enough to remove automatically. Generate the image again, or use a background-removal model.');
   const gone=new Uint8Array(width*height),queue=new Int32Array(width*height);let head=0,tail=0;
-  for(const i of border)if(!gone[i]&&dist(i)<=tolerance){gone[i]=1;queue[tail++]=i;}
+  for(const i of border)if(!gone[i]&&isSeed(i)){gone[i]=1;queue[tail++]=i;}
+  const between=(a,b)=>Math.hypot(rgba[a*4]-rgba[b*4],rgba[a*4+1]-rgba[b*4+1],rgba[a*4+2]-rgba[b*4+2]);
   while(head<tail){
     const i=queue[head++],x=i%width,y=(i-x)/width;
     for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){
       const nx=x+dx,ny=y+dy;
       if(nx<0||ny<0||nx>=width||ny>=height)continue;
       const n=ny*width+nx;
-      if(!gone[n]&&dist(n)<=tolerance){gone[n]=1;queue[tail++]=n;}
+      if(gone[n])continue;
+      if(dist(n)<=tolerance||(light(n)&&between(i,n)<=5)){gone[n]=1;queue[tail++]=n;}
     }
   }
   const removed=tail/(width*height);

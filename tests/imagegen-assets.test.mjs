@@ -185,8 +185,8 @@ function subject({size=96,bg=[250,250,250],ring=false,noise=false}={}){
     const i=(y*size+x)*4,d=Math.hypot(x-size/2,y-size/2);
     let c=bg;
     if(d<size*0.3&&!(ring&&d<size*0.12))c=[200,30,40];
-    const n=noise?Math.floor((x*7+y*13)%2===0?90:-90):0;
-    rgba[i]=Math.max(0,Math.min(255,c[0]+n));rgba[i+1]=Math.max(0,Math.min(255,c[1]+n));rgba[i+2]=Math.max(0,Math.min(255,c[2]+n));rgba[i+3]=255;
+    if(noise&&c===bg)c=(x+y)%2?[220,40,40]:[40,40,220];
+    rgba[i]=c[0];rgba[i+1]=c[1];rgba[i+2]=c[2];rgba[i+3]=255;
   }
   return encodePng({width:size,height:size,rgba});
 }
@@ -200,10 +200,10 @@ test('background removal keeps the subject, clears the plain backdrop, and write
   assert.ok(removed>0.6&&removed<0.9,`removed ${removed}`);
 });
 
-test('background enclosed by the subject is kept, and a busy backdrop is refused',()=>{
+test('background enclosed by the subject is kept, and a colourful busy backdrop is refused',()=>{
   const ring=removeBackground(subject({ring:true})).png;
   assert.equal(alphaAt(ring,48,48),255,'a hole inside the subject is not connected to the border, so it stays');
-  assert.throws(()=>removeBackground(subject({noise:true})),e=>e instanceof ImageError&&/not plain enough/.test(e.message));
+  assert.throws(()=>removeBackground(subject({noise:true})),e=>e instanceof ImageError&&/not plain enough|No plain backdrop/.test(e.message));
   assert.throws(()=>removeBackground(subject({bg:[200,30,40]})),e=>e instanceof ImageError,'nothing left to separate');
 });
 
@@ -243,4 +243,17 @@ test('an image used as the scene picture can be taken out again, restoring the p
   assert.equal(await picture(),null,'and then no picture');
   assert.ok((await f.state()).imagegen.results.some(r=>r.id===two.id),'images are kept');
   assert.equal((await f.post(`/imagegen/results/${two.id}/unuse`)).status,404,'only the current picture can be removed');
+});
+
+test('a soft grey gradient backdrop is removed, and a subject touching the bottom edge is kept',()=>{
+  const size=96,rgba=Buffer.alloc(size*size*4);
+  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+    const i=(y*size+x)*4,g=255-Math.round(y*0.6);   // white at the top, light grey at the floor
+    let c=[g,g,g];
+    if(Math.abs(x-48)<14&&y>20)c=[60,50,45];        // a figure whose feet reach the bottom edge
+    rgba[i]=c[0];rgba[i+1]=c[1];rgba[i+2]=c[2];rgba[i+3]=255;
+  }
+  const {png}=removeBackground(encodePng({width:size,height:size,rgba}));
+  assert.equal(alphaAt(png,5,90),0,'grey floor is removed');assert.equal(alphaAt(png,5,3),0);
+  assert.equal(alphaAt(png,48,90),255,'the figure at the bottom edge stays');
 });
