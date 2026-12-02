@@ -154,6 +154,16 @@ export function MotionEditor({project,scene,asset,library,links,saved,sound,refr
     }catch(e){setError(e instanceof Error?e.message:'Could not add it to the scene.');}
     finally{setBusy('');}
   }
+  /** Makes a linked character or object the subject: it replaces the sample koi track, or is added as a new track. */
+  function animate(itemId:string){
+    const item=cast.find(x=>x.id===itemId);if(!item)return;
+    const fit={source:itemId,size:item.role==='Object'?.2:.4,action:(item.role==='Object'?'Still':'Breathe') as MotionTrack['action'],intro:'Fade' as const,outro:'Fade' as const,y:.6};
+    const koi=spec.tracks.find(x=>x.source==='koi');
+    if(koi){updateTrack(koi.id,fit);setTrack(koi.id);return;}
+    if(spec.tracks.length>=6){setError('A scene can have up to 6 tracks. Remove one first.');return;}
+    const id=crypto.randomUUID();
+    setSpec(old=>({...old,tracks:[...old.tracks,{...defaultTrack,...fit,id,x:.5}]}));setTrack(id);
+  }
   async function removeFromScene(itemId:string){
     setBusy('Removing from scene');setError('');
     try{
@@ -176,8 +186,11 @@ export function MotionEditor({project,scene,asset,library,links,saved,sound,refr
     <div className="motion-subjects" aria-label="Characters and objects in this scene">
       <div className="line"><strong>Characters &amp; objects in this scene</strong>
         <small className="muted">Approved library art. Approve images in Generate Visuals → Plan assets first.</small></div>
+      {cast.length>0&&spec.tracks.some(x=>x.source==='koi')&&!cast.some(c=>spec.tracks.some(x=>x.source===c.id))&&
+        <p className="message">The sample koi is still the subject. Choose <strong>Replace koi</strong> on {cast[0]?.title} below to animate your own art instead.</p>}
       {cast.length>0&&<ul className="subject-chips">{cast.map(c=><li key={c.id} className="chip subject-chip">
         <img src={'/api/assets/'+c.asset_id} alt="" loading="lazy"/>{c.title}<small className="muted">{c.role}</small>
+        {!spec.tracks.some(x=>x.source===c.id)&&<button className="subtle" type="button" disabled={!!busy||conflict} onClick={()=>animate(c.id)}>{spec.tracks.some(x=>x.source==='koi')?'Replace koi':'Animate'}</button>}
         <button className="subtle" type="button" aria-label={`Remove ${c.title} from this scene`} title="Remove from this scene" disabled={!!busy||conflict} onClick={()=>void removeFromScene(c.id)}>×</button></li>)}</ul>}
       <div className="inline">
         <select aria-label="Add a character or object" value={pick} disabled={!!busy||conflict||!addable.length} onChange={e=>setPick(e.target.value)}>
