@@ -11,7 +11,7 @@ const presets=['Moonlit Ridge','Mist on the River','Foreground Foliage'];
 const imgUrl=(id:string)=>'/api/assets/'+id;
 export function Artwork({scene,asset,library,layers,job,refresh,format,imagegen,jobs,scenes}:{scene:Scene;asset?:Asset;library:LibraryEntry[];layers:ArtLayer[];job?:Job;refresh:()=>void;
   format:string;imagegen:{settings:ImageGenSettings;results:ImageGenResult[];requirements:ImageGenRequirement[]};jobs:Job[];scenes:Scene[]}){
-  const [whats,setWhats]=useState<'assets'|'procedural'|'ai'|'prompt'|'reuse'|'save'>(()=>imagegen.requirements.some(r=>r.project_id===scene.project_id)?'assets':'procedural');
+  const [whats,setWhats]=useState<'assets'|'procedural'|'ai'|'prompt'|'reuse'|'save'>(()=>(imagegen.requirements??[]).some(r=>r.project_id===scene.project_id)?'assets':'procedural');
   const [preset,setPreset]=useState(presets[0]);
   const [seed,setSeed]=useState(138);
   const [prompt,setPrompt]=useState('');
@@ -48,7 +48,7 @@ export function Artwork({scene,asset,library,layers,job,refresh,format,imagegen,
       <p className="muted">Changing the seed changes the look. The same seed and preset reuse the prior draft for this scene, with a 24-draft project limit.</p>
       <button className="primary" disabled={!!busy||!!job}>Create local raster</button>
     </form>}
-    {whats==='assets'&&<AssetsNeededPanel projectId={scene.project_id} scenes={scenes} scene={scene} settings={imagegen.settings} requirements={imagegen.requirements}
+    {whats==='assets'&&<AssetsNeededPanel projectId={scene.project_id} scenes={scenes} scene={scene} settings={imagegen.settings} requirements={imagegen.requirements??[]}
       results={imagegen.results} jobs={jobs} library={library} refresh={refresh} setFeedback={setFeedback} setError={setError}/>}
     {whats==='ai'&&<LocalImagePanel scene={scene} format={format} settings={imagegen.settings} results={imagegen.results} jobs={jobs} library={library}
       refresh={refresh} setFeedback={setFeedback} setError={setError}/>}
