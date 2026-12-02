@@ -1,3 +1,4 @@
+import { inspectProduction } from '../../shared/creative-review.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { guardVisual, targetedRefinement, validateProduction } from './production.mjs';
 import { CreativeError, providers, createProviders } from './providers.mjs';
@@ -72,7 +73,9 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
   const read=id=>{
     const row=get('SELECT * FROM creative_plans WHERE project_id=?',id);
     const draft=parse(row?.draft);
-    return row?{config:parse(row.config),draft:draft&&!draft.schemaVersion?validateProduction(draft,draft,validation(id)):draft,approved:row.approved,version:row.version,approvedVersion:row.approved?row.version:null,
+    const baseline=get('SELECT draft FROM creative_history WHERE project_id=? AND approved IS NOT NULL ORDER BY version DESC LIMIT 1',id);
+    const existingSceneAssets=Object.fromEntries(all('SELECT k.plan_id FROM creative_scene_keys k JOIN scenes s ON s.id=k.scene_id WHERE k.project_id=? AND s.asset_id IS NOT NULL',id).map(x=>[x.plan_id,true]));
+    return row?{config:parse(row.config),draft:draft&&!draft.schemaVersion?validateProduction(draft,draft,validation(id)):draft,approved:row.approved,version:row.version,approvedVersion:row.approved?row.version:null,previousApproved:row.approved?null:parse(baseline?.draft),existingSceneAssets,
       history:all('SELECT version,created,approved IS NOT NULL AS approved FROM creative_history WHERE project_id=? ORDER BY version DESC LIMIT 30',id).map(x=>({...x,approved:!!x.approved}))}:
       {config:configDefault,draft:null,approved:null,version:0};
   };
@@ -82,7 +85,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
       id,stringify(c.config),c.draft?stringify(c.draft):null,c.approved,c.version);
     if(c.draft){
       run('INSERT OR IGNORE INTO creative_history VALUES (?,?,?,?,?)',id,c.version,stringify(c.draft),c.approved,now());
-      run('DELETE FROM creative_history WHERE project_id=? AND version NOT IN (SELECT version FROM creative_history WHERE project_id=? ORDER BY version DESC LIMIT 30)',id,id);
+      run('DELETE FROM creative_history WHERE project_id=? AND version NOT IN (SELECT version FROM creative_history WHERE project_id=? ORDER BY version DESC LIMIT 30) AND version IS NOT (SELECT MAX(version) FROM creative_history WHERE project_id=? AND approved IS NOT NULL)',id,id,id);
     }
     // A project whose title the user never typed is named by its creative plan.
     const planTitle=typeof c.draft?.title==='string'?c.draft.title.trim().slice(0,100):'';
@@ -159,7 +162,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
   function saveDraft(id,body){
     const p=projectBy(id), c=read(id);requireVersion(body,c);
     if(c.approved)throw error(409,'Unlock the approved plan before editing.');
-    const draft=guardVisual(c.draft,validatePlan(body.draft,c.config,p.kind,false,validation(id,{workInProgress:true})));
+    const draft=guardVisual(c.draft,validatePlan(body.draft,c.config,p.kind,false,validation(id,{workInProgress:body.draft?.schemaVersion===2})));
     tx(()=>persist(id,{...c,draft,version:c.version+1}));publish();return read(id);
   }
   function restore(id,body){
@@ -175,10 +178,15 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     if(c.approved)return c;
     if(!c.draft)throw error(400,'Save a valid draft before approval.');
     const draft=validatePlan(c.draft,c.config,p.kind,false,validation(id));
+    const library=all(`SELECT l.*, a.mime,a.bytes FROM library_entries l JOIN assets a ON a.id=l.asset_id WHERE l.approved IS NOT NULL`);
+    const review=inspectProduction({draft,previous:c.previousApproved,config:c.config,kind:p.kind,concept:p.premise,library,existingSceneAssets:c.existingSceneAssets});
+    const blocking=review.issues.find(issue=>issue.severity==='Blocking');
+    if(blocking)throw error(400,blocking.text);
     if(factualKinds.has(p.kind)&&body.confirmSources!==true)
       throw error(400,'Confirm that the script and storyboard are supported by the cited research.');
     tx(()=>{
       persist(id,{...c,draft,approved:now(),version:c.version+1});
+      if(body.continue===true)run('UPDATE projects SET step=1 WHERE id=?',id);
       run('DELETE FROM creative_links WHERE project_id=?',id);
       run('UPDATE creative_scene_keys SET present=0 WHERE project_id=?',id);
       for(const [i,planned] of draft.scenes.entries()){
@@ -197,7 +205,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
   function unlock(id,body){
     projectBy(id);
     const c=read(id);requireVersion(body,c);
-    if(c.approved){tx(()=>{seedSceneKeys(id,c);persist(id,{...c,approved:null,version:c.version+1});});publish();}
+    if(c.approved){tx(()=>{seedSceneKeys(id,c);run('INSERT OR IGNORE INTO creative_history VALUES (?,?,?,?,?)',id,c.version,stringify(c.draft),c.approved,now());persist(id,{...c,approved:null,version:c.version+1});});publish();}
     return read(id);
   }
   async function generate(id,body){

@@ -21,7 +21,7 @@ export function createTimeline({store,publish}){
       project_id TEXT NOT NULL REFERENCES projects(id), scene_id TEXT NOT NULL REFERENCES scenes(id), PRIMARY KEY(project_id,scene_id)
     );
   `);
-  const scenes=id=>all('SELECT s.* FROM scenes s LEFT JOIN creative_links c ON c.scene_id=s.id LEFT JOIN creative_scene_keys k ON k.scene_id=s.id WHERE s.project_id=? AND (k.present IS NULL OR k.present=1) ORDER BY c.position IS NULL,c.position,s.created,s.rowid',id);
+  const scenes=id=>all('SELECT s.* FROM scenes s LEFT JOIN creative_links c ON c.scene_id=s.id LEFT JOIN creative_scene_keys k ON k.scene_id=s.id WHERE s.project_id=? AND (k.present IS NULL OR k.present=1) ORDER BY c.position IS NOT NULL,c.position,s.created,s.rowid',id);
   const defaults=s=>({id:s.id,title:null,duration:null,trimIn:0});
   const position=id=>get('SELECT * FROM timeline_cursor WHERE project_id=?',id);
   const revision=(id,seq)=>get('SELECT * FROM timeline_history WHERE project_id=? AND seq=?',id,seq);

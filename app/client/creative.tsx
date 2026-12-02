@@ -1,3 +1,4 @@
+import { ReviewV2, useProductionReview } from './creative-review-v2.tsx';
 import { VisualIdentity } from './creative-identity-v2.tsx';
 import { ScriptDetails, ShotEditor } from './creative-story-v2.tsx';
 import type { RefineTarget } from './creative-story-v2.tsx';
@@ -15,7 +16,7 @@ import { Progress, JobProgress, workProps, type Work } from './progress.tsx';
 import { configDefault, factualKinds, genres, looks, languages, sceneCounts } from '../shared/creative.ts';
 import type { Creative, CreativeConfig, Draft, Provider, Routes, Shot, Source } from '../shared/creative.ts';
 import { formats } from '../shared/model.ts';
-import type { Job, LibraryEntry, Project } from '../shared/model.ts';
+import type { ImageGenRequirement, ImageGenResult, Job, LibraryEntry, Project } from '../shared/model.ts';
 
 type Tab='research'|'script'|'scenes'|'identity'|'review';
 const tabs:[Tab,string,typeof Lightbulb][]=[['research','Research & Ideas',Lightbulb],['script','Script Writing',PenLine],['scenes','Scene & Shot Planning',Clapperboard],['identity','Visual Identity',Palette],['review','Review & Approval',ClipboardCheck]];
@@ -30,9 +31,9 @@ function starter(p:Project,c:CreativeConfig):Draft{
       shot:'',art:'',motion:'',transition:'Cut',audio:'',sourceIds:[],production:newScene(c.duration)}]};
 }
 
-export function CreativePlanner({project,document,routes,limits,active,online,dirtyNotes,refresh,openAI,notes,setFormat,onContinue,work,library=[]}:{
+export function CreativePlanner({project,document,routes,limits,active,online,dirtyNotes,refresh,openAI,notes,setFormat,onContinue,onApproved,work,library=[],requirements=[],images=[]}:{
   project:Project;document:Creative|undefined;routes:Routes;limits:Provider[];active:Job|undefined;
-  online:boolean;dirtyNotes:boolean;refresh:()=>void;openAI:()=>void;notes?:ReactNode;setFormat?:(format:string)=>void;onContinue?:()=>void;work?:Work;library?:LibraryEntry[];
+  online:boolean;dirtyNotes:boolean;refresh:()=>void;openAI:()=>void;notes?:ReactNode;setFormat?:(format:string)=>void;onContinue?:()=>void;onApproved?:()=>void;work?:Work;library?:LibraryEntry[];requirements?:ImageGenRequirement[];images?:ImageGenResult[];
 }){
   const persisted=document??empty;
   const [config,setConfig]=useState<CreativeConfig>(persisted.config);
@@ -45,6 +46,8 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
       return {...x,draft:next,[direction]:x[direction].slice(0,-1),[opposite]:[...x[opposite].slice(-29),x.draft]};
     });
   }
+  const report=useProductionReview(draft,persisted.previousApproved,config,project,library,requirements,images,persisted.existingSceneAssets??{});
+  const blocked=report?.issues.some(x=>x.severity==='Blocking');
   const [seenVersion,setSeenVersion]=useState(persisted.version);
   const [baseline,setBaseline]=useState(persisted);
   const [busy,setBusy]=useState('');
@@ -93,6 +96,7 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
     try {
       const response=await request<Creative & {cached?:boolean}>(`/projects/${project.id}/creative/${action}`,body);
       if(updates)reset(response);
+      if(action==='approve'&&(body as {continue?:boolean}).continue)onApproved?.();
       setFeedback(response.cached?'Reused a matching validated draft. No provider request.':
         action==='generate'?'Creative job started. See progress and Jobs.':action==='approve'?'Plan approved. Scenes are available in Visuals & Animation.':'Saved.');
     }catch(e){setError(e instanceof Error?e.message:'Creative Studio action failed.');}
@@ -272,6 +276,7 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
             {draft.environments.length>0&&<div><small className="muted">Places</small>{draft.environments.map(c=><span className="mini-tag" key={c.name} title={c.description}>{c.name}</span>)}</div>}
           </div>}
         </section>
+        {report&&<ReviewV2 draft={draft} report={report} go={(area,id)=>{setTab(area);if(id){const i=draft.scenes.findIndex(s=>s.production?.id===id);if(i>=0)setSelected(i);}}}/>}
         <ol className="review-timeline">{draft.scenes.map((s,i)=><li key={i}>
           <span className="num">{i+1}</span>
           <div className="review-card">
@@ -324,8 +329,10 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
       {tab==='identity'&&draft&&!locked&&<button type="button" className="plan-bar-save" disabled={saveDraftOff} onClick={doSaveDraft}>Save Visual Identity</button>}
       {tab==='review'&&draft&&(locked
         ?<button type="button" className="plan-bar-save" disabled={disabled||stale} onClick={()=>void send('unlock','Unlocking draft',{version:seenVersion})}>Unlock draft for editing</button>
-        :<button type="button" className="primary approve-button plan-bar-approve" disabled={disabled||stale||configDirty||draftDirty||!persisted.draft||(fact&&!confirmed)}
+        :<button type="button" className="primary approve-button plan-bar-approve" disabled={disabled||stale||configDirty||draftDirty||!persisted.draft||!!blocked||(fact&&!confirmed)}
           onClick={()=>void send('approve','Approving plan',{version:seenVersion,confirmSources:confirmed})}><Check size={16}/> Approve plan</button>)}
+      {tab==='review'&&draft&&!locked&&<button type="button" className="primary" disabled={disabled||stale||configDirty||draftDirty||!persisted.draft||!!blocked||(fact&&!confirmed)}
+        onClick={()=>void send('approve','Approving plan',{version:seenVersion,confirmSources:confirmed,continue:true})}>Approve &amp; Continue to Visuals</button>}
       {tab==='research'&&<>
         <button type="button" className="plan-bar-icon" aria-label="AI settings" title="AI settings" onClick={openAI}><Settings2 size={16}/></button>
         {!locked&&<button type="submit" form="brief-form" className="plan-bar-save" disabled={disabled||stale||!configDirty}><Check size={15}/> Save Plan</button>}

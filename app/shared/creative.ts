@@ -10,7 +10,7 @@ export type Profile={name:string;description:string;identity?:Identity};
 export type Shot={title:string;seconds:number;beat:string;narration:string;dialogue:{speaker:string;line:string}[];
   characters:string[];environment:string;shot:string;art:string;motion:string;transition:string;audio:string;sourceIds:string[];production?:PlanScene};
 export type Draft={schemaVersion?:2;script?:DirectionFields;props?:Prop[];artDirection?:VisualSpec;continuity?:string;title:string;logline:string;storyArc:string;characters:Profile[];environments:Profile[];scenes:Shot[]};
-export type Creative={config:CreativeConfig;draft:Draft|null;approved:number|null;version:number;approvedVersion?:number|null;history?:PlanHistory[]};
+export type Creative={config:CreativeConfig;draft:Draft|null;approved:number|null;version:number;approvedVersion?:number|null;history?:PlanHistory[];previousApproved?:Draft|null;existingSceneAssets?:Record<string,boolean>};
 export type AiMeta={actualModel:string|null;actualReasoning:string|null;usage:{input:number|null;output:number|null;reasoning:number|null}|null};
 export const factualKinds=new Set(['Facts & discoveries','History & documentary','Science & education']);
 export const genres=['AI decides','Witchcraft','Magic academy','Superpowers','Dark fantasy','High fantasy','Urban fantasy','Adventure','Horror','Sci-fi','Drama','Comedy','Mystery','Folklore','Isekai','Documentary','Educational'];
