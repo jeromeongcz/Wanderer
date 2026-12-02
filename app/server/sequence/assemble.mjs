@@ -11,7 +11,7 @@ const effect=(s,intensity)=>{
   return {kind,start:s.start,end:s.end,intensity:.7*intensity};
 };
 const mainMove=(t,m)=>t.toLowerCase().includes(m);
-export function compileShots(draft,plan,frames,{sceneId,shotId,allowAudio=false,adjustments=new Map()}={}){
+export function compileShots(draft,plan,frames,{sceneId,shotId,allowAudio=false,adjustments=new Map(),attachments=new Map()}={}){
   const source=structuredClone(draft);
   // Retain preceding scenes for continuity of loop phase. Validate only the chosen shots as blockers for scene-by-scene work.
   const selected=new Set(source.scenes.flatMap(s=>(s.production?.shots??[]).filter(q=>(!sceneId||s.production.id===sceneId)&&(!shotId||q.id===shotId)).map(q=>q.id)));
@@ -59,7 +59,8 @@ export function compileShots(draft,plan,frames,{sceneId,shotId,allowAudio=false,
         const right=!/leftward|toward the left|move left|walk left|run left/i.test(s.action);
         const baseDuration=s.method==='static'?(s.end-s.start)*s.speed:
           s.loop?1/8:(s.end-s.start)*s.speed/ordered.length;
-        const e={frames:ordered.map(f=>({src:f.assetId,crop:f.geometry,digest:f.digest,duration:baseDuration})),
+        const attach=attachments.get(s.id);
+        const e={...(attach?{attach,z:35}:{}),frames:ordered.map(f=>({src:f.assetId,crop:f.geometry,digest:f.digest,duration:baseDuration})),
           index,count:Math.max(1,ids.length),fit,zoom:isCharacter?(close?1.36:.69):.31,
           scroll:fit==='cover'&&/scroll|parallax|track/i.test(s.action)?(s.kind==='foreground'?.15:s.kind==='midground'?.085:.038)*(/right/i.test(s.action)?-1:1):0,
           travel:walk?(right?1:-1)*.12*intensity:0};

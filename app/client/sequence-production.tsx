@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {request,uploadSound,uploadSequenceFrame} from './api.ts';
 import {Progress} from './progress.tsx';
 import {drawSequence} from '../shared/sequence-frame.ts';
-import type {SequenceShot} from '../shared/sequence-frame.ts';
+import type {Attachment,SequenceShot} from '../shared/sequence-frame.ts';
 import type {Asset,Job,Project,Scene} from '../shared/model.ts';
 import type {Sequence} from '../shared/sequences.ts';
 
@@ -12,7 +12,7 @@ type Frame={fingerprint:string;role:string;alpha:boolean;prompt:string;negative:
 type Shot={id:string;sceneId:string;localSceneId:string|null;sceneTitle:string;title:string;seconds:number;sequences:Sequence[]};
 type Decision={id:string;sceneId:string;approved:boolean;ready:boolean;reason?:string};
 type Sheet={shots:Shot[];assets:Frame[];summary:{unsupported:number;missing:number;estimatedSeconds:number;estimate:string;exceedsBudget:boolean};budget:number|null;
-  adjustments:Record<string,{speed:number;intensity:number}>;audio:{id:string;title:string;shotId:string;hasAudio:boolean;kind:string;voice:string}[];approvals:{visuals:boolean;compose:boolean;shots:Decision[]}};
+  attachments:Record<string,Attachment>;adjustments:Record<string,{speed:number;intensity:number}>;audio:{id:string;title:string;shotId:string;hasAudio:boolean;kind:string;voice:string}[];approvals:{visuals:boolean;compose:boolean;shots:Decision[]}};
 type Preview={seconds:number;shots:(SequenceShot&{playStart:number;playEnd:number;title:string;cues:{start:number;end:number;text:string}[];audio:{src:string;start:number;duration:number;offset:number;gain:number}[]})[]};
 type Scope={sceneId?:string;shotId?:string;sequenceId?:string;frame?:number};
 const media=(id:string)=>'/api/assets/'+encodeURIComponent(id);
@@ -104,6 +104,11 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
   const rows=sheet?.assets.filter(frame=>frame.uses.some(u=>(!scene||u.sceneId===scene)&&(!shot||u.shotId===shot)&&(!sequence||u.sequenceId===sequence)))??[];
   const displayAudio=sheet?.audio.filter(a=>scopedShots.some(q=>q.id===a.shotId)&&(!sequence||sequence===a.id))??[];
   const selectedMotion=scopedShots.flatMap(q=>q.sequences).find(s=>s.id===sequence&&['frames','procedural'].includes(s.method));
+  const chosenShot=scopedShots.find(q=>q.sequences.some(s=>s.id===sequence));
+  const selectedLayer=chosenShot?.sequences.find(s=>s.id===sequence&&['mouth','face','expression','object'].includes(s.kind)&&['frames','static'].includes(s.method));
+  const compatibleParents=chosenShot?.sequences.filter(s=>selectedLayer&&s.kind==='character'&&['frames','static'].includes(s.method)&&
+    (selectedLayer.kind==='object'||s.subjectId===selectedLayer.subjectId)&&s.start<=selectedLayer.start&&s.end>=selectedLayer.end)??[];
+  const attachment=sheet?.attachments[sequence];
   const missing=rows.filter(x=>!x.binding&&!x.candidates.length).length;
   async function act(name:string,path:string,params:unknown,previewMode=false){
     setError('');setStatus('');setWork(name);
@@ -202,6 +207,25 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
             <button type="button" disabled={busy} onClick={()=>void act('Resetting motion adjustment','/adjust-motion',{sequenceId:selectedMotion.id,speed:1,intensity:1})}>Reset</button></div>
         </form>}
 
+        {selectedLayer&&compatibleParents.length>0&&<details><summary>Attach this layer to a character</summary>
+          <form className="form" key={sequence+':'+JSON.stringify(attachment??null)} onSubmit={e=>{
+            e.preventDefault();const f=new FormData(e.currentTarget);
+            const poses=String(f.get('poses')??'').trim().split('\n').filter(Boolean).map(line=>{
+              if(line.trim()==='-')return null;
+              const v=line.split(',').map(x=>x.trim());
+              return {x:v.length===2&&v[0]?Number(v[0]):NaN,y:v.length===2&&v[1]?Number(v[1]):NaN};
+            });
+            void act('Saving layer attachment','/attach-layer',{sequenceId:sequence,parent:f.get('parent'),x:Number(f.get('x')),y:Number(f.get('y')),scale:Number(f.get('scale')),poses});
+          }}>
+            <label>Parent character<select name="parent" defaultValue={attachment?.parent??compatibleParents[0].id}>{compatibleParents.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
+            <label>Anchor left to right<input name="x" type="range" min={0} max={1} step={.01} defaultValue={attachment?.x??.5}/></label>
+            <label>Anchor top to bottom<input name="y" type="range" min={0} max={1} step={.01} defaultValue={attachment?.y??.24}/></label>
+            <label>Size relative to character<input name="scale" type="range" min={.01} max={1} step={.01} defaultValue={attachment?.scale??.12}/></label>
+            <label>Optional anchor per character frame (x,y from 0 to 1; use a dash to inherit)<textarea name="poses" rows={3} defaultValue={attachment?.poses.map(p=>p?p.x+','+p.y:'-').join('\n')??''}/></label>
+            <button disabled={busy}>Save attachment</button>
+            {attachment&&<button type="button" disabled={busy} onClick={()=>void act('Removing layer attachment','/attach-layer',{sequenceId:sequence,parent:''})}>Detach</button>}
+          </form>
+        </details>}
         <button type="button" disabled={busy||!displayAudio.some(a=>!a.hasAudio)} onClick={()=>void act('Preparing timed audio','/audio',scope)}>Prepare timed audio</button>
         {!!displayAudio.length&&<details><summary>Audio sources</summary>{displayAudio.map(a=>{
           const planShot=sheet.shots.find(q=>q.id===a.shotId);

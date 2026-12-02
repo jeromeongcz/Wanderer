@@ -1,6 +1,7 @@
 export type Crop={x:number;y:number;width:number;height:number;w:number;h:number};
 export type PreparedFrame={src:string;duration:number;crop:Crop;digest:string};
-export type Layer={id:string;kind:string;subjectId:string;start:number;end:number;speed:number;phase:number;loop:boolean;hold:boolean;frames:PreparedFrame[];z:number;index:number;count:number;zoom:number;scroll:number;travel:number;fit:'cover'|'subject'|'close-up'|'overlay';mouthCues?:{start:number;end:number;frame:number}[]};
+export type Attachment={parent:string;x:number;y:number;scale:number;poses:({x:number;y:number}|null)[]};
+export type Layer={id:string;kind:string;subjectId:string;start:number;end:number;speed:number;phase:number;loop:boolean;hold:boolean;frames:PreparedFrame[];z:number;index:number;count:number;zoom:number;scroll:number;travel:number;fit:'cover'|'subject'|'close-up'|'overlay';attach?:Attachment;mouthCues?:{start:number;end:number;frame:number}[]};
 export type Effect={start:number;end:number;kind:'fog'|'rain'|'snow'|'embers'|'wind'|'water'|'fire'|'shadow'|'light';intensity:number};
 export type SequenceShot={id:string;seconds:number;start:number;end:number;layers:Layer[];camera:{pan:number;tilt:number;zoom:number;shake:number;focus?:number;start:number;end:number};effects:Effect[]};
 export function sequenceFrame(layer:Layer,time:number):PreparedFrame|null{
@@ -22,11 +23,18 @@ export function drawSequence(ctx:CanvasRenderingContext2D,w:number,h:number,shot
   const p=limit((time-cam.start)/Math.max(.001,cam.end-cam.start),0,1);
   const scale=1+cam.zoom*p, jitter=Math.sin((time+shot.start)*19)*cam.shake;
   const pan=(cam.pan*(p-.5)+jitter)*w, tilt=cam.tilt*(p-.5)*h;
+  const placements=new Map<string,{x:number;y:number;width:number;height:number;index:number}>();
   for(const l of shot.layers){
     const f=sequenceFrame(l,time), image=f&&images.get(f.src);
     if(!image||!f)continue;
     const g=f.crop;
-    if(l.fit==='cover'){
+    if(l.attach){
+      const parent=placements.get(l.attach.parent);
+      if(!parent)continue;
+      const anchor=l.attach.poses[parent.index]??l.attach;
+      const height=parent.height*l.attach.scale,width=height*g.width/g.height;
+      ctx.drawImage(image,g.x,g.y,g.width,g.height,parent.x+parent.width*anchor.x-width/2,parent.y+parent.height*anchor.y-height/2,width,height);
+    }else if(l.fit==='cover'){
       const size=Math.max(w/g.width,h/g.height)*Math.max(1.15,scale*1.15), iw=g.width*size,ih=g.height*size;
       const dx=limit(pan*(.25+l.z/100),-(iw-w)/2,(iw-w)/2);
       const dy=limit(tilt,-(ih-h)/2,(ih-h)/2);
@@ -45,6 +53,7 @@ export function drawSequence(ctx:CanvasRenderingContext2D,w:number,h:number,shot
       const x=w*slot-width/2+(progress-.5)*w*l.travel-limit(pan,-w*.12,w*.12);
       const anchor=l.fit==='close-up'?h*.07:(l.fit==='overlay'?h*.70:h*.88)-height;
       const y=anchor-limit(tilt,-h*.07,h*.07);
+      placements.set(l.id,{x,y,width,height,index:l.frames.indexOf(f)});
       ctx.drawImage(image,g.x,g.y,g.width,g.height,x,y,width,height);
     }
   }

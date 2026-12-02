@@ -42,6 +42,10 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     CREATE TABLE IF NOT EXISTS sequence_compose_approvals(
       project_id TEXT PRIMARY KEY REFERENCES projects(id), fingerprint TEXT NOT NULL, approved INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS sequence_attachments(
+      project_id TEXT NOT NULL REFERENCES projects(id), sequence_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
+      settings TEXT NOT NULL, PRIMARY KEY(project_id,sequence_id,fingerprint)
+    );
     CREATE TABLE IF NOT EXISTS sequence_motion_adjustments(
       project_id TEXT NOT NULL REFERENCES projects(id), sequence_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
       speed REAL NOT NULL, intensity REAL NOT NULL, PRIMARY KEY(project_id,sequence_id,fingerprint)
@@ -78,16 +82,28 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       const a=allAdjustments.get(seq.id+':'+hash(seq));
       return a?[[seq.id,{speed:a.speed,intensity:a.intensity}]]:[];
     })));
-    return {project,draft,plan,shots,byKey,bindings,budget,byVersion,config,adjustments};
+    const layerKeys=q=>new Map(q.sequences.map(seq=>[seq.id,seq]));
+    const savedAttachments=new Map(all('SELECT * FROM sequence_attachments WHERE project_id=?',id).map(a=>[a.sequence_id,a]));
+    const attachments=new Map(shots.flatMap(q=>{
+      const keys=layerKeys(q);
+      return q.sequences.flatMap(seq=>{
+        const prior=savedAttachments.get(seq.id);
+        if(!prior)return [];
+        const attachment=JSON.parse(prior.settings);
+        const parent=keys.get(attachment.parent);
+        return parent&&prior.fingerprint===hash([seq,parent])?[[seq.id,attachment]]:[];
+      });
+    }));
+    return {project,draft,plan,shots,byKey,bindings,budget,byVersion,config,adjustments,attachments};
   }
   function inspect(id){
-    const {plan,shots,byKey,bindings,budget,byVersion,adjustments}=load(id);
+    const {plan,shots,byKey,bindings,budget,byVersion,adjustments,attachments}=load(id);
     const audio=audioRows(id,{shots,config:creative.read(id).config},{}).map(({seq,shot,saved,voice})=>({id:seq.id,title:seq.name,shotId:shot.id,hasAudio:!!saved,kind:seq.kind,voice}));
     const approvals=approvalStatus(id);
     const missing=plan.assets.filter(x=>!bindings.has(x.fingerprint)&&!byKey.has(x.fingerprint)).length;
     const measured=[...byKey.values()].flatMap(x=>x.slice(0,1)).map(x=>x.seconds).filter(n=>Number.isFinite(n)&&n>1);
     const useMs=measured.length>=3,mean=useMs?measured.reduce((a,b)=>a+b,0)/measured.length:180;
-    return {...plan,summary:{...plan.summary,missing,estimatedSeconds:missing*mean,estimate:useMs?'recent mean for this project':'planning fallback'},shots,audio,approvals,adjustments:Object.fromEntries(adjustments),budget:Number.isFinite(budget)?budget:null,assets:plan.assets.map(x=>({...x,candidates:(byKey.get(x.fingerprint)??[]).map(c=>({...c,prepared:byVersion.get(x.fingerprint+':'+c.id)??null})),binding:bindings.get(x.fingerprint)??null}))};
+    return {...plan,summary:{...plan.summary,missing,estimatedSeconds:missing*mean,estimate:useMs?'recent mean for this project':'planning fallback'},shots,audio,approvals,attachments:Object.fromEntries(attachments),adjustments:Object.fromEntries(adjustments),budget:Number.isFinite(budget)?budget:null,assets:plan.assets.map(x=>({...x,candidates:(byKey.get(x.fingerprint)??[]).map(c=>({...c,prepared:byVersion.get(x.fingerprint+':'+c.id)??null})),binding:bindings.get(x.fingerprint)??null}))};
   }
   function frameDestination(id,fingerprint){
     const {plan,shots}=load(id);
@@ -300,7 +316,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     return {id:job};
   }
   function compile(id,scope={},loaded=load(id)){
-    const shots=compileShots(loaded.draft,loaded.plan,alphaVersions(loaded),{...scope,allowAudio:true,adjustments:loaded.adjustments});
+    const shots=compileShots(loaded.draft,loaded.plan,alphaVersions(loaded),{...scope,allowAudio:true,adjustments:loaded.adjustments,attachments:loaded.attachments});
     const audio=audioRows(id,loaded,scope);
     return shots.map(shot=>{
       const rows=audio.filter(a=>a.shot.id===shot.id);
@@ -347,6 +363,25 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     if(speed===1&&intensity===1)run('DELETE FROM sequence_motion_adjustments WHERE project_id=? AND sequence_id=? AND fingerprint=?',id,seq.id,hash(seq));
     else run(`INSERT INTO sequence_motion_adjustments VALUES (?,?,?,?,?) ON CONFLICT(project_id,sequence_id,fingerprint) DO UPDATE SET speed=excluded.speed,intensity=excluded.intensity`,id,seq.id,hash(seq),speed,intensity);
     invalidate(id);publish();return {sequenceId:seq.id,speed,intensity};
+  }
+  function attachLayer(id,body){
+    const {shots}=load(id),shot=shots.find(q=>q.sequences.some(s=>s.id===body?.sequenceId));
+    const seq=shot?.sequences.find(s=>s.id===body.sequenceId);
+    if(!seq||!['object','face','expression','mouth'].includes(seq.kind)||!['static','frames'].includes(seq.method))throw err(400,'Select a prepared expression, mouth, face or prop layer.');
+    if(body.parent==='')run('DELETE FROM sequence_attachments WHERE project_id=? AND sequence_id=?',id,seq.id);
+    else{
+      const parent=shot.sequences.find(s=>s.id===body.parent&&s.kind==='character'&&['static','frames'].includes(s.method));
+      const coord=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=1;
+      const {x,y,scale,poses=[]}=body;
+      if(!parent||seq.kind!=='object'&&seq.subjectId!==parent.subjectId||seq.start<parent.start||seq.end>parent.end||
+        !coord(x)||!coord(y)||typeof scale!=='number'||!Number.isFinite(scale)||scale<.01||scale>1||
+        !Array.isArray(poses)||poses.length>24||poses.some(p=>p!==null&&(!p||!coord(p.x)||!coord(p.y))))
+        throw err(400,'Use a compatible parent covering the overlay playback time, normalized anchors from 0 to 1, and a scale from .01 to 1.');
+      tx(()=>{run('DELETE FROM sequence_attachments WHERE project_id=? AND sequence_id=?',id,seq.id);
+      run(`INSERT INTO sequence_attachments VALUES (?,?,?,?) ON CONFLICT(project_id,sequence_id,fingerprint) DO UPDATE SET settings=excluded.settings`,
+        id,seq.id,hash([seq,parent]),JSON.stringify({parent:parent.id,x,y,scale,poses}));});
+    }
+    invalidate(id);publish();return {sequenceId:seq.id};
   }
   function preview(id,body){
     if(!body?.shotId&&!body?.sceneId&&body?.all!==true)throw err(400,'Select a shot, scene or the whole project for preview.');
@@ -406,5 +441,5 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
   }
   function cancel(id){const job=active.get(id);if(!job)return false;job.controller.abort();return true;}
   async function close(){const tasks=[...active.values()];for(const x of tasks)x.controller.abort();await Promise.allSettled(tasks.map(x=>x.promise));}
-  return {load,inspect,generate,frameDestination,prepare,approveFrames,prepareAudio,setVoice,compile,has,approvalStatus,approveShots,preview,adjustMotion,approveComposition,revokeComposition,exportSnapshot,exportVersion,cancel,close,isSequencePlan};
+  return {load,inspect,generate,frameDestination,prepare,approveFrames,prepareAudio,setVoice,compile,has,approvalStatus,approveShots,preview,adjustMotion,attachLayer,approveComposition,revokeComposition,exportSnapshot,exportVersion,cancel,close,isSequencePlan};
 }
