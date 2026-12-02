@@ -17,6 +17,13 @@ const mins=(seconds:number)=>seconds>=90?`${Math.round(seconds/60)} min`:`${seco
 export const roles=['Background','Character','Foreground layer','Reference sheet','Expression sheet','Action sheet','Other'];
 
 /** Settings → Image Generation: the user's own ComfyUI, the two supported models and their defaults. */
+/** The server sends the full check; against an older server, the required checkpoints are still listed from what it reports. */
+function systemItems(s:ImageGenStatus){
+  if(s.system?.length)return s.system;
+  const need=(id:ImageModel,label:string,file:string)=>({id,label,need:'required',ok:!!s.installed[id],detail:s.installed[id]??`Put ${file} in ComfyUI/models/checkpoints.`});
+  return [need('sdxl','Stable Diffusion XL checkpoint','sd_xl_base_1.0.safetensors'),need('animagine','Animagine XL checkpoint','animagine-xl-3.1.safetensors'),
+    {id:'restart',label:'Optional add-ons (IP-Adapter, background removal)',need:'optional',ok:false,detail:'Restart the Wanderer server to check these.'}];
+}
 export function ImageGenSettingsPanel({settings,refresh}:{settings:ImageGenSettings;refresh:()=>void}){
   const [status,setStatus]=useState<ImageGenStatus|null>(null);
   const [url,setUrl]=useState(settings.url);
@@ -77,7 +84,7 @@ export function ImageGenSettingsPanel({settings,refresh}:{settings:ImageGenSetti
       <div className="line"><h3>System check</h3><button type="button" disabled={!!busy} onClick={()=>void check('Checking ComfyUI')}><RefreshCw size={15}/> Re-check</button></div>
       <p className="muted">What Wanderer found in your ComfyUI. Required items are needed to generate; optional items unlock more features. Wanderer never downloads anything.</p>
       {!status?<p className="muted">Checking…</p>:!ok?<p className="message error">{status.connection.error} Start ComfyUI, then press Re-check.</p>:
-      <ul className="model-list">{(status.system??[]).map(s=><li key={s.id}>
+      <ul className="model-list">{systemItems(status).map(s=><li key={s.id}>
         <span className={'pill '+(s.ok?'good':s.need==='required'?'bad':'neutral')}>{s.ok?'Ready':s.need==='required'?'Missing':'Not set up'}</span>
         <div><strong>{s.label}</strong><small className="muted">{s.need}</small><small>{s.detail}</small></div></li>)}</ul>}
     </aside>    </div>
