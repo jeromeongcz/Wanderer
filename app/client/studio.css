@@ -845,3 +845,19 @@ dialog.big-image{width:min(92vw,900px);padding:14px;text-align:center}
 @media(max-width:900px){.ac-background .ac-body{grid-template-columns:1fr}}
 .ac-switch{white-space:nowrap;flex-direction:row}.ac-head-right{flex-wrap:nowrap;white-space:nowrap}
 .ac-genbar{grid-template-columns:minmax(150px,1fr) auto auto}
+
+/* three columns: characters, backgrounds, objects */
+.asset-columns{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;align-items:start}
+.asset-col{min-width:0}
+.asset-col-empty{display:grid;justify-items:center;gap:6px;padding:26px 12px;border:1px dashed var(--border);border-radius:16px;color:var(--muted);text-align:center}
+.asset-columns .ac-body,.asset-columns .ac-background .ac-body{grid-template-columns:1fr;gap:12px;padding:12px}
+.asset-columns .ac-preview{aspect-ratio:3/4;max-height:340px;margin-inline:auto;width:100%}
+.asset-columns .ac-background .ac-preview{aspect-ratio:16/9;max-height:none}
+.asset-columns .ac-object .ac-preview{aspect-ratio:1/1}
+.asset-columns .ac-head{flex-wrap:wrap}
+.asset-columns .ac-genbar{grid-template-columns:1fr 1fr}
+.asset-columns .ac-genbar .ac-model{grid-column:1/-1}
+.asset-columns .ac-background .ac-thumb,.asset-columns .ac-background .ac-add{width:96px;height:58px}
+@media(max-width:1180px){.asset-columns{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){.asset-columns{grid-template-columns:1fr}}
+.ac-head label.ac-switch{display:inline-flex;flex-direction:row;align-items:center;gap:6px;margin:0}

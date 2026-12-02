@@ -74,13 +74,13 @@ export function AssetsNeededPanel({projectId,scenes,scene,settings,requirements,
         <label>Name<input required maxLength={80} value={adding.name} onChange={e=>setAdding({...adding,name:e.target.value})}/></label></div>
       <label>Description<textarea rows={2} maxLength={600} value={adding.description} onChange={e=>setAdding({...adding,description:e.target.value})}/></label>
       <div className="inline"><button className="primary">Add to list</button><button type="button" onClick={()=>setAdding(null)}>Cancel</button></div></form>}
-    {(['background','character','object'] as const).map(kind=>{
+    {visible.length>0&&<div className="asset-columns">{(['character','background','object'] as const).map(kind=>{
       const rows=visible.filter(r=>r.kind===kind);
-      if(!rows.length)return null;
       const KindIcon=kindIcons[kind];
-      return <section key={kind} className="asset-group"><h3 className="asset-group-title"><span className="asset-group-icon"><KindIcon size={16}/></span>{kindNames[kind]}<span className="chip">{rows.length}</span></h3>
-        {rows.map(r=><AssetCard key={r.id} picked={picked.includes(r.id)} toggle={()=>toggle(r.id)} r={r} scenes={scenes} settings={settings} images={imagesOf(r)} pool={pool} library={library} busy={!!busy||!!active} count={count} run={run} generate={generate} setFeedback={setFeedback} setBig={setBig}/>)}</section>;
-    })}
+      return <section key={kind} className="asset-group asset-col"><h3 className="asset-group-title"><span className="asset-group-icon"><KindIcon size={16}/></span>{kindNames[kind]}<span className="chip">{rows.length}</span></h3>
+        {rows.length?rows.map(r=><AssetCard key={r.id} picked={picked.includes(r.id)} toggle={()=>toggle(r.id)} r={r} scenes={scenes} settings={settings} images={imagesOf(r)} pool={pool} library={library} busy={!!busy||!!active} count={count} run={run} generate={generate} setFeedback={setFeedback} setBig={setBig}/>)
+          :<div className="asset-col-empty"><KindIcon size={22}/><small>No {kindNames[kind].toLowerCase()} in the list.</small></div>}</section>;
+    })}</div>}
     {confirm&&<ComputeConfirmDialog title={`Generate ${confirm.plan.images} images?`}
       lines={[`${confirm.plan.assets.length} assets, ${confirm.plan.images} images, one at a time on this Mac.`,
         confirm.plan.estimateSeconds?`About ${mins(confirm.plan.estimateSeconds)} in total (from images already measured here).`:'The time is unknown until the first image finishes. Expect several minutes per image.',
