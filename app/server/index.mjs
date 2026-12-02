@@ -15,6 +15,9 @@ import { createArtwork } from './artwork/library.mjs';
 import { createCreative } from './creative/engine.mjs';
 import { createPublish } from './publish.mjs';
 import { createGates } from './gates.mjs';
+import { createHeavyLock } from './heavy-lock.mjs';
+import { createImageGen } from './imagegen/engine.mjs';
+import { createRequirements } from './imagegen/requirements.mjs';
 import { createProviders } from './creative/providers.mjs';
 import { formats, kinds } from '../shared/model.ts';
 
@@ -70,7 +73,7 @@ function validSignature(header, mime) {
   })[mime]?.() ?? false;
 }
 
-export async function start({port=4317, dir=join(mainDir,'workspace'), development=false, creativeAdapters, renderer} = {}) {
+export async function start({port=4317, dir=join(mainDir,'workspace'), development=false, creativeAdapters, renderer, imagegenClient={}} = {}) {
   const media = join(dir,'media');
   await mkdir(media, {recursive:true, mode:0o700});
   const store = createStore(join(dir,'wanderer.sqlite'));
@@ -97,19 +100,22 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
   const timeline=createTimeline({store,publish});
   const publishKits=createPublish({store,publish});
   const gates=createGates({store,publish,creative,motion,timeline});
-  const exporter=await createExporter({store,dir,media,publish,motion,sound,creative,timeline,renderer});
+  const heavyLock=createHeavyLock({store});
+  const exporter=await createExporter({store,dir,media,publish,motion,sound,creative,timeline,renderer,lock:heavyLock});
+  const requirements=createRequirements({store,publish,artwork});
+  const imagegen=createImageGen({store,media,publish,lock:heavyLock,requirements,exporter,clientOptions:imagegenClient});
   const getJob = id => get('SELECT * FROM jobs WHERE id=?',id);
   const bootstrap = () => {
     const {jobs,notices,unread,...creativeState}=creative.stats();
-    const artIds=artwork.jobIds(), soundIds=sound.jobIds(), exp=exporter.stats();
+    const artIds=artwork.jobIds(), soundIds=sound.jobIds(), genIds=imagegen.jobIds(), exp=exporter.stats();
     return ({
     ...creativeState,
-    motion:motion.list(),sound:sound.list(),exports:exp.items,timelines:timeline.list(),publish:publishKits.list(),gates:gates.list(),series:series.listAll(),
+    motion:motion.list(),sound:sound.list(),exports:exp.items,timelines:timeline.list(),publish:publishKits.list(),gates:gates.list(),imagegen:{settings:imagegen.settings(),results:imagegen.results(),requirements:requirements.list()},series:series.listAll(),
     library:artwork.list(),artLayers:artwork.layers(),
     projects: all('SELECT * FROM projects ORDER BY updated DESC'),
     scenes: timeline.allScenes(),
     assets: all('SELECT * FROM assets ORDER BY created DESC'),
-    jobs: [...jobs,...exp.jobs,...all('SELECT * FROM jobs ORDER BY created DESC LIMIT 150').map(j=>({...j,localArtwork:artIds.has(j.id)||soundIds.has(j.id)}))].sort((a,b)=>b.created-a.created),
+    jobs: [...jobs,...exp.jobs,...all('SELECT * FROM jobs ORDER BY created DESC LIMIT 150').map(j=>({...j,localArtwork:artIds.has(j.id)||soundIds.has(j.id)||genIds.has(j.id)}))].sort((a,b)=>b.created-a.created),
     notices: [...notices,...exp.notices,...all('SELECT * FROM notices ORDER BY created DESC LIMIT 100')].sort((a,b)=>b.created-a.created),
     unread: unread+exp.unread+get('SELECT count(*) AS count FROM notices WHERE seen=0').count,
   });};
@@ -377,9 +383,31 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     }
     match=idRoute('scenes','/import').exec(p);
     if (method==='POST'&&match) return receive(req,res,match[1],url);
+    if(method==='GET'&&p==='/api/imagegen/status')return reply(res,200,await imagegen.status());
+    if(method==='POST'&&p==='/api/imagegen/settings')return reply(res,200,imagegen.saveSettings(await jsonBody(req)));
+    match=idRoute('scenes','/imagegen/prompt').exec(p);
+    if(method==='POST'&&match)return reply(res,200,imagegen.prompt(match[1],await jsonBody(req)));
+    match=idRoute('scenes','/imagegen/generate').exec(p);
+    if(method==='POST'&&match)return reply(res,202,await imagegen.generate(match[1],await jsonBody(req,32_000)));
+    match=idRoute('projects','/asset-list/sync').exec(p);
+    if(method==='POST'&&match)return reply(res,200,requirements.sync(match[1]));
+    match=idRoute('projects','/asset-list').exec(p);
+    if(method==='POST'&&match)return reply(res,201,requirements.add(match[1],await jsonBody(req)));
+    match=idRoute('projects','/imagegen/(plan|batch)').exec(p);
+    if(method==='POST'&&match){
+      const body=await jsonBody(req,32_000);
+      return match[2]==='plan'?reply(res,200,imagegen.planBatch(match[1],body)):reply(res,202,await imagegen.batch(match[1],body));
+    }
+    match=idRoute('asset-list','/(update|delete|approve)').exec(p);
+    if(method==='POST'&&match){
+      const body=await jsonBody(req,16_000);
+      return reply(res,200,match[2]==='update'?requirements.update(match[1],body):match[2]==='delete'?requirements.remove(match[1]):await requirements.approve(match[1],body));
+    }
+    match=idRoute('imagegen/results','/(use|discard)').exec(p);
+    if(method==='POST'&&match)return reply(res,200,match[2]==='use'?imagegen.use(match[1]):imagegen.discard(match[1]));
     match=idRoute('jobs','/cancel').exec(p);
     if (method==='POST'&&match) {
-      if(creative.cancel(match[1])||artwork.cancel(match[1])||sound.cancel(match[1])||exporter.cancel(match[1])) return reply(res,202,{});
+      if(creative.cancel(match[1])||artwork.cancel(match[1])||sound.cancel(match[1])||imagegen.cancel(match[1])||exporter.cancel(match[1])) return reply(res,202,{});
       const active=uploads.get(match[1]);
       if (!active || getJob(match[1])?.state!=='running') throw new Fault(409,'This import is no longer running.');
       active.cancelled=true;
@@ -425,7 +453,8 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       server.listen(port,'127.0.0.1',()=>{server.removeListener('error',fail);addr=server.address();ok();});
     });
     tx(() => {
-      for (const job of all("SELECT id FROM jobs WHERE state='running'")) {
+      // Image-generation jobs are recovered by their own engine, which can reattach to ComfyUI.
+      for (const job of all("SELECT id FROM jobs WHERE state='running' AND id NOT IN (SELECT job_id FROM imagegen_jobs)")) {
         const detail = 'Wanderer stopped before the file was saved. Select the same file to retry this import.';
         run("UPDATE jobs SET state='interrupted', stage='Interrupted', detail=?, updated=? WHERE id=?",detail,Date.now(),job.id);
         notice(job.id,'Import interrupted',detail);
@@ -438,6 +467,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     }
     creative.recover();
     await exporter.recover();
+    await imagegen.recover();
     ready=true;
   } catch (err) {
     if (server.listening) await new Promise(ok=>server.close(ok));
@@ -451,7 +481,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       for (const res of streams) res.end();
       for (const active of uploads.values()) active.req.destroy();
       await new Promise((ok,fail)=>server.close(err=>err?fail(err):ok()));
-      await Promise.all([creative.close(),artwork.close(),sound.close(),exporter.close()]);
+      await Promise.all([creative.close(),artwork.close(),sound.close(),imagegen.close(),exporter.close()]);
       while (uploads.size) await new Promise(ok=>setTimeout(ok,10));
       store.close();
     },

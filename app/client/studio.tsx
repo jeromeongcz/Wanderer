@@ -11,6 +11,7 @@ import { SoundEditor } from './sound.tsx';
 import { MotionEditor } from './motion.tsx';
 import { Artwork, ArtworkLibrary } from './artwork.tsx';
 import { AiSettings } from './ai-settings.tsx';
+import { ImageGenSettingsPanel } from './imagegen.tsx';
 import { CompositionReview } from './compose.tsx';
 import { StepBar } from './step-bar.tsx';
 import { PublishKitPanel } from './publish.tsx';
@@ -22,7 +23,7 @@ import { ContentTypeGallery } from './content-type-gallery.tsx';
 import { formats, gateMessages, kinds, steps } from '../shared/model.ts';
 import type { Asset, Job, Project, Scene, State } from '../shared/model.ts';
 
-const initial:State={projects:[],scenes:[],assets:[],jobs:[],notices:[],unread:0,aiRoutes:{default:null,overrides:{}},aiLimits:[],creative:{},library:[],artLayers:[],motion:{},sound:{},exports:[],timelines:{},publish:{},gates:{},series:[]};
+const initial:State={projects:[],scenes:[],assets:[],jobs:[],notices:[],unread:0,aiRoutes:{default:null,overrides:{}},aiLimits:[],creative:{},library:[],artLayers:[],motion:{},sound:{},exports:[],timelines:{},publish:{},gates:{},imagegen:{settings:{url:'http://127.0.0.1:8188',quality:'draft',roleDefaults:{background:'sdxl',character:'animagine',object:'sdxl'},models:{sdxl:{steps:25,cfg:6,sampler:'dpmpp_2m',scheduler:'karras'},animagine:{steps:28,cfg:5,sampler:'euler_ancestral',scheduler:'normal'}}},results:[],requirements:[]},series:[]};
 const nav=[['Home',House],['Create Video',Sparkles],['Projects',Folder],['Assets',Image],['Series',Layers],['Settings',Gear]] as const;
 type Page=typeof nav[number][0]|'Workspace';
 type DialogType='jobs'|'notices'|'scene'|'rename'|null;
@@ -140,7 +141,7 @@ export function Studio() {
   const [focusedJob,setFocusedJob]=useState('');
   const [jobFilter,setJobFilter]=useState('all');
   const [vtab,setVtab]=useState<VTab>('visuals');
-  const [setting,setSetting]=useState<'appearance'|'ai'>(()=>savedView().setting==='ai'?'ai':'appearance');
+  const [setting,setSetting]=useState<'appearance'|'ai'|'images'>(()=>{const v=savedView().setting;return v==='ai'||v==='images'?v:'appearance';});
   const [pending,setPending]=useState('');
   const [error,setError]=useState('');
   const [feedback,setFeedback]=useState('');
@@ -326,8 +327,8 @@ export function Studio() {
         {!state.assets.length&&<p className="muted">Import a preview under Visuals &amp; Animation to add your first asset.</p>}</section>}
       {page==='Series'&&<SeriesStudio shows={state.series} projects={state.projects} library={state.library}
         refresh={()=>refresh.current()} openProject={open} createProject={()=>goto('Create Video')}/>}
-      {page==='Settings'&&<section><h1>Settings</h1><div className="segments settings-tabs"><button aria-pressed={setting==='appearance'} onClick={()=>setSetting('appearance')}>Appearance</button><button aria-pressed={setting==='ai'} onClick={()=>setSetting('ai')}>AI providers</button></div>
-        {setting==='appearance'?<Settings look={look} change={setLook}/>: <AiSettings routes={state.aiRoutes} limited={state.aiLimits} refresh={()=>refresh.current()}/>}</section>}
+      {page==='Settings'&&<section><h1>Settings</h1><div className="segments settings-tabs"><button aria-pressed={setting==='appearance'} onClick={()=>setSetting('appearance')}>Appearance</button><button aria-pressed={setting==='ai'} onClick={()=>setSetting('ai')}>AI providers</button><button aria-pressed={setting==='images'} onClick={()=>setSetting('images')}>Image Generation</button></div>
+        {setting==='appearance'?<Settings look={look} change={setLook}/>:setting==='images'?<ImageGenSettingsPanel settings={state.imagegen.settings} refresh={()=>refresh.current()}/>:<AiSettings routes={state.aiRoutes} limited={state.aiLimits} refresh={()=>refresh.current()}/>}</section>}
 
       {page==='Workspace'&&!project&&online&&!pending&&<section className="panel form"><h1>Opening project</h1><p>If this project was not saved on this device, choose another one from Projects.</p><button onClick={()=>goto('Projects')}>All projects</button></section>}
       {page==='Workspace'&&project&&<section className="work">
@@ -392,7 +393,8 @@ export function Studio() {
             {!scene&&vtab!=='approve'&&<p className="muted">Select or add a scene above to work on it.</p>}
             {scene&&<>
               <div hidden={vtab!=='visuals'}><Artwork key={scene.id+':'+(asset?.id??'empty')} scene={scene} asset={asset}
-                library={state.library} layers={state.artLayers} job={busyScene} refresh={()=>refresh.current()}/></div>
+                library={state.library} layers={state.artLayers} job={busyScene} refresh={()=>refresh.current()}
+                format={project.format} imagegen={state.imagegen} jobs={state.jobs} scenes={scenes}/></div>
               <div hidden={vtab!=='motion'}><MotionEditor key={scene.id} project={project} scene={scene} asset={asset} library={state.library} links={state.artLayers}
                 saved={state.motion[scene.id]} sound={state.sound[scene.id]} refresh={()=>refresh.current()}/></div>
               <div hidden={vtab!=='character'}><CharacterAnimation openTab={setVtab}/></div>

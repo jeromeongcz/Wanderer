@@ -1,4 +1,5 @@
 # Development progress
+Local image generation (branch `feature/local-image-generation`): Milestone 1 is implemented and verified live against the installed ComfyUI. See “Local image generation evidence” at the end of this file and [IMAGE-GENERATION.md](IMAGE-GENERATION.md).
 Four-step workflow (branch `feature/four-step-workflow`): the application now follows Creative Studio → Visuals & Animation → Compose and Refine → Export & Publish. See “Four-step workflow evidence” below for what is verified and what is still pending.
 Status: local Phase 0–10 implementation and verification evidence is on feature branches. Individual phase reports record the remaining scope.
 - [ ] Phase 0 — Video engine and quality validation: four playable 1080p/30 native HyperFrames samples technically verified. Human approval of cinematic quality is pending.
@@ -75,3 +76,24 @@ Planning update: AI-PROVIDERS.md specifies three providers, free-only OpenRouter
 - Checks run: typecheck; `npm test` 34/34 (includes new `tests/workflow.test.mjs`: migration, step validation, publishing kit, title behavior); `tests/browser.mjs` end-to-end (four steps, notes, simulated provider route and job, plan approval, artwork, motion playback, effects/audio, timeline history, export queue, Series, mobile layout); manual desktop and 375px checks of all four workspaces; one production build. No live AI provider was called.
 - Not implemented (see [WORKFLOW.md](WORKFLOW.md) status table): motion keyframes/drag-and-drop clips/rotation/opacity/easing/per-animation visibility, facial and body character animation, multitrack composition, clip split, per-cut transitions, timeline zoom, composition-level audio mixing, natural-language edits, AI metadata generation, rendered thumbnails, platform publishing, server-enforced Guided-mode approval gates.
 - Known limitations: the Scene Planning, Script and Research tabs edit the same plan, so Save draft appears in two tabs; Character Animation is an honest capability list, not an editor; the quality review is deterministic and technical only; a project’s stored step is shared across browsers.
+
+## Local image generation evidence
+- Branch: `feature/local-image-generation`, based on `feature/four-step-workflow` (PR #13, not merged). Not merged to `main`.
+- Implemented (Milestone 1): ComfyUI adapter (loopback only, client-chosen job IDs, WebSocket opened before submit with polling fallback, targeted cancel, duplicate-job check before resubmitting, immediate fetch of temp images), standard seven-node workflow built in code with `PreviewImage`, SDXL and Animagine presets and prompt builders, Settings → Image Generation, Generate Visuals → Local AI image (draft results, use in scene, save to library, approve, regenerate, discard), real progress in Jobs, shared database heavy-job lock with the export queue, restart reattach, full PNG validation. Backgrounds follow the project shape; characters are portrait and objects square.
+- Automated checks: `tests/imagegen.test.mjs` (16 tests against a mock ComfyUI with HTTP and WebSocket); typecheck; one production build; full test suite.
+- **Live results on this Mac mini (Apple M1, 16 GB), ComfyUI 0.43.0, Draft size, one image at a time:**
+  - Stable Diffusion XL, 1024×576, 25 steps (`dpmpp_2m`, `karras`): **148 s** including the first model load; valid 1024×576 PNG (about 1.2 MB). Output: a moonlit ruined temple, good quality.
+  - Animagine XL 3.1, 1024×576, 28 steps: **248 s** including a roughly 70 s checkpoint swap. The wide canvas produced a five-view character sheet, which led to the fixes below.
+  - Animagine XL 3.1, 576×1024 portrait, 28 steps, model already loaded: **155 s**; valid PNG, a single character on a plain background after the prompt fix. An earlier run with scene tags in the prompt placed the character inside a scene; one run under memory pressure (about 3 GB RAM free) took 353 s.
+  - Targeted cancel on the real server: a job cancelled at step 3 stopped in about 3 s and ComfyUI's queue was empty afterwards; no other job was touched and the global interrupt was never called.
+  - The scene's own picture was never changed by generation.
+- Fixes found only by live generation: characters are generated portrait and as one figure (landscape gave a sheet of views), and character prompts leave out the scene's environment and camera so the plain background is respected.
+- Not verified: other Mac models or GPUs, ComfyUI versions other than 0.43.0, transparent output (none is produced), long batches, and behaviour with other apps competing for memory.
+- Not implemented (Milestone 2 and later): per-scene asset lists, asset groups and “generate missing assets”, multi-image candidate comparison, background removal, character consistency (reference images or LoRA), image sequences and layered composition.
+
+## Local image generation: Milestone 2 evidence
+- Branch: `feature/image-asset-requirements`, stacked on `feature/local-image-generation`. Not merged.
+- Implemented: Assets needed tab (Visuals → Generate), asset list synced from the creative plan with manual edits preserved, batch planning with image count and measured time estimate, confirmation required above 3 images, images grouped by model, failed images recorded and retried without stopping the batch, candidate strip with enlarge, approve (library plus character layer links) and discard.
+- Checks: 25 image tests against the mock ComfyUI (9 new), full `npm test` 62/62, typecheck, build, browser end-to-end.
+- Live batch on this Mac mini (M1, 16 GB), draft size: two images grouped by model, no errors. SDXL temple background 1024×576 took 169 s; Animagine character 576×1024 took 247 s including the model swap; 416 s total. Both saved to the right assets.
+- Not verified: batches larger than two images and the over-3 confirmation against the real ComfyUI.
