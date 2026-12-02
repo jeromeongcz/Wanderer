@@ -1,11 +1,12 @@
+import type { Sequence } from './sequences.ts';
 /** Compact, versioned production metadata. Legacy scene fields remain the execution contract. */
 export const briefGroups = {
   Story: ['Target audience','Storytelling style','Narrative perspective','Story structure','Emotional tone','Creative freedom','Ending type','Additional creative instructions'],
-  Script: ['Narration style','Narration perspective','Story pacing','Preferred scene duration','Script complexity'],
+  Script: ['Narration style','Narration perspective','Story pacing','Preferred scene duration','Script complexity','Narration speed'],
   Visual: ['Illustration technique','Visual complexity','Color palette','Lighting direction','Cinematic style','Camera preferences','Character design preferences','Environment design preferences'],
-  Animation: ['Animation style','Motion intensity','Motion complexity','Character motion preference','Camera motion preference','Environmental motion preference'],
+  Animation: ['Animation style','Motion intensity','Motion complexity','Character motion preference','Camera motion preference','Environmental motion preference','Sequence smoothness','Motion continuity','Facial animation','Secondary movement'],
   Audio: ['Voice direction','Narration tone','Music mood','Ambient sound preferences','Sound effect preferences'],
-  Production: ['Production complexity','Asset generation budget','Preferred asset reuse level','Maximum unique assets','Character count preference','Local generation time preference'],
+  Production: ['Production complexity','Asset generation budget','Preferred asset reuse level','Maximum unique assets','Character count preference','Local generation time preference','Production plan format','Character consistency preference'],
 } as const;
 export type BriefDetails={research:'automatic'|'manual'|'disabled'; fields:Record<string,string>};
 export const briefDefaults=(factual:boolean):BriefDetails=>({research:factual?'manual':'disabled',fields:{'Story structure':factual?'Question, evidence, takeaway':'Setup, escalation, resolution','Preferred asset reuse level':'Reuse compatible approved artwork first'}});
@@ -33,7 +34,7 @@ export type VisualSpec={fields:DirectionFields;referenceIds:string[];approved:bo
 export type Identity=VisualSpec&{id:string;referenceUses:string[]};
 export type Prop=Identity&{name:string;description:string};
 export type SubjectMotion={subjectId:string;capability:typeof capabilities[number];action:typeof subjectActions[number];entranceSeconds:number;start:number;end:number;exitSeconds:number;intensity:number;speed:number;loop:boolean;fields:DirectionFields};
-export type ShotSpec={id:string;title:string;seconds:number;fields:DirectionFields;characterIds:string[];objectIds:string[];camera:typeof cameraMoves[number];dialogue:{speakerId:string;line:string}[];motions:SubjectMotion[];assets:{kind:typeof assetKinds[number];name:string}[];reuseIds:string[];style:DirectionFields};
+export type ShotSpec={id:string;title:string;seconds:number;fields:DirectionFields;characterIds:string[];objectIds:string[];camera:typeof cameraMoves[number];dialogue:{speakerId:string;line:string}[];motions:SubjectMotion[];assets:{kind:typeof assetKinds[number];name:string}[];reuseIds:string[];style:DirectionFields;sequences?:Sequence[]};
 export type PlanScene={id:string;objective:string;emotion:string;style:DirectionFields;shots:ShotSpec[]};
 export type PlanHistory={version:number;created:number;approved:boolean};
 export const newId=()=>crypto.randomUUID();

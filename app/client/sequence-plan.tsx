@@ -1,0 +1,30 @@
+import { newSequence, sequenceKinds, sequenceMethods } from '../shared/sequences.ts';
+import type { Sequence } from '../shared/sequences.ts';
+
+export function SequencePlan({seconds,items,subjects,change}:{seconds:number;items:Sequence[];subjects:{id:string;name:string}[];change:(items:Sequence[])=>void}){
+  const patch=(id:string,p:Partial<Sequence>)=>change(items.map(s=>s.id===id?{...s,...p}:s));
+  return <details className="soft-details"><summary>Sequences & timing · {items.length}</summary>
+    <p>Sequences on different tracks can play together. Times are relative to this shot.</p>
+    {items.map(s=><div key={s.id}><strong>{s.track}</strong> · {s.name} · {s.start}s–{s.end}s
+      <progress aria-label={s.name+' end time'} max={seconds} value={s.end}/></div>)}
+    {items.map(s=><details className="soft-details" key={s.id}><summary>{s.name||'Untitled sequence'} · {s.kind}</summary>
+      <div className="direction-grid">
+        <label>Name<input value={s.name} maxLength={100} onChange={e=>patch(s.id,{name:e.target.value})}/></label>
+        <label>Category<select value={s.kind} onChange={e=>patch(s.id,{kind:e.target.value as Sequence['kind'],subjectId:''})}>{sequenceKinds.map(x=><option key={x}>{x}</option>)}</select></label>
+        <label>Track<input value={s.track} maxLength={60} onChange={e=>patch(s.id,{track:e.target.value})}/></label>
+        <label>Subject<select value={s.subjectId} onChange={e=>patch(s.id,{subjectId:e.target.value})}><option value="">None</option>{subjects.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
+        <label>Method<select value={s.method} onChange={e=>patch(s.id,{method:e.target.value as Sequence['method']})}>{sequenceMethods.map(x=><option key={x}>{x}</option>)}</select></label>
+        {([['start','Start (s)',0,seconds,.05],['end','End (s)',0,seconds,.05],['speed','Playback speed',.1,8,.1],['frameHint','Suggested images',0,24,1]] as const).map(([key,label,min,max,step])=>
+          <label key={key}>{label}<input type="number" min={min} max={max} step={step} value={s[key]} onChange={e=>patch(s.id,{[key]:Number(e.target.value)})}/></label>)}
+        {([['description','Description',500],['action','Action',160],['perspective','Perspective',160],['positive','Visual guidance',650],['negative','Avoid',400],['continuity','Continuity',400],['reuseKey','Reuse key',80]] as const).map(([k,label,max])=>
+          <label key={k}>{label}<textarea rows={2} maxLength={max} value={s[k]} onChange={e=>patch(s.id,{[k]:e.target.value})}/></label>)}
+        <label>Ordered pose or state per line<textarea rows={4} defaultValue={s.poses.join('\n')} onBlur={e=>patch(s.id,{poses:e.target.value.split('\n').map(x=>x.trim()).filter(Boolean)})}/></label>
+        {([['loop','Loop'],['hold','Hold last state'],['alpha','Transparent artwork']] as const).map(([k,label])=><label key={k}><input type="checkbox" checked={s[k]} onChange={e=>patch(s.id,{[k]:e.target.checked})}/>{label}</label>)}
+      </div>
+      <button type="button" disabled={items.length>=32||s.end<=s.start} onClick={()=>{const a=(s.start+s.end)/2;change(items.flatMap(x=>x===s?[{...s,end:a},{...s,id:crypto.randomUUID(),start:a}]:[x]));}}>Split timing</button>
+      <button type="button" disabled={items.length>=32||!s.track.trim()} onClick={()=>change([...items,{...s,id:crypto.randomUUID(),track:(s.track.slice(0,49)+'-'+crypto.randomUUID().slice(0,8))}])}>Duplicate on another track</button>
+      <button type="button" onClick={()=>{if(window.confirm('Remove this sequence from the plan?'))change(items.filter(x=>x!==s));}}>Remove sequence</button>
+    </details>)}
+    <button type="button" disabled={items.length>=32} onClick={()=>change([...items,newSequence(seconds)])}>Add sequence</button>
+  </details>;
+}
