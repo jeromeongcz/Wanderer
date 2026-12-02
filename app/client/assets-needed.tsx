@@ -120,7 +120,8 @@ function AssetCard({picked,toggle,r,scenes,settings,images,pool,library,busy,cou
       <label className="checkline asset-pick"><input type="checkbox" checked={picked} onChange={toggle} aria-label={`Select ${r.name}`}/>
         <span className="asset-group-icon"><KindIcon size={14}/></span><strong>{r.name}</strong></label>
       <span className="ac-head-right">
-        <label className="ac-switch" title="Optional assets are skipped by Generate missing"><input type="checkbox" checked={!r.required} disabled={busy} onChange={e=>void update({required:!e.target.checked})}/><span>Optional</span></label>
+        <button type="button" className={'ac-req'+(r.required?'':' optional')} disabled={busy} aria-pressed={!r.required} onClick={()=>void update({required:!r.required})}
+          title={r.required?'Required: Generate missing includes it. Click to make it optional.':'Optional: Generate missing skips it. Click to make it required.'}>{r.required?'Required':'Optional'}</button>
         {status}
         {!r.chosen_asset_id&&<button className="icon subtle" disabled={busy} aria-label={`Remove ${r.name} from the list`} title="Remove from the list" onClick={()=>void run('Removing',async()=>{await request(`/asset-list/${r.id}/delete`,{});})}><Trash2 size={15}/></button>}
       </span>

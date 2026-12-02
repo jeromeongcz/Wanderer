@@ -861,3 +861,10 @@ dialog.big-image{width:min(92vw,900px);padding:14px;text-align:center}
 @media(max-width:1180px){.asset-columns{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:760px){.asset-columns{grid-template-columns:1fr}}
 .ac-head label.ac-switch{display:inline-flex;flex-direction:row;align-items:center;gap:6px;margin:0}
+
+/* header chip and equal previews */
+.ac-head .ac-req{min-height:26px;padding:2px 10px;border-radius:999px;font-size:11.5px;font-weight:650;background:transparent;color:var(--muted)}
+.ac-head .ac-req.optional{border-style:dashed;color:var(--warn)}
+.asset-columns .ac-preview,.asset-columns .ac-background .ac-preview,.asset-columns .ac-object .ac-preview{aspect-ratio:auto;height:320px;max-height:none}
+.asset-columns .ac-preview img{object-fit:contain}
+.asset-columns .ac-background .ac-preview img{object-fit:cover}
