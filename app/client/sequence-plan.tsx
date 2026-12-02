@@ -1,12 +1,14 @@
-import { Layers } from 'lucide-react';
+import { Images, Layers } from 'lucide-react';
 import {useState} from 'react';
-import { newSequence, sequenceKinds, sequenceMethods } from '../shared/sequences.ts';
+import { newSequence, plannedFrames, sequenceKinds, sequenceMethods } from '../shared/sequences.ts';
 import type { Sequence } from '../shared/sequences.ts';
 
-export function SequencePlan({seconds,items,subjects,change}:{seconds:number;items:Sequence[];subjects:{id:string;name:string}[];change:(items:Sequence[])=>void}){
+export function SequencePlan({seconds,items,subjects,change,quality}:{quality:string;seconds:number;items:Sequence[];subjects:{id:string;name:string}[];change:(items:Sequence[])=>void}){
   const [selected,setSelected]=useState('');
   const patch=(id:string,p:Partial<Sequence>)=>change(items.map(s=>s.id===id?{...s,...p}:s));
-  return <details className="soft-details"><summary><Layers size={15}/> Sequences & timing · {items.length}</summary>
+  const images=(n:number)=>`${n} image${n===1?'':'s'}`;
+  const total=items.reduce((sum,s)=>sum+plannedFrames(s,quality).count,0);
+  return <details className="soft-details"><summary><Layers size={15}/> <span>Sequences & timing · {items.length}</span>{items.length>0&&<span className="image-count"><Images size={12}/> {images(total)}</span>}</summary>
     <p>Sequences on different tracks can play together. Times are relative to this shot.</p>
     <div aria-label="Planning timeline" className="form">
       {[...new Set(items.map(s=>s.track))].map(track=><div key={track}>
@@ -20,7 +22,8 @@ export function SequencePlan({seconds,items,subjects,change}:{seconds:number;ite
       </div>)}
       <small>0s to {seconds}s. Select a clip, then adjust its start and end below.</small>
     </div>
-    {items.map(s=><details className="soft-details" key={s.id} open={selected===s.id}><summary>{s.name||'Untitled sequence'} · {s.kind}</summary>
+    {items.map(s=>{const plan=plannedFrames(s,quality);return <details className="soft-details" key={s.id} open={selected===s.id}><summary><span>{s.name||'Untitled sequence'} · {s.kind}</span><span className={'image-count'+(plan.count?'':' none')}><Images size={12}/> {plan.count?images(plan.count):'No images'}</span></summary>
+      <p className="frame-note" role="status"><strong>{plan.count?images(plan.count)+' will be planned.':'No new images.'}</strong> {plan.why}</p>
       <div className="direction-grid">
         <label>Name<input value={s.name} maxLength={100} onChange={e=>patch(s.id,{name:e.target.value})}/></label>
         <label>Category<select value={s.kind} onChange={e=>patch(s.id,{kind:e.target.value as Sequence['kind'],subjectId:''})}>{sequenceKinds.map(x=><option key={x}>{x}</option>)}</select></label>
@@ -37,7 +40,7 @@ export function SequencePlan({seconds,items,subjects,change}:{seconds:number;ite
       <button type="button" disabled={items.length>=32||s.end<=s.start} onClick={()=>{const a=(s.start+s.end)/2;change(items.flatMap(x=>x===s?[{...s,end:a},{...s,id:crypto.randomUUID(),start:a}]:[x]));}}>Split timing</button>
       <button type="button" disabled={items.length>=32||!s.track.trim()} onClick={()=>change([...items,{...s,id:crypto.randomUUID(),track:(s.track.slice(0,49)+'-'+crypto.randomUUID().slice(0,8))}])}>Duplicate on another track</button>
       <button type="button" onClick={()=>{if(window.confirm('Remove this sequence from the plan?'))change(items.filter(x=>x!==s));}}>Remove sequence</button>
-    </details>)}
+    </details>;})}
     <button type="button" disabled={items.length>=32} onClick={()=>change([...items,newSequence(seconds)])}>Add sequence</button>
   </details>;
 }

@@ -3,6 +3,7 @@ import { Check, Eraser, ImageIcon, Mountain, Package, Plus, RefreshCw, Trash2, U
 import { request } from './api.ts';
 import { ComputeConfirmDialog } from './ai-confirm.tsx';
 import { ImageViewer } from './image-viewer.tsx';
+import { oneOf, useRemembered } from './remember.ts';
 import { Elapsed, Progress } from './progress.tsx';
 import type { BatchPlan, ImageGenRequirement, ImageGenResult, ImageGenSettings, ImageGenStatus, ImageModel, Job, LibraryEntry, Scene } from '../shared/model.ts';
 
@@ -15,7 +16,7 @@ const modelName=(m:ImageModel)=>m==='sdxl'?'Stable Diffusion XL':'Animagine XL';
 export function AssetsNeededPanel({projectId,scenes,scene,settings,requirements,results,jobs,library,refresh,setFeedback,setError}:{projectId:string;scenes:Scene[];scene:Scene;
   settings:ImageGenSettings;requirements:ImageGenRequirement[];results:ImageGenResult[];jobs:Job[];library:LibraryEntry[];refresh:()=>void;setFeedback:(s:string)=>void;setError:(s:string)=>void}){
   const mine=useMemo(()=>requirements.filter(r=>r.project_id===projectId),[requirements,projectId]);
-  const [scope,setScope]=useState<'scene'|'all'>('scene');
+  const [scope,setScope]=useRemembered<'scene'|'all'>('assetScope','scene',oneOf('scene','all'));
   const [count,setCount]=useState(1);
   const [busy,setBusy]=useState('');
   const [status,setStatus]=useState<ImageGenStatus|null>(null);

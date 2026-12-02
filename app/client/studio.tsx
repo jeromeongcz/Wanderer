@@ -17,6 +17,8 @@ import { AiSettings } from './ai-settings.tsx';
 import { ImageGenSettingsPanel } from './imagegen.tsx';
 import { CompositionReview } from './compose.tsx';
 import { StepBar } from './step-bar.tsx';
+import { oneOf, useRemembered } from './remember.ts';
+import { JobToasts } from './job-toast.tsx';
 import { PublishKitPanel } from './publish.tsx';
 import { CharacterAnimation, SceneApproval, vtabs } from './visuals.tsx';
 import type { VTab } from './visuals.tsx';
@@ -152,7 +154,7 @@ export function Studio() {
   const [dialog,setDialog]=useState<DialogType>(null);
   const [focusedJob,setFocusedJob]=useState('');
   const [jobFilter,setJobFilter]=useState('all');
-  const [vtab,setVtab]=useState<VTab>('visuals');
+  const [vtab,setVtab]=useRemembered<VTab>('visualsTab','visuals',oneOf(...vtabs.map(t=>t[0])));
   const [setting,setSetting]=useState<'appearance'|'ai'|'images'>(()=>{const v=savedView().setting;return v==='ai'||v==='images'?v:'appearance';});
   const [pending,setPending]=useState('');
   const [error,setError]=useState('');
@@ -278,6 +280,7 @@ export function Studio() {
   }
 
   return <div className={'shell'+(look.sidebar?' narrow':'')}>
+    <JobToasts jobs={state.jobs} projects={state.projects} onOpen={p=>{open(p);void action('Opening plan',()=>request('/projects/'+p.id,{step:0}));}}/>
     {creativeRetry?.route&&<AiConfirmDialog ask={{title:'Retry this creative request?',route:[creativeRetry.route.provider,creativeRetry.route.model,creativeRetry.route.reasoning].join(' · '),provider:creativeRetry.route.provider,
       lines:['Retries only the saved operation. If the plan or route changed, nothing is sent.','The previous attempt may have used tokens. Check provider usage before retrying.'],confirm:'Retry saved request'}}
       onCancel={()=>setCreativeRetry(null)} onConfirm={()=>{const id=creativeRetry.id;setCreativeRetry(null);void action('Retrying creative request',()=>request('/jobs/'+id+'/creative-retry',{confirm:true}));}}/>}

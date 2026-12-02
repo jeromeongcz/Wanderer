@@ -9,7 +9,7 @@ const properties={id:str,name:str,kind:choice(sequenceKinds),subjectId:str,track
 export const sequencesSchema={type:'array',items:{type:'object',properties,required:Object.keys(properties),additionalProperties:false}};
 const bad=m=>{throw new CreativeError(400,m,'validation');};
 
-export function validateSequences(raw,{seconds,characters=[],objects=[],environment='',complete=false,editing=false}){
+export function validateSequences(raw,{seconds,characters=[],objects=[],environment='',complete=false,editing=false,ai=false}){
   if(raw===undefined&&!complete)return undefined;
   if(!Array.isArray(raw)||raw.length>32||(complete&&!raw.length))bad('A sequence plan needs 1–32 sequences per shot.');
   const out=raw.map(input=>{
@@ -32,6 +32,15 @@ export function validateSequences(raw,{seconds,characters=[],objects=[],environm
     return {id,name,kind,subjectId,track,start,end,speed,loop:bool('loop'),hold:bool('hold'),method,perspective:text('perspective',160),description,
       action:text('action',160),positive:text('positive',650),negative:text('negative',400),alpha:bool('alpha'),poses,frameHint,continuity:text('continuity',400),reuseKey:text('reuseKey',80)};
   });
+  if(ai){
+    // Two AI sequences that collide on one track are given separate tracks, which is how parallel action is written.
+    const placed=[];
+    for(const seq of out){
+      const base=seq.track.slice(0,54);let n=1;
+      while(placed.some(o=>o.track===seq.track&&seq.start<o.end&&o.start<seq.end))seq.track=`${base}-${++n}`;
+      placed.push(seq);
+    }
+  }
   if(!editing){
     const tracks=new Map();
     for(const seq of out){const track=tracks.get(seq.track)??[];track.push(seq);tracks.set(seq.track,track);}

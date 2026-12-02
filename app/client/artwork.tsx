@@ -3,6 +3,7 @@ import { Check, Image, LibraryBig, Plus, Sparkles } from 'lucide-react';
 import { request } from './api.ts';
 import { Progress } from './progress.tsx';
 import { LocalImagePanel } from './imagegen.tsx';
+import { oneOf, useRemembered } from './remember.ts';
 import { AssetsNeededPanel } from './assets-needed.tsx';
 import type { ArtLayer, Asset, ImageGenRequirement, ImageGenResult, ImageGenSettings, Job, LibraryEntry, Scene } from '../shared/model.ts';
 
@@ -11,7 +12,7 @@ const presets=['Moonlit Ridge','Mist on the River','Foreground Foliage'];
 const imgUrl=(id:string)=>'/api/assets/'+id;
 export function Artwork({scene,asset,library,layers,job,refresh,format,imagegen,jobs,scenes}:{scene:Scene;asset?:Asset;library:LibraryEntry[];layers:ArtLayer[];job?:Job;refresh:()=>void;
   format:string;imagegen:{settings:ImageGenSettings;results:ImageGenResult[];requirements:ImageGenRequirement[]};jobs:Job[];scenes:Scene[]}){
-  const [whats,setWhats]=useState<'assets'|'procedural'|'ai'|'prompt'|'reuse'|'save'>('assets');
+  const [whats,setWhats]=useRemembered<'assets'|'procedural'|'ai'|'prompt'|'reuse'|'save'>('artworkTab','assets',oneOf('assets','procedural','ai','prompt','reuse','save'));
   const [preset,setPreset]=useState(presets[0]);
   const [seed,setSeed]=useState(138);
   const [prompt,setPrompt]=useState('');

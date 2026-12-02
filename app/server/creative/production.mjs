@@ -1,3 +1,4 @@
+import { repairLengths, repairShot, uniqueIds } from './repair.mjs';
 import { sequencesSchema, validateSequences } from './sequences.mjs';
 import { createHash } from 'node:crypto';
 import { CreativeError } from './providers.mjs';
@@ -61,7 +62,7 @@ function motion(x,seconds,subjects){
     intensity:num(v.intensity,0,100,'intensity'),speed:num(v.speed,.1,8,'speed'),loop:bool(v.loop,'loop'),fields:asFields(v.fields,motionFields,'motion')};
 }
 export function validateShot(raw,cast,props,options={}){
-  const v=obj(raw,'shot'), seconds=num(v.seconds,1,600,'shot duration');
+  const v=obj(options.ai?repairShot(raw,{cast,props,environment:options.environment,complete:options.complete}):raw,'shot'), seconds=num(v.seconds,1,600,'shot duration');
   if(!Number.isInteger(seconds))bad('Shot duration must be a whole number of seconds.');
   const characterIds=ids(v.characterIds??[],'shot character',cast),objectIds=ids(v.objectIds??[],'shot prop',props);
   const sequences=validateSequences(v.sequences,{seconds,characters:characterIds,objects:objectIds,...options});
@@ -70,7 +71,8 @@ export function validateShot(raw,cast,props,options={}){
     dialogue:list(v.dialogue??[],12,'shot dialogue',x=>({speakerId:ids([obj(x,'dialogue').speakerId],'dialogue speaker',characterIds)[0],line:text(x.line,500,'shot dialogue',true)})),
     motions:list(v.motions??[],16,'motions',x=>motion(x,seconds,[...characterIds,...objectIds])),
     assets:list(v.assets??[],24,'required assets',x=>({kind:pick(obj(x,'asset').kind,assetKinds,'asset kind'),name:text(x.name,100,'asset name',true)})),
-    reuseIds:ids(v.reuseIds??[],'reusable asset'),style:asFields(v.style,artFields,'shot override')};
+    // The AI is never given library IDs, so anything it writes here is invented. Only the user links library images.
+    reuseIds:options.ai?[]:ids(v.reuseIds??[],'reusable asset'),style:asFields(v.style,artFields,'shot override')};
 }
 const distinct=(values,label)=>{if(new Set(values).size!==values.length)bad('Duplicate '+label+' IDs.');};
 export function validateProduction(raw,plan,{namespace='legacy',sceneLinks=[],baseline=null,ai=false,requireV2=false,allowTimingMismatch=false,requireSequences=false}={}){
@@ -90,11 +92,12 @@ export function validateProduction(raw,plan,{namespace='legacy',sceneLinks=[],ba
       id:fallbackId(id,'shot:0'),title:'Main shot',seconds:s.seconds,characterIds:cast,camera:'Static',
       fields:{Objective:s.beat,Framing:s.shot,'Image generation instructions':s.art,'Ambient audio':s.audio,Transition:s.transition},
     }]}:obj(raw.scenes[i].production,'scene production');
-    const shots=list(v.shots,24,'shots',x=>validateShot(x,cast,props.map(p=>p.id),{editing:allowTimingMismatch,complete:requireSequences,environment:environments.find(e=>e.name===s.environment)?.identity.id}),1);
+    const shots=list(ai?repairLengths(v.shots,s.seconds):v.shots,24,'shots',x=>validateShot(x,cast,props.map(p=>p.id),{ai,editing:allowTimingMismatch,complete:requireSequences,environment:environments.find(e=>e.name===s.environment)?.identity.id}),1);
     if(!allowTimingMismatch&&shots.reduce((a,b)=>a+b.seconds,0)!==s.seconds)bad('Shot lengths must add up to the scene duration for '+s.title+'.');
     return {...s,production:{id:ident(ai&&matches.length===1&&matches[0]?.production?.id?matches[0].production.id:v.id,'scene'),objective:text(v.objective??'',600,'scene objective'),emotion:text(v.emotion??'',400,'scene emotion'),
       style:asFields(v.style,artFields,'scene override'),shots}};
   });
+  if(ai)uniqueIds(scenes);
   distinct(scenes.map(s=>s.production.id),'scene');
   distinct(scenes.flatMap(s=>s.production.shots.map(x=>x.id)),'shot');
   distinct(scenes.flatMap(s=>s.production.shots.flatMap(x=>x.sequences?.map(q=>q.id)??[])),'sequence');
