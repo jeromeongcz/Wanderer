@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Check, ImageIcon, Plus, RefreshCw, X } from 'lucide-react';
+import { Check, ImageIcon, Mountain, Package, Plus, RefreshCw, User, X } from 'lucide-react';
 import { request } from './api.ts';
 import { ComputeConfirmDialog } from './ai-confirm.tsx';
 import { Elapsed, Progress } from './progress.tsx';
 import type { BatchPlan, ImageGenRequirement, ImageGenResult, ImageGenSettings, ImageGenStatus, ImageModel, Job, LibraryEntry, Scene } from '../shared/model.ts';
 
 const kindNames={background:'Backgrounds',character:'Characters',object:'Objects'} as const;
+const kindIcons={background:Mountain,character:User,object:Package} as const;
 const mins=(s:number)=>s>=90?`${Math.round(s/60)} min`:`${s} s`;
 const modelName=(m:ImageModel)=>m==='sdxl'?'Stable Diffusion XL':'Animagine XL';
 
@@ -45,9 +46,8 @@ export function AssetsNeededPanel({projectId,scenes,scene,settings,requirements,
       <div className="inline"><div className="segments" role="group" aria-label="Show">
         <button aria-pressed={scope==='scene'} onClick={()=>setScope('scene')}>This scene</button><button aria-pressed={scope==='all'} onClick={()=>setScope('all')}>All scenes</button></div></div></div>
     <div className="asset-counts" aria-label="Image budget">
-      <span className="chip">{counts.required} required</span><span className="chip">{counts.optional} optional</span>
-      <span className="chip">{counts.withImages} with images</span><span className="chip">{counts.approved} approved</span>
-      <span className={'chip'+(counts.missing?' warn-chip':'')}>{counts.missing} missing</span></div>
+      {([['required',counts.required,''],['optional',counts.optional,''],['with images',counts.withImages,''],['approved',counts.approved,counts.approved&&counts.approved===visible.length?'good':''],['missing',counts.missing,counts.missing?'warn':'']] as const).map(([l,n,c])=>
+        <div key={l} className={'stat-tile '+c}><strong>{n}</strong><small>{l}</small></div>)}</div>
     {active&&<div className="provider-card imagegen-active"><div className="line"><strong>{active.name}</strong><small>Elapsed <Elapsed job={active}/></small></div>
       <Progress label={active.stage} done={active.done} total={active.total}/>
       <div className="inline"><button className="subtle" onClick={()=>void run('Cancelling',async()=>{await request(`/jobs/${active.id}/cancel`,{});})}>Cancel</button></div></div>}
@@ -70,7 +70,8 @@ export function AssetsNeededPanel({projectId,scenes,scene,settings,requirements,
     {(['background','character','object'] as const).map(kind=>{
       const rows=visible.filter(r=>r.kind===kind);
       if(!rows.length)return null;
-      return <section key={kind} className="asset-group"><h3>{kindNames[kind]}</h3>
+      const KindIcon=kindIcons[kind];
+      return <section key={kind} className="asset-group"><h3 className="asset-group-title"><span className="asset-group-icon"><KindIcon size={16}/></span>{kindNames[kind]}<span className="chip">{rows.length}</span></h3>
         {rows.map(r=><AssetCard key={r.id} r={r} scenes={scenes} settings={settings} images={imagesOf(r)} library={library} busy={!!busy||!!active} count={count} run={run} generate={generate} setFeedback={setFeedback} setBig={setBig}/>)}</section>;
     })}
     {confirm&&<ComputeConfirmDialog title={`Generate ${confirm.plan.images} images?`}
@@ -106,7 +107,8 @@ function AssetCard({r,scenes,settings,images,library,busy,count,run,generate,set
   const status=r.chosen_asset_id?<span className="tag completed"><Check size={13}/> Approved</span>:images.length?<span className="tag">{images.length} to review</span>:<span className={'tag'+(r.required?' limit':'')}>{r.required?'Missing':'Optional · none yet'}</span>;
   return <article className="asset-card">
     <button className="asset-thumb" disabled={!shown} onClick={()=>shown&&setBig(shown)} aria-label={shown?`Enlarge ${r.name}`:`${r.name} has no image yet`}>
-      {shown?<img src={'/api/assets/'+shown.id} alt="" loading="lazy"/>:<ImageIcon size={26}/>}</button>
+      {shown?<img src={'/api/assets/'+shown.id} alt="" loading="lazy"/>:<span className="asset-empty"><ImageIcon size={28}/><small>No image yet</small></span>}
+      {r.chosen_asset_id&&<span className="asset-badge"><Check size={12}/> Approved</span>}</button>
     <div className="asset-main">
       <div className="line"><strong>{r.name}</strong>{status}</div>
       <small className="muted">{r.description||'No description'}</small>

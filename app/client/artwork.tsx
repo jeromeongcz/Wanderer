@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, Image, LibraryBig, Plus } from 'lucide-react';
+import { Check, Image, LibraryBig, Plus, Sparkles } from 'lucide-react';
 import { request } from './api.ts';
 import { Progress } from './progress.tsx';
 import { LocalImagePanel } from './imagegen.tsx';
@@ -54,8 +54,9 @@ export function Artwork({scene,asset,library,layers,job,refresh,format,imagegen,
       <span className={'chip '+(bg?(bg.chosen_asset_id?'ok-chip':'warn-chip'):'')}>{bg?`Background: ${bg.chosen_asset_id?'approved':imagesOf(bg)?'to review':'missing'}`:'Background: not in the asset list'}</span>
       <span className={'chip '+(sceneChars.length&&sceneChars.every(c=>c.chosen_asset_id)?'ok-chip':sceneChars.length?'warn-chip':'')}>Characters: {sceneChars.filter(c=>c.chosen_asset_id).length} of {sceneChars.length} approved</span>
     </div>
-    <div className="segments art-tabs" role="tablist" aria-label="Artwork steps">{([['plan','1  Plan assets','assets'],['picture','2  Scene picture','ai'],['library','3  Library & layers','reuse']] as const)
-      .map(([key,label,first])=><button key={key} role="tab" aria-selected={group===key} aria-pressed={group===key} disabled={!!busy} onClick={()=>{if(group!==key)setWhats(first);setError('');setFeedback('');}}>{label}</button>)}</div>
+    <div className="art-steps" role="tablist" aria-label="Artwork steps">{([['plan','1','Plan assets','What the story needs','assets',Sparkles],['picture','2','Scene picture','Make this scene’s image','ai',Image],['library','3','Library & layers','Reuse and keep','reuse',LibraryBig]] as const)
+      .map(([key,n,label,sub,first,Icon])=><button key={key} role="tab" aria-selected={group===key} aria-pressed={group===key} className="art-step" disabled={!!busy} onClick={()=>{if(group!==key)setWhats(first);setError('');setFeedback('');}}>
+        <span className="art-step-icon"><Icon size={18}/></span><span className="art-step-text"><strong><span className="muted">{n}</span> {label}</strong><small>{sub}</small></span></button>)}</div>
     {group==='picture'&&<div className="segments art-methods" aria-label="How to make the scene picture">{([['ai','Generate with ComfyUI'],['procedural','Local raster preset'],['prompt','Prompt for another tool']] as const)
       .map(([key,label])=><button key={key} disabled={!!busy} aria-pressed={whats===key} onClick={()=>{setWhats(key);setError('');setFeedback('');}}>{label}</button>)}</div>}
     {group==='library'&&<div className="segments art-methods" aria-label="Library actions">{([['reuse','Reuse an approved asset'],['save','Save this picture to the library']] as const)
