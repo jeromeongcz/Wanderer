@@ -11,7 +11,7 @@ const presets=['Moonlit Ridge','Mist on the River','Foreground Foliage'];
 const imgUrl=(id:string)=>'/api/assets/'+id;
 export function Artwork({scene,asset,library,layers,job,refresh,format,imagegen,jobs,scenes}:{scene:Scene;asset?:Asset;library:LibraryEntry[];layers:ArtLayer[];job?:Job;refresh:()=>void;
   format:string;imagegen:{settings:ImageGenSettings;results:ImageGenResult[];requirements:ImageGenRequirement[]};jobs:Job[];scenes:Scene[]}){
-  const [whats,setWhats]=useState<'assets'|'procedural'|'ai'|'prompt'|'reuse'|'save'>('ai');
+  const [whats,setWhats]=useState<'assets'|'procedural'|'ai'|'prompt'|'reuse'|'save'>('assets');
   const [preset,setPreset]=useState(presets[0]);
   const [seed,setSeed]=useState(138);
   const [prompt,setPrompt]=useState('');
@@ -35,9 +35,9 @@ export function Artwork({scene,asset,library,layers,job,refresh,format,imagegen,
   const path='/scenes/'+scene.id+'/artwork/';
   const group=whats==='assets'?'plan':whats==='reuse'||whats==='save'?'library':'picture';
   return <section className="panel artwork-panel" aria-label="Scene artwork tools">
-    <div className="line"><div><h2>Artwork &amp; Assets</h2><p className="muted">Make this scene’s picture on this computer, then plan the characters and places the whole story needs.</p></div>
+    <div className="line"><div><h2>Artwork &amp; Assets</h2><p className="muted">Plan what the story needs, make it on this computer, approve it, then it appears in your scenes.</p></div>
       <span className="tag">No AI tokens used</span></div>
-    <div className="art-steps" role="tablist" aria-label="Artwork steps">{([['picture','1','Scene picture','Make this scene’s image','ai',Image],['plan','2','Plan assets','Characters and places','assets',Sparkles],['library','3','Library & layers','Reuse and keep','reuse',LibraryBig]] as const)
+    <div className="art-steps" role="tablist" aria-label="Artwork steps">{([['plan','1','Plan assets','What the story needs','assets',Sparkles],['picture','2','Scene picture','Make this scene’s image','ai',Image],['library','3','Library & layers','Reuse and keep','reuse',LibraryBig]] as const)
       .map(([key,n,label,sub,first,Icon])=><button key={key} role="tab" aria-selected={group===key} aria-pressed={group===key} className="art-step" disabled={!!busy} onClick={()=>{if(group!==key)setWhats(first);setError('');setFeedback('');}}>
         <span className="art-step-icon"><Icon size={18}/></span><span className="art-step-text"><strong><span className="muted">{n}</span> {label}</strong><small>{sub}</small></span></button>)}</div>
     {group==='picture'&&<p className="muted art-note">{asset?'This scene already has a picture. Generating a new one will not replace it until you choose to use it.':'This scene has no picture yet.'}</p>}
