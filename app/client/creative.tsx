@@ -9,7 +9,7 @@ import type { ReactNode } from 'react';
 import { SampleGrid, genreArt, styleArt } from './concept-samples.tsx';
 import { AiConfirmDialog } from './ai-confirm.tsx';
 import type { AiAsk } from './ai-confirm.tsx';
-import { AlertTriangle, ArrowLeft, ArrowRight, BookOpen, Camera, Check, ClipboardCheck, Film, Languages, MapPin, Move, Palette, Quote, Route, Shuffle, Users, Volume2, Clapperboard, Lightbulb, PenLine, Settings2, Sparkles, SwatchBook, Clock3, Wand2 } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, ArrowRight, BookOpen, Camera, Check, ClipboardCheck, Film, Languages, LockOpen, MapPin, Move, Palette, Quote, Route, Shuffle, Users, Volume2, Clapperboard, Lightbulb, PenLine, Settings2, Sparkles, SwatchBook, Clock3, Wand2 } from 'lucide-react';
 import type { FormEvent } from 'react';
 import { request } from './api.ts';
 import { Progress, JobProgress, workProps, type Work } from './progress.tsx';
@@ -308,7 +308,8 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
       <span className="plan-action-icon" aria-hidden="true">{tab==='research'?<Wand2 size={18}/>:(()=>{const Icon=tabs[tabIndex]?.[2]??Wand2;return <Icon size={18}/>;})()}</span>
       <span className="plan-bar-titlebox"><small>Step {tabIndex+1}</small><strong className="plan-bar-title">{tab==='research'?'Creative Plan':tabs[tabIndex]?.[1]??'Creative Plan'}</strong></span>
       {work&&<span className="plan-bar-status work-status">{work.label}{work.value!==undefined&&<strong> {work.value}%</strong>}</span>}
-      {tab==='research'&&<><span className="plan-bar-spacer"/><span className="plan-bar-center">
+      {tab==='research'&&locked&&<><span className="plan-bar-spacer"/><span className="plan-bar-status">Plan approved and locked</span></>}
+      {tab==='research'&&!locked&&<><span className="plan-bar-spacer"/><span className="plan-bar-center">
         <span className={'plan-bar-route'+(route?'':' warn')} title="Provider · model · reasoning">{route?`${route.provider} · ${route.model} · ${route.reasoning==='default'?'default':route.reasoning}`:'No route configured'}</span>
         <ul className="plan-bar-ready" aria-label="Before you generate">{([
           [!configDirty,'Brief','Save your brief first'],
@@ -337,7 +338,10 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
         <button type="button" className="plan-bar-icon" aria-label="AI settings" title="AI settings" onClick={openAI}><Settings2 size={16}/></button>
         {!locked&&<button type="submit" form="brief-form" className="plan-bar-save" disabled={disabled||stale||!configDirty}><Check size={15}/> Save Plan</button>}
         {!draft&&!locked&&<button type="button" className="plan-bar-manual" disabled={disabled||stale||configDirty} onClick={()=>setDraft(starter(project,config))}>Manual draft</button>}
-        <button className="primary generate-button ai-button" title="Uses AI tokens. You'll be asked to confirm first." disabled={genDisabled||!route||!!routeLimited} onClick={()=>confirmAi(route,persisted.draft?'Regenerate the plan with AI?':'Generate the plan with AI?',['Sends your saved brief and story notes (and checked sources) in one request.','Returns the script, storyboard and scene specifications together.'],persisted.draft?'Regenerate Plan':'Generate Plan',()=>void send('generate',persisted.draft?'Regenerating creative plan':'Starting creative job',{version:seenVersion,...(persisted.draft?{force:true}:{})},false),persisted.draft?'This replaces the current script and storyboard with a new draft. Your media is kept.':undefined)}><Sparkles size={16}/> {persisted.draft?'Regenerate Plan':'Generate Creative Plan'}</button>
+        {locked?<button type="button" className="primary generate-button" disabled={disabled||stale}
+          title="This plan is approved, so it is locked. Unlocking withdraws the approval and locks the later steps until you approve again. The approved version is kept under Saved plan versions. No AI request is sent."
+          onClick={()=>void send('unlock','Unlocking draft',{version:seenVersion})}><LockOpen size={16}/> Unlock to Regenerate</button>
+        :<button className="primary generate-button ai-button" title="Uses AI tokens. You'll be asked to confirm first." disabled={genDisabled||!route||!!routeLimited} onClick={()=>confirmAi(route,persisted.draft?'Regenerate the plan with AI?':'Generate the plan with AI?',['Sends your saved brief and story notes (and checked sources) in one request.','Returns the script, storyboard and scene specifications together.'],persisted.draft?'Regenerate Plan':'Generate Plan',()=>void send('generate',persisted.draft?'Regenerating creative plan':'Starting creative job',{version:seenVersion,...(persisted.draft?{force:true}:{})},false),persisted.draft?'This replaces the current script and storyboard with a new draft. Your media is kept.':undefined)}><Sparkles size={16}/> {persisted.draft?'Regenerate Plan':'Generate Creative Plan'}</button>}
       </>}
       {locked?(onContinue&&<button type="button" className="plan-bar-continue primary" disabled={!online||!!busy} onClick={onContinue}>Continue to Visuals &amp; Animation <ArrowRight size={16}/></button>)
         :nextTab&&<button type="button" className="plan-bar-continue primary" onClick={()=>setTab(nextTab[0])}>Next: {nextTab[1]} <ArrowRight size={16}/></button>}

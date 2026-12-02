@@ -418,6 +418,8 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     match=idRoute('scenes','/import').exec(p);
     if (method==='POST'&&match) return receive(req,res,match[1],url);
     if(method==='GET'&&p==='/api/imagegen/status')return reply(res,200,await imagegen.status());
+    {const model=/^\/api\/imagegen\/models\/([a-z-]{1,40})\/(install|cancel|delete)$/.exec(p);
+      if(method==='POST'&&model)return reply(res,model[2]==='install'?202:200,await imagegen.manageModel(model[1],model[2],await jsonBody(req)));}
     if(method==='POST'&&p==='/api/imagegen/settings')return reply(res,200,imagegen.saveSettings(await jsonBody(req)));
     match=idRoute('scenes','/imagegen/prompt').exec(p);
     if(method==='POST'&&match)return reply(res,200,imagegen.prompt(match[1],await jsonBody(req)));

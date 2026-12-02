@@ -43,3 +43,6 @@ Asset requirements per scene, generating asset groups or "all missing assets", m
 - Generate missing, this scene, or one asset. Images are grouped by model so each checkpoint loads once. Batches over 3 images show the count, estimated time and a confirmation; no tokens are used.
 - A failed image is shown on its asset and retried individually; the rest of the batch continues. Cancel keeps finished images.
 - Approving a character image saves it to the library and links it to every scene using that character. Backgrounds are approved without replacing a scene picture.
+
+## Installing and deleting model files
+Settings → Image Generation → System check can install the five known model files and delete them. This happens only after the user presses the button and confirms. Sources are fixed in `app/server/imagegen/setup.mjs`; a download is kept only if its size and SHA-256 match, it never overwrites a file, and it can be cancelled. Delete moves the file to the Trash. Custom nodes (code) are never installed by Wanderer. This replaces the earlier rule that Wanderer never downloads models automatically: nothing is downloaded automatically.

@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { createComfyClient, ImageGenError, loopbackUrl } from './comfyui.mjs';
 import { validatePng, ImageError } from './png.mjs';
 import { removeBackground as matte } from './matte.mjs';
+import { setupFor } from './setup.mjs';
+import { createInstaller } from './installer.mjs';
 import { readFile } from 'node:fs/promises';
 import { buildPrompts, buildWorkflow, dimensions, modelIds, models, samplers, schedulers } from './workflow.mjs';
 
@@ -36,6 +38,7 @@ function checkSampling(s,name){
  * nothing replaces a scene picture or enters the library until the user chooses it.
  */
 export function createImageGen({store,media,publish,lock,requirements=null,exporter=null,clientOptions={},recoverTimeoutMs=3000}){
+  const installer=createInstaller({publish});
   const {get,all,run,tx}=store;
   store.exec(`
     CREATE TABLE IF NOT EXISTS imagegen_settings (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL);
@@ -86,7 +89,8 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       const h=await c.health(),found=await c.checkpoints();
       connection={ok:true,version:h.version,ramFree:h.ramFree,ramTotal:h.ramTotal,device:h.device};
       installed=Object.fromEntries(modelIds.map(id=>[id,found[id]]));
-      const x=await c.extras().catch(()=>null);
+      const x=await c.extras().catch(()=>null),lists=await c.folderLists();
+      const folders=Object.fromEntries(Object.entries(lists).map(([k,v])=>[k,v[0]]));
       system=[
         {id:'sdxl',label:'Stable Diffusion XL checkpoint',need:'required',ok:!!found.sdxl,detail:found.sdxl??'Put sd_xl_base_1.0.safetensors in ComfyUI/models/checkpoints.'},
         {id:'animagine',label:'Animagine XL checkpoint',need:'required',ok:!!found.animagine,detail:found.animagine??'Put animagine-xl-3.1.safetensors in ComfyUI/models/checkpoints.'},
@@ -94,11 +98,20 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
           {id:'ipadapter-node',label:'IP-Adapter nodes (ComfyUI_IPAdapter_plus)',need:'optional · character consistency',ok:x.ipadapterNode,detail:x.ipadapterNode?'Loaded.':'Not loaded. Install the custom node in ComfyUI/custom_nodes, then restart ComfyUI.'},
           {id:'ipadapter-model',label:'IP-Adapter model',need:'optional · character consistency',ok:!!x.ipadapterModel,detail:x.ipadapterModel??(x.ipadapterNode?'Put ip-adapter-plus_sdxl_vit-h.safetensors in ComfyUI/models/ipadapter.':'Listed once the IP-Adapter nodes are loaded.')},
           {id:'clip-vision',label:'CLIP Vision model',need:'optional · character consistency',ok:!!x.clipVision,detail:x.clipVision??'Put CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors in ComfyUI/models/clip_vision.'},
-          {id:'bg-removal',label:'Background-removal model',need:'optional · transparent characters',ok:!!x.bgRemovalModel,detail:x.bgRemovalModel??(x.bgRemovalNode?'None installed. Wanderer will use its built-in matte for plain backgrounds.':'This ComfyUI has no background-removal node. Wanderer will use its built-in matte for plain backgrounds.')},
+          {id:'bg-removal',label:'Background-removal model',need:'optional · transparent characters',ok:!!x.bgRemovalModel,detail:x.bgRemovalModel??(x.bgRemovalNode?'None installed. Still images use the built-in matte; video frame cut-outs need this model.':'This ComfyUI has no background-removal node. Still images use the built-in matte.')},
         ]:[{id:'extras',label:'Optional add-ons',need:'optional',ok:false,detail:'Could not read ComfyUI’s node list.'}]),
       ];
+      system=await Promise.all(system.map(async item=>({...item,setup:item.ok?null:setupFor(item.id,folders),manage:await installer.describe(item.id,lists)})));
     }catch(e){connection={ok:false,error:e instanceof ImageGenError?e.message:'Could not check ComfyUI.'};}
     return {settings:s,connection,installed,system,busy:lock.holder(),averages:averages(),models:Object.fromEntries(modelIds.map(id=>[id,{label:models[id].label,use:models[id].use}]))};
+  }
+  /** Install or remove one known model file, only on the user's confirmed request. */
+  async function manageModel(id,action,body){
+    if(action==='cancel')return installer.cancel(id);
+    if(body?.confirm!==true)throw err(409,action==='install'?'Confirm the download first.':'Confirm the delete first.','confirm_required');
+    if(action==='delete'&&lock.holder())throw err(409,'Something heavy is running. Delete the file after it finishes.','busy');
+    const lists=await client().folderLists();
+    return action==='install'?installer.install(id,lists):installer.remove(id,lists);
   }
   function saveSettings(body){
     const current=settings();
@@ -565,8 +578,8 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     run("UPDATE imagegen_results SET state='discarded' WHERE id=?",r.id);
     publish();return {id:r.id};
   }
-  return {status,saveSettings,settings,prompt,generate,generateSequences,segmentFrame,batch,planBatch,recover,use,unuse,discard,removeBackground,results,jobIds,
+  return {status,manageModel,saveSettings,settings,prompt,generate,generateSequences,segmentFrame,batch,planBatch,recover,use,unuse,discard,removeBackground,results,jobIds,
     cancel(id){const t=active.get(id);if(!t)return false;t.controller.abort(err(409,'Cancelled.','cancelled'));return true;},
-    async close(){closing=true;const tasks=[...active.values()];for(const t of tasks)t.controller.abort();await Promise.allSettled(tasks.map(t=>t.promise));},
+    async close(){closing=true;await installer.close();const tasks=[...active.values()];for(const t of tasks)t.controller.abort();await Promise.allSettled(tasks.map(t=>t.promise));},
   };
 }

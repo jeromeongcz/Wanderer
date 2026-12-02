@@ -62,13 +62,24 @@ export function createComfyClient({baseUrl='http://127.0.0.1:8188',fetchImpl=fet
   /** What ComfyUI has beyond the two checkpoints, for the Settings system check. Read-only; nothing is installed or changed. */
   async function extras(){
     const info=async node=>{const r=await call(`/object_info/${node}`);return r.ok&&r.data?.[node]?r.data[node]:null;};
-    const options=(d,key)=>{const o=d?.input?.required?.[key]?.[0];return Array.isArray(o)?o.filter(x=>typeof x==='string'):[];};
+    // ComfyUI describes a list either as [[names]] or, for newer nodes, as ['COMBO',{options:[names]}].
+    const options=(d,key)=>{const spec=d?.input?.required?.[key],o=spec?.[0]==='COMBO'?spec[1]?.options:spec?.[0];return Array.isArray(o)?o.filter(x=>typeof x==='string'):[];};
     const [ipNode,clipNode,rmNode,advanced,load,control,pose,inpaint,apply,remove,maskImage]=await Promise.all(['IPAdapterModelLoader','CLIPVisionLoader','LoadBackgroundRemovalModel',
       'IPAdapterAdvanced','LoadImage','ControlNetLoader','OpenposePreprocessor','VAEEncodeForInpaint','ControlNetApplyAdvanced','RemoveBackground','MaskToImage'].map(info));
     const [ipFiles,clipFiles,rmFiles]=[options(ipNode,'ipadapter_file'),options(clipNode,'clip_name'),options(rmNode,'bg_removal_name')];
     return {ipadapterNode:!!ipNode,referenceNodes:!!ipNode&&!!clipNode&&!!advanced&&!!load,controlNode:!!control,poseNode:!!pose,poseGraph:!!control&&!!apply&&!!load,
       poseModel:options(control,'control_net_name').find(poseModel)??null,matteGraph:!!rmNode&&!!remove&&!!maskImage&&!!load,inpaintNode:!!inpaint,ipadapterModel:ipFiles.find(n=>/ip-adapter-plus_sdxl_vit-h/i.test(n))??null,
       clipVision:clipFiles.find(n=>/CLIP-ViT-H-14-laion2B/i.test(n))??null,bgRemovalNode:!!rmNode,bgRemovalModel:rmFiles[0]??null};
+  }
+  /** Where ComfyUI itself looks for each kind of file, as lists of absolute folders. */
+  async function folderLists(){
+    const r=await call('/internal/folder_paths').catch(()=>null);
+    const out={};
+    for(const [k,v] of Object.entries(r?.ok&&r.data&&typeof r.data==='object'?r.data:{})){
+      const list=(Array.isArray(v)?v:[]).filter(x=>typeof x==='string'&&/^(\/|[A-Za-z]:\\)[^\0\r\n]{1,400}$/.test(x));
+      if(list.length)out[k]=list;
+    }
+    return out;
   }
   async function uploadReference(bytes,mime,name,signal){
     const form=new FormData();
@@ -197,5 +208,5 @@ export function createComfyClient({baseUrl='http://127.0.0.1:8188',fetchImpl=fet
     }finally{if(!listener)channel.close();}
     return channel.finished;
   }
-  return {base,health,checkpoints,extras,uploadReference,submit,job,result,fetchImage,cancel,listen,watch};
+  return {base,health,checkpoints,folderLists,extras,uploadReference,submit,job,result,fetchImage,cancel,listen,watch};
 }

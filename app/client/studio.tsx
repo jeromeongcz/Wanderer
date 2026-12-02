@@ -109,6 +109,13 @@ function Preview({asset,format,trim=0,length}:{asset:Asset|undefined;format:stri
   </div>;
 }
 
+// What the provider itself said ran. It arrives only with a successful result, and some providers never report the reasoning level.
+function reportedModel(job:Job){
+  const model=job.resultMeta?.actualModel,reasoning=job.resultMeta?.actualReasoning,provider=job.route?.provider??'The provider';
+  if(job.state==='running')return 'Model used: reported when the run finishes.';
+  if(!model)return job.state==='completed'?`Model used: ${provider} did not report it.`:'Model used: not reported, because the run did not finish.';
+  return `Model used: ${model} · reasoning level: ${reasoning??`not reported by ${provider}`}.`;
+}
 function JobRow({job,scene,project,open,full,cancel,retry,manage}:{job:Job;scene:Scene|undefined;project:Project|undefined;open?:()=>void;full?:boolean;cancel:()=>void;retry:()=>void;manage:(action:string)=>void}) {
   return <li className="job-row">
     <div className="job-icon">{job.route?<Sparkles size={16}/>:<Upload size={16}/>}</div>
@@ -117,7 +124,7 @@ function JobRow({job,scene,project,open,full,cancel,retry,manage}:{job:Job;scene
       <small>{project?.title??scene?.title??'Scene'} · {job.route?.provider??'Local'} · <Elapsed job={job}/></small>
       {job.route&&<small>Requested: {job.route.model} · {job.route.reasoning}</small>}
       {job.state==='running'?<JobProgress job={job}/>:<span className={'tag '+job.state}>{job.stage}</span>}
-      {full&&<details><summary>Details</summary><p>{job.detail??(job.state==='completed'?(job.route?'The creative draft was saved.':job.name.startsWith('Native')?'The verified MP4 was saved.':'The local asset was saved.'):'No additional diagnostics.')}</p>{job.route&&<p>Reported model: {job.resultMeta?.actualModel??'Unknown'} · reasoning: {job.resultMeta?.actualReasoning??'Unknown'}</p>}
+      {full&&<details><summary>Details</summary><p>{job.detail??(job.state==='completed'?(job.route?'The creative draft was saved.':job.name.startsWith('Native')?'The verified MP4 was saved.':'The local asset was saved.'):'No additional diagnostics.')}</p>{job.route&&<p>{reportedModel(job)}</p>}
         {job.resultMeta?.usage&&<p>Tokens: input {job.resultMeta.usage.input??'unknown'} · output {job.resultMeta.usage.output??'unknown'} · reasoning {job.resultMeta.usage.reasoning??'unknown'}</p>}
         <small>{date(job.updated)}</small></details>}
       {full&&job.nativeExport&&['queued','paused'].includes(job.state)&&<div className="inline">
