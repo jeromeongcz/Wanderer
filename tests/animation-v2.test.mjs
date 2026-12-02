@@ -12,6 +12,7 @@ import {draftLayer} from '../app/shared/visual-production.ts';
 import {defaultTimeline,defaultClip,defaultKey,neutral,composePose,inspectAnimation,easing,transformsAt,cameraPreset,effectLookAt,animationAssetIds} from '../app/shared/animation-v2.ts';
 import {defaultSound,hasMouthTiming,speechMouthAt} from '../app/shared/sound.ts';
 import {runSpeech,synthAmbience} from '../app/server/audio/engine.mjs';
+import {readMouthCues,phoneticTiming} from '../app/server/audio/phonetic.mjs';
 import {activityFromPcm} from '../app/server/audio/activity.mjs';
 import {applyLayeredWalk,walkBlocker} from '../app/shared/layered-walk.ts';
 import {validateAnimationV2} from '../app/server/animation-v2.mjs';
@@ -104,6 +105,22 @@ test('recording volume uses trimmed source time, keeps pauses closed and never i
   assert.equal(speechMouthAt({...sound,dialogue:[{...clip,gain:0}]},1.06,'Guide').open,0);
   assert.equal(speechMouthAt({...sound,dialoguePhonemes:{voice:[[.08,.16,'uw']]}},1.06,'Guide').width,.61);
 });
+test('validated phonetic mouth cues take precedence over volume and keep closures at the source time',async()=>{
+  const fixtures={mouthCues:[{start:0,end:.2,value:'A'},{start:.2,end:.4,value:'D'},{start:.45,end:.64,value:'F'}]};
+  const cues=readMouthCues(fixtures,.64);
+  assert.throws(()=>readMouthCues({mouthCues:[{start:0,end:.2,value:'Z'}]},1),/invalid mouth timing/);
+  assert.throws(()=>readMouthCues({mouthCues:[...fixtures.mouthCues,{start:.6,end:.7,value:'X'}]},1),/invalid mouth timing/);
+  assert.throws(()=>readMouthCues(fixtures,.15),/invalid mouth timing/);
+  await assert.rejects(phoneticTiming('unused','audio/wav',121,AbortSignal.timeout(1000)),/120 seconds/);
+  const speaker='Guide',asset_id='voice',sound={spec:defaultSound,tracks:[],dialogueMouthCues:{voice:cues},dialogueActivity:{voice:'ffff'},
+    dialogue:[{asset_id,speaker,start:1,sourceIn:.1,sourceOut:.64,gain:1}]};
+  assert.ok(hasMouthTiming(sound,speaker));
+  assert.equal(speechMouthAt(sound,1.02,speaker).open,0);
+  assert.equal(speechMouthAt(sound,1.17,speaker).open,.8);
+  assert.equal(speechMouthAt(sound,1.33,speaker).open,0);
+  assert.equal(speechMouthAt(sound,1.43,speaker).width,.65);
+  assert.equal(speechMouthAt(sound,1.55,speaker).open,0);
+});
 test('one shot evaluates two independent mouth bindings and stages both hidden forms',()=>{
   const layer=(id,visible)=>({...draftLayer(id,id,'Character'),id,visible});
   const art={layers:[layer('guide',true),layer('traveler',true),layer('guide-open',false),layer('traveler-open',false),layer('unused',false)]};
@@ -121,6 +138,23 @@ test('one shot evaluates two independent mouth bindings and stages both hidden f
   assert.throws(()=>validateAnimationV2({...doc,character:{...doc.character,lipSync:mouths[0]}},4,art),/conflicting lip-sync formats/);
   const legacy=validateAnimationV2({...doc,character:{attachments:[],poses:[],lipSync:mouths[0]}},4,art);
   assert.deepEqual(legacy.character.lipSync,mouths[0]);
+});
+test('two-joint rig follows interpolated targets with fixed bone lengths and clamps unreachable goals',()=>{
+  const layer=(id,x,y)=>({...draftLayer(id,id,'Character'),id,x,y});
+  const art={layers:[layer('upper',.35,.4),layer('lower',.45,.4),layer('tip',.55,.4)]};
+  const limb={upper:'upper',lower:'lower',tip:'tip',bend:1,keys:[{time:0,x:.49,y:.53},{time:1,x:.49,y:.27},{time:2,x:.95,y:.4}]};
+  const raw={...defaultTimeline(2),character:{poses:[],attachments:[{child:'lower',parent:'upper'},{child:'tip',parent:'lower'}],limbs:[limb]}};
+  const doc=validateAnimationV2(raw,2,art),aspect=16/9;
+  const length=(a,b)=>Math.hypot((a.x-b.x)*aspect,a.y-b.y);
+  const [a,b,c]=composePose(art,doc,.25,aspect).layers;
+  assert.ok(Math.abs(c.x-.49)<1e-8&&Math.abs(c.y-.465)<1e-8);
+  assert.ok(Math.abs(length(a,b)-.1*aspect)<1e-8&&Math.abs(length(b,c)-.1*aspect)<1e-8);
+  const [u,,t]=composePose(art,doc,2,aspect).layers;
+  assert.ok(length(u,t)<.2*aspect&&length(u,t)>.2*aspect-1e-5);
+  assert.throws(()=>validateAnimationV2({...raw,tracks:[track('lower',2,{x:.1})]},2,art),/keyframed joint/);
+  assert.throws(()=>validateAnimationV2({...raw,character:{...raw.character,limbs:[limb,limb]}},2,art),/joint overlap/);
+  const left=composePose(art,{...doc,character:{...doc.character,limbs:[{...limb,bend:-1}]}},.25,aspect).layers[1];
+  assert.ok(length(b,left)>.05);
 });
 test('layered walk adds an opposite-phase gait without touching existing animation',()=>{
   const layer=(id,kind='Character')=>({...draftLayer(id,id,kind),id});
@@ -250,6 +284,13 @@ test('layered shot reapproval and actual export queue manifest',async t=>{
     // Legs render behind the overlapping lower body, not on top of the face.
     const legs=layers.splice(10,2);
     layers.splice(8,0,...legs);
+    for(const [i,title] of ['Guide upper arm','Guide forearm','Guide hand'].entries()){
+      const limb=await upload(title+'.png',sprite((x,y)=>{
+        const inside=i===2?ellipse(x,y,55,64,32,28):x>=10&&x<=124&&Math.abs(y-64)<29-(x-10)/12;
+        return inside?[123+i*28,176+i*15,231+i*8,255]:[0,0,0,0];
+      }));
+      layers.push({...draftLayer(limb,title,'Character'),x:.405+i*.062,y:.545,width:i===2?.043:.075,height:i===2?.076:.133,anchorX:i===2?.43:.08,anchorY:.5,depth:.38});
+    }
   }
   const a=await req(path+'/visual-composition',{op:'save',version:0,shot,doc:{layers}});
   assert.equal(a.status,200,JSON.stringify(a.data));
@@ -297,7 +338,7 @@ test('layered shot reapproval and actual export queue manifest',async t=>{
   const dialogue=[];
   let i=0;
   for(const speaker of ['Guide','Traveler']){
-    const caption=i?'I see it.':'Look up.';
+    const caption=i?'I see it.':output?'Ooh, blue moon.':'Look up.';
     let row;
     if(output&&i){
       const choice='rms';
@@ -334,6 +375,8 @@ test('layered shot reapproval and actual export queue manifest',async t=>{
   }
   assert.equal((await req(animation+'?shot='+shot)).data.stale,false,'an unused recording is not a timeline edit');
   const analyze=path+'/sound/analyze-dialogue',imported=dialogue[0].asset_id;
+  const phonetic={asset_id:imported,mode:'phonetic'};
+  assert.equal((await req(analyze,{...phonetic,mode:'unknown'})).status,400);
   assert.equal((await req(analyze,{asset_id:crypto.randomUUID()})).status,404);
   const runAnalysis=await req(analyze,{asset_id:imported});
   assert.equal(runAnalysis.status,202,JSON.stringify(runAnalysis.data));
@@ -359,6 +402,10 @@ test('layered shot reapproval and actual export queue manifest',async t=>{
     doc.character.mouths=[{...doc.character.lipSync,speaker:'Guide'},{target:layers[11].id,open:layers[6].id,round:layers[7].id,speaker:'Traveler'}];
     delete doc.character.lipSync;
     doc.character.attachments.push({child:layers[11].id,parent:layers[10].id});
+    const [upper,lower,tip]=layers.slice(12,15).map(l=>l.id);
+    doc.character.attachments.push({child:upper,parent:layers[4].id},{child:lower,parent:upper},{child:tip,parent:lower});
+    doc.character.limbs=[{upper,lower,tip,bend:-1,keys:[{time:0,x:.522,y:.55},{time:1,x:.465,y:.447},
+      {time:1.5,x:.49,y:.43},{time:2.25,x:.465,y:.5},{time:3,x:.475,y:.52},{time:5,x:.522,y:.55}]}];
     const walking=applyLayeredWalk(doc,{layers},{body:layers[10].id,leftLeg:layers[8].id,rightLeg:layers[9].id},1,1);
     const linked=await req(animation,{op:'save',shot,version,visualVersion:a.data.version,doc:walking});
     assert.equal(linked.status,200,JSON.stringify(linked.data));version=linked.data.version;
@@ -366,6 +413,8 @@ test('layered shot reapproval and actual export queue manifest',async t=>{
     assert.equal(linked.data.doc.tracks.filter(t=>t.name.startsWith('Walk')).length,3);
     const legRange=inspectAnimation({layers},linked.data.doc).find(l=>l.id===layers[8].id);
     assert.ok(legRange.rotation>40);
+    const tipAt=composePose({layers},linked.data.doc,1.5,16/9).layers.find(l=>l.id===tip);
+    assert.ok(Math.abs(tipAt.y-.43*1.036+.018)<.04,'reaches the hand cue after camera adjustment');
     assert.ok(linked.data.sound.dialoguePhonemes[dialogue[1].asset_id].length);
     assert.equal(linked.data.sound.dialoguePhonemes[imported],undefined);
     assert.match(linked.data.sound.dialogueActivity[imported],/[1-9a-f]/);
@@ -375,6 +424,18 @@ test('layered shot reapproval and actual export queue manifest',async t=>{
   assert.equal((await req(path+'/sound/dialogue',setting)).status,409);
   assert.equal((await req(animation+'?shot='+shot)).data.stale,true);
   assert.equal((await approve()).status,200);
+  if(output&&process.env.WANDERER_RHUBARB_PATH){
+    const job=await req(analyze,phonetic);
+    assert.equal(job.status,202,JSON.stringify(job.data));
+    await until(async()=>{const j=(await state()).jobs.find(x=>x.id===job.data.id);if(j?.state==='failed')assert.fail(j.detail);return j?.state==='completed';},15000);
+    const ready=(await req(animation+'?shot='+shot)).data;
+    const cues=ready.sound.dialogueMouthCues[imported];
+    assert.ok(new Set(cues.map(c=>c[2])).size>=3&&cues.some(c=>['E','F'].includes(c[2])),JSON.stringify(cues));
+    assert.equal(ready.stale,true,'an already bound mouth must be reapproved after phonetic analysis');
+    assert.deepEqual((await req(analyze,phonetic)).data,{reused:true,asset_id:imported});
+    assert.equal((await approve()).status,200);
+    console.log('Imported MP3 cues',JSON.stringify(cues));
+  }
   const options={resolution:'720p',fps:24,quality:'draft',captions:'srt',transition:'Cut',sceneId:s.id};
   const run=await req(base+'/export',options);assert.equal(run.status,202,JSON.stringify(run.data));
   if(output){
@@ -384,7 +445,7 @@ test('layered shot reapproval and actual export queue manifest',async t=>{
     assert.equal(result.result.audio,true);
     const subtitles=await fetch(root+'/exports/'+result.id+'/srt');assert.equal(subtitles.status,200);
     const srt=await subtitles.text();assert.match(srt,/00:00:00,500 --> 00:00:01,350/);assert.match(srt,/The valley is still/);
-    assert.match(srt,/Guide: Look up\./);assert.match(srt,/Traveler: I see it\./);
+    assert.match(srt,/Guide: Ooh, blue moon\./);assert.match(srt,/Traveler: I see it\./);
     await writeFile(output+'.srt',srt);
     const mp4=await fetch(root+'/exports/'+result.id+'/mp4');assert.equal(mp4.status,200);
     await writeFile(output,Buffer.from(await mp4.arrayBuffer()));

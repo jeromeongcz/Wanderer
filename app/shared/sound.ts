@@ -1,6 +1,7 @@
 export const effects=['None','Fog','Embers','Rain','Runes','Snow'] as const;
 export const slots=['voice','bed','effect'] as const;
 export type Slot=typeof slots[number];
+export type MouthCue=[number,number,'A'|'B'|'C'|'D'|'E'|'F'|'X'];
 export type Phone=[number,number,string];
 export type Caption={start:number;end:number;text:string};
 export type AudioTiming={at:number;in:number;out:number|null;muted:boolean};
@@ -9,10 +10,10 @@ export type SoundSpec={effect:typeof effects[number];color:string;strength:numbe
   x:number;y:number;start:number;duration:number;captions:boolean;speaker:boolean;voiceGain:number;bedGain:number;effectGain:number;
   voiceOffset:number;ducking:boolean;timing?:Partial<Record<Slot,AudioTiming>>};
 export type SoundTrack={id:string;slot:Slot;asset_id:string;duration:number|null;phones:Phone[];captions:Caption[];text:string|null};
-export type DialogueSource={asset_id:string;name:string;duration:number;voice?:string|null;line?:string|null;activityReady?:boolean};
+export type DialogueSource={asset_id:string;name:string;duration:number;voice?:string|null;line?:string|null;activityReady?:boolean;phoneticReady?:boolean};
 export type LocalVoice={id:string;label:string;language:string};
 export type DialogueClip={id:string;asset_id:string;speaker:string;caption:string;start:number;sourceIn:number;sourceOut:number;gain:number};
-export type SceneSound={spec:SoundSpec;tracks:SoundTrack[];version:number;dialogue?:DialogueClip[];dialogueSources?:DialogueSource[];dialoguePhonemes?:Record<string,Phone[]>;dialogueActivity?:Record<string,string>};
+export type SceneSound={spec:SoundSpec;tracks:SoundTrack[];version:number;dialogue?:DialogueClip[];dialogueSources?:DialogueSource[];dialoguePhonemes?:Record<string,Phone[]>;dialogueActivity?:Record<string,string>;dialogueMouthCues?:Record<string,MouthCue[]>};
 export const dialogueActivityRate=25;
 export const dialogueLength=(clip:DialogueClip)=>clip.sourceOut-clip.sourceIn;
 export function dialogueSourceTime(clip:DialogueClip,time:number){
@@ -20,7 +21,7 @@ export function dialogueSourceTime(clip:DialogueClip,time:number){
   return elapsed>=0&&elapsed<dialogueLength(clip)&&clip.gain>0?clip.sourceIn+elapsed:null;
 }
 export function timedDialogueSpeakers(sound?:SceneSound){
-  return [...new Set(sound?.dialogue?.filter(c=>c.gain>0&&(sound.dialoguePhonemes?.[c.asset_id]?.length||sound.dialogueActivity?.[c.asset_id])).map(c=>c.speaker)??[])];
+  return [...new Set(sound?.dialogue?.filter(c=>c.gain>0&&(sound.dialoguePhonemes?.[c.asset_id]?.length||sound.dialogueActivity?.[c.asset_id]||sound.dialogueMouthCues?.[c.asset_id]?.length)).map(c=>c.speaker)??[])];
 }
 export function hasMouthTiming(sound?:SceneSound,speaker?:string){
   return speaker?timedDialogueSpeakers(sound).includes(speaker):!!sound?.tracks.find(t=>t.slot==='voice')?.phones.length;
@@ -33,6 +34,15 @@ export function speechMouthAt(sound:SceneSound|undefined,t:number,speaker?:strin
     const phones=clip&&sound.dialoguePhonemes?.[clip.asset_id];
     if(time!==null&&clip){
       if(phones?.length)return mouthAt(phones,time);
+      const cues=sound.dialogueMouthCues?.[clip.asset_id];
+      if(cues?.length){
+        let lo=0,hi=cues.length;
+        while(lo<hi){const mid=(lo+hi)>>1;if(cues[mid]![1]<=time)lo=mid+1;else hi=mid;}
+        const cue=cues[lo],shape=cue&&time>=cue[0]?cue[2]:'X';
+        if(shape==='E'||shape==='F')return {open:.55,width:.65};
+        if(shape==='D'||shape==='C'||shape==='B')return {open:shape==='D'?.8:shape==='C'?.55:.32,width:1};
+        return {open:0,width:1};
+      }
       const activity=sound.dialogueActivity?.[clip.asset_id];
       const frame=Math.floor(time*dialogueActivityRate+1e-8);
       if(activity&&(parseInt(activity[frame>>2]??'0',16)&(1<<(frame&3))))return {open:.65,width:1};

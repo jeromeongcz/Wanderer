@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {request} from './api.ts';
 import {useDialoguePlayback} from './dialogue-playback.ts';
+import {RigEditor} from './rig-editor.tsx';
 import {LayeredWalk} from './layered-walk.tsx';
 import {Progress} from './progress.tsx';
 import {animationAssetIds,applyPreset,boundaries,cameraPreset,cameraPresets,clamp,defaultClip,defaultKey,drawAnimationV2,easings,effectLookAt,effectsV2,inspectAnimation,maxMouthBindings,mouthBindings,neutral,presetsV2,transformsAt} from '../shared/animation-v2.ts';
@@ -18,7 +19,7 @@ const freshEffect=(effect:Effect['effect'],seconds:number):Effect=>({id:crypto.r
 const blankAudio:AnimationRecord['audio']={offset:0,voiceGain:.62,bedGain:.27,effectGain:.11,ducking:1,mute:false};
 type View='motion'|'character'|'effects'|'motion-preview'|'approve';
 export function AnimationV2Editor({sceneId,shot,format,view,visible,audioVersion,artMarker,refresh,open,previewVideo,renderPreview,renderBusy,invalidatePreview}:{
-  sceneId:string;shot:string;format:string;view:View;visible:boolean;audioVersion:number;artMarker:string;
+  sceneId:string;shot:string;format:string;view:View;visible:boolean;audioVersion:string;artMarker:string;
   refresh:()=>void;open:(tab:View)=>void;previewVideo?:string;renderPreview?:()=>void;renderBusy?:boolean;invalidatePreview?:()=>void;
 }){
   const path='/scenes/'+sceneId+'/animation-v2',query='?shot='+encodeURIComponent(shot);
@@ -49,14 +50,15 @@ export function AnimationV2Editor({sceneId,shot,format,view,visible,audioVersion
     try{
       const r=await request<AnimationRecord&{sound?:SceneSound}>(path+query);
       if(record&&(record.version!==r.version||record.visualVersion!==r.visualVersion||record.sceneOffset!==r.sceneOffset||
-        record.sound?.version!==r.sound?.version||r.stale))invalidatePreview?.();
+        record.sound?.version!==r.sound?.version||JSON.stringify(record.sound?.dialogueMouthCues)!==JSON.stringify(r.sound?.dialogueMouthCues)||
+        JSON.stringify(record.sound?.dialogueActivity)!==JSON.stringify(r.sound?.dialogueActivity)||r.stale))invalidatePreview?.();
       setRecord(r);setDoc(current=>initial||JSON.stringify(current)===JSON.stringify(record?.doc)?r.doc:current);
     }
     catch(e){setError(exception(e));}
     finally{setPending('');}
   };
   useEffect(()=>{if(visible&&!record)void sync(true);},[visible,sceneId,shot]);
-  useEffect(()=>{if(visible&&record&&!dirty)void sync();},[visible,audioVersion,artMarker]);
+  useEffect(()=>{if(visible&&record)void sync();},[visible,audioVersion,artMarker]);
   useEffect(()=>{if(!visible){setPlaying(false);pointer.current=null;}},[visible]);
   const mouths=mouthBindings(doc?.character);
   const assetKey=record?animationAssetIds(record.composition,doc).join(','):'';
@@ -147,7 +149,7 @@ export function AnimationV2Editor({sceneId,shot,format,view,visible,audioVersion
       ...clip.keys.filter(k=>k.time>offset).map(k=>({...k,id:crypto.randomUUID(),time:k.time-offset}))]};
     editTrack({clips:[...track.clips.filter(c=>c.id!==clip.id),a,b].sort((a,b)=>a.start-b.start)});
   }
-  const inspection=record&&doc&&(view==='approve'||view==='motion-preview')?inspectAnimation(record.composition,doc):[];
+  const inspection=record&&doc&&(view==='approve'||view==='motion-preview')?inspectAnimation(record.composition,doc,w/h):[];
   if(!record||!doc)return <section className="panel form" aria-label="Layered motion editor">{error?<p role="alert">{error}</p>:<Progress label={pending||'Loading animation'}/>}
     {error&&<button onClick={()=>void sync(true)}>Retry loading</button>}</section>;
   const options=[...record.composition.layers.map(l=>({id:l.id,name:l.title})),{id:'camera',name:'2D Camera'}];
@@ -176,7 +178,7 @@ export function AnimationV2Editor({sceneId,shot,format,view,visible,audioVersion
   const changeMouth=(next?:LipSync)=>{
     const result=mouths.filter(m=>m.target!==actor?.id);
     if(next)result.push(next);
-    edit({...doc,character:{attachments:setup.attachments,poses:setup.poses,mouths:result}});
+    edit({...doc,character:{...setup,lipSync:undefined,mouths:result}});
   };
   const captionCount=record.sound?[...sceneCaptions(record.sound.spec,recordedVoice),...dialogueCaptions(record.sound)].filter(c=>
     c.end>record.sceneOffset&&c.start<record.sceneOffset+seconds).length:0;
@@ -196,7 +198,7 @@ export function AnimationV2Editor({sceneId,shot,format,view,visible,audioVersion
       <small>{record.version?'Version '+record.version:'New timeline'} · {dirty?'Unsaved draft':record.stale?'Needs reapproval':record.approvedVersion?'Approved':'Draft'}</small></div>
     {!record.artApproved&&<p className="muted">You can plan motion now. Approval requires current artwork approval for this shot.</p>}
     {error&&<p className="error" role="alert">{error}</p>}{message&&<p role="status">{message}</p>}{(pending||loading)&&<Progress label={pending||'Loading layer artwork'}/>}
-    {view==='character'&&<p>Animate separate body parts with layer attachments, or switch among prepared pose and expression images. Flat Walk and Run are stylized whole-image presets. This editor does not generate poses, deform meshes, or use inverse kinematics.</p>}
+    {view==='character'&&<p>Animate separate body parts with layer attachments, or switch among prepared pose and expression images. Flat Walk and Run are stylized whole-image presets. Use Two-joint rig for target-based posing of a prepared arm or leg. It does not generate artwork or deform meshes.</p>}
     <div className="v2-canvas-wrap"><canvas ref={canvas} width={w} height={h} aria-label="Animation V2 canvas" className={view==='motion'||view==='character'?'edit':''}
       onPointerDown={e=>{
         if(!track||track.target==='camera'||track.locked||!clip||playing||!['motion','character'].includes(view))return;
@@ -222,11 +224,12 @@ export function AnimationV2Editor({sceneId,shot,format,view,visible,audioVersion
     <div hidden>{result.voice&&<audio ref={voice} src={src(result.voice)} preload={audioOn?'metadata':'none'}/>}
       {result.bed&&<audio ref={bed} src={src(result.bed)} preload={audioOn?'metadata':'none'}/>}
       {result.effect&&<audio ref={fx} src={src(result.effect)} preload={audioOn?'metadata':'none'}/>}</div>
+    {view==='character'&&<RigEditor doc={doc} art={record.composition} time={frame/fps} apply={edit}/>}
     {view==='character'&&<LayeredWalk doc={doc} art={record.composition} apply={edit}/>}
     {view==='character'&&<fieldset className="form"><legend>Layer attachments and pose changes</legend>
       {!actor?<p>Add a visible character, prop, or other subject layer in Scene Builder first.</p>:<>
         <label>Character or object layer<select aria-label="Character or object layer" value={actor.id} onChange={e=>setSubject(e.target.value)}>{actorLayers.map(l=><option key={l.id} value={l.id}>{l.title}</option>)}</select></label>
-        <label>Attach to parent layer<select value={parent} onChange={e=>edit({...doc,character:{...setup,attachments:[...setup.attachments.filter(a=>a.child!==actor.id),...(e.target.value?[{child:actor.id,parent:e.target.value}]:[])]}})}>
+        <label>Attach to parent layer<select aria-label="Attach to parent layer" value={parent} onChange={e=>edit({...doc,character:{...setup,attachments:[...setup.attachments.filter(a=>a.child!==actor.id),...(e.target.value?[{child:actor.id,parent:e.target.value}]:[])]}})}>
           <option value="">Independent layer</option>{candidates.map(l=><option key={l.id} value={l.id}>{l.title}</option>)}</select></label>
         <p className="muted">Set the parent’s pivot in Scene Builder. Its motion carries attached layers along, and each part can still have independent keyframes.</p>
         <label>Set pose at frame {frame+1}<select value="" disabled={lip?.target===actor.id} onChange={e=>{
@@ -238,7 +241,7 @@ export function AnimationV2Editor({sceneId,shot,format,view,visible,audioVersion
         {cues.map(c=><div className="inline" key={c.time}><button onClick={()=>moveClock(c.time)}>{fmt(c.time)}s · {record.composition.layers.find(l=>l.id===c.source)?.title??'Missing pose artwork'}</button>
           <button onClick={()=>editCues(cues.filter(x=>x.time!==c.time))} aria-label={'Remove pose change at '+fmt(c.time)+' seconds'}>Remove pose cue</button></div>)}
         {actor.kind==='Character'&&<details className="soft-details"><summary>Prepared mouth lip sync</summary>
-          <p className="muted">Select each visible closed-mouth layer, choose a hidden image, and assign its speech source. {mouths.length} of {maxMouthBindings} mouths linked. For imported dialogue, use Analyze mouth movement in Voice & Audio first. Imported timing opens and closes the mouth using audio levels, not phonemes.</p>
+          <p className="muted">Select each visible closed-mouth layer, choose a hidden image, and assign its speech source. {mouths.length} of {maxMouthBindings} mouths linked. For imported files, choose Analyze speech sounds or the separate volume-based Analyze mouth movement in Voice & Audio.</p>
           {!hasMouthTiming(record.sound)&&!speakers.length&&<p>No speech timing is available for this scene.</p>}
           <label>Open-mouth image<select aria-label="Open-mouth image" value={lip?.open??''} disabled={!!cues.length||(!lip&&mouths.length>=maxMouthBindings)}
             onChange={e=>changeMouth(e.target.value?{target:actor.id,open:e.target.value,...(lip?.speaker?{speaker:lip.speaker}:{}),...(lip?.round&&lip.round!==e.target.value?{round:lip.round}:{})}:undefined)}>

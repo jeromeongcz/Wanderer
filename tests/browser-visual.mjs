@@ -70,11 +70,15 @@ try{
   await builder.getByRole('button',{name:'Duplicate layer'}).click();
   await builder.getByLabel('Layer name').fill('Foliage pose source');
   await builder.getByRole('checkbox',{name:'Visible',exact:true}).uncheck();
-  for(const title of ['Guide mouth','Traveler mouth','Test open-mouth image','Walk body art','Walk left leg art','Walk right leg art']){
+  for(const title of ['Guide mouth','Traveler mouth','Test open-mouth image','Walk body art','Walk left leg art','Walk right leg art','IK upper art','IK lower art','IK tip art']){
     await builder.getByLabel('Add approved asset').selectOption(entry.id);
     await builder.getByLabel('Layer name').fill(title);
     await builder.getByLabel('Layer category').selectOption('Character');
     await builder.getByLabel('Scale',{exact:true}).fill('.2');
+    if(title.startsWith('IK ')){
+      const x={'IK upper art':'.25','IK lower art':'.33','IK tip art':'.41'}[title];
+      await builder.getByLabel('Position X',{exact:true}).fill(x);
+    }
     if(title==='Test open-mouth image')await builder.getByRole('checkbox',{name:'Visible',exact:true}).uncheck();
   }
   await builder.getByRole('button',{name:'Save composition'}).click();
@@ -114,6 +118,17 @@ try{
   await motion.getByText('Walk added.',{exact:false}).waitFor();
   assert.ok(await motion.getByRole('button',{name:'Add layered walk',exact:true}).isDisabled());
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),390);
+  const actorLayer=motion.getByLabel('Character or object layer',{exact:true});
+  await actorLayer.selectOption({label:'IK lower art'});
+  await motion.getByLabel('Attach to parent layer',{exact:true}).selectOption({label:'IK upper art'});
+  await actorLayer.selectOption({label:'IK tip art'});
+  await motion.getByLabel('Attach to parent layer',{exact:true}).selectOption({label:'IK lower art'});
+  await motion.getByText('Two-joint rig',{exact:true}).click();
+  await motion.getByLabel('Chain tip',{exact:true}).selectOption({label:'IK tip art'});
+  await motion.getByRole('button',{name:'Add two-joint rig',exact:true}).click();
+  await motion.getByLabel('IK target X',{exact:true}).fill('36');
+  await motion.getByLabel('IK target Y',{exact:true}).fill('35');
+  await motion.getByText('2 target keys',{exact:false}).waitFor();
   await animations.getByRole('tab',{name:'Camera & Effects'}).click();
   await motion.getByRole('button',{name:'Apply camera preset'}).click();
   await motion.getByRole('button',{name:'2D Camera',exact:true}).waitFor();
@@ -154,6 +169,10 @@ try{
   await page.getByText('Dialogue saved.',{exact:true}).waitFor();
   await page.getByRole('button',{name:'Analyze mouth movement',exact:true}).click();
   await page.getByText('Mouth timing ready. Assign this speaker in Character Animation.',{exact:true}).waitFor();
+  if(process.env.WANDERER_RHUBARB_PATH){
+    await page.getByRole('button',{name:'Analyze speech sounds',exact:true}).click();
+    await page.getByText('Speech-sound timing ready.',{exact:false}).waitFor();
+  }
   const installed=(await call('/sound/voices')).voices;
   await page.getByText('Generate a local dialogue recording',{exact:true}).click();
   if(installed.length){
@@ -184,6 +203,7 @@ try{
     const stored=await call('/scenes/'+scene.id+'/animation-v2?shot='+p.shots[0].id);
     assert.deepEqual(stored.doc.character.mouths.map(m=>m.speaker),['Guide','Speaker 2']);
     assert.equal(stored.doc.tracks.filter(t=>t.name.startsWith('Walk')).length,3);
+    assert.equal(stored.doc.character.limbs[0].keys.length,2);
 
   }else{
     await page.getByText('No supported local English voices were found.',{exact:false}).waitFor();

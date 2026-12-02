@@ -1,5 +1,7 @@
 import {renderComposition} from './visual-production.ts';
 import type {Composition,Layer} from './visual-production.ts';
+import {solveLimb,targetAt} from './rig-ik.ts';
+import type {LimbRig} from './rig-ik.ts';
 import {speechMouthAt} from './sound.ts';
 import type {SceneSound} from './sound.ts';
 
@@ -19,7 +21,7 @@ export type Attachment={child:string;parent:string};
 export type PoseCue={time:number;source:string};
 export type PoseTrack={target:string;cues:PoseCue[]};
 export type LipSync={target:string;open:string;round?:string;speaker?:string};
-export type CharacterSetup={attachments:Attachment[];poses:PoseTrack[];lipSync?:LipSync;mouths?:LipSync[]};
+export type CharacterSetup={attachments:Attachment[];poses:PoseTrack[];lipSync?:LipSync;mouths?:LipSync[];limbs?:LimbRig[]};
 export const maxMouthBindings=16;
 export const mouthBindings=(setup?:CharacterSetup)=>setup?.mouths??(setup?.lipSync?[setup.lipSync]:[]);
 type SpeechFrame={sound?:SceneSound;time:number};
@@ -98,6 +100,7 @@ export function composePose(doc:Composition,animation:AnimationSpec,t:number,asp
     if(!speechShapes.has(speaker))speechShapes.set(speaker,speechMouthAt(speech.sound,speech.time,speaker));
     return speechShapes.get(speaker);
   };
+  const jointAngles=new Map<string,number>();
   const cache=new Map<string,{layer:Layer;factor:number;angle:number;alpha:number;shown:boolean}>();
   const evaluate=(base:Layer,seen=new Set<string>()):NonNullable<ReturnType<typeof cache.get>>=>{
     const saved=cache.get(base.id);if(saved)return saved;
@@ -109,7 +112,7 @@ export function composePose(doc:Composition,animation:AnimationSpec,t:number,asp
     const source=sourceId?byId.get(sourceId):undefined;
     const original={...base,assetId:source?.assetId??base.assetId,crop:source?source.crop:base.crop};
     const entry={layer:{...original,x:base.x+move.x,y:base.y+move.y},factor:move.scale,
-      angle:move.rotation,alpha:move.opacity,shown:base.visible&&move.visible};
+      angle:move.rotation+(jointAngles.get(base.id)??0),alpha:move.opacity,shown:base.visible&&move.visible};
     const parent=byId.get(parents.get(base.id)??'');
     if(parent&&!seen.has(parent.id)&&parent.id!==base.id){
       const upstream=evaluate(parent,new Set([...seen,base.id]));
@@ -122,6 +125,16 @@ export function composePose(doc:Composition,animation:AnimationSpec,t:number,asp
     entry.layer={...entry.layer,anchorX:clamp(base.anchorX+move.anchorX),anchorY:clamp(base.anchorY+move.anchorY)};
     cache.set(base.id,entry);return entry;
   };
+  for(const limb of animation.character?.limbs??[]){
+    const upper=byId.get(limb.upper),lower=byId.get(limb.lower),tip=byId.get(limb.tip),target=targetAt(limb.keys,t);
+    if(!upper||!lower||!tip||!target)continue;
+    const root=evaluate(upper),s=root.factor,angle=root.angle*Math.PI/180;
+    const offsetX=aspect*(target.x-root.layer.x),offsetY=target.y-root.layer.y;
+    const local={x:offsetX*Math.cos(angle)+offsetY*Math.sin(angle),y:-offsetX*Math.sin(angle)+offsetY*Math.cos(angle)};
+    const solved=solveLimb({x:aspect*(lower.x-upper.x)*s,y:(lower.y-upper.y)*s},
+      {x:aspect*(tip.x-lower.x)*s,y:(tip.y-lower.y)*s},local,limb.bend);
+    if(solved){jointAngles.set(upper.id,solved.upper);jointAngles.set(lower.id,solved.lower);cache.clear();}
+  }
   const inSolo=(l:Layer)=>{
     if(!solo||l.kind==='Background'||l.kind==='Environment')return true;
     const seen=new Set<string>();let current:string|undefined=l.id;
@@ -214,8 +227,8 @@ export function cameraPreset(name:typeof cameraPresets[number],seconds:number):K
   if(name==='Pull back')return [key(0,{scale:1.28}),key(seconds,{})];
   return [key(0,{x:-.04,scale:1.14}),key(seconds*.55,{x:.02,y:-.015,scale:1.18}),key(seconds,{x:.04,scale:1.14})];
 }
-export function inspectAnimation(doc:Composition,spec:AnimationSpec){
-  const samples=Array.from({length:61},(_,i)=>composePose(doc,spec,i*spec.seconds/60));
+export function inspectAnimation(doc:Composition,spec:AnimationSpec,aspect=1){
+  const samples=Array.from({length:61},(_,i)=>composePose(doc,spec,i*spec.seconds/60,aspect));
   return doc.layers.map((l,i)=>{
     const pts=samples.map(s=>s.layers[i]!);
     const range=(key:'x'|'y'|'scale'|'rotation'|'opacity')=>Math.max(...pts.map(p=>p[key]))-Math.min(...pts.map(p=>p[key]));

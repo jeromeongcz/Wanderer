@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { execFile,spawn } from 'node:child_process';
 import { CreativeError } from '../creative/providers.mjs';
 import { defaultSound,dialogueLength,effects,slots } from '../../shared/sound.ts';
+import {maxPhoneticSeconds,phoneticTiming} from './phonetic.mjs';
 import {analyzeDialogue} from './activity.mjs';
 const err=(status,message)=>new CreativeError(status,message);
 const flite=fileURLToPath(new URL('./flite.py',import.meta.url));
@@ -123,6 +124,8 @@ export function createSound({store,media,publish}){
     CREATE INDEX IF NOT EXISTS local_dialogue_cache ON local_dialogue_speech(cache_key);
     CREATE TABLE IF NOT EXISTS dialogue_activity (
       asset_id TEXT PRIMARY KEY REFERENCES dialogue_sources(asset_id),activity TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS dialogue_mouth_cues (
+      asset_id TEXT PRIMARY KEY REFERENCES dialogue_sources(asset_id),cues TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS dialogue_edits (
       scene_id TEXT PRIMARY KEY REFERENCES scenes(id),clips TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS sound_jobs (job_id TEXT PRIMARY KEY REFERENCES jobs(id));
@@ -134,16 +137,19 @@ export function createSound({store,media,publish}){
     const tracks=all('SELECT id,slot,asset_id,duration,phones,captions,text FROM sound_tracks WHERE scene_id=?',id)
       .map(t=>({...t,phones:JSON.parse(t.phones),captions:JSON.parse(t.captions)}));
     const dialogue=get('SELECT clips FROM dialogue_edits WHERE scene_id=?',id);
-    const dialogueSources=all(`SELECT d.asset_id,a.name,d.duration,s.voice,s.line,(e.asset_id IS NOT NULL) AS activityReady FROM dialogue_sources d JOIN assets a ON a.id=d.asset_id
-      LEFT JOIN local_dialogue_speech s ON s.asset_id=d.asset_id LEFT JOIN dialogue_activity e ON e.asset_id=d.asset_id WHERE d.scene_id=? ORDER BY a.created,d.asset_id`,id);
+    const dialogueSources=all(`SELECT d.asset_id,a.name,d.duration,s.voice,s.line,(e.asset_id IS NOT NULL) AS activityReady,(m.asset_id IS NOT NULL) AS phoneticReady FROM dialogue_sources d JOIN assets a ON a.id=d.asset_id
+      LEFT JOIN local_dialogue_speech s ON s.asset_id=d.asset_id LEFT JOIN dialogue_activity e ON e.asset_id=d.asset_id LEFT JOIN dialogue_mouth_cues m ON m.asset_id=d.asset_id WHERE d.scene_id=? ORDER BY a.created,d.asset_id`,id);
     const clips=dialogue?JSON.parse(dialogue.clips):[];
     const used=new Set(clips.map(c=>c.asset_id));
     const phonemes=used.size?all(`SELECT s.asset_id,s.phones FROM dialogue_sources d JOIN local_dialogue_speech s USING(asset_id)
       WHERE d.scene_id=?`,id).filter(x=>used.has(x.asset_id)):[];
     const activity=used.size?all(`SELECT e.asset_id,e.activity FROM dialogue_sources d JOIN dialogue_activity e USING(asset_id)
       WHERE d.scene_id=?`,id).filter(x=>used.has(x.asset_id)):[];
+    const mouthCues=used.size?all(`SELECT m.asset_id,m.cues FROM dialogue_sources d JOIN dialogue_mouth_cues m USING(asset_id)
+      WHERE d.scene_id=?`,id).filter(x=>used.has(x.asset_id)):[];
     return {spec:cfg?JSON.parse(cfg.spec):defaultSound,tracks,version:cfg?.version??0,...(dialogue?{dialogue:clips}:{}),
-      ...(dialogueSources.length?{dialogueSources:dialogueSources.map(x=>({...x,activityReady:!!x.activityReady}))}:{}),
+      ...(dialogueSources.length?{dialogueSources:dialogueSources.map(x=>({...x,activityReady:!!x.activityReady,phoneticReady:!!x.phoneticReady}))}:{}),
+      ...(mouthCues.length?{dialogueMouthCues:Object.fromEntries(mouthCues.map(x=>[x.asset_id,JSON.parse(x.cues)]))}:{}),
       ...(activity.length?{dialogueActivity:Object.fromEntries(activity.map(x=>[x.asset_id,x.activity]))}:{}),
       ...(phonemes.length?{dialoguePhonemes:Object.fromEntries(phonemes.map(x=>[x.asset_id,JSON.parse(x.phones)]))}:{})};
   }
@@ -290,30 +296,34 @@ export function createSound({store,media,publish}){
   }
   function analyze(scene,b){
     exists(scene);
-    const asset=b?.asset_id;
+    const asset=b?.asset_id,mode=b?.mode??'volume';
+    if(!['volume','phonetic'].includes(mode))throw err(400,'Choose volume-based or phonetic mouth timing.');
+    const phonetic=mode==='phonetic';
     if(typeof asset!=='string'||!/^[0-9a-f-]{36}$/.test(asset))throw err(400,'Choose an imported dialogue recording.');
-    const row=get(`SELECT a.mime,s.voice,e.activity FROM dialogue_sources d JOIN assets a ON a.id=d.asset_id
+    const row=get(`SELECT a.mime,d.duration,s.voice,e.activity,m.cues FROM dialogue_sources d JOIN assets a ON a.id=d.asset_id
       LEFT JOIN local_dialogue_speech s ON s.asset_id=d.asset_id LEFT JOIN dialogue_activity e ON e.asset_id=d.asset_id
-      WHERE d.asset_id=? AND d.scene_id=?`,asset,scene);
+      LEFT JOIN dialogue_mouth_cues m ON m.asset_id=d.asset_id WHERE d.asset_id=? AND d.scene_id=?`,asset,scene);
     if(!row)throw err(404,'This dialogue recording does not belong to the scene.');
     if(row.voice)throw err(409,'This generated voice already has phoneme timing.');
-    if(row.activity)return {reused:true,asset_id:asset};
+    if(phonetic&&row.duration>maxPhoneticSeconds)throw err(400,'Phonetic lip sync supports recordings up to 120 seconds.');
+    if(phonetic?row.cues:row.activity)return {reused:true,asset_id:asset};
     if(get("SELECT id FROM jobs WHERE scene_id=? AND state='running'",scene))throw err(409,'This scene already has an active job.');
     if([...active.values()].some(t=>t.analysis))throw err(409,'Another recording is being analyzed. Try again when it finishes.');
     const job=randomUUID(),controller=new AbortController();
     tx(()=>{
-      run('INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?,?,?)',job,scene,'Imported dialogue mouth timing','running','Analyzing audio locally',null,null,Date.now(),Date.now(),null);
+      run('INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?,?,?)',job,scene,phonetic?'Phonetic lip sync':'Imported dialogue mouth timing','running',phonetic?'Recognizing speech sounds locally':'Analyzing audio locally',null,null,Date.now(),Date.now(),null);
       run('INSERT INTO sound_jobs VALUES (?)',job);
     });
     const task={controller,promise:null,analysis:true};active.set(job,task);publish();
     task.promise=(async()=>{
       try{
-        const activity=await analyzeDialogue(join(media,asset),row.mime,controller.signal);
+        const path=join(media,asset),signal=controller.signal;
+        const timing=phonetic?JSON.stringify(await phoneticTiming(path,row.mime,row.duration,signal)):await analyzeDialogue(path,row.mime,signal);
         controller.signal.throwIfAborted();
         tx(()=>{
-          run('INSERT INTO dialogue_activity VALUES (?,?)',asset,activity);
+          run(phonetic?'INSERT INTO dialogue_mouth_cues VALUES (?,?)':'INSERT INTO dialogue_activity VALUES (?,?)',asset,timing);
           run("UPDATE jobs SET state='completed',stage='Mouth timing ready',updated=? WHERE id=?",Date.now(),job);
-          note(job,'Mouth timing ready','Assign the imported speaker in Character Animation. This uses audio levels, not phonemes.');
+          note(job,'Mouth timing ready',phonetic?'Local speech-sound cues are ready. Assign the speaker in Character Animation.':'Assign the imported speaker in Character Animation. This uses audio levels, not phonemes.');
         });
       }catch(e){
         const cancelled=controller.signal.aborted;

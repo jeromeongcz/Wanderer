@@ -48,11 +48,11 @@ export function DialogueEditor({scene,sound,seconds,limited,job,refresh}:{scene:
     }catch(e){setError(e instanceof Error?e.message:'Could not start local speech.');}
     finally{setPending('');refresh();}
   }
-  async function analyze(){
-    if(!chosen||chosen.voice||chosen.activityReady||limited||pending)return;
+  async function analyze(mode:'volume'|'phonetic'){
+    if(!chosen||chosen.voice||(mode==='phonetic'?chosen.phoneticReady||chosen.duration>120:chosen.activityReady)||limited||pending)return;
     setMessage('');setError('');setPending('Starting local analysis');
     try{
-      const r=await request<{id?:string;reused?:boolean}>('/scenes/'+scene+'/sound/analyze-dialogue',{asset_id:chosen.asset_id});
+      const r=await request<{id?:string;reused?:boolean}>('/scenes/'+scene+'/sound/analyze-dialogue',{asset_id:chosen.asset_id,mode});
       if(r.id)setStarted(r.id);
       setMessage(r.reused?'Mouth timing already exists.':'Local analysis started. Follow its progress in Jobs.');
     }catch(e){setError(e instanceof Error?e.message:'Could not start local analysis.');}
@@ -96,7 +96,10 @@ export function DialogueEditor({scene,sound,seconds,limited,job,refresh}:{scene:
     </div>
     {chosen&&<audio controls preload="none" aria-label="Audition selected dialogue recording" src={'/api/assets/'+chosen.asset_id}/>}
     {chosen&&!chosen.voice&&<div className="inline">
-      <button type="button" disabled={limited||!!pending||chosen.activityReady} onClick={()=>void analyze()}>Analyze mouth movement</button>
+      <button type="button" disabled={limited||!!pending||chosen.activityReady} onClick={()=>void analyze('volume')}>Analyze mouth movement</button>
+      <button type="button" disabled={limited||!!pending||chosen.phoneticReady||chosen.duration>120} onClick={()=>void analyze('phonetic')}>Analyze speech sounds</button>
+      {chosen.phoneticReady&&<span role="status">Speech-sound timing ready. It takes priority over volume timing for this recording.</span>}
+      {!chosen.phoneticReady&&<span className="muted">{chosen.duration>120?'Speech-sound analysis needs a recording of 120 seconds or less.':'Speech-sound analysis requires local Rhubarb Lip Sync. No audio leaves this computer.'}</span>}
       <span className="muted" role="status">{chosen.activityReady?'Mouth timing ready. Assign this speaker in Character Animation.':'Analyzes volume locally for open/closed mouth movement. Use a clean voice recording.'}</span>
     </div>}
     {job?.id===started&&job?.state==='failed'&&<p role="alert">{job.detail||'The local audio job failed.'}</p>}

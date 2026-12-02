@@ -112,8 +112,29 @@ export function validateAnimationV2(raw,seconds,composition,previous=null){
     const lipSync=c.lipSync===undefined?undefined:mouth(c.lipSync);
     const mouths=c.mouths===undefined?[]:array(c.mouths,maxMouthBindings,'mouth bindings').map(mouth);
     if(new Set(mouths.map(m=>m.target)).size!==mouths.length)invalid('duplicate mouth target');
-    if(attachments.length||poses.length||lipSync||mouths.length)
-      character={attachments,poses,...(lipSync?{lipSync}:{}),...(mouths.length?{mouths}:{})};
+    const used=new Set();
+    const limbs=c.limbs===undefined?[]:array(c.limbs,6,'IK limbs').map(r=>{
+      const upper=layers.get(r?.upper),lower=layers.get(r?.lower),tip=layers.get(r?.tip);
+      const members=[upper,lower,tip];
+      if(members.some(l=>!l?.visible||l.kind!=='Character')||new Set(members).size!==3||
+        parents.get(lower.id)!==upper.id||parents.get(tip.id)!==lower.id)
+        invalid('IK chain; attach lower to upper and tip to lower using three visible Character layers');
+      if([lower,tip].some(l=>l.identityId!==upper.identityId))invalid('IK layers from different character identities');
+      if(members.some(l=>used.has(l.id)||tracks.some(t=>t.target===l.id&&(t.clips.length||t.hidden))))invalid('IK joint overlap or keyframed joint');
+      if(Math.hypot(lower.x-upper.x,lower.y-upper.y)<.001||Math.hypot(tip.x-lower.x,tip.y-lower.y)<.001)
+        invalid('IK joint distance; set separate pivot positions in Scene Builder');
+      for(const l of members)used.add(l.id);
+      const keys=array(r.keys,64,'IK target keys').map(k=>({time:number(k?.time,0,seconds,'IK target time'),
+        x:number(k?.x,-1,2,'IK target X'),y:number(k?.y,-1,2,'IK target Y')})).sort((a,b)=>a.time-b.time);
+      if(!keys.length||keys.some((k,i)=>i&&k.time-keys[i-1].time<.001))invalid('unique IK target times');
+      return {upper:upper.id,lower:lower.id,tip:tip.id,bend:chosen(r.bend,[-1,1],'IK bend direction'),keys};
+    });
+    for(const limb of limbs){
+      let parent=parents.get(limb.upper);
+      while(parent){if(used.has(parent))invalid('nested IK chains');parent=parents.get(parent);}
+    }
+    if(attachments.length||poses.length||lipSync||mouths.length||limbs.length)
+      character={attachments,poses,...(lipSync?{lipSync}:{}),...(mouths.length?{mouths}:{}),...(limbs.length?{limbs}:{})};
   }
   return {seconds,fps:chosen(raw.fps,[24,30],'frame rate'),tracks,effects,...(character?{character}:{})};
 }
@@ -144,8 +165,8 @@ export function createAnimationV2({store,creative,visualProduction,sound,publish
   function approvedSignature(context,doc){
     const speakers=new Set(mouthBindings(doc.character).map(m=>m.speaker).filter(Boolean));
     const timing=context.sceneAudio.dialogue?.filter(c=>c.gain>0&&speakers.has(c.speaker)&&
-      context.sceneAudio.dialogueActivity?.[c.asset_id]&&c.start<context.sceneOffset+context.seconds&&
-      c.start+dialogueLength(c)>context.sceneOffset).map(c=>c.asset_id);
+      (context.sceneAudio.dialogueActivity?.[c.asset_id]||context.sceneAudio.dialogueMouthCues?.[c.asset_id]?.length)&&c.start<context.sceneOffset+context.seconds&&
+      c.start+dialogueLength(c)>context.sceneOffset).map(c=>context.sceneAudio.dialogueMouthCues?.[c.asset_id]?.length?[c.asset_id,'phonetic']:c.asset_id);
     // Existing signatures stay intact unless this shot actually uses newly analyzed dialogue.
     return timing?.length?hash([context.sig,timing]):context.sig;
   }

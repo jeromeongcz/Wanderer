@@ -455,7 +455,8 @@ export function Studio() {
                 refresh={refreshProduction} open={()=>setVtab('builder')} continueToMotion={()=>{setWorkspace('animation');setAtab('motion');}}/></div>
               {compositionForMotion&&<div hidden={workspace!=='animation'||atab==='audio'}><AnimationV2Editor key={scene.id+':'+currentShot} sceneId={scene.id}
                 shot={currentShot} format={project.format} view={atab==='audio'||atab==='visuals'?'motion':atab} visible={workspace==='animation'&&atab!=='audio'}
-                audioVersion={state.sound[scene.id]?.version??0} artMarker={JSON.stringify(compositionForMotion)} refresh={refreshProduction} open={setAtab}
+                audioVersion={JSON.stringify([state.sound[scene.id]?.version??0,
+                  state.sound[scene.id]?.dialogueSources?.map(s=>[s.asset_id,s.activityReady,s.phoneticReady])])} artMarker={JSON.stringify(compositionForMotion)} refresh={refreshProduction} open={setAtab}
                 invalidatePreview={()=>setMotionRenderId('')} renderBusy={!!pending||!!motionRender&&['queued','paused','running'].includes(motionRender.state)}
                 previewVideo={motionRender?.state==='completed'?'/api/exports/'+motionRender.id+'/mp4':undefined}
                 renderPreview={()=>void action('Preparing layered scene render',()=>request<{id:string}>('/projects/'+project.id+'/export',
