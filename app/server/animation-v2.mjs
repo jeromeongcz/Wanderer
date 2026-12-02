@@ -141,8 +141,16 @@ export function createAnimationV2({store,creative,visualProduction,sound,publish
     const sig=hash([art.version,art.doc,art.stale,sceneAudio.version,sceneAudio.tracks,sceneOffset]);
     return {s,art,q,plan,sig,sceneAudio,sceneOffset,seconds:q?.seconds??plan?.seconds??4};
   }
+  function approvedSignature(context,doc){
+    const speakers=new Set(mouthBindings(doc.character).map(m=>m.speaker).filter(Boolean));
+    const timing=context.sceneAudio.dialogue?.filter(c=>c.gain>0&&speakers.has(c.speaker)&&
+      context.sceneAudio.dialogueActivity?.[c.asset_id]&&c.start<context.sceneOffset+context.seconds&&
+      c.start+dialogueLength(c)>context.sceneOffset).map(c=>c.asset_id);
+    // Existing signatures stay intact unless this shot actually uses newly analyzed dialogue.
+    return timing?.length?hash([context.sig,timing]):context.sig;
+  }
   function read(scene,shot='scene'){
-    const {art,sig,sceneAudio,seconds,sceneOffset,q}=context(scene,shot),h=head(scene,shot);
+    const c=context(scene,shot),{art,sceneAudio,seconds,sceneOffset,q}=c,h=head(scene,shot);
     const doc=h?JSON.parse(revision(scene,shot,h.version).doc):defaultTimeline(seconds);
     const approved=!!art.version&&art.approvedVersion===art.version&&!art.stale;
     const audio={offset:sceneAudio.spec.voiceOffset,voiceGain:sceneAudio.spec.voiceGain,bedGain:sceneAudio.spec.bedGain,
@@ -158,7 +166,7 @@ export function createAnimationV2({store,creative,visualProduction,sound,publish
         intensity:Math.max(0,Math.min(2,m.intensity/100)),speed:m.speed,loop:m.loop}];
     });
     return {suggestions,doc,version:h?.version??0,composition:art.doc,visualVersion:art.version,artApproved:approved,approvedVersion:h?.approved_version??null,sceneOffset,stale:!!h?.approved_version&&(
-      h.approved_version!==h.version||!approved||h.signature!==sig||doc.seconds!==seconds),audio,sound:sceneAudio,
+      h.approved_version!==h.version||!approved||h.signature!==approvedSignature(c,doc)||doc.seconds!==seconds),audio,sound:sceneAudio,
       history:all('SELECT version,created FROM animation_versions_v2 WHERE scene_id=? AND shot_id=? ORDER BY version DESC LIMIT 30',scene,shot).map(v=>({...v,approved:v.version===h?.approved_version}))};
   }
   function save(scene,shot,body){
@@ -171,10 +179,10 @@ export function createAnimationV2({store,creative,visualProduction,sound,publish
       if(c.sceneAudio.dialogue?.some(clip=>clip.start+dialogueLength(clip)>(c.plan?.seconds??c.seconds)+.01))
         fail(409,'A dialogue clip extends past the end of this scene. Shorten it or move it earlier in Voice & Audio.');
       const unlinked=mouthBindings(before.doc.character).find(m=>!hasMouthTiming(c.sceneAudio,m.speaker));
-      if(unlinked)fail(409,'Lip sync needs speech timing for '+(unlinked.speaker??'local narration')+'. Generate the source or unlink that mouth.');
+      if(unlinked)fail(409,'Lip sync needs speech timing for '+(unlinked.speaker??'local narration')+'. Generate speech, analyze the imported recording, or unlink that mouth.');
       if(!inspectAnimation(before.composition,before.doc).some(x=>x.visible>0))fail(409,'All artwork is hidden or outside the frame.');
       if(body.confirm!==true)fail(400,'Confirm the visual and timing review before approving.');
-      run('UPDATE animation_head_v2 SET approved_version=?,signature=? WHERE scene_id=? AND shot_id=?',before.version,c.sig,scene,shot);
+      run('UPDATE animation_head_v2 SET approved_version=?,signature=? WHERE scene_id=? AND shot_id=?',before.version,approvedSignature(c,before.doc),scene,shot);
       publish();return read(scene,shot);
     }
     if(!['save','restore'].includes(body.op))invalid('animation action');

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {mkdtemp,rm,writeFile} from 'node:fs/promises';
+import {execFileSync} from 'node:child_process';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {crc32,deflateSync} from 'node:zlib';
@@ -9,8 +10,9 @@ import {configDefault} from '../app/shared/creative.ts';
 import {newIdentity,newScene} from '../app/shared/creative-v2.ts';
 import {draftLayer} from '../app/shared/visual-production.ts';
 import {defaultTimeline,defaultClip,defaultKey,neutral,composePose,inspectAnimation,easing,transformsAt,cameraPreset,effectLookAt,animationAssetIds} from '../app/shared/animation-v2.ts';
-import {defaultSound} from '../app/shared/sound.ts';
+import {defaultSound,hasMouthTiming,speechMouthAt} from '../app/shared/sound.ts';
 import {runSpeech,synthAmbience} from '../app/server/audio/engine.mjs';
+import {activityFromPcm} from '../app/server/audio/activity.mjs';
 import {validateAnimationV2} from '../app/server/animation-v2.mjs';
 
 const track=(target,end,patch)=>({id:'track-'+target,target,name:'Fixture '+target,locked:false,hidden:false,
@@ -84,6 +86,22 @@ test('mouth sprites follow only the selected generated speaker and trimmed sourc
   assert.equal(frame(1.13),'open');
   assert.equal(frame(.8),'closed');
   assert.equal(frame(2.13),'closed','another speaker must not trigger this mouth');
+});
+test('recording volume uses trimmed source time, keeps pauses closed and never invents rounded phonemes',()=>{
+  const samples=Buffer.alloc(320*2*8);
+  for(let i=320*2;i<320*4;i++)samples.writeInt16LE(i%2?4800:-4800,i*2);
+  const activity=activityFromPcm(samples);
+  assert.equal(activity,'c0');
+  assert.equal(activityFromPcm(Buffer.alloc(320*8)),'0');
+  const clip={asset_id:'voice',speaker:'Guide',start:1,sourceIn:.04,sourceOut:.24,gain:1};
+  const sound={spec:defaultSound,tracks:[],dialogue:[clip,{...clip,speaker:'Guest',start:2}],dialogueActivity:{voice:activity}};
+  assert.ok(hasMouthTiming(sound,'Guide'));
+  assert.deepEqual(speechMouthAt(sound,1.01,'Guide'),{open:0,width:1});
+  assert.deepEqual(speechMouthAt(sound,1.06,'Guide'),{open:.65,width:1});
+  assert.deepEqual(speechMouthAt(sound,1.15,'Guide'),{open:0,width:1});
+  assert.deepEqual(speechMouthAt(sound,2.06,'Guide'),{open:0,width:1});
+  assert.equal(speechMouthAt({...sound,dialogue:[{...clip,gain:0}]},1.06,'Guide').open,0);
+  assert.equal(speechMouthAt({...sound,dialoguePhonemes:{voice:[[.08,.16,'uw']]}},1.06,'Guide').width,.61);
 });
 test('one shot evaluates two independent mouth bindings and stages both hidden forms',()=>{
   const layer=(id,visible)=>({...draftLayer(id,id,'Character'),id,visible});
@@ -247,8 +265,8 @@ test('layered shot reapproval and actual export queue manifest',async t=>{
   for(const speaker of ['Guide','Traveler']){
     const caption=i?'I see it.':'Look up.';
     let row;
-    if(output){
-      const choice=i?'rms':'slt';
+    if(output&&i){
+      const choice='rms';
       const voices=(await req('/sound/voices')).data.voices;
       assert.ok(voices.some(v=>v.id===choice),'Real sample needs '+choice);
       const setup={slot:'dialogue',voice:choice,text:caption};
@@ -259,14 +277,18 @@ test('layered shot reapproval and actual export queue manifest',async t=>{
       assert.equal(row.line,caption);
       assert.deepEqual((await req(path+'/sound/synthesize',setup)).data,{reused:true,asset_id:row.asset_id});
     }else{
+      const body=output?execFileSync(process.env.HYPERFRAMES_FFMPEG_PATH||'ffmpeg',
+        ['-v','error','-f','wav','-i','pipe:0','-c:a','libmp3lame','-f','mp3','pipe:1'],
+        {input:(await runSpeech(caption,AbortSignal.timeout(5000),'slt')).bytes,timeout:5000}):synthAmbience(1);
       const response=await fetch(root+path+'/sound/import/dialogue',{method:'POST',
-        headers:{'x-wanderer':'1','content-type':'audio/wav','x-file-name':speaker+'.wav'},body:synthAmbience(1)});
+        headers:{'x-wanderer':'1','content-type':output?'audio/mpeg':'audio/wav','x-file-name':speaker+(output?'.mp3':'.wav')},body});
       assert.equal(response.status,201,await response.clone().text());
       const {id}=await response.json();
       row=(await state()).sound[s.id].dialogueSources.find(x=>x.asset_id===id);
+      assert.equal(row.activityReady,false);
     }
     const {asset_id}=row;
-    dialogue.push({id:crypto.randomUUID(),speaker,asset_id,caption,start:i?3:1.5,sourceIn:0,sourceOut:Math.min(1.45,row.duration),gain:.8});
+    dialogue.push({id:crypto.randomUUID(),speaker,asset_id,caption,start:i?3:1.5,sourceIn:output&&!i ? .04 : 0,sourceOut:Math.min(1.45,row.duration),gain:.8});
     i++;
   }
   assert.equal((await req(path+'/sound/synthesize',{slot:'dialogue',voice:'invalid',text:'Unused'})).status,400);
@@ -277,6 +299,14 @@ test('layered shot reapproval and actual export queue manifest',async t=>{
     assert.ok(slt.phones.length&&rms.phones.length);
   }
   assert.equal((await req(animation+'?shot='+shot)).data.stale,false,'an unused recording is not a timeline edit');
+  const analyze=path+'/sound/analyze-dialogue',imported=dialogue[0].asset_id;
+  assert.equal((await req(analyze,{asset_id:crypto.randomUUID()})).status,404);
+  const runAnalysis=await req(analyze,{asset_id:imported});
+  assert.equal(runAnalysis.status,202,JSON.stringify(runAnalysis.data));
+  await until(async()=>{const j=(await state()).jobs.find(x=>x.id===runAnalysis.data.id);if(j?.state==='failed')assert.fail(j.detail);return j?.state==='completed';});
+  assert.deepEqual((await req(analyze,{asset_id:imported})).data,{reused:true,asset_id:imported});
+  assert.equal((await state()).sound[s.id].dialogueSources.find(r=>r.asset_id===imported).activityReady,true);
+  assert.equal((await req(animation+'?shot='+shot)).data.stale,false,'analysis of an unused recording does not change approval');
   const setting={version:timing.data.version,clips:dialogue};
   const overlap=await req(path+'/sound/dialogue',{...setting,clips:dialogue.map(c=>({...c,start:1.5}))});
   assert.equal(overlap.status,400);assert.match(overlap.data.error,/without overlap/);
@@ -300,6 +330,9 @@ test('layered shot reapproval and actual export queue manifest',async t=>{
     assert.equal(linked.status,200,JSON.stringify(linked.data));version=linked.data.version;
     assert.deepEqual(linked.data.doc.character.mouths.map(m=>m.speaker),['Guide','Traveler']);
     assert.ok(linked.data.sound.dialoguePhonemes[dialogue[1].asset_id].length);
+    assert.equal(linked.data.sound.dialoguePhonemes[imported],undefined);
+    assert.match(linked.data.sound.dialogueActivity[imported],/[1-9a-f]/);
+    assert.equal((await req(analyze,{asset_id:dialogue[1].asset_id})).status,409);
     assert.equal(prev.data.doc.character.lipSync.speaker,undefined);
   }
   assert.equal((await req(path+'/sound/dialogue',setting)).status,409);
@@ -325,6 +358,7 @@ test('layered shot reapproval and actual export queue manifest',async t=>{
     assert.equal(Object.keys(manifest.scenes[0].layered[0].assets).length,3);
     assert.equal(manifest.scenes[0].layered[0].doc.tracks.length,3);
     assert.equal(manifest.scenes[0].sound.dialogue.length,2);
+    assert.ok(manifest.scenes[0].sound.dialogueActivity[imported]);
     assert.ok(manifest.scenes[0].sound.dialogue.every(c=>c.asset.mime==='audio/wav'));
     assert.deepEqual(manifest.scenes[0].sound.tracks.find(t=>t.slot==='voice').captions,cues);
   }

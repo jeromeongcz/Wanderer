@@ -144,6 +144,8 @@ try{
   await page.getByLabel('Caption (optional)',{exact:true}).fill('Look up.');
   await page.getByRole('button',{name:'Save dialogue clips'}).click();
   await page.getByText('Dialogue saved.',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'Analyze mouth movement',exact:true}).click();
+  await page.getByText('Mouth timing ready. Assign this speaker in Character Animation.',{exact:true}).waitFor();
   const installed=(await call('/sound/voices')).voices;
   await page.getByText('Generate a local dialogue recording',{exact:true}).click();
   if(installed.length){
@@ -164,7 +166,7 @@ try{
     await actor.selectOption({label:'Guide mouth'});
     await motion.getByText('Prepared mouth lip sync',{exact:true}).click();
     await motion.getByLabel('Open-mouth image',{exact:true}).selectOption({label:'Test open-mouth image'});
-    await motion.getByLabel('Lip-sync source',{exact:true}).selectOption('Speaker 2');
+    await motion.getByLabel('Lip-sync source',{exact:true}).selectOption('Guide');
     await actor.selectOption({label:'Traveler mouth'});
     await motion.getByLabel('Open-mouth image',{exact:true}).selectOption({label:'Test open-mouth image'});
     await motion.getByLabel('Lip-sync source',{exact:true}).selectOption('Speaker 2');
@@ -172,7 +174,7 @@ try{
     await motion.getByRole('button',{name:'Save animation version'}).click();
     await motion.getByText('Animation saved.',{exact:true}).waitFor();
     const stored=await call('/scenes/'+scene.id+'/animation-v2?shot='+p.shots[0].id);
-    assert.equal(stored.doc.character.mouths.length,2);
+    assert.deepEqual(stored.doc.character.mouths.map(m=>m.speaker),['Guide','Speaker 2']);
 
   }else{
     await page.getByText('No supported local English voices were found.',{exact:false}).waitFor();

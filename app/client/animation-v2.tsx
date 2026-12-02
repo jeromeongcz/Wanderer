@@ -5,7 +5,7 @@ import {Progress} from './progress.tsx';
 import {animationAssetIds,applyPreset,boundaries,cameraPreset,cameraPresets,clamp,defaultClip,defaultKey,drawAnimationV2,easings,effectLookAt,effectsV2,inspectAnimation,maxMouthBindings,mouthBindings,neutral,presetsV2,transformsAt} from '../shared/animation-v2.ts';
 import type {AnimationRecord,AnimationSpec,CharacterSetup,Clip,Effect,Keyframe,LipSync,Track,Transform} from '../shared/animation-v2.ts';
 import {frameSize} from '../shared/visual-production.ts';
-import {audioSourceTime,dialogueCaptions,duckByVoice,generatedDialogueSpeakers,hasMouthTiming,sceneCaptions,voiceBusGain} from '../shared/sound.ts';
+import {audioSourceTime,dialogueCaptions,duckByVoice,timedDialogueSpeakers,hasMouthTiming,sceneCaptions,voiceBusGain} from '../shared/sound.ts';
 import type {SceneSound,Slot} from '../shared/sound.ts';
 import {drawEffects} from '../shared/draw-effects.ts';
 const src=(id:string)=>'/api/assets/'+encodeURIComponent(id);
@@ -169,7 +169,7 @@ export function AnimationV2Editor({sceneId,shot,format,view,visible,audioVersion
   const cues=setup.poses.find(p=>p.target===actor?.id)?.cues??[];
   const mouthSources=actor?.kind==='Character'?record.composition.layers.filter(l=>!l.visible&&l.kind===actor.kind&&l.identityId===actor.identityId):[];
   const recordedVoice=record.sound?.tracks.find(t=>t.slot==='voice');
-  const speakers=generatedDialogueSpeakers(record.sound);
+  const speakers=timedDialogueSpeakers(record.sound);
   const lip=mouths.find(m=>m.target===actor?.id);
   const missingTiming=mouths.filter(m=>!hasMouthTiming(record.sound,m.speaker));
   const changeMouth=(next?:LipSync)=>{
@@ -236,8 +236,8 @@ export function AnimationV2Editor({sceneId,shot,format,view,visible,audioVersion
         {cues.map(c=><div className="inline" key={c.time}><button onClick={()=>moveClock(c.time)}>{fmt(c.time)}s · {record.composition.layers.find(l=>l.id===c.source)?.title??'Missing pose artwork'}</button>
           <button onClick={()=>editCues(cues.filter(x=>x.time!==c.time))} aria-label={'Remove pose change at '+fmt(c.time)+' seconds'}>Remove pose cue</button></div>)}
         {actor.kind==='Character'&&<details className="soft-details"><summary>Prepared mouth lip sync</summary>
-          <p className="muted">Select each visible closed-mouth layer, choose a hidden image, and assign its speech source. {mouths.length} of {maxMouthBindings} mouths linked. Imported recordings do not automatically get phonemes.</p>
-          {!hasMouthTiming(record.sound)&&!speakers.length&&<p>No generated speech timing is available for this scene.</p>}
+          <p className="muted">Select each visible closed-mouth layer, choose a hidden image, and assign its speech source. {mouths.length} of {maxMouthBindings} mouths linked. For imported dialogue, use Analyze mouth movement in Voice & Audio first. Imported timing opens and closes the mouth using audio levels, not phonemes.</p>
+          {!hasMouthTiming(record.sound)&&!speakers.length&&<p>No speech timing is available for this scene.</p>}
           <label>Open-mouth image<select aria-label="Open-mouth image" value={lip?.open??''} disabled={!!cues.length||(!lip&&mouths.length>=maxMouthBindings)}
             onChange={e=>changeMouth(e.target.value?{target:actor.id,open:e.target.value,...(lip?.speaker?{speaker:lip.speaker}:{}),...(lip?.round&&lip.round!==e.target.value?{round:lip.round}:{})}:undefined)}>
             <option value="">Off</option>{mouthSources.map(l=><option key={l.id} value={l.id}>{l.title}</option>)}</select></label>

@@ -48,6 +48,16 @@ export function DialogueEditor({scene,sound,seconds,limited,job,refresh}:{scene:
     }catch(e){setError(e instanceof Error?e.message:'Could not start local speech.');}
     finally{setPending('');refresh();}
   }
+  async function analyze(){
+    if(!chosen||chosen.voice||chosen.activityReady||limited||pending)return;
+    setMessage('');setError('');setPending('Starting local analysis');
+    try{
+      const r=await request<{id?:string;reused?:boolean}>('/scenes/'+scene+'/sound/analyze-dialogue',{asset_id:chosen.asset_id});
+      if(r.id)setStarted(r.id);
+      setMessage(r.reused?'Mouth timing already exists.':'Local analysis started. Follow its progress in Jobs.');
+    }catch(e){setError(e instanceof Error?e.message:'Could not start local analysis.');}
+    finally{setPending('');refresh();}
+  }
   const outOfScene=clips.some(c=>c.start+dialogueLength(c)>max+1e-7);
   return <details className="soft-details"><summary>Dialogue clips</summary><div className="form">
     <p className="muted">Import separate recordings for each speaker. Place clips on one lane without overlaps. The original narration stays available; when both lanes have audio, they share the voice gain.</p>
@@ -85,6 +95,11 @@ export function DialogueEditor({scene,sound,seconds,limited,job,refresh}:{scene:
       }}>Add dialogue clip</button>
     </div>
     {chosen&&<audio controls preload="none" aria-label="Audition selected dialogue recording" src={'/api/assets/'+chosen.asset_id}/>}
+    {chosen&&!chosen.voice&&<div className="inline">
+      <button type="button" disabled={limited||!!pending||chosen.activityReady} onClick={()=>void analyze()}>Analyze mouth movement</button>
+      <span className="muted" role="status">{chosen.activityReady?'Mouth timing ready. Assign this speaker in Character Animation.':'Analyzes volume locally for open/closed mouth movement. Use a clean voice recording.'}</span>
+    </div>}
+    {job?.id===started&&job?.state==='failed'&&<p role="alert">{job.detail||'The local audio job failed.'}</p>}
     {job?.id===started&&job?.state==='running'&&<Progress label={job.stage||'Generating local dialogue'}/>}
     {pending&&<Progress label={pending} done={progress?.done} total={progress?.total}/>}
     {error&&<p className="error" role="alert">{error}</p>}

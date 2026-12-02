@@ -317,10 +317,10 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     if(method==='GET'&&p==='/api/sound/voices')return reply(res,200,{voices:await installedVoices()});
     const audioUpload=idRoute('scenes','/sound/import/(voice|bed|effect|dialogue)').exec(p);
     if(method==='POST'&&audioUpload)return receive(req,res,audioUpload[1],url,audioUpload[2]);
-    const soundAction=idRoute('scenes','/sound/(save|synthesize|remove|captions|dialogue)').exec(p);
+    const soundAction=idRoute('scenes','/sound/(save|synthesize|remove|captions|dialogue|analyze-dialogue)').exec(p);
     if(method==='POST'&&soundAction){
       const [,id,op]=soundAction,b=await jsonBody(req,op==='captions'?80_000:16_384);
-      return reply(res,op==='synthesize'?202:200,op==='save'?sound.save(id,b):op==='remove'?sound.remove(id,b.slot):op==='captions'?sound.saveCaptions(id,b):op==='dialogue'?sound.saveDialogue(id,b):sound.synth(id,b));
+      return reply(res,['synthesize','analyze-dialogue'].includes(op)?202:200,op==='save'?sound.save(id,b):op==='remove'?sound.remove(id,b.slot):op==='captions'?sound.saveCaptions(id,b):op==='dialogue'?sound.saveDialogue(id,b):op==='analyze-dialogue'?sound.analyze(id,b):sound.synth(id,b));
     }
     const moving=idRoute('scenes','/motion/(save|approve)').exec(p);
     if(method==='POST'&&moving){
