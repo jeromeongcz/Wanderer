@@ -77,7 +77,7 @@ export function ImageGenSettingsPanel({settings,refresh}:{settings:ImageGenSetti
       <div className="line"><h3>System check</h3><button type="button" disabled={!!busy} onClick={()=>void check('Checking ComfyUI')}><RefreshCw size={15}/> Re-check</button></div>
       <p className="muted">What Wanderer found in your ComfyUI. Required items are needed to generate; optional items unlock more features. Wanderer never downloads anything.</p>
       {!status?<p className="muted">Checking…</p>:!ok?<p className="message error">{status.connection.error} Start ComfyUI, then press Re-check.</p>:
-      <ul className="model-list">{status.system.map(s=><li key={s.id}>
+      <ul className="model-list">{(status.system??[]).map(s=><li key={s.id}>
         <span className={'pill '+(s.ok?'good':s.need==='required'?'bad':'neutral')}>{s.ok?'Ready':s.need==='required'?'Missing':'Not set up'}</span>
         <div><strong>{s.label}</strong><small className="muted">{s.need}</small><small>{s.detail}</small></div></li>)}</ul>}
     </aside>    </div>
