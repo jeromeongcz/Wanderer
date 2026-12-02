@@ -1,5 +1,5 @@
 import { bound } from './motion.ts';
-import { mouthAt } from './sound.ts';
+import { audioSourceTime,mixedCaptionAt,mouthAt } from './sound.ts';
 import type { SceneSound } from './sound.ts';
 type C=CanvasRenderingContext2D;
 const tau=Math.PI*2;
@@ -16,8 +16,8 @@ function path(c:C,commands:string,fill:string|CanvasGradient,stroke?:string){
 export function drawSpeaker(c:C,w:number,h:number,state:SceneSound,t:number){
   const voice=state.tracks.find(x=>x.slot==='voice');
   if(!state.spec.speaker||!voice?.phones.length)return;
-  const q=t-state.spec.voiceOffset;
-  const {open,width}=mouthAt(voice.phones,q);
+  const q=audioSourceTime(state.spec,'voice',t,voice.duration);
+  const {open,width}=q===null?{open:0,width:1}:mouthAt(voice.phones,q);
   const blink=Math.max(...[.45,2.18,4,7,9].map(s=>Math.exp(-Math.pow((t-s)/.082,2))));
   c.save();
   c.translate(w*.29,h*.51);
@@ -88,16 +88,14 @@ export function drawEffects(c:C,w:number,h:number,state:SceneSound|undefined,t:n
     c.restore();
   }
   if(s.captions){
-    const voice=state.tracks.find(x=>x.slot==='voice');
-    const q=t-s.voiceOffset;
-    const cue=voice?.captions.find(x=>q>=x.start&&q<x.end);
-    if(cue){
+    const caption=mixedCaptionAt(state,t);
+    if(caption){
       c.save();
       const size=Math.round(Math.min(w*.046,h*.063)),y=h*.88;
       c.font=`600 ${size}px system-ui,sans-serif`;c.textAlign='center';c.textBaseline='middle';
-      const width=Math.min(w*.92,c.measureText(cue.text).width+size*1.25);
+      const width=Math.min(w*.92,c.measureText(caption).width+size*1.25);
       c.fillStyle='#10151cad';c.beginPath();c.roundRect((w-width)/2,y-size*.85,width,size*1.7,size*.25);c.fill();
-      c.fillStyle='#fff6e9';c.fillText(cue.text,w/2,y,width-size*.6);c.restore();
+      c.fillStyle='#fff6e9';c.fillText(caption,w/2,y,width-size*.6);c.restore();
     }
   }
 }

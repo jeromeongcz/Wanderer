@@ -3,7 +3,8 @@ import { ArrowRight, Check, Copy, Play, Pause, Plus, Redo2, Undo2 } from 'lucide
 import { request } from './api.ts';
 import { Progress } from './progress.tsx';
 import { actions, bound, cameras, defaultTrack, entrances, inspectMotion, motionDefault } from '../shared/motion.ts';
-import { duckByVoice } from '../shared/sound.ts';
+import {useDialoguePlayback} from './dialogue-playback.ts';
+import { audioSourceTime,duckByVoice,voiceBusGain } from '../shared/sound.ts';
 import type { SceneSound, Slot } from '../shared/sound.ts';
 import { drawMotion } from '../shared/draw-motion.ts';
 import type { MotionRecord, MotionSpec, MotionTrack } from '../shared/motion.ts';
@@ -53,6 +54,7 @@ export function MotionEditor({project,scene,asset,library,links,saved,sound,refr
   const [assets,setAssets]=useState<FrameAssets>();
   const canvas=useRef<HTMLCanvasElement>(null);
   const clock=useRef(time);
+  const syncDialogue=useDialoguePlayback(sound);
   const audio=useRef(new Map<Slot,HTMLAudioElement>());
   const warned=useRef(false);
   const dragging=useRef<{pointer:number;dx:number;dy:number}|null>(null);
@@ -91,16 +93,16 @@ export function MotionEditor({project,scene,asset,library,links,saved,sound,refr
   },[sound?.tracks.map(t=>t.asset_id).join(',')]);
 
   function sync(t:number,go:boolean){
+    syncDialogue(t,go);
     if(!sound)return;
     const voice=sound.tracks.find(x=>x.slot==='voice');
     const voiceElement=audio.current.get('voice');
     const known=voice&&voice.duration===null&&voiceElement&&Number.isFinite(voiceElement.duration)?{...voice,duration:voiceElement.duration}:voice;
     for(const [slot,player] of audio.current){
       if(!go){player.pause();continue;}
-      const seek=t-(slot==='voice'?sound.spec.voiceOffset:0);
-      const active=seek>=0&&(!Number.isFinite(player.duration)||seek<player.duration-.01);
-      if(!active){player.pause();continue;}
-      const v=slot==='voice'?sound.spec.voiceGain:slot==='bed'?sound.spec.bedGain*duckByVoice(sound.spec,known,t):sound.spec.effectGain;
+      const seek=audioSourceTime(sound.spec,slot,t,Number.isFinite(player.duration)?player.duration:undefined);
+      if(seek===null){player.pause();continue;}
+      const v=slot==='voice'?voiceBusGain(sound):slot==='bed'?sound.spec.bedGain*duckByVoice(sound.spec,known,t):sound.spec.effectGain;
       player.volume=bound(v);
       if(player.readyState>=1&&Math.abs(player.currentTime-seek)>.13)player.currentTime=seek;
       if(player.paused)void player.play().catch(()=>{

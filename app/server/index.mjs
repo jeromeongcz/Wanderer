@@ -1,3 +1,4 @@
+import { createAnimationV2 } from './animation-v2.mjs';
 import { createServer } from 'node:http';
 import { createReadStream } from 'node:fs';
 import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
@@ -7,8 +8,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createStore } from './store.mjs';
 import { createSeries } from './series.mjs';
 import { createTimeline } from './timeline.mjs';
+import { probe } from './export/native.mjs';
 import { createExporter } from './export/engine.mjs';
-import { createSound } from './audio/engine.mjs';
+import { createSound,installedVoices } from './audio/engine.mjs';
 import { slots } from '../shared/sound.ts';
 import { createMotion } from './motion.mjs';
 import { createArtwork } from './artwork/library.mjs';
@@ -102,9 +104,10 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
   const publishKits=createPublish({store,publish});
   const requirements=createRequirements({store,publish,artwork});
   const visualProduction=createVisualProduction({store,publish,creative,artwork,requirements});
-  const gates=createGates({store,publish,creative,motion,timeline,visualProduction});
+  const animationV2=createAnimationV2({store,publish,creative,visualProduction,sound});
+  const gates=createGates({store,publish,creative,motion,timeline,visualProduction,animationV2});
   const heavyLock=createHeavyLock({store});
-  const exporter=await createExporter({store,dir,media,publish,motion,sound,creative,timeline,renderer,lock:heavyLock});
+  const exporter=await createExporter({store,dir,media,publish,motion,sound,creative,timeline,animationV2,renderer,lock:heavyLock});
   const imagegen=createImageGen({store,media,publish,lock:heavyLock,requirements,exporter,clientOptions:imagegenClient});
   const getJob = id => get('SELECT * FROM jobs WHERE id=?',id);
   const bootstrap = () => {
@@ -127,7 +130,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
 
   async function receive(req,res,sceneId,url,slot=null,libraryDraft=false) {
     const scene = expect(get('SELECT * FROM scenes WHERE id=?',sceneId),'Scene');
-    if(slot!==null)member(slot,slots,'sound track');
+    if(slot!==null)member(slot,[...slots,'dialogue'],'sound track');
     const mime = member(req.headers['content-type'],slot?['audio/wav','audio/mpeg']:libraryDraft?allowed.filter(x=>x.startsWith('image/')):allowed,'media type');
     const role=libraryDraft?member(url.searchParams.get('role'),['Background','Character','Object','Foreground layer','Reference sheet','Expression sheet','Action sheet','Other'],'library role'):null;
     const license=libraryDraft?required(url.searchParams.get('rights'),200,'rights note'):null;
@@ -155,7 +158,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
         if(libraryDraft)run('INSERT INTO artwork_job_meta VALUES (?)',job);
       });
     }
-    const active = { cancelled:false, req };
+    const active = { cancelled:false, req, probe:slot==='dialogue'?new AbortController():null };
     uploads.set(job,active);
     publish();
     const asset = randomUUID(), saved = join(media,asset);
@@ -184,6 +187,16 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       await fh.sync(); await fh.close(); fh=undefined;
       await rename(tmp,saved);
       if (active.cancelled) throw new Fault(409,'Import cancelled.');
+      let dialogueDuration=null;
+      if(slot==='dialogue'){
+        run("UPDATE jobs SET stage='Reading audio timing',updated=? WHERE id=?",Date.now(),job);publish();
+        const meta=await probe(saved,active.probe?.signal).catch(()=>{throw new Fault(415,'Could not read dialogue audio. Check the WAV or MP3 file and local FFprobe.');});
+        const track=meta.streams?.find(x=>x.codec_type==='audio');
+        dialogueDuration=Number(track?.duration??meta.format?.duration);
+        if(!track||!Number.isFinite(dialogueDuration)||dialogueDuration<.03||dialogueDuration>600)
+          throw new Fault(415,'Dialogue recordings must contain 0.03–600 seconds of readable audio.');
+      }
+      if(active.cancelled)throw new Fault(409,'Import cancelled.');
       const digest=hash?.digest('hex');
       let reused=null;
       tx(() => {
@@ -201,7 +214,8 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
           return;
         }
         run('INSERT INTO assets VALUES (?,?,?,?,?,?)',asset,scene.id,name,mime,size,now);
-        if(slot)sound.writeTrack(scene.id,slot,asset);
+        if(slot==='dialogue')sound.writeDialogueSource(scene.id,asset,dialogueDuration);
+        else if(slot)sound.writeTrack(scene.id,slot,asset);
         else run('UPDATE scenes SET asset_id=? WHERE id=?',asset,scene.id);
         run('UPDATE projects SET updated=? WHERE id=?',now,scene.project_id);
         run("UPDATE jobs SET state='completed',stage='Saved',done=?,updated=? WHERE id=?",size,now,job);
@@ -300,12 +314,13 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     const exported=idRoute('exports','/(mp4|srt)').exec(p);
     if(['GET','HEAD'].includes(method)&&exported)
       return rangeResponse(req,res,exporter.file(exported[1],exported[2]),exported[2]==='mp4'?'video/mp4':'text/plain; charset=utf-8');
-    const audioUpload=idRoute('scenes','/sound/import/(voice|bed|effect)').exec(p);
+    if(method==='GET'&&p==='/api/sound/voices')return reply(res,200,{voices:await installedVoices()});
+    const audioUpload=idRoute('scenes','/sound/import/(voice|bed|effect|dialogue)').exec(p);
     if(method==='POST'&&audioUpload)return receive(req,res,audioUpload[1],url,audioUpload[2]);
-    const soundAction=idRoute('scenes','/sound/(save|synthesize|remove)').exec(p);
+    const soundAction=idRoute('scenes','/sound/(save|synthesize|remove|captions|dialogue|analyze-dialogue)').exec(p);
     if(method==='POST'&&soundAction){
-      const [,id,op]=soundAction,b=await jsonBody(req);
-      return reply(res,op==='synthesize'?202:200,op==='save'?sound.save(id,b):op==='remove'?sound.remove(id,b.slot):sound.synth(id,b));
+      const [,id,op]=soundAction,b=await jsonBody(req,op==='captions'?80_000:16_384);
+      return reply(res,['synthesize','analyze-dialogue'].includes(op)?202:200,op==='save'?sound.save(id,b):op==='remove'?sound.remove(id,b.slot):op==='captions'?sound.saveCaptions(id,b):op==='dialogue'?sound.saveDialogue(id,b):op==='analyze-dialogue'?sound.analyze(id,b):sound.synth(id,b));
     }
     const moving=idRoute('scenes','/motion/(save|approve)').exec(p);
     if(method==='POST'&&moving){
@@ -319,6 +334,12 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       if(body.op==='assign')return reply(res,200,visualProduction.assign(id,body));
       if(body.op==='sync')return reply(res,200,visualProduction.sync(id,body));
       throw new Fault(400,'Choose an asset action.');
+    }
+    const animation=idRoute('scenes','/animation-v2').exec(p);
+    if(animation&&method==='GET')return reply(res,200,animationV2.read(animation[1],url.searchParams.get('shot')??'scene'));
+    if(animation&&method==='POST'){
+      const b=await jsonBody(req,256_000);
+      return reply(res,200,animationV2.save(animation[1],b.shot??'scene',b));
     }
     const composition=idRoute('scenes','/visual-composition').exec(p);
     if(composition&&method==='GET'){
@@ -461,6 +482,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       const active=uploads.get(match[1]);
       if (!active || getJob(match[1])?.state!=='running') throw new Fault(409,'This import is no longer running.');
       active.cancelled=true;
+      active.probe?.abort();
       active.req.destroy();
       return reply(res,202,{});
     }
@@ -529,7 +551,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     close: async () => {
       closing=true;
       for (const res of streams) res.end();
-      for (const active of uploads.values()) active.req.destroy();
+      for (const active of uploads.values()){active.probe?.abort();active.req.destroy();}
       await new Promise((ok,fail)=>server.close(err=>err?fail(err):ok()));
       await Promise.all([creative.close(),artwork.close(),sound.close(),imagegen.close(),exporter.close()]);
       while (uploads.size) await new Promise(ok=>setTimeout(ok,10));
