@@ -125,7 +125,7 @@ test('Animagine is used for characters by default, with its own sampler settings
   assert.deepEqual([jobs[0].workflow[4].inputs.width,jobs[0].workflow[4].inputs.height],[768,1344]);
   assert.deepEqual(jobs.map(j=>j.workflow[5].inputs.seed),[100,101]);
   const {results}=(await f.state()).imagegen;
-  assert.equal(results.length,2);assert.ok(results.every(x=>x.meta.flags.includes('Has a background (not transparent)')),'characters are flagged: no transparency yet');
+  assert.equal(results.length,2);assert.ok(results.every(x=>x.meta.flags.some(f=>/background/i.test(f))),'characters without a transparent background are flagged');
 });
 
 test('cancel stops only Wanderer’s own job through the targeted endpoint and never the global interrupt',async t=>{
@@ -213,6 +213,16 @@ test('a character on a wide project is still generated portrait',async t=>{
   assert.deepEqual([p.body.width,p.body.height],[576,1024]);
   const bg=await f.post(`/scenes/${scene}/imagegen/prompt`,{kind:'background'});
   assert.deepEqual([bg.body.width,bg.body.height],[1024,576]);
+});
+
+test('the picture shape can be chosen, and the size follows it',async t=>{
+  const f=await app(t);const {scene}=await sceneFor(f,'16:9');
+  const size=async body=>{const p=await f.post(`/scenes/${scene}/imagegen/prompt`,body);return [p.body.width,p.body.height];};
+  assert.deepEqual(await size({kind:'background',shape:'portrait'}),[576,1024]);
+  assert.deepEqual(await size({kind:'background',shape:'square',quality:'high'}),[1024,1024]);
+  assert.deepEqual(await size({kind:'character',shape:'landscape',quality:'high'}),[1344,768],'an explicit shape overrides the type');
+  assert.deepEqual(await size({kind:'character',shape:'auto'}),[576,1024]);
+  assert.equal((await f.post(`/scenes/${scene}/imagegen/prompt`,{shape:'wide'})).status,400);
 });
 
 test('prompts are prepared locally from the plan and the project size',async t=>{

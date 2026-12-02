@@ -3,7 +3,7 @@ import type { FormEvent, ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, Bell, Check, ChevronRight, CircleAlert, Clapperboard, Film, Folder, House,
   Cpu, Image, Layers, Menu, Palette, Plus, Settings as Gear, Sparkles, Upload, X } from 'lucide-react';
 import { accepted, request, upload } from './api.ts';
-import { Elapsed, JobProgress, Progress } from './progress.tsx';
+import { Elapsed, JobProgress, Progress, workOf } from './progress.tsx';
 import { SeriesStudio } from './series.tsx';
 import { TimelineEditor } from './timeline.tsx';
 import { ExportPanel } from './export.tsx';
@@ -192,6 +192,7 @@ export function Studio() {
   const asset=state.assets.find(a=>a.id===scene?.asset_id);
   const byScene=(s:Scene)=>state.assets.find(a=>a.id===s.asset_id);
   const running=state.jobs.filter(j=>j.state==='running');
+  const work=workOf(pending,running);
   const projectJobs=state.jobs.filter(j=>j.project_id===project?.id||scenes.some(s=>s.id===j.scene_id));
   const activeAI=running.find(j=>j.route);
   const activeRoute=activeAI?.route;
@@ -268,7 +269,6 @@ export function Studio() {
       <button className="icon menu" onClick={()=>setLook({...look,sidebar:!look.sidebar})} aria-label="Toggle sidebar"><Menu size={18}/></button>
       <button className="brand" onClick={()=>goto('Home')}><Sparkles className="star" size={28}/><span><b>Wanderer</b><small>AI Cinematic Studio</small></span></button>
       <div className="header-actions">
-        {pending?<span className="header-busy"><Progress label={pending}/></span>:running.length===1&&running[0]&&<span className="header-busy"><JobProgress job={running[0]}/></span>}
         <div className="header-local-jobs">
           <span className={'local-pill local'+(online?'':' off')} title={online?'Local workspace connected':'Local workspace disconnected'}>
             <i className="status-dot active" aria-hidden="true"/> {online?'Local':'Offline'}
@@ -344,7 +344,7 @@ export function Studio() {
           <CreativePlanner key={project.id} project={project} document={state.creative[project.id]} routes={state.aiRoutes}
             limits={state.aiLimits} active={activeAI?.project_id===project.id?activeAI:undefined}
             online={online} dirtyNotes={dirty} refresh={()=>refresh.current()} openAI={()=>{goto('Settings');setSetting('ai');}}
-            setFormat={f=>update({format:f},'Saving aspect ratio')} onContinue={()=>{if(!pending)jump(1);}}
+            work={work} setFormat={f=>update({format:f},'Saving aspect ratio')} onContinue={()=>{if(!pending)jump(1);}}
             notes={<div className="form story-notes">
               <h3>Story and production notes</h3><p>Describe the idea. Your notes feed the plan.</p>
               {state.series.some(s=>s.episodes.some(e=>e.project_id===project.id))&&<small>Series-linked: an explicit AI draft request includes selected Bible details and approved earlier episodes, never media files.</small>}
@@ -413,12 +413,12 @@ export function Studio() {
             globalBusy={!online} refresh={()=>refresh.current()} timelineVersion={state.timelines[project.id]?.version} previewOnly={project.step===2}/>}
           {project.step===3&&<PublishKitPanel key={project.id} project={project} scenes={scenes} assets={state.assets} saved={state.publish[project.id]}
             plan={state.creative[project.id]} exports={state.exports} refresh={()=>refresh.current()}/>}
-          {project.step===1&&<StepBar icon={Film} step={2} title="Visuals & Animation"
+          {project.step===1&&<StepBar icon={Film} step={2} title="Visuals & Animation" work={work}
             status={scenes.length?`${readyScenes} of ${scenes.length} scene${scenes.length===1?'':'s'} ready`:'No scenes yet'}
             back={{label:'Creative Studio',onClick:()=>jump(0)}}
             actions={<button type="button" className="plan-bar-save" disabled={!scene||!!busyScene||!!transfer||!online} title={scene?'Import a picture or clip for the selected scene':'Select a scene first'} onClick={()=>choose(scene)}><Upload size={15}/> Import Preview</button>}
             next={{label:'Continue to Compose and Refine',onClick:()=>jump(2),disabled:!!pending||!online||!canOpen(2),title:canOpen(2)?undefined:gateMessages[1]}}/>}
-          {project.step===2&&<StepBar icon={Layers} step={3} title="Compose and Refine"
+          {project.step===2&&<StepBar icon={Layers} step={3} title="Compose and Refine" work={work}
             status={gate.compose?'Composition approved':`${scenes.length} scene${scenes.length===1?'':'s'} · not approved yet`}
             back={{label:'Visuals & Animation',onClick:()=>jump(1)}}
             next={{label:'Continue to Export & Publish',onClick:()=>jump(3),disabled:!!pending||!online||!canOpen(3),title:canOpen(3)?undefined:gateMessages[2]}}>

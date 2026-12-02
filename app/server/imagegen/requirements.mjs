@@ -3,7 +3,7 @@ import { ImageGenError } from './comfyui.mjs';
 import { modelIds } from './workflow.mjs';
 
 const kinds=['background','character','object'];
-const roleOf={background:'Background',character:'Character',object:'Other'};
+const roleOf={background:'Background',character:'Character',object:'Object'};
 const err=(status,message,code)=>new ImageGenError(status,message,code);
 const text=(value,max,name,{empty=false}={})=>{
   if(typeof value!=='string'||value.length>max||value.includes('\x00')||(!empty&&!value.trim()))throw err(400,`${name} must be text of at most ${max} characters.`);
@@ -116,6 +116,16 @@ export function createRequirements({store,publish,artwork}){
     });
     publish();return {id};
   }
+  /** Adds an existing generated image (for example one made in the Scene picture tab) to this asset's candidates. */
+  function adopt(id,body){
+    const row=one(id);
+    const result=get("SELECT * FROM imagegen_results WHERE id=? AND state!='discarded'",body.resultId);
+    if(!result||result.project_id!==row.project_id)throw err(404,'Choose one of this project’s generated images.');
+    const owner=result.requirement_id?get('SELECT chosen_asset_id FROM asset_requirements WHERE id=?',result.requirement_id):null;
+    if(owner?.chosen_asset_id===result.id)throw err(409,'That image is the approved image of another asset.');
+    run('UPDATE imagegen_results SET requirement_id=? WHERE id=?',id,result.id);
+    publish();return one(id);
+  }
   function setError(id,message){run('UPDATE asset_requirements SET last_error=?,updated=? WHERE id=?',message,Date.now(),id);}
   /**
    * The user's approval of one generated image for an asset: it is saved to the library as an approved item (Background, Character or Other),
@@ -133,9 +143,9 @@ export function createRequirements({store,publish,artwork}){
     tx(()=>{
       if(row.library_id&&row.library_id!==entry.id)for(const sceneId of row.scenes)run('DELETE FROM artwork_layers WHERE scene_id=? AND item_id=?',sceneId,row.library_id);
       run('UPDATE asset_requirements SET chosen_asset_id=?,library_id=?,last_error=NULL,updated=? WHERE id=?',result.id,entry.id,Date.now(),id);
-      if(row.kind==='character')for(const sceneId of row.scenes)run('INSERT OR IGNORE INTO artwork_layers VALUES (?,?)',sceneId,entry.id);
+      if(row.kind==='character'||row.kind==='object')for(const sceneId of row.scenes)run('INSERT OR IGNORE INTO artwork_layers VALUES (?,?)',sceneId,entry.id);
     });
     publish();return {id,libraryId:entry.id,linkedScenes:row.kind==='character'?row.scenes.length:0};
   }
-  return {list,one,sync,add,update,remove,approve,setError,roleOf};
+  return {list,one,sync,add,update,remove,approve,adopt,setError,roleOf};
 }

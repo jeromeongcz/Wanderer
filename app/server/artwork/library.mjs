@@ -8,7 +8,7 @@ import { presets } from './raster.mjs';
 
 const err=(status,message)=>new CreativeError(status,message);
 const pngWorker=new URL('./raster.mjs',import.meta.url);
-const roles=['Background','Character','Foreground layer','Reference sheet','Expression sheet','Action sheet','Motion clip','Other'];
+const roles=['Background','Character','Object','Foreground layer','Reference sheet','Expression sheet','Action sheet','Motion clip','Other'];
 const sizes={'16:9':[960,540],'9:16':[540,960],'1:1':[720,720]};
 const plain=(v,max,field)=>{
   if(typeof v!=='string'||!v.trim()||v.length>max||/[\x00-\x1f]/.test(v))throw err(400,'Enter '+field+'.');
@@ -140,7 +140,7 @@ export function createArtwork({store,media,publish}){
     const s=scene(sceneId),v=entry(id);
     if(!v.approved)throw err(409,'Approve the library asset before reusing it.');
     const a=asset(v.asset_id);
-    if(['Character','Foreground layer','Reference sheet','Expression sheet','Action sheet'].includes(v.role)){
+    if(['Character','Object','Foreground layer','Reference sheet','Expression sheet','Action sheet'].includes(v.role)){
       run('INSERT OR IGNORE INTO artwork_layers VALUES (?,?)',s.id,v.id);
       publish();return {reused:true,linked:true};
     }

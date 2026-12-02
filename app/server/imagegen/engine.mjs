@@ -3,6 +3,8 @@ import { open, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createComfyClient, ImageGenError, loopbackUrl } from './comfyui.mjs';
 import { validatePng, ImageError } from './png.mjs';
+import { removeBackground as matte } from './matte.mjs';
+import { readFile } from 'node:fs/promises';
 import { buildPrompts, buildWorkflow, dimensions, modelIds, models, samplers, schedulers } from './workflow.mjs';
 
 const kinds=['background','character','object'];
@@ -70,6 +72,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
   function averages(){
     const out={};
     for(const r of results().slice(0,60)){
+      if(r.meta.matteOf)continue; // a background-removed copy took no generation time
       const key=`${r.meta.model}:${r.meta.quality}`;
       (out[key]??=[]).push(r.meta.seconds);
     }
@@ -132,7 +135,8 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     const shot=link&&draft?.scenes[link.position];
     const cast=shot?.characters.map(n=>draft.characters.find(c=>c.name===n)).filter(Boolean)??[];
     const setting=draft?.environments.find(e=>e.name===shot?.environment);
-    const [width,height]=dimensions(quality,project.format,kind);
+    let width,height;
+    try{[width,height]=dimensions(quality,project.format,kind,body.shape??'auto');}catch(e){throw err(400,e.message);}
     const text=buildPrompts(model,{kind,art:shot?.art??'',shot:shot?.shot??'',environment:setting?.description??project.premise??scene.title,
       characters:cast.length?cast:[{name:scene.title,description:scene.title}],style:config.style??''});
     return {model,kind,quality,width,height,...text};
@@ -153,8 +157,9 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     const count=body.count===undefined?1:number(body.count,1,4,'Image count',true);
     const seed=body.seed===undefined||body.seed===null?randomInt(1,2**32):number(body.seed,0,2**32-1,'Seed',true);
     const sampling=checkSampling({...s.models[model],...(body.sampling??{})},models[model].label);
-    const [width,height]=dimensions(quality,project.format,kind);
-    return {scene,project,item:{sceneId:scene.id,requirementId:null,name:null,model,kind,quality,positive,negative,count,seed,width,height,...sampling}};
+    let width,height;
+    try{[width,height]=dimensions(quality,project.format,kind,body.shape??'auto');}catch(e){throw err(400,e.message);}
+    return {scene,project,item:{sceneId:scene.id,requirementId:null,name:null,model,kind,quality,positive,negative,count,seed,width,height,transparent:body.transparent===undefined?kind!=='background':!!body.transparent,...sampling}};
   }
 
   // ---- the project's asset list: batch planning ----
@@ -169,13 +174,13 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       characters:r.kind==='character'?[{name:r.name,description:r.description||r.name}]:[],style:config.style??''});
     return {positive:r.prompt??built.positive,negative:r.negative??built.negative};
   }
-  function itemFor(r,{quality,count,project,s}){
+  function itemFor(r,{quality,count,project,s,transparent}){
     const model=r.model??s.roleDefaults[r.kind];
     const scenes=all('SELECT id FROM scenes WHERE project_id=? ORDER BY created,rowid',project.id).map(x=>x.id);
     const sceneId=r.scenes.find(id=>scenes.includes(id))??scenes[0];
     if(!sceneId)throw err(409,'Add a scene first. Generated images are saved to a scene.','no_scene');
     const [width,height]=dimensions(quality,project.format,r.kind);
-    return {sceneId,requirementId:r.id,name:r.name,model,kind:r.kind,quality,count,seed:randomInt(1,2**32),width,height,
+    return {sceneId,requirementId:r.id,name:r.name,model,kind:r.kind,quality,count,transparent:transparent??r.kind!=='background',seed:randomInt(1,2**32),width,height,
       ...requirementPrompt(r,model,project),...checkSampling(s.models[model],models[model].label)};
   }
   /** What a batch would generate: items grouped by model (so each ~7 GB checkpoint loads once), the image count and a measured time estimate. */
@@ -199,7 +204,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       chosen=rows.filter(r=>!hasImages(r)&&(r.required||body.includeOptional===true));
     }else throw err(400,'Choose selected, scene or missing assets.');
     if(!chosen.length)throw err(409,'Nothing to generate: every asset already has images.','nothing');
-    const items=chosen.map(r=>itemFor(r,{quality,count,project,s})).sort((a,b)=>modelIds.indexOf(a.model)-modelIds.indexOf(b.model));
+    const items=chosen.map(r=>itemFor(r,{quality,count,project,s,transparent:body.transparent===undefined?undefined:!!body.transparent})).sort((a,b)=>modelIds.indexOf(a.model)-modelIds.indexOf(b.model));
     const byModel={};for(const i of items)byModel[i.model]=(byModel[i.model]??0)+i.count;
     const avg=averages();
     const known=Object.keys(byModel).every(m=>avg[`${m}:${quality}`]!==undefined);
@@ -235,6 +240,15 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         if(item.requirementId)requirements?.setError(item.requirementId,null);
       });
     }catch(e){await rm(file,{force:true}).catch(()=>{});throw e;}
+    // Characters and objects are made on a plain backdrop; by default a transparent copy is made right away. The original is kept.
+    if(item.transparent&&item.kind!=='background'&&!info.alpha){
+      try{await removeBackground(key);}
+      catch(e){
+        if(!(e instanceof ImageGenError))throw e;
+        const row=get('SELECT meta FROM imagegen_results WHERE id=?',key),m=JSON.parse(row.meta);
+        run('UPDATE imagegen_results SET meta=? WHERE id=?',JSON.stringify({...m,flags:[...m.flags.filter(f=>!/Has a background/.test(f)),'Background could not be removed automatically']}),key);
+      }
+    }
     return key;
   }
   // Failures of one image (a bad render, a rejected workflow) are recorded on that asset and the batch carries on.
@@ -307,7 +321,8 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         if(closing)return; // graceful shutdown: leave the job running so it can be reattached on restart
         const stopped=controller.signal.aborted;
         let detail=stopped?(saved?`Cancelled. ${saved} image${saved===1?'':'s'} already saved ${saved===1?'was':'were'} kept.`:'Cancelled. Nothing was changed.'):
-          e instanceof ImageGenError||e instanceof ImageError?e.message:'Image generation failed. Nothing was replaced.';
+          e instanceof ImageGenError||e instanceof ImageError?e.message:`Image generation failed unexpectedly (${String(e?.message??e).slice(0,140)}). Nothing was replaced.`;
+        if(!stopped&&!(e instanceof ImageGenError||e instanceof ImageError))console.error('[imagegen] unexpected failure:',e);
         if(stopped&&task.promptId){
           const r=await comfy.cancel(task.promptId).catch(()=>({confirmed:false}));
           if(!r.confirmed)detail='Cancelled in Wanderer, but ComfyUI may still be finishing this image. Cancel it in ComfyUI if needed.';
@@ -423,11 +438,56 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     const r=get("SELECT * FROM imagegen_results WHERE id=? AND state!='discarded'",resultId);
     if(!r)throw err(404,'Generated image not found.');
     tx(()=>{
+      const before=get('SELECT asset_id FROM scenes WHERE id=?',r.scene_id)?.asset_id??null;
+      const meta=JSON.parse(r.meta);
+      // Remember what the scene showed before, so "Stop using" can put it back.
+      if(before!==r.id)run('UPDATE imagegen_results SET meta=? WHERE id=?',JSON.stringify({...meta,previousAssetId:before}),r.id);
+      if(before&&before!==r.id)run("UPDATE imagegen_results SET state='candidate' WHERE id=? AND state='used'",before);
       run('UPDATE scenes SET asset_id=? WHERE id=?',r.id,r.scene_id);
       run("UPDATE imagegen_results SET state='used' WHERE id=?",r.id);
       run('UPDATE projects SET updated=? WHERE id=?',Date.now(),r.project_id);
     });
     publish();return {id:r.id};
+  }
+  /** Stops using an image as the scene picture. The scene goes back to what it showed before, or to no picture. The image is kept. */
+  function unuse(resultId){
+    const r=get("SELECT * FROM imagegen_results WHERE id=? AND state='used'",resultId);
+    if(!r)throw err(404,'This image is not the scene picture.');
+    const meta=JSON.parse(r.meta);
+    tx(()=>{
+      const prev=meta.previousAssetId&&get('SELECT id FROM assets WHERE id=?',meta.previousAssetId)?meta.previousAssetId:null;
+      if(get('SELECT id FROM scenes WHERE id=? AND asset_id=?',r.scene_id,r.id))run('UPDATE scenes SET asset_id=? WHERE id=?',prev,r.scene_id);
+      if(prev)run("UPDATE imagegen_results SET state='used' WHERE id=? AND state='candidate'",prev);
+      run("UPDATE imagegen_results SET state='candidate' WHERE id=?",r.id);
+      run('UPDATE projects SET updated=? WHERE id=?',Date.now(),r.project_id);
+    });
+    publish();return {id:r.id};
+  }
+  /** A transparent copy of a generated image. The original stays; the copy is a new draft on the same asset. */
+  async function removeBackground(resultId){
+    const r=get("SELECT * FROM imagegen_results WHERE id=? AND state!='discarded'",resultId);
+    if(!r)throw err(404,'Generated image not found.');
+    const meta=JSON.parse(r.meta);
+    if(meta.alpha)throw err(409,'This image already has a transparent background.');
+    const existing=all("SELECT id,meta FROM imagegen_results WHERE scene_id=? AND state!='discarded'",r.scene_id).find(x=>JSON.parse(x.meta).matteOf===r.id);
+    if(existing)return {id:existing.id,reused:true};
+    let result;
+    try{result=matte(await readFile(join(media,r.id)));}
+    catch(e){if(e instanceof ImageError)throw err(422,e.message,'matte');throw e;}
+    const key=randomUUID(),file=join(media,key),staged=file+'.part';
+    const fd=await open(staged,'wx',0o600);
+    try{await fd.writeFile(result.png);await fd.sync();}finally{await fd.close();}
+    await rename(staged,file);
+    const next={...meta,alpha:true,flags:[],matteOf:r.id,seconds:0,rights:meta.rights};
+    try{
+      tx(()=>{
+        const now=Date.now(),asset=get('SELECT name FROM assets WHERE id=?',r.id);
+        run('INSERT INTO assets VALUES (?,?,?,?,?,?)',key,r.scene_id,`${(asset?.name??'image').replace(/\.png$/,'')} no background.png`,'image/png',result.png.length,now);
+        run("INSERT INTO imagegen_results (id,job_id,scene_id,project_id,state,meta,created,requirement_id) VALUES (?,?,?,?,'candidate',?,?,?)",
+          key,r.job_id,r.scene_id,r.project_id,JSON.stringify(next),now,r.requirement_id??null);
+      });
+    }catch(e){await rm(file,{force:true}).catch(()=>{});throw e;}
+    publish();return {id:key,removed:Math.round(result.removed*100)};
   }
   function discard(resultId){
     const r=get("SELECT * FROM imagegen_results WHERE id=? AND state!='discarded'",resultId);
@@ -436,7 +496,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     run("UPDATE imagegen_results SET state='discarded' WHERE id=?",r.id);
     publish();return {id:r.id};
   }
-  return {status,saveSettings,settings,prompt,generate,batch,planBatch,recover,use,discard,results,jobIds,
+  return {status,saveSettings,settings,prompt,generate,batch,planBatch,recover,use,unuse,discard,removeBackground,results,jobIds,
     cancel(id){const t=active.get(id);if(!t)return false;t.controller.abort(err(409,'Cancelled.','cancelled'));return true;},
     async close(){closing=true;const tasks=[...active.values()];for(const t of tasks)t.controller.abort();await Promise.allSettled(tasks.map(t=>t.promise));},
   };

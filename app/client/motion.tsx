@@ -57,7 +57,9 @@ export function MotionEditor({project,scene,asset,library,links,saved,sound,refr
   const warned=useRef(false);
   const dragging=useRef<{pointer:number;dx:number;dy:number}|null>(null);
   const byId=library.filter(x=>links.some(l=>l.scene_id===scene.id&&l.item_id===x.id)&&x.approved&&x.mime.startsWith('image/'));
-  const cast=byId.filter(x=>x.role==='Character');
+  const cast=byId.filter(x=>x.role==='Character'||x.role==='Object');
+  const addable=library.filter(x=>!!x.approved&&x.mime.startsWith('image/')&&(x.role==='Character'||x.role==='Object')&&!cast.some(c=>c.id===x.id));
+  const [pick,setPick]=useState('');
   const foreground=byId.filter(x=>x.role==='Foreground layer');
   const fingerprint=JSON.stringify([asset?.id,cast.map(x=>x.id),foreground.map(x=>x.id)]);
   const dims=project.format==='9:16'?[420,746]:project.format==='1:1'?[600,600]:[800,450];
@@ -136,6 +138,41 @@ export function MotionEditor({project,scene,asset,library,links,saved,sound,refr
     }catch(e){setError(e instanceof Error?e.message:'Could not save motion.');}
     finally{setBusy('');}
   }
+  /** Links an approved library character or object to this scene, then gives it a motion track. */
+  async function addToScene(){
+    const entry=addable.find(x=>x.id===pick);
+    if(!entry)return;
+    setBusy('Adding to scene');setError('');
+    try{
+      await request('/scenes/'+scene.id+'/artwork/attach',{id:entry.id});
+      if(spec.tracks.length<6){
+        const id=crypto.randomUUID();
+        setSpec(old=>({...old,tracks:[...old.tracks,{...defaultTrack,id,source:entry.id,x:clampPosition(.3+(old.tracks.length%4)*.14),y:.6,size:entry.role==='Object'?.2:.4,
+          action:entry.role==='Object'?'Still':'Breathe',intro:'Fade',outro:'Fade'}]}));setTrack(id);
+      }
+      setPick('');refresh();
+    }catch(e){setError(e instanceof Error?e.message:'Could not add it to the scene.');}
+    finally{setBusy('');}
+  }
+  /** Makes a linked character or object the subject: it replaces the sample koi track, or is added as a new track. */
+  function animate(itemId:string){
+    const item=cast.find(x=>x.id===itemId);if(!item)return;
+    const fit={source:itemId,size:item.role==='Object'?.2:.4,action:(item.role==='Object'?'Still':'Breathe') as MotionTrack['action'],intro:'Fade' as const,outro:'Fade' as const,y:.6};
+    const koi=spec.tracks.find(x=>x.source==='koi');
+    if(koi){updateTrack(koi.id,fit);setTrack(koi.id);return;}
+    if(spec.tracks.length>=6){setError('A scene can have up to 6 tracks. Remove one first.');return;}
+    const id=crypto.randomUUID();
+    setSpec(old=>({...old,tracks:[...old.tracks,{...defaultTrack,...fit,id,x:.5}]}));setTrack(id);
+  }
+  async function removeFromScene(itemId:string){
+    setBusy('Removing from scene');setError('');
+    try{
+      await request('/scenes/'+scene.id+'/artwork/detach',{id:itemId});
+      setSpec(old=>{const tracks=old.tracks.filter(t=>t.source!==itemId);return {...old,tracks};});
+      refresh();
+    }catch(e){setError(e instanceof Error?e.message:'Could not remove it.');}
+    finally{setBusy('');}
+  }
   const reviews=inspectMotion(spec);
   return <section className="panel motion-panel" aria-label="Shape the motion">
     <div className="line"><div><h2>Motion Editor</h2><p className="muted">Animate linked character art or use the articulated koi rig. Drag a subject in the preview or use sliders; edits are deterministic and can be undone.</p></div>
@@ -146,6 +183,21 @@ export function MotionEditor({project,scene,asset,library,links,saved,sound,refr
     {!assets&&!sceneError&&<Progress label="Loading motion layers"/>}
     {sceneError&&<p role="alert" className="error">{sceneError}</p>}
     {conflict&&<div className="message">Another edit was saved. <button onClick={()=>{if(saved){setRecord(saved);setSpecNow(saved.spec);past.current=[];future.current=[];setTrack(saved.spec.tracks[0]?.id??'');at(saved.spec.seconds*.4);}}}>Load saved motion</button></div>}
+    <div className="motion-subjects" aria-label="Characters and objects in this scene">
+      <div className="line"><strong>Characters &amp; objects in this scene</strong>
+        <small className="muted">Approved library art. Approve images in Generate Visuals → Plan assets first.</small></div>
+      {cast.length>0&&spec.tracks.some(x=>x.source==='koi')&&!cast.some(c=>spec.tracks.some(x=>x.source===c.id))&&
+        <p className="message">The sample koi is still the subject. Choose <strong>Replace koi</strong> on {cast[0]?.title} below to animate your own art instead.</p>}
+      {cast.length>0&&<ul className="subject-chips">{cast.map(c=><li key={c.id} className="chip subject-chip">
+        <img src={'/api/assets/'+c.asset_id} alt="" loading="lazy"/>{c.title}<small className="muted">{c.role}</small>
+        {!spec.tracks.some(x=>x.source===c.id)&&<button className="subtle" type="button" disabled={!!busy||conflict} onClick={()=>animate(c.id)}>{spec.tracks.some(x=>x.source==='koi')?'Replace koi':'Animate'}</button>}
+        <button className="subtle" type="button" aria-label={`Remove ${c.title} from this scene`} title="Remove from this scene" disabled={!!busy||conflict} onClick={()=>void removeFromScene(c.id)}>×</button></li>)}</ul>}
+      <div className="inline">
+        <select aria-label="Add a character or object" value={pick} disabled={!!busy||conflict||!addable.length} onChange={e=>setPick(e.target.value)}>
+          <option value="">{addable.length?'Choose a character or object…':'No more approved characters or objects'}</option>
+          {addable.map(x=><option key={x.id} value={x.id}>{x.title} · {x.role}</option>)}</select>
+        <button type="button" className="primary" disabled={!pick||!!busy||conflict} onClick={()=>void addToScene()}><Plus size={15}/> Add to scene</button></div>
+    </div>
     <div className="motion-grid">
       <div className="motion-viewer">
         <canvas ref={canvas} width={dims[0]} height={dims[1]} aria-label="Motion canvas"

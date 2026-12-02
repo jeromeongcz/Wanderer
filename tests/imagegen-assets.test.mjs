@@ -165,10 +165,167 @@ test('cancelling a batch keeps the images already saved and clears the lock',asy
   const start=await f.post(`/projects/${id}/imagegen/batch`,{scope:'missing',confirm:true});
   await until(async()=>(await f.state()).imagegen.results.length>=1,'first image never saved');
   mock.hold();
-  await until(async()=>{const j=await job(f,start.body.id);return j?.stage.includes('Image 2')&&j.stage.includes('step 4 of')&&j;},'second image never reached step 4');
+  await until(async()=>{const j=await job(f,start.body.id);return j?.stage.includes('Image 2')&&Number(/step (\d+) of/.exec(j.stage)?.[1]??0)>=2&&j;},'second image never started sampling');
   assert.equal((await f.post(`/jobs/${start.body.id}/cancel`)).status,202);
   const j=await until(async()=>{const x=await job(f,start.body.id);return x?.state==='cancelled'&&x;});
   assert.match(j.detail,/1 image already saved was kept/);
   assert.ok((await f.state()).imagegen.results.length>=1);
   assert.equal(mock.state.calls.filter(c=>c[0]==='interrupt').length,0);
 });
+
+// ---- background removal ----
+import { writeFile } from 'node:fs/promises';
+import { crc32, deflateSync } from 'node:zlib';
+import { join } from 'node:path';
+import { encodePng, decodePng, removeBackground } from '../app/server/imagegen/matte.mjs';
+import { ImageError, validatePng } from '../app/server/imagegen/png.mjs';
+
+function subject({size=96,bg=[250,250,250],ring=false,noise=false}={}){
+  const rgba=Buffer.alloc(size*size*4);
+  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+    const i=(y*size+x)*4,d=Math.hypot(x-size/2,y-size/2);
+    let c=bg;
+    if(d<size*0.3&&!(ring&&d<size*0.12))c=[200,30,40];
+    if(noise&&c===bg)c=(x+y)%2?[220,40,40]:[40,40,220];
+    rgba[i]=c[0];rgba[i+1]=c[1];rgba[i+2]=c[2];rgba[i+3]=255;
+  }
+  return encodePng({width:size,height:size,rgba});
+}
+const alphaAt=(png,x,y)=>{const d=decodePng(png);return d.rgba[(y*d.width+x)*4+3];};
+
+test('background removal keeps the subject, clears the plain backdrop, and writes a valid transparent PNG',()=>{
+  const {png,removed}=removeBackground(subject());
+  assert.equal(validatePng(png).alpha,true);
+  assert.equal(alphaAt(png,2,2),0,'corner is transparent');
+  assert.equal(alphaAt(png,48,48),255,'subject centre is opaque');
+  assert.ok(removed>0.6&&removed<0.9,`removed ${removed}`);
+});
+
+test('background enclosed by the subject is kept, and a colourful busy backdrop is refused',()=>{
+  const ring=removeBackground(subject({ring:true})).png;
+  assert.equal(alphaAt(ring,48,48),255,'a hole inside the subject is not connected to the border, so it stays');
+  assert.throws(()=>removeBackground(subject({noise:true})),e=>e instanceof ImageError&&/not plain enough|No plain backdrop/.test(e.message));
+  assert.throws(()=>removeBackground(subject({bg:[200,30,40]})),e=>e instanceof ImageError,'nothing left to separate');
+});
+
+test('removing the background makes a new transparent draft and keeps the original',async t=>{
+  const mock=await mockComfy();t.after(()=>mock.close());
+  const f=await app(t,{mock});const {id}=await project(f);await f.post(`/projects/${id}/asset-list/sync`);
+  const kael=byKey(await reqs(f,id),'character:kael');
+  const b=await f.post(`/projects/${id}/imagegen/batch`,{scope:'selected',requirementIds:[kael.id],confirm:true});
+  await until(async()=>(await job(f,b.body.id))?.state==='completed');
+  const original=(await f.state()).imagegen.results.find(r=>r.requirement_id===kael.id);
+  const refused=await f.post(`/imagegen/results/${original.id}/remove-background`);
+  assert.equal(refused.status,422,'a flat colour image has no subject to keep');
+  await writeFile(join(f.dir,'media',original.id),subject());
+  const done=await f.post(`/imagegen/results/${original.id}/remove-background`);
+  assert.equal(done.status,200);
+  const state=await f.state();
+  const copy=state.imagegen.results.find(r=>r.id===done.body.id);
+  assert.equal(copy.meta.alpha,true);assert.deepEqual(copy.meta.flags,[]);assert.equal(copy.requirement_id,kael.id);
+  assert.ok(state.imagegen.results.find(r=>r.id===original.id),'the original is kept');
+  assert.equal((await f.post(`/imagegen/results/${original.id}/remove-background`)).body.id,done.body.id,'asking again returns the same copy');
+  assert.equal((await f.post(`/imagegen/results/${done.body.id}/remove-background`)).status,409,'already transparent');
+});
+
+test('an image used as the scene picture can be taken out again, restoring the previous picture',async t=>{
+  const mock=await mockComfy();t.after(()=>mock.close());
+  const f=await app(t,{mock});const {id,scenes}=await project(f);await f.post(`/projects/${id}/asset-list/sync`);
+  const b=await f.post(`/projects/${id}/imagegen/batch`,{scope:'selected',requirementIds:[byKey(await reqs(f,id),'background:temple').id],count:2,confirm:true});
+  await until(async()=>(await job(f,b.body.id))?.state==='completed');
+  const [one,two]=(await f.state()).imagegen.results.filter(r=>r.project_id===id);
+  const picture=async()=>(await f.state()).scenes.find(s=>s.id===scenes[0].id).asset_id;
+  assert.equal(await picture(),null);
+  await f.post(`/imagegen/results/${one.id}/use`);await f.post(`/imagegen/results/${two.id}/use`);
+  assert.equal(await picture(),two.id);
+  assert.equal((await f.post(`/imagegen/results/${two.id}/unuse`)).status,200);
+  assert.equal(await picture(),one.id,'the previous picture is back');
+  assert.equal((await f.post(`/imagegen/results/${one.id}/unuse`)).status,200);
+  assert.equal(await picture(),null,'and then no picture');
+  assert.ok((await f.state()).imagegen.results.some(r=>r.id===two.id),'images are kept');
+  assert.equal((await f.post(`/imagegen/results/${two.id}/unuse`)).status,404,'only the current picture can be removed');
+});
+
+test('a soft grey gradient backdrop is removed, and a subject touching the bottom edge is kept',()=>{
+  const size=96,rgba=Buffer.alloc(size*size*4);
+  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+    const i=(y*size+x)*4,g=255-Math.round(y*0.6);   // white at the top, light grey at the floor
+    let c=[g,g,g];
+    if(Math.abs(x-48)<14&&y>20)c=[60,50,45];        // a figure whose feet reach the bottom edge
+    rgba[i]=c[0];rgba[i+1]=c[1];rgba[i+2]=c[2];rgba[i+3]=255;
+  }
+  const {png}=removeBackground(encodePng({width:size,height:size,rgba}));
+  assert.equal(alphaAt(png,5,90),0,'grey floor is removed');assert.equal(alphaAt(png,5,3),0);
+  assert.equal(alphaAt(png,48,90),255,'the figure at the bottom edge stays');
+});
+
+test('an approved object is a library Object, linked to its scenes, and usable as a Motion Editor track',async t=>{
+  const mock=await mockComfy();t.after(()=>mock.close());
+  const f=await app(t,{mock});const {id,scenes}=await project(f);
+  const prop=await f.post(`/projects/${id}/asset-list`,{kind:'object',name:'Ancient altar',description:'a cracked stone altar',scenes:[scenes[0].id]});
+  const b=await f.post(`/projects/${id}/imagegen/batch`,{scope:'selected',requirementIds:[prop.body.id],confirm:true});
+  await until(async()=>(await job(f,b.body.id))?.state==='completed');
+  const result=(await f.state()).imagegen.results.find(r=>r.requirement_id===prop.body.id);
+  const ok=await f.post(`/asset-list/${prop.body.id}/approve`,{resultId:result.id});
+  assert.equal(ok.status,200);
+  const s=await f.state();
+  const entry=s.library.find(l=>l.id===ok.body.libraryId);
+  assert.equal(entry.role,'Object');
+  assert.ok(s.artLayers.some(l=>l.item_id===entry.id&&l.scene_id===scenes[0].id),'linked to the scene that uses it');
+  const spec={seconds:4,camera:'Locked',tracks:[{id:'t1',source:entry.id,x:.5,y:.6,size:.2,action:'Still',intensity:1,speed:1,intro:'Fade',outro:'Fade'}]};
+  assert.equal((await f.post(`/scenes/${scenes[0].id}/motion/save`,{version:0,spec})).status,200,'an object can be a motion track');
+  // an approved object that is not linked yet can be added from the Motion Editor's picker
+  const other=await f.post(`/scenes/${scenes[1].id}/artwork/attach`,{id:entry.id});
+  assert.equal(other.status,202,'reusing an approved library object in another scene works');
+});
+
+test('an existing generated image can be added to an asset from the project’s generated images',async t=>{
+  const mock=await mockComfy();t.after(()=>mock.close());
+  const f=await app(t,{mock});const {id,scenes}=await project(f);await f.post(`/projects/${id}/asset-list/sync`);
+  const list=await reqs(f,id);const temple=byKey(list,'background:temple'),forest=byKey(list,'background:forest');
+  const made=await f.post(`/scenes/${scenes[0].id}/imagegen/generate`,{...{model:'sdxl',kind:'background',positive:'a ridge',negative:'x',count:1,seed:5}});
+  await until(async()=>(await job(f,made.body.id))?.state==='completed');
+  const loose=(await f.state()).imagegen.results.find(r=>!r.requirement_id);
+  assert.ok(loose,'an image made in the Scene picture tab belongs to no asset');
+  assert.equal((await f.post(`/asset-list/${temple.id}/adopt`,{resultId:loose.id})).status,200);
+  assert.equal((await f.state()).imagegen.results.find(r=>r.id===loose.id).requirement_id,temple.id);
+  assert.equal((await f.post(`/asset-list/${forest.id}/adopt`,{resultId:'nope'})).status,404);
+  await f.post(`/asset-list/${temple.id}/approve`,{resultId:loose.id});
+  assert.equal((await f.post(`/asset-list/${forest.id}/adopt`,{resultId:loose.id})).status,409,'an approved image cannot be taken by another asset');
+});
+
+test('characters are made transparent automatically; the original is kept, and a failed cut-out is flagged',async t=>{
+  const mock=await mockComfy();t.after(()=>mock.close());
+  mock.state.makeImage=figure;
+  const f=await app(t,{mock});const {id}=await project(f);await f.post(`/projects/${id}/asset-list/sync`);
+  const kael=byKey(await reqs(f,id),'character:kael');
+  const run=await f.post(`/projects/${id}/imagegen/batch`,{scope:'selected',requirementIds:[kael.id],confirm:true});
+  await until(async()=>(await job(f,run.body.id))?.state==='completed');
+  let mine=(await f.state()).imagegen.results.filter(r=>r.requirement_id===kael.id);
+    assert.equal(mine.length,2,'the original and its transparent copy');
+  const copy=mine.find(r=>r.meta.alpha),original=mine.find(r=>!r.meta.alpha);
+  assert.ok(copy&&original);assert.equal(copy.meta.matteOf,original.id);
+  // turning it off keeps only the original
+  const off=await f.post(`/projects/${id}/imagegen/batch`,{scope:'selected',requirementIds:[kael.id],transparent:false,confirm:true});
+  await until(async()=>(await job(f,off.body.id))?.state==='completed');
+  mine=(await f.state()).imagegen.results.filter(r=>r.requirement_id===kael.id);
+  assert.equal(mine.length,3,'one more image, no extra copy');
+  // a flat image has nothing to cut out: the original is kept and flagged
+  mock.state.makeImage=null;
+  const flat=await f.post(`/projects/${id}/imagegen/batch`,{scope:'selected',requirementIds:[kael.id],confirm:true});
+  await until(async()=>(await job(f,flat.body.id))?.state==='completed');
+  const after=(await f.state()).imagegen.results.filter(r=>r.requirement_id===kael.id);
+  assert.equal(after.length,4);
+  assert.ok(after.some(r=>r.meta.flags.includes('Background could not be removed automatically')));
+});
+function figure(w,h,n){
+  // An RGB (not RGBA) PNG like ComfyUI's: a red figure on a plain light backdrop.
+  const row=w*3,raw=Buffer.alloc((row+1)*h);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const d=Math.hypot((x-w/2)/(w*0.25),(y-h/2)/(h*0.3)),o=y*(row+1)+1+x*3,c=d<1?[200+(n%50),30,40]:[250,250,250];
+    raw[o]=c[0];raw[o+1]=c[1];raw[o+2]=c[2];
+  }
+  const chunk=(type,body)=>{const head=Buffer.alloc(8);head.writeUInt32BE(body.length,0);head.write(type,4,'latin1');const tail=Buffer.alloc(4);tail.writeUInt32BE(crc32(Buffer.concat([head.subarray(4),body])),0);return Buffer.concat([head,body,tail]);};
+  const ihdr=Buffer.alloc(13);ihdr.writeUInt32BE(w,0);ihdr.writeUInt32BE(h,4);ihdr[8]=8;ihdr[9]=2;
+  return Buffer.concat([Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]),chunk('IHDR',ihdr),chunk('IDAT',deflateSync(raw)),chunk('IEND',Buffer.alloc(0))]);
+}

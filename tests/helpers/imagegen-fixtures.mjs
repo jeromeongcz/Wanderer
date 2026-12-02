@@ -27,7 +27,7 @@ function frame(text){
   return Buffer.concat([head,data]);
 }
 export async function mockComfy({checkpoints=['sd_xl_base_1.0.safetensors','animagine-xl-3.1.safetensors'],badImage=false}={}){
-  const state={jobs:new Map(),calls:[],hold:false,gate:null,sockets:new Map(),allSockets:new Set(),submissions:0,failNumbers:new Set(),dropNextSubmit:false,badImage};
+  const state={jobs:new Map(),calls:[],hold:false,gate:null,sockets:new Map(),allSockets:new Set(),submissions:0,failNumbers:new Set(),dropNextSubmit:false,badImage,makeImage:null};
   const release=()=>{state.hold=false;state.gate?.();state.gate=null;};
   async function simulate(job){
     job.status='in_progress';
@@ -40,7 +40,7 @@ export async function mockComfy({checkpoints=['sd_xl_base_1.0.safetensors','anim
       await sleep(3);
     }
     if(state.failNumbers.has(job.number)){job.status='failed';state.sockets.get(job.clientId)?.write(frame(JSON.stringify({type:'execution_error',data:{prompt_id:job.id,exception_message:'mock render failure'}})));return;}
-    job.image=state.badImage?png(512,512):png(width,height,{salt:job.number});
+    job.image=state.badImage?png(512,512):state.makeImage?state.makeImage(width,height,job.number):png(width,height,{salt:job.number});
     job.status='completed';
     state.sockets.get(job.clientId)?.write(frame(JSON.stringify({type:'execution_success',data:{prompt_id:job.id}})));
   }

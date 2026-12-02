@@ -6,7 +6,7 @@ import { LocalImagePanel } from './imagegen.tsx';
 import { AssetsNeededPanel } from './assets-needed.tsx';
 import type { ArtLayer, Asset, ImageGenRequirement, ImageGenResult, ImageGenSettings, Job, LibraryEntry, Scene } from '../shared/model.ts';
 
-const roles=['Background','Character','Foreground layer','Reference sheet','Expression sheet','Action sheet','Motion clip','Other'];
+const roles=['Background','Character','Object','Foreground layer','Reference sheet','Expression sheet','Action sheet','Motion clip','Other'];
 const presets=['Moonlit Ridge','Mist on the River','Foreground Foliage'];
 const imgUrl=(id:string)=>'/api/assets/'+id;
 export function Artwork({scene,asset,library,layers,job,refresh,format,imagegen,jobs,scenes}:{scene:Scene;asset?:Asset;library:LibraryEntry[];layers:ArtLayer[];job?:Job;refresh:()=>void;
