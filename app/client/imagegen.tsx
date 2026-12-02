@@ -115,6 +115,7 @@ export function LocalImagePanel({scene,format,settings,results,jobs,library,refr
   const [quality,setQuality]=useState<'draft'|'high'>(settings.quality);
   const [shape,setShape]=useState<Shape>('auto');
   const [edited,setEdited]=useState(false);
+  const [transparent,setTransparent]=useState(true);
   const [big,setBig]=useState<ImageGenResult|null>(null);
   const [seed,setSeed]=useState('');
   const [count,setCount]=useState(1);
@@ -144,7 +145,7 @@ export function LocalImagePanel({scene,format,settings,results,jobs,library,refr
     return()=>{live=false;};
   },[scene.id,kind,model,edited]);
   const generate=(over:Partial<{seed:number|null;positive:string;negative:string;model:ImageModel;kind:string;quality:string;sampling:unknown;shape:string}>={})=>run('Starting local generation',async()=>{
-    const body={kind,model,positive,negative,quality,shape,count,sampling,seed:seed.trim()===''?null:Number(seed),...over};
+    const body={kind,model,positive,negative,quality,shape,transparent,count,sampling,seed:seed.trim()===''?null:Number(seed),...over};
     await request(`/scenes/${scene.id}/imagegen/generate`,body);
     setFeedback('Generating locally. Progress is shown below and in Jobs.');
   });
@@ -184,6 +185,7 @@ export function LocalImagePanel({scene,format,settings,results,jobs,library,refr
           <label>Seed<span className="seed-row"><input type="number" min={0} value={seed} onChange={e=>setSeed(e.target.value)} placeholder="random"/>
             <button type="button" aria-label="Random seed" title="Random seed" onClick={()=>setSeed(String(Math.floor(Math.random()*4_000_000_000)))}><Dices size={15}/></button></span></label>
         </div>
+        {kind!=='background'&&<label className="checkline"><input type="checkbox" checked={transparent} onChange={e=>setTransparent(e.target.checked)}/> Make it transparent (a copy without the background is made automatically; the original is kept)</label>}
         <p className="muted pic-summary"><ImageIcon size={14}/> Output <strong>{sizeText(quality,format,kind,shape)}</strong> · {shapeOf(format,kind,shape)} · {quality}</p>
       </div>
       <div className="inline"><button type="button" onClick={()=>void prepare()}>Rebuild from plan</button><small className="muted">{edited?'You edited the prompt, so it will not change on its own.':'Filled automatically from your scene. No AI request.'}</small></div>

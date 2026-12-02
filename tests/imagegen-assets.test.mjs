@@ -175,6 +175,7 @@ test('cancelling a batch keeps the images already saved and clears the lock',asy
 
 // ---- background removal ----
 import { writeFile } from 'node:fs/promises';
+import { crc32, deflateSync } from 'node:zlib';
 import { join } from 'node:path';
 import { encodePng, decodePng, removeBackground } from '../app/server/imagegen/matte.mjs';
 import { ImageError, validatePng } from '../app/server/imagegen/png.mjs';
@@ -292,3 +293,39 @@ test('an existing generated image can be added to an asset from the project’s 
   await f.post(`/asset-list/${temple.id}/approve`,{resultId:loose.id});
   assert.equal((await f.post(`/asset-list/${forest.id}/adopt`,{resultId:loose.id})).status,409,'an approved image cannot be taken by another asset');
 });
+
+test('characters are made transparent automatically; the original is kept, and a failed cut-out is flagged',async t=>{
+  const mock=await mockComfy();t.after(()=>mock.close());
+  mock.state.makeImage=figure;
+  const f=await app(t,{mock});const {id}=await project(f);await f.post(`/projects/${id}/asset-list/sync`);
+  const kael=byKey(await reqs(f,id),'character:kael');
+  const run=await f.post(`/projects/${id}/imagegen/batch`,{scope:'selected',requirementIds:[kael.id],confirm:true});
+  await until(async()=>(await job(f,run.body.id))?.state==='completed');
+  let mine=(await f.state()).imagegen.results.filter(r=>r.requirement_id===kael.id);
+    assert.equal(mine.length,2,'the original and its transparent copy');
+  const copy=mine.find(r=>r.meta.alpha),original=mine.find(r=>!r.meta.alpha);
+  assert.ok(copy&&original);assert.equal(copy.meta.matteOf,original.id);
+  // turning it off keeps only the original
+  const off=await f.post(`/projects/${id}/imagegen/batch`,{scope:'selected',requirementIds:[kael.id],transparent:false,confirm:true});
+  await until(async()=>(await job(f,off.body.id))?.state==='completed');
+  mine=(await f.state()).imagegen.results.filter(r=>r.requirement_id===kael.id);
+  assert.equal(mine.length,3,'one more image, no extra copy');
+  // a flat image has nothing to cut out: the original is kept and flagged
+  mock.state.makeImage=null;
+  const flat=await f.post(`/projects/${id}/imagegen/batch`,{scope:'selected',requirementIds:[kael.id],confirm:true});
+  await until(async()=>(await job(f,flat.body.id))?.state==='completed');
+  const after=(await f.state()).imagegen.results.filter(r=>r.requirement_id===kael.id);
+  assert.equal(after.length,4);
+  assert.ok(after.some(r=>r.meta.flags.includes('Background could not be removed automatically')));
+});
+function figure(w,h,n){
+  // An RGB (not RGBA) PNG like ComfyUI's: a red figure on a plain light backdrop.
+  const row=w*3,raw=Buffer.alloc((row+1)*h);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const d=Math.hypot((x-w/2)/(w*0.25),(y-h/2)/(h*0.3)),o=y*(row+1)+1+x*3,c=d<1?[200+(n%50),30,40]:[250,250,250];
+    raw[o]=c[0];raw[o+1]=c[1];raw[o+2]=c[2];
+  }
+  const chunk=(type,body)=>{const head=Buffer.alloc(8);head.writeUInt32BE(body.length,0);head.write(type,4,'latin1');const tail=Buffer.alloc(4);tail.writeUInt32BE(crc32(Buffer.concat([head.subarray(4),body])),0);return Buffer.concat([head,body,tail]);};
+  const ihdr=Buffer.alloc(13);ihdr.writeUInt32BE(w,0);ihdr.writeUInt32BE(h,4);ihdr[8]=8;ihdr[9]=2;
+  return Buffer.concat([Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]),chunk('IHDR',ihdr),chunk('IDAT',deflateSync(raw)),chunk('IEND',Buffer.alloc(0))]);
+}

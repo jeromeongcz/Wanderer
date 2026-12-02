@@ -72,6 +72,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
   function averages(){
     const out={};
     for(const r of results().slice(0,60)){
+      if(r.meta.matteOf)continue; // a background-removed copy took no generation time
       const key=`${r.meta.model}:${r.meta.quality}`;
       (out[key]??=[]).push(r.meta.seconds);
     }
@@ -158,7 +159,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     const sampling=checkSampling({...s.models[model],...(body.sampling??{})},models[model].label);
     let width,height;
     try{[width,height]=dimensions(quality,project.format,kind,body.shape??'auto');}catch(e){throw err(400,e.message);}
-    return {scene,project,item:{sceneId:scene.id,requirementId:null,name:null,model,kind,quality,positive,negative,count,seed,width,height,...sampling}};
+    return {scene,project,item:{sceneId:scene.id,requirementId:null,name:null,model,kind,quality,positive,negative,count,seed,width,height,transparent:body.transparent===undefined?kind!=='background':!!body.transparent,...sampling}};
   }
 
   // ---- the project's asset list: batch planning ----
@@ -173,13 +174,13 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       characters:r.kind==='character'?[{name:r.name,description:r.description||r.name}]:[],style:config.style??''});
     return {positive:r.prompt??built.positive,negative:r.negative??built.negative};
   }
-  function itemFor(r,{quality,count,project,s}){
+  function itemFor(r,{quality,count,project,s,transparent}){
     const model=r.model??s.roleDefaults[r.kind];
     const scenes=all('SELECT id FROM scenes WHERE project_id=? ORDER BY created,rowid',project.id).map(x=>x.id);
     const sceneId=r.scenes.find(id=>scenes.includes(id))??scenes[0];
     if(!sceneId)throw err(409,'Add a scene first. Generated images are saved to a scene.','no_scene');
     const [width,height]=dimensions(quality,project.format,r.kind);
-    return {sceneId,requirementId:r.id,name:r.name,model,kind:r.kind,quality,count,seed:randomInt(1,2**32),width,height,
+    return {sceneId,requirementId:r.id,name:r.name,model,kind:r.kind,quality,count,transparent:transparent??r.kind!=='background',seed:randomInt(1,2**32),width,height,
       ...requirementPrompt(r,model,project),...checkSampling(s.models[model],models[model].label)};
   }
   /** What a batch would generate: items grouped by model (so each ~7 GB checkpoint loads once), the image count and a measured time estimate. */
@@ -203,7 +204,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       chosen=rows.filter(r=>!hasImages(r)&&(r.required||body.includeOptional===true));
     }else throw err(400,'Choose selected, scene or missing assets.');
     if(!chosen.length)throw err(409,'Nothing to generate: every asset already has images.','nothing');
-    const items=chosen.map(r=>itemFor(r,{quality,count,project,s})).sort((a,b)=>modelIds.indexOf(a.model)-modelIds.indexOf(b.model));
+    const items=chosen.map(r=>itemFor(r,{quality,count,project,s,transparent:body.transparent===undefined?undefined:!!body.transparent})).sort((a,b)=>modelIds.indexOf(a.model)-modelIds.indexOf(b.model));
     const byModel={};for(const i of items)byModel[i.model]=(byModel[i.model]??0)+i.count;
     const avg=averages();
     const known=Object.keys(byModel).every(m=>avg[`${m}:${quality}`]!==undefined);
@@ -239,6 +240,15 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         if(item.requirementId)requirements?.setError(item.requirementId,null);
       });
     }catch(e){await rm(file,{force:true}).catch(()=>{});throw e;}
+    // Characters and objects are made on a plain backdrop; by default a transparent copy is made right away. The original is kept.
+    if(item.transparent&&item.kind!=='background'&&!info.alpha){
+      try{await removeBackground(key);}
+      catch(e){
+        if(!(e instanceof ImageGenError))throw e;
+        const row=get('SELECT meta FROM imagegen_results WHERE id=?',key),m=JSON.parse(row.meta);
+        run('UPDATE imagegen_results SET meta=? WHERE id=?',JSON.stringify({...m,flags:[...m.flags.filter(f=>!/Has a background/.test(f)),'Background could not be removed automatically']}),key);
+      }
+    }
     return key;
   }
   // Failures of one image (a bad render, a rejected workflow) are recorded on that asset and the batch carries on.

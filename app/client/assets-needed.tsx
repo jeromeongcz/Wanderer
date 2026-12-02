@@ -20,6 +20,7 @@ export function AssetsNeededPanel({projectId,scenes,scene,settings,requirements,
   const [busy,setBusy]=useState('');
   const [status,setStatus]=useState<ImageGenStatus|null>(null);
   const [confirm,setConfirm]=useState<{plan:BatchPlan;body:Record<string,unknown>}|null>(null);
+  const [transparent,setTransparent]=useState(true);
   const [picked,setPicked]=useState<string[]>([]);
   const [adding,setAdding]=useState<{kind:string;name:string;description:string}|null>(null);
   const [big,setBig]=useState<ImageGenResult|null>(null);
@@ -39,7 +40,8 @@ export function AssetsNeededPanel({projectId,scenes,scene,settings,requirements,
     finally{setBusy('');refresh();}
   };
   // Plan first so the user sees the image count and time; more than three images needs an explicit confirmation.
-  const generate=(body:Record<string,unknown>)=>run('Planning',async()=>{
+  const generate=(raw:Record<string,unknown>)=>run('Planning',async()=>{
+    const body={...raw,transparent};
     const plan=await request<BatchPlan>(`/projects/${projectId}/imagegen/plan`,body);
     if(plan.images>3){setConfirm({plan,body});return;}
     await request(`/projects/${projectId}/imagegen/batch`,{...body,confirm:true});
@@ -61,6 +63,7 @@ export function AssetsNeededPanel({projectId,scenes,scene,settings,requirements,
         <button className="primary" disabled={!!busy||!!active||!status?.connection.ok||!pickedHere.length} onClick={()=>void generate({scope:'selected',requirementIds:pickedHere,count}).then(()=>setPicked([]))}>
           <ImageIcon size={15}/> Generate selected{pickedHere.length?` (${pickedHere.length})`:''}</button></div>
     </div>
+    <label className="checkline asset-transparent" title="Characters and objects are drawn on a plain backdrop, then a transparent copy is made for the Motion Editor. The original is kept."><input type="checkbox" checked={transparent} onChange={e=>setTransparent(e.target.checked)}/> Make characters and objects transparent</label>
     {visible.length>0&&<label className="checkline asset-pickall"><input type="checkbox" checked={visible.length>0&&visible.every(r=>picked.includes(r.id))} onChange={e=>setPicked(e.target.checked?[...new Set([...picked,...visible.map(r=>r.id)])]:picked.filter(id=>!visible.some(r=>r.id===id)))}/> Select all shown{pickedHere.length?` · ${pickedHere.length} selected`:''}</label>}
     {visible.length>0&&<p className="muted asset-summary"><strong>{visible.length}</strong> assets · {counts.required} required · {counts.withImages} with images · {counts.approved} approved · <span className={counts.missing?'warn-text':''}>{counts.missing} missing</span></p>}
     {active&&<div className="provider-card imagegen-active"><div className="line"><strong>{active.name}</strong><small>Elapsed <Elapsed job={active}/></small></div>
@@ -100,7 +103,7 @@ function AssetCard({picked,toggle,r,scenes,settings,images,pool,library,busy,cou
   const [negative,setNegative]=useState(r.negative??'');
   const [focusId,setFocusId]=useState('');
   const [pooling,setPooling]=useState(false);
-  const focus=images.find(x=>x.id===focusId)??images.find(x=>x.id===r.chosen_asset_id)??images[0];
+  const focus=images.find(x=>x.id===focusId)??images.find(x=>x.id===r.chosen_asset_id)??images.find(x=>x.meta.alpha)??images[0];
   const isChosen=!!focus&&focus.id===r.chosen_asset_id;
   const lib=r.library_id?library.find(l=>l.id===r.library_id):undefined;
   const model=r.model??settings.roleDefaults[r.kind];
