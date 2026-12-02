@@ -26,7 +26,7 @@ export function createVisualProduction({store,publish,creative,artwork,requireme
       locked INTEGER NOT NULL, archived INTEGER NOT NULL, version INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS visual_requirement_bindings(
       project_id TEXT NOT NULL REFERENCES projects(id), requirement_key TEXT NOT NULL, library_id TEXT REFERENCES library_entries(id),
-      generation_id TEXT, fingerprint TEXT NOT NULL, PRIMARY KEY(project_id,requirement_key));
+      generation_id TEXT, fingerprint TEXT NOT NULL, source_key TEXT NOT NULL, PRIMARY KEY(project_id,requirement_key));
     CREATE TABLE IF NOT EXISTS visual_composition_heads(
       scene_id TEXT NOT NULL REFERENCES scenes(id), shot_id TEXT NOT NULL, version INTEGER NOT NULL,
       approved_version INTEGER, approved_signature TEXT, PRIMARY KEY(scene_id,shot_id));
@@ -56,14 +56,18 @@ export function createVisualProduction({store,publish,creative,artwork,requireme
     const {p,c,library,rows,plan,roster}=input(pid);
     const map=new Map(all('SELECT position,scene_id FROM creative_links WHERE project_id=?',pid).map(x=>[plan?.scenes[x.position]?.production?.id,x.scene_id]));
     const entries=new Map(library.map(x=>[x.id,x]));
-    const libraryMeta=Object.fromEntries(all('SELECT * FROM visual_library_meta WHERE project_id IS NULL OR project_id=?',pid).map(x=>[x.library_id,toMeta(x)]));
+    const libraryMeta=Object.fromEntries(all('SELECT * FROM visual_library_meta').map(x=>[x.library_id,toMeta(x)]));
+    const shots=Object.fromEntries(all('SELECT position,scene_id FROM creative_links WHERE project_id=?',pid).map(x=>[
+      x.scene_id,(plan?.scenes[x.position]?.production?.shots??[]).map(q=>({id:q.id,title:q.title,seconds:q.seconds})),
+    ]));
     const result=plan?inspectProduction({draft:plan,previous:c.previousApproved,config:c.config,kind:p.kind,concept:p.premise,library,requirements:rows,existingSceneAssets:c.existingSceneAssets}):null;
     const report=(result?.assets??[]).map(a=>{
       const identity=roster.find(x=>x.id===a.id||a.id.startsWith(x.id+':'));
       const uses=a.uses.flatMap(x=>map.has(x.sceneId)?[{sceneId:map.get(x.sceneId),shotId:x.shotId}]:[]);
       const key=digest([a.id,a.uses.map(x=>x.shotId).sort()]);
       const fingerprint=digest(a.fingerprint);
-      const binding=get('SELECT * FROM visual_requirement_bindings WHERE project_id=? AND requirement_key=?',pid,key);
+      const binding=get('SELECT * FROM visual_requirement_bindings WHERE project_id=? AND requirement_key=?',pid,key)??get(
+        'SELECT * FROM visual_requirement_bindings WHERE project_id=? AND source_key=? AND fingerprint=? LIMIT 1',pid,a.id,fingerprint);
       const generation=rows.find(r=>r.id===binding?.generation_id);
       const same=binding?.fingerprint===fingerprint;
       const preferred=same?(binding.library_id??generation?.library_id??null):null;
@@ -81,13 +85,13 @@ export function createVisualProduction({store,publish,creative,artwork,requireme
         assigned?'Approved artwork explicitly assigned.':inherited?'Existing scene artwork or approved legacy layer.':compatible.length?'An approved candidate is available. Confirm the match before use.':
           status==='Unsupported'?'No verified local workflow for this asset category. Import compatible artwork manually.':'Needs an image or an explicit library assignment.';
       return {key,identityId:identity?.id??null,category:a.category,title:a.title,uses,status,compatible,assignedId:assigned,generationId:generation?.id??null,
-        estimatedSeconds:generatable[a.category]?180:null,reason,fingerprint,failure:generation?.last_error??null,inherited,description:identity?.description??a.title};
+        estimatedSeconds:generatable[a.category]?180:null,reason,fingerprint,sourceKey:a.id,failure:generation?.last_error??null,inherited,description:identity?.description??a.title};
     });
     // Reference images are informational and never dispatched to the generator as assets to make.
     if(plan)for(const x of roster)for(const referenceId of x.spec.referenceIds){
       const item=entries.get(referenceId);
       report.push({key:digest(['reference',x.id,referenceId]),identityId:x.id,category:'reference',title:item?.title??x.name+' reference',uses:[],status:item?'Existing':'Outdated',
-        compatible:item?[referenceId]:[],assignedId:item?referenceId:null,generationId:null,estimatedSeconds:null,reason:'Identity reference; not a production layer until assigned.',fingerprint:'',failure:null,inherited:false,description:''});
+        compatible:item?[referenceId]:[],assignedId:item?referenceId:null,generationId:null,estimatedSeconds:null,reason:'Identity reference; not a production layer until assigned.',fingerprint:'',sourceKey:'',failure:null,inherited:false,description:''});
     }
     const total=report.filter(r=>r.category!=='reference'&&r.status!=='Unsupported');
     const shotStatus={};
@@ -96,7 +100,7 @@ export function createVisualProduction({store,publish,creative,artwork,requireme
       catch(e){if(e.status!==404)throw e;}
     }
     return {approved:!!plan,rows:report,status:{completed:total.filter(r=>r.assignedId||r.inherited).length,total:total.length},library:libraryMeta,
-      identities:roster.map(({id,name,kind})=>({id,name,kind})),shotStatus};
+      identities:roster.map(({id,name,kind})=>({id,name,kind})),shotStatus,shots};
   }
   function sync(pid,raw){
     const report=analysis(pid,{withStatus:false});
@@ -105,6 +109,7 @@ export function createVisualProduction({store,publish,creative,artwork,requireme
     const rows=report.rows.filter(r=>generatable[r.category]&&r.uses.length);
     if(body.keys!==undefined&&(!Array.isArray(body.keys)||body.keys.length>40||body.keys.some(k=>!rows.some(x=>x.key===k))))no('selected requirements');
     const picked=body.keys?rows.filter(r=>body.keys.includes(r.key)):rows;
+    if(picked.length>40)fail(400,'Select no more than 40 generatable requirements.');
     const ids=[];
     for(const r of picked){
       if(r.assignedId||r.inherited)continue;
@@ -113,7 +118,7 @@ export function createVisualProduction({store,publish,creative,artwork,requireme
       const kind=generatable[r.category],key=kind+':'+name.toLowerCase();
       const prior=requirements.list().find(x=>x.project_id===pid&&x.key===key);
       const generation=prior??requirements.add(pid,{kind,name,description:r.description.slice(0,600),scenes:[...new Set(r.uses.map(u=>u.sceneId))]});
-      run(`INSERT INTO visual_requirement_bindings VALUES (?,?,NULL,?,?) ON CONFLICT(project_id,requirement_key) DO UPDATE SET library_id=NULL,generation_id=excluded.generation_id,fingerprint=excluded.fingerprint`,pid,r.key,generation.id,r.fingerprint);
+      run(`INSERT INTO visual_requirement_bindings VALUES (?,?,NULL,?,?,?) ON CONFLICT(project_id,requirement_key) DO UPDATE SET library_id=NULL,generation_id=excluded.generation_id,fingerprint=excluded.fingerprint`,pid,r.key,generation.id,r.fingerprint,r.sourceKey);
       ids.push(generation.id);
     }
     publish();return {ids,analysis:analysis(pid)};
@@ -126,7 +131,7 @@ export function createVisualProduction({store,publish,creative,artwork,requireme
     if(!available(l,pid))fail(409,'Choose an approved, active image available to this project.');
     if(family[r.category]&&l.role!==family[r.category])fail(400,'This library role does not match the requirement.');
     if(l.identity_id&&r.identityId&&l.identity_id!==r.identityId)fail(409,'This image is assigned to another visual identity.');
-    run(`INSERT INTO visual_requirement_bindings VALUES (?,?,?,NULL,?) ON CONFLICT(project_id,requirement_key) DO UPDATE SET library_id=excluded.library_id,fingerprint=excluded.fingerprint`,pid,r.key,l.id,r.fingerprint);
+    run(`INSERT INTO visual_requirement_bindings VALUES (?,?,?,NULL,?,?) ON CONFLICT(project_id,requirement_key) DO UPDATE SET library_id=excluded.library_id,fingerprint=excluded.fingerprint`,pid,r.key,l.id,r.fingerprint,r.sourceKey);
     publish();return analysis(pid);
   }
   function metadata(key,body){
@@ -236,6 +241,12 @@ export function createVisualProduction({store,publish,creative,artwork,requireme
       issues,history:all('SELECT version,created FROM visual_composition_versions WHERE scene_id=? AND shot_id=? ORDER BY version DESC LIMIT 30',sid,shot)
         .map(x=>({...x,approved:x.version===h?.approved_version}))};
   }
+  function readVersion(sid,shot,version){
+    context(sid,shot);
+    const row=Number.isSafeInteger(version)&&version>0?versionRecord(sid,shot,version):null;
+    if(!row)fail(404,'Composition version not found.');
+    return {version,doc:json(row.doc),created:row.created};
+  }
   function save(sid,shot,body){
     const {s,p,plan,approved,selected}=context(sid,shot);
     if(!approved)fail(409,'Approve the creative plan before saving a visual composition.');
@@ -289,5 +300,5 @@ export function createVisualProduction({store,publish,creative,artwork,requireme
     const report=analysis(s.project_id,{withStatus:false}).rows;
     return keys.every(shot=>{const r=read(sid,shot,{report,plan,p:project(s.project_id)});return r.version>0&&r.approvedVersion===r.version&&!r.stale&&!r.issues.some(i=>i.severity==='Blocking');});
   }
-  return {analysis,sync,assign,metadata,read,save,readyForAnimation};
+  return {analysis,sync,assign,metadata,read,readVersion,save,readyForAnimation};
 }

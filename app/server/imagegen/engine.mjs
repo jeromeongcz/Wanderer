@@ -8,7 +8,8 @@ import { readFile } from 'node:fs/promises';
 import { buildPrompts, buildWorkflow, dimensions, modelIds, models, samplers, schedulers } from './workflow.mjs';
 
 const kinds=['background','character','object'];
-const qualities=['draft','high'];
+const qualities=['draft','standard','high'];
+const generationModes=['full-scene','environment','background','character','object','foreground','reference-sheet','pose','expression','clothing','animation-asset'];
 const pause=(ms,signal)=>new Promise((ok,fail)=>{
   if(signal?.aborted)return fail(signal.reason);
   const t=setTimeout(ok,ms);
@@ -91,6 +92,9 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         {id:'sdxl',label:'Stable Diffusion XL checkpoint',need:'required',ok:!!found.sdxl,detail:found.sdxl??'Put sd_xl_base_1.0.safetensors in ComfyUI/models/checkpoints.'},
         {id:'animagine',label:'Animagine XL checkpoint',need:'required',ok:!!found.animagine,detail:found.animagine??'Put animagine-xl-3.1.safetensors in ComfyUI/models/checkpoints.'},
         ...(x?[
+          {id:'reference-workflow',label:'Reference-conditioned generation',need:'optional · image conditioning',ok:!!x.referenceNodes&&!!x.ipadapterModel&&!!x.clipVision,detail:x.referenceNodes&&x.ipadapterModel&&x.clipVision?'Nodes and ViT-H models are available. Visual identity still needs manual review.':'Install the IP-Adapter Advanced and its loader, matching ViT-H encoder/adapter, and use a recent ComfyUI.'},
+          {id:'controlnet',label:'ControlNet / OpenPose',need:'optional · not dispatched by Wanderer',ok:x.controlNode&&x.poseNode,detail:'Detection only. Pose workflow requires a compatible ControlNet model and a verified graph.'},
+          {id:'inpaint',label:'Inpainting node',need:'optional · not dispatched by Wanderer',ok:x.inpaintNode,detail:'Detection only. Advanced inpainting needs a verified mask and model workflow.'},
           {id:'ipadapter-node',label:'IP-Adapter nodes (ComfyUI_IPAdapter_plus)',need:'optional · character consistency',ok:x.ipadapterNode,detail:x.ipadapterNode?'Loaded.':'Not loaded. Install the custom node in ComfyUI/custom_nodes, then restart ComfyUI.'},
           {id:'ipadapter-model',label:'IP-Adapter model',need:'optional · character consistency',ok:!!x.ipadapterModel,detail:x.ipadapterModel??(x.ipadapterNode?'Put ip-adapter-plus_sdxl_vit-h.safetensors in ComfyUI/models/ipadapter.':'Listed once the IP-Adapter nodes are loaded.')},
           {id:'clip-vision',label:'CLIP Vision model',need:'optional · character consistency',ok:!!x.clipVision,detail:x.clipVision??'Put CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors in ComfyUI/models/clip_vision.'},
@@ -104,7 +108,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     const current=settings();
     const next={...current};
     if(body.url!==undefined)next.url=loopbackUrl(body.url);
-    if(body.quality!==undefined){if(!qualities.includes(body.quality))throw err(400,'Choose Draft or High quality.');next.quality=body.quality;}
+    if(body.quality!==undefined){if(!qualities.includes(body.quality))throw err(400,'Choose Draft, Standard, or High quality.');next.quality=body.quality;}
     if(body.roleDefaults){
       for(const [k,v] of Object.entries(body.roleDefaults)){
         if(!kinds.includes(k)||!modelIds.includes(v))throw err(400,'Choose Stable Diffusion XL or Animagine XL.');
@@ -133,12 +137,22 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     const draft=plan?.draft?JSON.parse(plan.draft):null;
     const config=plan?.config?JSON.parse(plan.config):{};
     const shot=link&&draft?.scenes[link.position];
+    const shotSpec=shot?.production?.shots.find(q=>q.id===body.shotId);
+    const style=[...(Object.values(draft?.artDirection?.fields??{})),...(Object.values(shot?.production?.style??{})),...(Object.values(shotSpec?.style??{}))].join(', ').slice(0,550);
     const cast=shot?.characters.map(n=>draft.characters.find(c=>c.name===n)).filter(Boolean)??[];
     const setting=draft?.environments.find(e=>e.name===shot?.environment);
     let width,height;
     try{[width,height]=dimensions(quality,project.format,kind,body.shape??'auto');}catch(e){throw err(400,e.message);}
-    const text=buildPrompts(model,{kind,art:shot?.art??'',shot:shot?.shot??'',environment:setting?.description??project.premise??scene.title,
-      characters:cast.length?cast:[{name:scene.title,description:scene.title}],style:config.style??''});
+    const identity=cast.find(c=>c.identity?.id===body.identityId)??cast[0];
+    const text=buildPrompts(model,{kind,art:[shotSpec?.fields['Image generation instructions']??shot?.art,style].filter(Boolean).join(', '),shot:shotSpec?.fields.Framing??shot?.shot??'',
+      environment:setting?[setting.description,...Object.values(setting.identity?.fields??{}).slice(0,5)].join(', ').slice(0,700):project.premise??scene.title,
+      characters:identity?[{name:identity.name,description:[identity.description,...Object.values(identity.identity?.fields??{}).slice(0,5)].join(', ').slice(0,700)}]:[{name:scene.title,description:scene.title}],style:config.style??''});
+    const modeRules={'full-scene':'Complete cinematic illustration, sharply readable subject and background.',foreground:'Single foreground element on a plain background, full silhouette.',
+      'reference-sheet':'Character turnaround reference sheet with separate front, side and back views, consistent clothing.',
+      pose:'One full-body character in the planned pose, no panels.',expression:'One clear facial expression, preserve identity.',clothing:'One outfit variation with the same character, face and proportions.',
+      'animation-asset':'Isolated animation-ready element on a plain background, clean edges.'};
+    if(modeRules[body.mode])text.positive=(modeRules[body.mode]+' '+text.positive).slice(0,4000);
+    if(body.mode==='reference-sheet')text.negative=text.negative.replace(/, multiple views.*$/,'');
     return {model,kind,quality,width,height,...text};
   }
 
@@ -149,7 +163,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     const model=body.model===undefined?s.roleDefaults[kind]:body.model;
     if(!modelIds.includes(model))throw err(400,'Choose Stable Diffusion XL or Animagine XL.');
     const quality=body.quality===undefined?s.quality:body.quality;
-    if(!qualities.includes(quality))throw err(400,'Choose Draft or High quality.');
+    if(!qualities.includes(quality))throw err(400,'Choose Draft, Standard, or High quality.');
     const positive=typeof body.positive==='string'?body.positive.trim():'';
     const negative=typeof body.negative==='string'?body.negative.trim():'';
     if(!positive)throw err(400,'Write a positive prompt first.');
@@ -159,7 +173,22 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     const sampling=checkSampling({...s.models[model],...(body.sampling??{})},models[model].label);
     let width,height;
     try{[width,height]=dimensions(quality,project.format,kind,body.shape??'auto');}catch(e){throw err(400,e.message);}
-    return {scene,project,item:{sceneId:scene.id,requirementId:null,name:null,model,kind,quality,positive,negative,count,seed,width,height,transparent:body.transparent===undefined?kind!=='background':!!body.transparent,...sampling}};
+    if(body.mode!==undefined&&!generationModes.includes(body.mode))throw err(400,'Choose an available generation mode.');
+    if(body.resolution!==undefined){
+      const next=[body.resolution?.width,body.resolution?.height];
+      if(next.some(v=>!Number.isSafeInteger(v)||v<256||v>1536||v%8)||next[0]*next[1]>2_097_152)throw err(400,'Custom dimensions must use multiples of 8, 256–1536 px, with at most 2.1M pixels.');
+      [width,height]=next;
+    }
+    let reference=null;
+    if(body.referenceId){
+      const a=get(`SELECT l.approved,a.id,a.mime,a.bytes,m.project_id,m.archived FROM library_entries l JOIN assets a ON a.id=l.asset_id
+        LEFT JOIN visual_library_meta m ON m.library_id=l.id WHERE l.id=?`,body.referenceId);
+      if(!a?.approved||a.archived||(a.project_id&&a.project_id!==project.id)||!['image/png','image/jpeg','image/webp'].includes(a.mime)||a.bytes>16_000_000)
+        throw err(400,'Use an approved, active PNG, JPG, or WebP reference under 16 MB.');
+      reference={asset:a.id,libraryId:body.referenceId,mime:a.mime,weight:number(body.referenceStrength??.65,.05,1.25,'Reference strength')};
+    }
+    return {scene,project,item:{sceneId:scene.id,requirementId:null,name:null,model,kind,quality,positive,negative,count,seed,width,height,
+      mode:body.mode??null,reference,transparent:body.transparent===undefined?kind!=='background':!!body.transparent,...sampling}};
   }
 
   // ---- the project's asset list: batch planning ----
@@ -190,7 +219,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     if(!requirements)throw err(501,'The asset list is not available.');
     const s=settings();
     const quality=body.quality===undefined?s.quality:body.quality;
-    if(!qualities.includes(quality))throw err(400,'Choose Draft or High quality.');
+    if(!qualities.includes(quality))throw err(400,'Choose Draft, Standard, or High quality.');
     const count=body.count===undefined?1:number(body.count,1,3,'Candidates per asset',true);
     const rows=requirements.list().filter(r=>r.project_id===projectId);
     let chosen;
@@ -227,7 +256,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     await rename(staged,file);
     const seed=item.seed+index,label=models[item.model].label;
     const meta={model:item.model,label,kind:item.kind,quality:item.quality,seed,width:info.width,height:info.height,steps:item.steps,cfg:item.cfg,
-      sampler:item.sampler,scheduler:item.scheduler,positive:item.positive,negative:item.negative,seconds,promptId,comfyVersion:version,alpha:info.alpha,
+      sampler:item.sampler,scheduler:item.scheduler,positive:item.positive,negative:item.negative,seconds,promptId,comfyVersion:version,alpha:info.alpha,mode:item.mode??null,referenceId:item.reference?.libraryId??null,referenceStrength:item.reference?.weight??null,
       name:item.name,flags:item.kind==='character'&&!info.alpha?['Has a background (not transparent)']:[],
       rights:`Generated locally with ${label}. Check the model license before publishing.`};
     try{
@@ -284,8 +313,16 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
             try{
               await listener.opened;
               if(!resumed){
+                let reference=null;
+                if(item.reference){
+                  setProgress(job,total,offset,label+' · preparing local reference');
+                  const {asset,mime,...options}=item.reference;
+                  const ext=mime==='image/jpeg'?'jpg':mime.split('/')[1];
+                  const filename=await comfy.uploadReference(await readFile(join(media,asset)),mime,'wanderer-ref-'+promptId+'.'+ext,controller.signal);
+                  reference={...options,filename};
+                }
                 const workflow=buildWorkflow({checkpoint:item.checkpoint,positive:item.positive,negative:item.negative,width:item.width,height:item.height,
-                  seed:item.seed+c,steps:item.steps,cfg:item.cfg,sampler:item.sampler,scheduler:item.scheduler});
+                  seed:item.seed+c,steps:item.steps,cfg:item.cfg,sampler:item.sampler,scheduler:item.scheduler,reference});
                 setProgress(job,total,offset,`${label} · queued in ComfyUI`);
                 await submitSafely({comfy,workflow,promptId,clientId,signal:controller.signal});
               }
@@ -349,8 +386,8 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         await pause(attempt?4000:1500,signal);
         try{
           const known=await comfy.job(promptId);
-          if(known!==null)return;                      // it got through: do not resubmit
-          await comfy.submit({workflow,promptId,clientId});return;
+          if(known!==null)return;                      // the original submission is known; never resend it
+          // A temporarily missing UUID does not prove rejection. Leave this attempt interrupted if still unknown.
         }catch(again){if(again.code!=='unreachable')throw again;}
       }
       throw e;
@@ -373,7 +410,12 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     let health,found;
     try{health=await comfy.health();found=await comfy.checkpoints();}
     catch(e){throw e instanceof ImageGenError?e:err(503,'ComfyUI is not reachable.','unreachable');}
+    const extras=items.some(item=>item.reference)?await comfy.extras():null;
     for(const item of items){
+      if(item.reference){
+        if(!extras?.referenceNodes||!extras.ipadapterModel||!extras.clipVision)throw err(409,'The reference workflow requires IPAdapterAdvanced, the SDXL Plus ViT-H adapter, and the matching CLIP Vision ViT-H encoder. Check Settings → Image Generation.','missing_reference_nodes');
+        Object.assign(item.reference,{adapter:extras.ipadapterModel,clip:extras.clipVision});
+      }
       item.checkpoint=found[item.model];
       if(!item.checkpoint)throw err(409,`${models[item.model].label} is not installed in ComfyUI. Wanderer never downloads models automatically.`,'no_model');
     }

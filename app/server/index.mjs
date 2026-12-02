@@ -288,7 +288,10 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       return reply(res,op==='synthesize'?202:200,op==='save'?sound.save(id,b):op==='remove'?sound.remove(id,b.slot):sound.synth(id,b));
     }
     const moving=idRoute('scenes','/motion/(save|approve)').exec(p);
-    if(method==='POST'&&moving)return reply(res,200,motion.save(moving[1],await jsonBody(req),moving[2]==='approve'));
+    if(method==='POST'&&moving){
+      if(moving[2]==='approve'&&!visualProduction.readyForAnimation(moving[1]))throw new Fault(409,'Approve the current Visuals V2 composition before approving motion.');
+      return reply(res,200,motion.save(moving[1],await jsonBody(req),moving[2]==='approve'));
+    }
     const production=idRoute('projects','/visual-production').exec(p);
     if(production&&method==='GET')return reply(res,200,visualProduction.analysis(production[1]));
     if(production&&method==='POST'){
@@ -298,7 +301,10 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       throw new Fault(400,'Choose an asset action.');
     }
     const composition=idRoute('scenes','/visual-composition').exec(p);
-    if(composition&&method==='GET')return reply(res,200,visualProduction.read(composition[1],url.searchParams.get('shot')??'scene'));
+    if(composition&&method==='GET'){
+      const shot=url.searchParams.get('shot')??'scene',version=url.searchParams.get('version');
+      return reply(res,200,version===null?visualProduction.read(composition[1],shot):visualProduction.readVersion(composition[1],shot,Number(version)));
+    }
     if(composition&&method==='POST'){
       const body=await jsonBody(req,80_000);
       return reply(res,200,visualProduction.save(composition[1],body.shot??'scene',body));
@@ -309,10 +315,10 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     if(method==='POST'&&promote)return reply(res,200,await artwork.promote(promote[1],await jsonBody(req)));
     const review=idRoute('library','/approve').exec(p);
     if(method==='POST'&&review)return reply(res,200,artwork.approve(review[1]));
-    const art=idRoute('scenes','/artwork/(generate|attach|prompt|detach)').exec(p);
+    const art=idRoute('scenes','/artwork/(generate|attach|prompt|detach|refine)').exec(p);
     if(method==='POST'&&art){
       const [,id,op]=art,b=await jsonBody(req);
-      return reply(res,op==='prompt'?200:202,op==='prompt'?artwork.prompt(id):op==='attach'?artwork.attach(id,b.id):op==='detach'?artwork.detach(id,b.id):artwork.generate(id,b));
+      return reply(res,op==='prompt'?200:202,op==='prompt'?artwork.prompt(id):op==='attach'?artwork.attach(id,b.id):op==='detach'?artwork.detach(id,b.id):op==='refine'?artwork.refine(id,b):artwork.generate(id,b));
     }
     if(method==='POST'&&p==='/api/ai/catalog'){
       const b=await jsonBody(req);
