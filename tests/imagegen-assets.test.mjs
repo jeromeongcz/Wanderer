@@ -172,3 +172,75 @@ test('cancelling a batch keeps the images already saved and clears the lock',asy
   assert.ok((await f.state()).imagegen.results.length>=1);
   assert.equal(mock.state.calls.filter(c=>c[0]==='interrupt').length,0);
 });
+
+// ---- background removal ----
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { encodePng, decodePng, removeBackground } from '../app/server/imagegen/matte.mjs';
+import { ImageError, validatePng } from '../app/server/imagegen/png.mjs';
+
+function subject({size=96,bg=[250,250,250],ring=false,noise=false}={}){
+  const rgba=Buffer.alloc(size*size*4);
+  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+    const i=(y*size+x)*4,d=Math.hypot(x-size/2,y-size/2);
+    let c=bg;
+    if(d<size*0.3&&!(ring&&d<size*0.12))c=[200,30,40];
+    const n=noise?Math.floor((x*7+y*13)%2===0?90:-90):0;
+    rgba[i]=Math.max(0,Math.min(255,c[0]+n));rgba[i+1]=Math.max(0,Math.min(255,c[1]+n));rgba[i+2]=Math.max(0,Math.min(255,c[2]+n));rgba[i+3]=255;
+  }
+  return encodePng({width:size,height:size,rgba});
+}
+const alphaAt=(png,x,y)=>{const d=decodePng(png);return d.rgba[(y*d.width+x)*4+3];};
+
+test('background removal keeps the subject, clears the plain backdrop, and writes a valid transparent PNG',()=>{
+  const {png,removed}=removeBackground(subject());
+  assert.equal(validatePng(png).alpha,true);
+  assert.equal(alphaAt(png,2,2),0,'corner is transparent');
+  assert.equal(alphaAt(png,48,48),255,'subject centre is opaque');
+  assert.ok(removed>0.6&&removed<0.9,`removed ${removed}`);
+});
+
+test('background enclosed by the subject is kept, and a busy backdrop is refused',()=>{
+  const ring=removeBackground(subject({ring:true})).png;
+  assert.equal(alphaAt(ring,48,48),255,'a hole inside the subject is not connected to the border, so it stays');
+  assert.throws(()=>removeBackground(subject({noise:true})),e=>e instanceof ImageError&&/not plain enough/.test(e.message));
+  assert.throws(()=>removeBackground(subject({bg:[200,30,40]})),e=>e instanceof ImageError,'nothing left to separate');
+});
+
+test('removing the background makes a new transparent draft and keeps the original',async t=>{
+  const mock=await mockComfy();t.after(()=>mock.close());
+  const f=await app(t,{mock});const {id}=await project(f);await f.post(`/projects/${id}/asset-list/sync`);
+  const kael=byKey(await reqs(f,id),'character:kael');
+  const b=await f.post(`/projects/${id}/imagegen/batch`,{scope:'selected',requirementIds:[kael.id],confirm:true});
+  await until(async()=>(await job(f,b.body.id))?.state==='completed');
+  const original=(await f.state()).imagegen.results.find(r=>r.requirement_id===kael.id);
+  const refused=await f.post(`/imagegen/results/${original.id}/remove-background`);
+  assert.equal(refused.status,422,'a flat colour image has no subject to keep');
+  await writeFile(join(f.dir,'media',original.id),subject());
+  const done=await f.post(`/imagegen/results/${original.id}/remove-background`);
+  assert.equal(done.status,200);
+  const state=await f.state();
+  const copy=state.imagegen.results.find(r=>r.id===done.body.id);
+  assert.equal(copy.meta.alpha,true);assert.deepEqual(copy.meta.flags,[]);assert.equal(copy.requirement_id,kael.id);
+  assert.ok(state.imagegen.results.find(r=>r.id===original.id),'the original is kept');
+  assert.equal((await f.post(`/imagegen/results/${original.id}/remove-background`)).body.id,done.body.id,'asking again returns the same copy');
+  assert.equal((await f.post(`/imagegen/results/${done.body.id}/remove-background`)).status,409,'already transparent');
+});
+
+test('an image used as the scene picture can be taken out again, restoring the previous picture',async t=>{
+  const mock=await mockComfy();t.after(()=>mock.close());
+  const f=await app(t,{mock});const {id,scenes}=await project(f);await f.post(`/projects/${id}/asset-list/sync`);
+  const b=await f.post(`/projects/${id}/imagegen/batch`,{scope:'selected',requirementIds:[byKey(await reqs(f,id),'background:temple').id],count:2,confirm:true});
+  await until(async()=>(await job(f,b.body.id))?.state==='completed');
+  const [one,two]=(await f.state()).imagegen.results.filter(r=>r.project_id===id);
+  const picture=async()=>(await f.state()).scenes.find(s=>s.id===scenes[0].id).asset_id;
+  assert.equal(await picture(),null);
+  await f.post(`/imagegen/results/${one.id}/use`);await f.post(`/imagegen/results/${two.id}/use`);
+  assert.equal(await picture(),two.id);
+  assert.equal((await f.post(`/imagegen/results/${two.id}/unuse`)).status,200);
+  assert.equal(await picture(),one.id,'the previous picture is back');
+  assert.equal((await f.post(`/imagegen/results/${one.id}/unuse`)).status,200);
+  assert.equal(await picture(),null,'and then no picture');
+  assert.ok((await f.state()).imagegen.results.some(r=>r.id===two.id),'images are kept');
+  assert.equal((await f.post(`/imagegen/results/${two.id}/unuse`)).status,404,'only the current picture can be removed');
+});

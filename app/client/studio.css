@@ -668,8 +668,6 @@ dialog.ai-confirm{width:min(480px,calc(100vw - 24px))}
 .candidate-img img{width:100%;height:100%;object-fit:cover}
 .candidate figcaption{display:grid;gap:4px}
 .candidate figcaption button{min-height:30px;padding:3px 8px;font-size:12px}
-dialog.big-image{width:min(92vw,900px);padding:12px;text-align:center;cursor:zoom-out}
-dialog.big-image img{max-width:100%;max-height:78vh;border-radius:10px}
 @media(max-width:620px){.asset-card{grid-template-columns:1fr}.asset-thumb{aspect-ratio:16/9;max-height:160px}}
 
 .imagegen-columns{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:22px;align-items:start}
@@ -764,3 +762,11 @@ dialog.big-image img{max-width:100%;max-height:78vh;border-radius:10px}
 
 .asset-pickall{width:fit-content}
 .asset-pick{display:inline-flex;align-items:center;gap:8px}
+
+/* enlargeable and transparent images */
+.library-thumb.enlarge{padding:0;cursor:zoom-in;border:1px solid var(--border);width:100%}
+.checker{background-color:#fff;background-image:linear-gradient(45deg,#d7d7e2 25%,transparent 25%,transparent 75%,#d7d7e2 75%),linear-gradient(45deg,#d7d7e2 25%,transparent 25%,transparent 75%,#d7d7e2 75%);background-size:16px 16px;background-position:0 0,8px 8px}
+dialog.big-image{width:min(92vw,900px);padding:14px;text-align:center}
+.big-frame{display:grid;place-items:center;border-radius:12px;overflow:hidden}
+.big-frame img{max-width:100%;max-height:74vh;display:block}
+.dialog-title strong{font-size:15px}

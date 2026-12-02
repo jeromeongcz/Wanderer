@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Check, Dices, ImageIcon, Mountain, Package, RefreshCw, Trash2, User } from 'lucide-react';
 import { request } from './api.ts';
+import { ImageViewer } from './image-viewer.tsx';
 import { Elapsed, Progress } from './progress.tsx';
 import type { ImageGenResult, ImageGenSettings, ImageGenStatus, ImageModel, Job, LibraryEntry, Scene } from '../shared/model.ts';
 
@@ -114,6 +115,7 @@ export function LocalImagePanel({scene,format,settings,results,jobs,library,refr
   const [quality,setQuality]=useState<'draft'|'high'>(settings.quality);
   const [shape,setShape]=useState<Shape>('auto');
   const [edited,setEdited]=useState(false);
+  const [big,setBig]=useState<ImageGenResult|null>(null);
   const [seed,setSeed]=useState('');
   const [count,setCount]=useState(1);
   const [sampling,setSampling]=useState(settings.models[settings.roleDefaults.background]);
@@ -201,10 +203,14 @@ export function LocalImagePanel({scene,format,settings,results,jobs,library,refr
     {mine.length>0&&<div className="imagegen-results" aria-label="Generated images">
       <h3>Generated images <small className="muted">(drafts: nothing is used until you choose)</small></h3>
       <div className="cards">{mine.map(r=>{const lib=libraryOf(r);return <article className="library-card imagegen-card" key={r.id}>
-        <div className="library-thumb"><img src={'/api/assets/'+r.id} alt={`${r.meta.label} seed ${r.meta.seed}`} loading="lazy"/></div>
+        <button type="button" className={'library-thumb enlarge'+(r.meta.alpha?' checker':'')} onClick={()=>setBig(r)} aria-label={`Enlarge ${r.meta.label} seed ${r.meta.seed}`} title="Click to view full size">
+          <img src={'/api/assets/'+r.id} alt="" loading="lazy"/></button>
         <strong>{r.meta.label}</strong><small>{r.meta.width}×{r.meta.height} · seed {r.meta.seed} · {mins(r.meta.seconds)}</small>
         {r.meta.flags.map(f=><small key={f} className="warn-text">{f}</small>)}
+        {r.meta.alpha&&<small className="muted">Transparent background</small>}
+        {!r.meta.alpha&&r.meta.kind!=='background'&&<button disabled={!!busy} title="Makes a transparent copy. The original is kept." onClick={()=>void run('Removing background',async()=>{await request(`/imagegen/results/${r.id}/remove-background`,{});setFeedback('Made a transparent copy below. The original is kept.');})}>Remove background</button>}
         {r.state==='used'&&<span className="tag completed"><Check size={13}/> Scene picture</span>}
+        {r.state==='used'&&<button disabled={!!busy} onClick={()=>void run('Removing from scene',async()=>{await request(`/imagegen/results/${r.id}/unuse`,{});setFeedback('No longer the scene picture. The image is kept below.');})}>Stop using</button>}
         <div className="inline">
           {r.state!=='used'&&<button disabled={!!busy} onClick={()=>void run('Using image',async()=>{await request(`/imagegen/results/${r.id}/use`,{});setFeedback('Now the scene picture. The previous picture is kept in Assets.');})}>Use in scene</button>}
           <button disabled={!!busy||!!active} onClick={()=>void regenerate(r)}><RefreshCw size={14}/> Regenerate</button>
@@ -221,5 +227,6 @@ export function LocalImagePanel({scene,format,settings,results,jobs,library,refr
           <small className="muted">{r.meta.rights}</small>
           <div className="inline"><button className="primary" onClick={()=>void saveToLibrary()}>Save</button><button onClick={()=>setSaving(null)}>Cancel</button></div></div>}
       </article>;})}</div></div>}
+    {big&&<ImageViewer image={big} onClose={()=>setBig(null)}/>}
   </div>;
 }

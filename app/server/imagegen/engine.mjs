@@ -3,6 +3,8 @@ import { open, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createComfyClient, ImageGenError, loopbackUrl } from './comfyui.mjs';
 import { validatePng, ImageError } from './png.mjs';
+import { removeBackground as matte } from './matte.mjs';
+import { readFile } from 'node:fs/promises';
 import { buildPrompts, buildWorkflow, dimensions, modelIds, models, samplers, schedulers } from './workflow.mjs';
 
 const kinds=['background','character','object'];
@@ -426,11 +428,56 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     const r=get("SELECT * FROM imagegen_results WHERE id=? AND state!='discarded'",resultId);
     if(!r)throw err(404,'Generated image not found.');
     tx(()=>{
+      const before=get('SELECT asset_id FROM scenes WHERE id=?',r.scene_id)?.asset_id??null;
+      const meta=JSON.parse(r.meta);
+      // Remember what the scene showed before, so "Stop using" can put it back.
+      if(before!==r.id)run('UPDATE imagegen_results SET meta=? WHERE id=?',JSON.stringify({...meta,previousAssetId:before}),r.id);
+      if(before&&before!==r.id)run("UPDATE imagegen_results SET state='candidate' WHERE id=? AND state='used'",before);
       run('UPDATE scenes SET asset_id=? WHERE id=?',r.id,r.scene_id);
       run("UPDATE imagegen_results SET state='used' WHERE id=?",r.id);
       run('UPDATE projects SET updated=? WHERE id=?',Date.now(),r.project_id);
     });
     publish();return {id:r.id};
+  }
+  /** Stops using an image as the scene picture. The scene goes back to what it showed before, or to no picture. The image is kept. */
+  function unuse(resultId){
+    const r=get("SELECT * FROM imagegen_results WHERE id=? AND state='used'",resultId);
+    if(!r)throw err(404,'This image is not the scene picture.');
+    const meta=JSON.parse(r.meta);
+    tx(()=>{
+      const prev=meta.previousAssetId&&get('SELECT id FROM assets WHERE id=?',meta.previousAssetId)?meta.previousAssetId:null;
+      if(get('SELECT id FROM scenes WHERE id=? AND asset_id=?',r.scene_id,r.id))run('UPDATE scenes SET asset_id=? WHERE id=?',prev,r.scene_id);
+      if(prev)run("UPDATE imagegen_results SET state='used' WHERE id=? AND state='candidate'",prev);
+      run("UPDATE imagegen_results SET state='candidate' WHERE id=?",r.id);
+      run('UPDATE projects SET updated=? WHERE id=?',Date.now(),r.project_id);
+    });
+    publish();return {id:r.id};
+  }
+  /** A transparent copy of a generated image. The original stays; the copy is a new draft on the same asset. */
+  async function removeBackground(resultId){
+    const r=get("SELECT * FROM imagegen_results WHERE id=? AND state!='discarded'",resultId);
+    if(!r)throw err(404,'Generated image not found.');
+    const meta=JSON.parse(r.meta);
+    if(meta.alpha)throw err(409,'This image already has a transparent background.');
+    const existing=all("SELECT id,meta FROM imagegen_results WHERE scene_id=? AND state!='discarded'",r.scene_id).find(x=>JSON.parse(x.meta).matteOf===r.id);
+    if(existing)return {id:existing.id,reused:true};
+    let result;
+    try{result=matte(await readFile(join(media,r.id)));}
+    catch(e){if(e instanceof ImageError)throw err(422,e.message,'matte');throw e;}
+    const key=randomUUID(),file=join(media,key),staged=file+'.part';
+    const fd=await open(staged,'wx',0o600);
+    try{await fd.writeFile(result.png);await fd.sync();}finally{await fd.close();}
+    await rename(staged,file);
+    const next={...meta,alpha:true,flags:[],matteOf:r.id,seconds:0,rights:meta.rights};
+    try{
+      tx(()=>{
+        const now=Date.now(),asset=get('SELECT name FROM assets WHERE id=?',r.id);
+        run('INSERT INTO assets VALUES (?,?,?,?,?,?)',key,r.scene_id,`${(asset?.name??'image').replace(/\.png$/,'')} no background.png`,'image/png',result.png.length,now);
+        run("INSERT INTO imagegen_results (id,job_id,scene_id,project_id,state,meta,created,requirement_id) VALUES (?,?,?,?,'candidate',?,?,?)",
+          key,r.job_id,r.scene_id,r.project_id,JSON.stringify(next),now,r.requirement_id??null);
+      });
+    }catch(e){await rm(file,{force:true}).catch(()=>{});throw e;}
+    publish();return {id:key,removed:Math.round(result.removed*100)};
   }
   function discard(resultId){
     const r=get("SELECT * FROM imagegen_results WHERE id=? AND state!='discarded'",resultId);
@@ -439,7 +486,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     run("UPDATE imagegen_results SET state='discarded' WHERE id=?",r.id);
     publish();return {id:r.id};
   }
-  return {status,saveSettings,settings,prompt,generate,batch,planBatch,recover,use,discard,results,jobIds,
+  return {status,saveSettings,settings,prompt,generate,batch,planBatch,recover,use,unuse,discard,removeBackground,results,jobIds,
     cancel(id){const t=active.get(id);if(!t)return false;t.controller.abort(err(409,'Cancelled.','cancelled'));return true;},
     async close(){closing=true;const tasks=[...active.values()];for(const t of tasks)t.controller.abort();await Promise.allSettled(tasks.map(t=>t.promise));},
   };

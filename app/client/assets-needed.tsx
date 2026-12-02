@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Check, ImageIcon, Mountain, Package, Plus, RefreshCw, User, X } from 'lucide-react';
 import { request } from './api.ts';
 import { ComputeConfirmDialog } from './ai-confirm.tsx';
+import { ImageViewer } from './image-viewer.tsx';
 import { Elapsed, Progress } from './progress.tsx';
 import type { BatchPlan, ImageGenRequirement, ImageGenResult, ImageGenSettings, ImageGenStatus, ImageModel, Job, LibraryEntry, Scene } from '../shared/model.ts';
 
@@ -86,8 +87,7 @@ export function AssetsNeededPanel({projectId,scenes,scene,settings,requirements,
         'Video exports wait until this finishes. No AI tokens are used. You can cancel at any time, and finished images are kept.']}
       confirm={`Generate ${confirm.plan.images} images`} onCancel={()=>setConfirm(null)}
       onConfirm={()=>{const c=confirm;setConfirm(null);void run('Starting',async()=>{await request(`/projects/${projectId}/imagegen/batch`,{...c.body,confirm:true});setFeedback(`Generating ${c.plan.images} images locally.`);});}}/>}
-    {big&&<dialog className="ai-confirm big-image" open onClick={()=>setBig(null)}><img src={'/api/assets/'+big.id} alt={`${big.meta.label} seed ${big.meta.seed}`}/>
-      <p className="muted">{big.meta.label} · {big.meta.width}×{big.meta.height} · seed {big.meta.seed} · {mins(big.meta.seconds)}. Click to close.</p></dialog>}
+    {big&&<ImageViewer image={big} onClose={()=>setBig(null)}/>}
   </div>;
 }
 
@@ -134,12 +134,15 @@ function AssetCard({picked,toggle,r,scenes,settings,images,library,busy,count,ru
         <div className="inline"><button className="primary" disabled={busy} onClick={()=>void update({description:desc,prompt:prompt.trim()||null,negative:negative.trim()||null}).then(()=>setOpen(false))}>Save</button>
           <button disabled={busy} onClick={()=>void update({prompt:null,negative:null}).then(()=>setOpen(false))}>Use the built prompt</button></div></div>}
       {images.length>0&&<div className="candidate-strip" aria-label={`Images for ${r.name}`}>{images.map(x=><figure key={x.id} className={'candidate'+(x.id===r.chosen_asset_id?' chosen':'')}>
-        <button className="candidate-img" onClick={()=>setBig(x)} aria-label={`Enlarge seed ${x.meta.seed}`}><img src={'/api/assets/'+x.id} alt="" loading="lazy"/></button>
+        <button className={'candidate-img'+(x.meta.alpha?' checker':'')} onClick={()=>setBig(x)} aria-label={`Enlarge seed ${x.meta.seed}`}><img src={'/api/assets/'+x.id} alt="" loading="lazy"/></button>
         <figcaption><small>seed {x.meta.seed} · {mins(x.meta.seconds)}</small>
           {x.id===r.chosen_asset_id?<span className="tag completed"><Check size={12}/> Chosen{lib?.approved?' · in library':''}</span>
             :<button className="primary" disabled={busy} onClick={()=>void run('Approving',async()=>{
               const r2=await request<{linkedScenes:number}>(`/asset-list/${r.id}/approve`,{resultId:x.id});
               setFeedback(r.kind==='character'?`Approved and linked to ${r2.linkedScenes} scene${r2.linkedScenes===1?'':'s'}. It is ready in the Motion Editor.`:'Approved and saved to the library.');})}>Approve</button>}
+          {r.kind!=='background'&&!x.meta.alpha&&<button disabled={busy} title="Makes a transparent copy. The original is kept." onClick={()=>void run('Removing background',async()=>{await request(`/imagegen/results/${x.id}/remove-background`,{});setFeedback('Made a transparent copy.');})}>Remove background</button>}
+          {x.meta.alpha&&<small className="muted">Transparent</small>}
+          {x.state==='used'&&<button disabled={busy} onClick={()=>void run('Removing from scene',async()=>{await request(`/imagegen/results/${x.id}/unuse`,{});setFeedback('No longer the scene picture.');})}>Stop using</button>}
           {r.kind==='background'&&x.state!=='used'&&<button disabled={busy} onClick={()=>void run('Using image',async()=>{await request(`/imagegen/results/${x.id}/use`,{});setFeedback('Now the scene picture.');})}>Use in scene</button>}
           {x.id!==r.chosen_asset_id&&x.state!=='used'&&<button className="subtle" disabled={busy} onClick={()=>void run('Discarding',async()=>{await request(`/imagegen/results/${x.id}/discard`,{});})}>Discard</button>}
         </figcaption></figure>)}</div>}

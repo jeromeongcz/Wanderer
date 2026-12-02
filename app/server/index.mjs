@@ -403,8 +403,8 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       const body=await jsonBody(req,16_000);
       return reply(res,200,match[2]==='update'?requirements.update(match[1],body):match[2]==='delete'?requirements.remove(match[1]):await requirements.approve(match[1],body));
     }
-    match=idRoute('imagegen/results','/(use|discard)').exec(p);
-    if(method==='POST'&&match)return reply(res,200,match[2]==='use'?imagegen.use(match[1]):imagegen.discard(match[1]));
+    match=idRoute('imagegen/results','/(use|unuse|discard|remove-background)').exec(p);
+    if(method==='POST'&&match)return reply(res,200,match[2]==='use'?imagegen.use(match[1]):match[2]==='unuse'?imagegen.unuse(match[1]):match[2]==='discard'?imagegen.discard(match[1]):await imagegen.removeBackground(match[1]));
     match=idRoute('jobs','/cancel').exec(p);
     if (method==='POST'&&match) {
       if(creative.cancel(match[1])||artwork.cancel(match[1])||sound.cancel(match[1])||imagegen.cancel(match[1])||exporter.cancel(match[1])) return reply(res,202,{});
