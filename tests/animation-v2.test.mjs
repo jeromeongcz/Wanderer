@@ -10,7 +10,7 @@ import {newIdentity,newScene} from '../app/shared/creative-v2.ts';
 import {draftLayer} from '../app/shared/visual-production.ts';
 import {defaultTimeline,defaultClip,defaultKey,neutral,composePose,inspectAnimation,easing,transformsAt,cameraPreset,effectLookAt,animationAssetIds} from '../app/shared/animation-v2.ts';
 import {defaultSound} from '../app/shared/sound.ts';
-import {synthAmbience} from '../app/server/audio/engine.mjs';
+import {runSpeech,synthAmbience} from '../app/server/audio/engine.mjs';
 import {validateAnimationV2} from '../app/server/animation-v2.mjs';
 
 const track=(target,end,patch)=>({id:'track-'+target,target,name:'Fixture '+target,locked:false,hidden:false,
@@ -117,11 +117,12 @@ test('layered shot reapproval and actual export queue manifest',async t=>{
   };
   const id=(await req('/projects',{title:'Moonlit ridge · layer motion',kind:'Folklore',format:'16:9'})).data.id;
   const base='/projects/'+id;
-  const config=(await req(base+'/creative/config',{version:0,config:{...configDefault,duration:3}})).data;
-  const production=newScene(3),shot=production.shots[0].id;
+  const seconds=5;
+  const config=(await req(base+'/creative/config',{version:0,config:{...configDefault,duration:seconds}})).data;
+  const production=newScene(seconds),shot=production.shots[0].id;
   const data={schemaVersion:2,title:'Moonlit ridge',logline:'Mist and foliage at dusk.',storyArc:'Night settles over the ridge.',characters:[],
     environments:[{name:'Ridge',description:'A moonlit alpine valley',identity:newIdentity()}],scenes:[{
-      title:'Moonlit ridge',seconds:3,beat:'Night settles',narration:'The valley is still.',characters:[],dialogue:[],environment:'Ridge',
+      title:'Moonlit ridge',seconds,beat:'Night settles',narration:'The valley is still.',characters:[],dialogue:[],environment:'Ridge',
       shot:'Wide',art:'Cinematic blue valley',motion:'Slow parallax',transition:'Cut',audio:'Wind',sourceIds:[],production}]};
   const saved=await req(base+'/creative/draft',{version:config.version,draft:data});assert.equal(saved.status,200,JSON.stringify(saved.data));
   assert.equal((await req(base+'/creative/approve',{version:saved.data.version,continue:true})).status,200);
@@ -163,7 +164,7 @@ test('layered shot reapproval and actual export queue manifest',async t=>{
   const a=await req(path+'/visual-composition',{op:'save',version:0,shot,doc:{layers}});
   assert.equal(a.status,200,JSON.stringify(a.data));
   const animation=path+'/animation-v2';
-  const doc={...defaultTimeline(3),tracks:[track(layers[1].id,3,{x:.14,rotation:7}),track(layers[2].id,3,{x:-.12,y:.11,rotation:-5}),track('camera',3,{scale:1.12})],
+  const doc={...defaultTimeline(seconds),tracks:[track(layers[1].id,seconds,{x:.14,rotation:7}),track(layers[2].id,seconds,{x:-.12,y:.11,rotation:-5}),track('camera',seconds,{scale:1.12})],
     character:{attachments:[{child:layers[2].id,parent:layers[1].id}],poses:[{target:layers[2].id,cues:[{time:1.5,source:layers[3].id}]}]},
     effects:[{id:'warm-dust',effect:'Embers',start:0,end:3,seed:31,intensity:.57,speed:.7,angle:36,opacity:.65,color:'#efbb76',plane:'front',keys:[{time:0,intensity:.35,opacity:.33,easing:'Linear'},{time:2,intensity:.65,opacity:.72,easing:'Ease In Out'}]}]};
   const m=await req(animation,{op:'save',shot,version:0,visualVersion:a.data.version,doc});
@@ -181,7 +182,7 @@ test('layered shot reapproval and actual export queue manifest',async t=>{
     assert.equal((await req(animation+'?shot='+shot)).data.stale,true);
     doc.character.attachments.push({child:layers[5].id,parent:layers[4].id});
     doc.character.lipSync={target:layers[5].id,open:layers[6].id,round:layers[7].id};
-    doc.tracks.push(track(layers[4].id,3,{rotation:9,x:.045}));
+    doc.tracks.push(track(layers[4].id,seconds,{rotation:9,x:.045}));
     const talking=await req(animation,{op:'save',shot,version,visualVersion:a.data.version,doc});
     assert.equal(talking.status,200,JSON.stringify(talking.data));version=talking.data.version;
     assert.equal(talking.data.doc.character.lipSync.target,layers[5].id);
@@ -203,15 +204,42 @@ test('layered shot reapproval and actual export queue manifest',async t=>{
   assert.equal(timing.status,200,JSON.stringify(timing.data));
   assert.equal((await req(animation+'?shot='+shot)).data.stale,true);
   assert.equal((await approve()).status,200);
+  const dialogue=[];
+  let i=0;
+  for(const speaker of ['Guide','Traveler']){
+    const caption=i?'I see it.':'Look up.';
+    const bytes=output?(await runSpeech(caption,AbortSignal.timeout(5000))).bytes:synthAmbience(1);
+    const response=await fetch(root+path+'/sound/import/dialogue',{method:'POST',
+      headers:{'x-wanderer':'1','content-type':'audio/wav','x-file-name':speaker+'.wav'},body:bytes});
+    assert.equal(response.status,201,await response.clone().text());
+    const {id:asset_id}=await response.json();
+    const row=(await state()).sound[s.id].dialogueSources.find(x=>x.asset_id===asset_id);
+    dialogue.push({id:crypto.randomUUID(),speaker,asset_id,caption,start:i?3:1.5,sourceIn:0,sourceOut:Math.min(1.45,row.duration),gain:.8});
+    i++;
+  }
+  assert.equal((await req(animation+'?shot='+shot)).data.stale,false,'import alone is not a timeline edit');
+  const setting={version:timing.data.version,clips:dialogue};
+  const overlap=await req(path+'/sound/dialogue',{...setting,clips:dialogue.map(c=>({...c,start:1.5}))});
+  assert.equal(overlap.status,400);assert.match(overlap.data.error,/without overlap/);
+  assert.equal((await req(path+'/sound/dialogue',{...setting,clips:[{...dialogue[0],asset_id:voice.asset_id}]})).status,400);
+  const out=await req(path+'/sound/dialogue',{...setting,clips:dialogue.map(c=>({...c,start:c.start+3}))});
+  assert.equal(out.status,200);assert.match((await approve()).data.error,/past the end/);
+  const edited=await req(path+'/sound/dialogue',{...setting,version:out.data.version});
+  assert.equal(edited.status,200,JSON.stringify(edited.data));assert.equal(edited.data.tracks[0].asset_id,voice.asset_id);
+  assert.deepEqual((await state()).sound[s.id].dialogue,dialogue);
+  assert.equal((await req(path+'/sound/dialogue',setting)).status,409);
+  assert.equal((await req(animation+'?shot='+shot)).data.stale,true);
+  assert.equal((await approve()).status,200);
   const options={resolution:'720p',fps:24,quality:'draft',captions:'srt',transition:'Cut',sceneId:s.id};
   const run=await req(base+'/export',options);assert.equal(run.status,202,JSON.stringify(run.data));
   if(output){
     const result=await until(async()=>{const e=(await state()).exports.find(x=>x.id===run.data.id);if(['failed','cancelled','interrupted'].includes(e?.state))assert.fail(e.detail);return e?.state==='completed'&&e;},130_000);
-    assert.equal(result.result.frames,72);
-    assert.equal(result.result.seconds,3);
+    assert.equal(result.result.frames,120);
+    assert.equal(result.result.seconds,5);
     assert.equal(result.result.audio,true);
     const subtitles=await fetch(root+'/exports/'+result.id+'/srt');assert.equal(subtitles.status,200);
     const srt=await subtitles.text();assert.match(srt,/00:00:00,500 --> 00:00:01,350/);assert.match(srt,/The valley is still/);
+    assert.match(srt,/Guide: Look up\./);assert.match(srt,/Traveler: I see it\./);
     await writeFile(output+'.srt',srt);
     const mp4=await fetch(root+'/exports/'+result.id+'/mp4');assert.equal(mp4.status,200);
     await writeFile(output,Buffer.from(await mp4.arrayBuffer()));
@@ -221,6 +249,8 @@ test('layered shot reapproval and actual export queue manifest',async t=>{
     assert.equal(manifest.scenes[0].layered.length,1);
     assert.equal(Object.keys(manifest.scenes[0].layered[0].assets).length,3);
     assert.equal(manifest.scenes[0].layered[0].doc.tracks.length,3);
+    assert.equal(manifest.scenes[0].sound.dialogue.length,2);
+    assert.ok(manifest.scenes[0].sound.dialogue.every(c=>c.asset.mime==='audio/wav'));
     assert.deepEqual(manifest.scenes[0].sound.tracks.find(t=>t.slot==='voice').captions,cues);
   }
   const update=await req(path+'/visual-composition',{op:'save',shot,version:a.data.version,doc:{layers:layers.map((l,i)=>i?l:{...l,x:.51})}});

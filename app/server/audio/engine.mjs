@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
 import { CreativeError } from '../creative/providers.mjs';
-import { defaultSound,effects,slots } from '../../shared/sound.ts';
+import { defaultSound,dialogueLength,effects,slots } from '../../shared/sound.ts';
 const err=(status,message)=>new CreativeError(status,message);
 const flite=fileURLToPath(new URL('./flite.py',import.meta.url));
 const check=(v,a,b)=>typeof v==='number'&&Number.isFinite(v)&&v>=a&&v<=b;
@@ -98,6 +98,11 @@ export function createSound({store,media,publish}){
       id TEXT PRIMARY KEY,scene_id TEXT NOT NULL REFERENCES scenes(id),slot TEXT NOT NULL,
       asset_id TEXT NOT NULL REFERENCES assets(id),duration REAL,phones TEXT NOT NULL,captions TEXT NOT NULL,
       text TEXT,cache_key TEXT, UNIQUE(scene_id,slot));
+    CREATE TABLE IF NOT EXISTS dialogue_sources (
+      asset_id TEXT PRIMARY KEY REFERENCES assets(id),scene_id TEXT NOT NULL REFERENCES scenes(id),duration REAL NOT NULL);
+    CREATE INDEX IF NOT EXISTS dialogue_sources_scene ON dialogue_sources(scene_id);
+    CREATE TABLE IF NOT EXISTS dialogue_edits (
+      scene_id TEXT PRIMARY KEY REFERENCES scenes(id),clips TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS sound_jobs (job_id TEXT PRIMARY KEY REFERENCES jobs(id));
   `);
   const active=new Map();
@@ -106,9 +111,12 @@ export function createSound({store,media,publish}){
     const cfg=get('SELECT * FROM scene_sound WHERE scene_id=?',id);
     const tracks=all('SELECT id,slot,asset_id,duration,phones,captions,text FROM sound_tracks WHERE scene_id=?',id)
       .map(t=>({...t,phones:JSON.parse(t.phones),captions:JSON.parse(t.captions)}));
-    return {spec:cfg?JSON.parse(cfg.spec):defaultSound,tracks,version:cfg?.version??0};
+    const dialogue=get('SELECT clips FROM dialogue_edits WHERE scene_id=?',id);
+    const dialogueSources=all('SELECT d.asset_id,a.name,d.duration FROM dialogue_sources d JOIN assets a ON a.id=d.asset_id WHERE d.scene_id=? ORDER BY a.created,d.asset_id',id);
+    return {spec:cfg?JSON.parse(cfg.spec):defaultSound,tracks,version:cfg?.version??0,...(dialogue?{dialogue:JSON.parse(dialogue.clips)}:{}),
+      ...(dialogueSources.length?{dialogueSources}:{})};
   }
-  const list=()=>Object.fromEntries(all(`SELECT scene_id FROM scene_sound UNION SELECT scene_id FROM sound_tracks`).map(({scene_id})=>[scene_id,read(scene_id)]));
+  const list=()=>Object.fromEntries(all(`SELECT scene_id FROM scene_sound UNION SELECT scene_id FROM sound_tracks UNION SELECT scene_id FROM dialogue_sources`).map(({scene_id})=>[scene_id,read(scene_id)]));
   const jobIds=()=>new Set(all('SELECT job_id FROM sound_jobs').map(x=>x.job_id));
   function save(id,b){
     exists(id);
@@ -126,6 +134,39 @@ export function createSound({store,media,publish}){
   }
   function bump(id){
     run('INSERT INTO scene_sound VALUES (?,?,1) ON CONFLICT(scene_id) DO UPDATE SET version=version+1',id,JSON.stringify(defaultSound));
+  }
+  function writeDialogueSource(scene,asset,duration){
+    if((get('SELECT COUNT(*) AS n FROM dialogue_sources WHERE scene_id=?',scene)?.n??0)>=24)
+      throw err(409,'This scene already has 24 dialogue source recordings.');
+    run('INSERT INTO dialogue_sources VALUES (?,?,?)',asset,scene,duration);
+  }
+  function saveDialogue(id,b){
+    exists(id);
+    const current=read(id);
+    if(b.version!==current.version)throw err(409,'Scene sound changed. Reload the saved dialogue before editing.');
+    if(!Array.isArray(b.clips)||b.clips.length>16)throw err(400,'Use at most 16 dialogue clips per scene.');
+    const pool=new Map((current.dialogueSources??[]).map(x=>[x.asset_id,x]));
+    const ids=new Set();
+    const clips=b.clips.map((c,i)=>{
+      const source=pool.get(c?.asset_id);
+      const speaker=typeof c?.speaker==='string'?c.speaker.trim():'';
+      const caption=typeof c?.caption==='string'?c.caption.trim().replace(/\s+/g,' '):null;
+      if(!source||!speaker||speaker.length>60||caption===null||caption.length>160||/[\x00-\x1f]/.test(speaker+caption)||
+        typeof c.id!=='string'||!/^[0-9a-f-]{36}$/.test(c.id)||ids.has(c.id)||!check(c.start,0,59.97)||
+        !check(c.sourceIn,0,source.duration-.03)||!check(c.sourceOut,c.sourceIn+.03,source.duration)||!check(c.gain,0,1)||
+        c.start+(c.sourceOut-c.sourceIn)>60.0000001)
+        throw err(400,'Check the source, speaker and timing for dialogue clip '+(i+1)+'.');
+      ids.add(c.id);
+      return {id:c.id,asset_id:source.asset_id,speaker,caption,start:c.start,sourceIn:c.sourceIn,sourceOut:c.sourceOut,gain:c.gain};
+    }).sort((a,b)=>a.start-b.start);
+    if(clips.some((c,i)=>i&&c.start+1e-8<clips[i-1].start+dialogueLength(clips[i-1])))
+      throw err(400,'Dialogue clips have to fit on one lane without overlap.');
+    if(JSON.stringify(current.dialogue??[])===JSON.stringify(clips))return current;
+    tx(()=>{
+      run('INSERT INTO dialogue_edits VALUES (?,?) ON CONFLICT(scene_id) DO UPDATE SET clips=excluded.clips',id,JSON.stringify(clips));
+      bump(id);
+    });
+    publish();return read(id);
   }
   function saveCaptions(id,b){
     exists(id);
@@ -208,7 +249,7 @@ export function createSound({store,media,publish}){
     exists(scene);if(!slots.includes(slot))throw err(400,'Choose a track.');
     tx(()=>{if(run('DELETE FROM sound_tracks WHERE scene_id=? AND slot=?',scene,slot).changes)bump(scene);});publish();return {};
   }
-  return {read,list,jobIds,save,saveCaptions,synth,writeTrack,remove,
+  return {read,list,jobIds,save,saveCaptions,saveDialogue,synth,writeTrack,writeDialogueSource,remove,
     cancel(id){const t=active.get(id);if(!t)return false;t.controller.abort();return true;},
     async close(){const rows=[...active.values()];for(const t of rows)t.controller.abort();await Promise.allSettled(rows.map(t=>t.promise));}};
 }

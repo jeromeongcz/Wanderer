@@ -1,4 +1,4 @@
-import {audioWindow} from '../../shared/sound.ts';
+import {audioWindow,dialogueLength} from '../../shared/sound.ts';
 // All src values come from staged, sanitized names, not user-facing labels.
 export function nativeAudio(track,spec,sceneSeconds,sceneStart=0,prefix='clip'){
   const window=audioWindow(spec,track.slot,track.duration);
@@ -15,4 +15,10 @@ export function nativeAudio(track,spec,sceneSeconds,sceneStart=0,prefix='clip'){
   const end=Math.max(0,Math.min(available,voice.start+voice.length-offset));
   return create('bed-start',offset,begin,gain,startSource)+create('bed-duck',offset+begin,end-begin,gain*.36,startSource+begin)
     +create('bed-end',offset+end,available-end,gain,startSource+end);
+}
+
+export function nativeDialogue(clip,gain,sceneSeconds,sceneStart,prefix){
+  const length=Math.min(dialogueLength(clip),sceneSeconds-clip.start);
+  if(length<=.001||gain<=0||clip.gain<=0)return '';
+  return `<audio class="clip" id="${prefix}" src="${clip.src}" data-start="${(sceneStart+clip.start).toFixed(4)}" data-media-start="${clip.sourceIn.toFixed(4)}" data-duration="${length.toFixed(4)}" data-track-index="5" data-volume="${gain*clip.gain}"></audio>`;
 }

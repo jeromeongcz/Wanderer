@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { request, uploadSound } from './api.ts';
+import { DialogueEditor } from './dialogue-editor.tsx';
 import { AudioWaveform } from './audio-waveform.tsx';
 import { Progress } from './progress.tsx';
 import { audioWindow,defaultAudioTiming,defaultSound,effects,slots } from '../shared/sound.ts';
@@ -84,6 +85,7 @@ export function SoundEditor({scene,saved,seconds,job,refresh,part='all'}:{
     <div className="inline"><button disabled={limited||!dirty||data.version>base||(invalidTrim&&part!=='effects')} className="primary" onClick={()=>void act('Saving sound mix','save',{version:base,spec})}>Save effects and mix</button>
       {part!=='effects'&&<small>Combined gains: {Math.round((spec.voiceGain+spec.bedGain+spec.effectGain)*100)}% (maximum 100%)</small>}</div>
     {part!=='effects'&&<>
+    <DialogueEditor scene={scene.id} sound={data} seconds={seconds} limited={limited} refresh={refresh}/>
     <label className="form">English local narration<textarea rows={3} maxLength={600} value={line} onChange={e=>setLine(e.target.value)}
       placeholder="The forest remembers every name."/></label>
     <div className="inline">

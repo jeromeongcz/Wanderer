@@ -126,6 +126,17 @@ try{
   await page.getByLabel('Caption 1',{exact:true}).fill('The night settles.');
   await page.getByRole('button',{name:'Save captions'}).click();
   await page.getByText('Captions saved. Check them in Scene Preview.',{exact:true}).waitFor();
+  await page.getByText('Dialogue clips',{exact:true}).click();
+  const dialoguePicker=page.waitForEvent('filechooser');
+  await page.getByRole('button',{name:'Import dialogue recording'}).click();
+  await (await dialoguePicker).setFiles({name:'guide.wav',mimeType:'audio/wav',buffer:synthAmbience(2)});
+  await page.getByText('Dialogue recording imported.',{exact:true}).waitFor();
+  await page.getByLabel('Dialogue recording',{exact:true}).selectOption({label:'guide.wav'});
+  await page.getByRole('button',{name:'Add dialogue clip'}).click();
+  await page.getByLabel('Speaker',{exact:true}).fill('Guide');
+  await page.getByLabel('Caption (optional)',{exact:true}).fill('Look up.');
+  await page.getByRole('button',{name:'Save dialogue clips'}).click();
+  await page.getByText('Dialogue saved.',{exact:true}).waitFor();
   await animations.getByRole('tab',{name:'Review & Approval'}).click();
   const motionReview=page.getByRole('region',{name:'Animation review'});
   await motionReview.getByRole('checkbox',{name:'I reviewed the current animation and timing'}).check();

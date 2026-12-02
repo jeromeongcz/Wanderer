@@ -5,8 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { CreativeError } from '../creative/providers.mjs';
 import { qcArgs, qualityReport } from './quality.mjs';
-import { sceneCaptions } from '../../shared/sound.ts';
-import { nativeAudio } from '../audio/native-track.mjs';
+import { dialogueCaptions,dialogueLength,sceneCaptions,voiceBusGain } from '../../shared/sound.ts';
+import { nativeAudio,nativeDialogue } from '../audio/native-track.mjs';
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'../../..');
 const cli=join(root,'node_modules','hyperframes','dist','cli.js');
@@ -75,8 +75,8 @@ export function subtitleFile(timeline){
   const cues=[];
   for(const s of timeline){
     const snd=s.sound,voice=snd?.tracks.find(t=>t.slot==='voice');
-    if(!snd?.spec.captions||!voice)continue;
-    for(const c of sceneCaptions(snd.spec,voice)){
+    if(!snd?.spec.captions)continue;
+    for(const c of [...sceneCaptions(snd.spec,voice),...dialogueCaptions(snd)].sort((a,b)=>a.start-b.start)){
       const start=Math.min(s.seconds,Math.max(0,c.start));
       const end=Math.min(s.seconds,Math.max(start,c.end));
       const text=c.text.replace(/[<>\r\n]/g,' ').trim();
@@ -156,6 +156,10 @@ export async function renderNative(snapshot,{dir,media,signal,progress}){
         delete t.asset;
       }
     }
+    for(const [j,c] of (shot.sound?.dialogue??[]).entries()){
+      if(c.start+dialogueLength(c)>shot.seconds+.01)throw fail('A dialogue clip extends past the end of its scene. Review the scene audio timing.');
+      c.src=await stage(c.asset,prefix+'-dialogue'+j);delete c.asset;
+    }
     scenes.push(shot);
   }
   const timed=makeTimeline(scenes,fps);
@@ -222,7 +226,9 @@ export async function renderNative(snapshot,{dir,media,signal,progress}){
     if(s.art.video)mediaMarkup+=`<video id="video-${i}" src="${s.art.video}" class="clip picture" data-start="${sec(s.start)}" data-media-start="${sec(s.mediaStart)}" data-duration="${sec(s.seconds)}" data-track-index="1" muted playsinline></video>`;
     if(s.sound){
       const voice=s.sound.tracks.find(t=>t.slot==='voice');
-      for(const t of s.sound.tracks)mediaMarkup+=nativeAudio({...t,voiceDuration:voice?.duration},s.sound.spec,s.seconds,s.start,'s'+i);
+      const gain=voiceBusGain(s.sound),mix={...s.sound.spec,voiceGain:gain};
+      for(const t of s.sound.tracks)mediaMarkup+=nativeAudio({...t,voiceDuration:voice?.duration},mix,s.seconds,s.start,'s'+i);
+      for(const [j,c] of (s.sound.dialogue??[]).entries())mediaMarkup+=nativeDialogue(c,gain,s.seconds,s.start,'s'+i+'-dialogue-'+j);
     }
   }
   await writeFile(join(dir,'index.html'),`<!doctype html><html lang="en"><head><meta charset="utf-8">

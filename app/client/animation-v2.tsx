@@ -1,10 +1,11 @@
 import {useEffect,useRef,useState} from 'react';
 import {request} from './api.ts';
+import {useDialoguePlayback} from './dialogue-playback.ts';
 import {Progress} from './progress.tsx';
 import {animationAssetIds,applyPreset,boundaries,cameraPreset,cameraPresets,clamp,defaultClip,defaultKey,drawAnimationV2,easings,effectLookAt,effectsV2,inspectAnimation,neutral,presetsV2,transformsAt} from '../shared/animation-v2.ts';
 import type {AnimationRecord,AnimationSpec,CharacterSetup,Clip,Effect,Keyframe,Track,Transform} from '../shared/animation-v2.ts';
 import {frameSize} from '../shared/visual-production.ts';
-import {audioSourceTime,duckByVoice,sceneCaptions} from '../shared/sound.ts';
+import {audioSourceTime,dialogueCaptions,duckByVoice,sceneCaptions,voiceBusGain} from '../shared/sound.ts';
 import type {SceneSound,Slot} from '../shared/sound.ts';
 import {drawEffects} from '../shared/draw-effects.ts';
 const src=(id:string)=>'/api/assets/'+encodeURIComponent(id);
@@ -21,6 +22,7 @@ export function AnimationV2Editor({sceneId,shot,format,view,visible,audioVersion
 }){
   const path='/scenes/'+sceneId+'/animation-v2',query='?shot='+encodeURIComponent(shot);
   const [record,setRecord]=useState<(AnimationRecord&{sound?:SceneSound})|null>(null),[doc,setDoc]=useState<AnimationSpec|null>(null);
+  const syncDialogue=useDialoguePlayback(record?.sound,visible);
   const [past,setPast]=useState<AnimationSpec[]>([]),[future,setFuture]=useState<AnimationSpec[]>([]);
   const [error,setError]=useState(''),[message,setMessage]=useState(''),[pending,setPending]=useState(''),[selected,setSelected]=useState('');
   const [clipId,setClipId]=useState(''),[keyId,setKeyId]=useState(''),[time,setTime]=useState(0),[playing,setPlaying]=useState(false),[loop,setLoop]=useState(false);
@@ -100,7 +102,8 @@ export function AnimationV2Editor({sceneId,shot,format,view,visible,audioVersion
       if(player.readyState>=1&&Math.abs(player.currentTime-q)>.15)player.currentTime=q;
       player.volume=clamp(gain);if(player.paused)void player.play().catch(()=>{});
     };
-    apply(voice.current,'voice',result.voiceGain);
+    syncDialogue(sceneTime,playing&&audioOn);
+    apply(voice.current,'voice',sound?voiceBusGain(sound):result.voiceGain);
     apply(bed.current,'bed',result.bedGain*(sound?duckByVoice(sound.spec,known,sceneTime):1));
     apply(fx.current,'effect',result.effectGain);
   },[result,time,playing,audioOn,visible,record?.sceneOffset,record?.sound]);
@@ -167,7 +170,7 @@ export function AnimationV2Editor({sceneId,shot,format,view,visible,audioVersion
   const mouthSources=actor?.kind==='Character'?record.composition.layers.filter(l=>!l.visible&&l.kind===actor.kind&&l.identityId===actor.identityId):[];
   const recordedVoice=record.sound?.tracks.find(t=>t.slot==='voice');
   const havePhonemes=!!recordedVoice?.phones.length;
-  const captionCount=record.sound?sceneCaptions(record.sound.spec,recordedVoice).filter(c=>
+  const captionCount=record.sound?[...sceneCaptions(record.sound.spec,recordedVoice),...dialogueCaptions(record.sound)].filter(c=>
     c.end>record.sceneOffset&&c.start<record.sceneOffset+seconds).length:0;
   const candidates=actorLayers.filter(l=>{
     if(!actor||l.id===actor.id||l.identityId&&actor.identityId&&l.identityId!==actor.identityId&&actor.kind!=='Object')return false;

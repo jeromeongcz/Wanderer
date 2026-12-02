@@ -1,5 +1,5 @@
 import { bound } from './motion.ts';
-import { audioSourceTime,mouthAt } from './sound.ts';
+import { audioSourceTime,mixedCaptionAt,mouthAt } from './sound.ts';
 import type { SceneSound } from './sound.ts';
 type C=CanvasRenderingContext2D;
 const tau=Math.PI*2;
@@ -88,16 +88,14 @@ export function drawEffects(c:C,w:number,h:number,state:SceneSound|undefined,t:n
     c.restore();
   }
   if(s.captions){
-    const voice=state.tracks.find(x=>x.slot==='voice');
-    const q=audioSourceTime(s,'voice',t,voice?.duration);
-    const cue=q===null?undefined:voice?.captions.find(x=>q>=x.start&&q<x.end);
-    if(cue){
+    const caption=mixedCaptionAt(state,t);
+    if(caption){
       c.save();
       const size=Math.round(Math.min(w*.046,h*.063)),y=h*.88;
       c.font=`600 ${size}px system-ui,sans-serif`;c.textAlign='center';c.textBaseline='middle';
-      const width=Math.min(w*.92,c.measureText(cue.text).width+size*1.25);
+      const width=Math.min(w*.92,c.measureText(caption).width+size*1.25);
       c.fillStyle='#10151cad';c.beginPath();c.roundRect((w-width)/2,y-size*.85,width,size*1.7,size*.25);c.fill();
-      c.fillStyle='#fff6e9';c.fillText(cue.text,w/2,y,width-size*.6);c.restore();
+      c.fillStyle='#fff6e9';c.fillText(caption,w/2,y,width-size*.6);c.restore();
     }
   }
 }

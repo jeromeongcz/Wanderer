@@ -429,7 +429,7 @@ export function Studio() {
               <button disabled={currentShot==='scene'} onClick={()=>{const i=productionShots.findIndex(q=>q.id===currentShot);setShot(i>0?productionShots[i-1]!.id:'scene');}}>Previous shot</button>
               <label>Production shot<select value={currentShot} onChange={e=>setShot(e.target.value)}><option value="scene">Whole scene</option>{productionShots.map((q,i)=><option key={q.id} value={q.id}>{i+1}. {q.title} · {q.seconds}s</option>)}</select></label>
               <button disabled={!productionShots.length||currentShot===productionShots.at(-1)?.id} onClick={()=>setShot(productionShots[productionShots.findIndex(q=>q.id===currentShot)+1]?.id??'scene')}>Next shot</button>
-              <small>{production.analysis?.shotStatus[scene.id+':'+currentShot]?.approved?'Artwork approved':production.analysis?.shotStatus[scene.id+':'+currentShot]?.stale?'Artwork needs review':'Artwork not yet approved'} · {state.motion[scene.id]?.approved?'motion approved':'motion pending'} · {state.sound[scene.id]?.tracks.length?'audio saved':'no audio'}</small>
+              <small>{production.analysis?.shotStatus[scene.id+':'+currentShot]?.approved?'Artwork approved':production.analysis?.shotStatus[scene.id+':'+currentShot]?.stale?'Artwork needs review':'Artwork not yet approved'} · {state.motion[scene.id]?.approved?'motion approved':'motion pending'} · {(state.sound[scene.id]?.tracks.length||state.sound[scene.id]?.dialogue?.length)?'audio saved':'no audio'}</small>
             </div>}
             {production.busy&&!production.analysis&&<Progress label="Loading Visuals V2 requirements"/>}
             {production.error&&<p className="error" role="alert">{production.error}</p>}
@@ -463,7 +463,7 @@ export function Studio() {
               <div hidden={!!compositionForMotion||workspace!=='animation'||atab!=='motion'}><MotionEditor key={scene.id} project={project} scene={scene} asset={asset} library={state.library} links={state.artLayers}
                 saved={state.motion[scene.id]} sound={state.sound[scene.id]} refresh={()=>refresh.current()}/></div>
               <div hidden={!!compositionForMotion||workspace!=='animation'||atab!=='character'}><CharacterAnimation openTab={openProductionTab}/></div>
-              <div hidden={workspace!=='animation'||(atab!=='effects'&&atab!=='audio')||(!!compositionForMotion&&atab==='effects')}><SoundEditor key={scene.id} scene={scene} saved={state.sound[scene.id]} seconds={state.motion[scene.id]?.spec.seconds??4}
+              <div hidden={workspace!=='animation'||(atab!=='effects'&&atab!=='audio')||(!!compositionForMotion&&atab==='effects')}><SoundEditor key={scene.id} scene={scene} saved={state.sound[scene.id]} seconds={productionShots.length?productionShots.reduce((total,x)=>total+x.seconds,0):(state.motion[scene.id]?.spec.seconds??4)}
                 job={busyScene} refresh={()=>refresh.current()} part={atab==='audio'?'audio':'effects'}/></div>
               <section hidden={!!compositionForMotion||workspace!=='animation'||atab!=='motion-preview'} className="panel form"><h2>Scene Preview</h2><p>The scene player above shows current legacy media. The Motion Editor previews saved local motion; layered V2 compositions are reviewed separately in Visuals.</p>
                 <button onClick={()=>setAtab('motion')}>Preview motion</button></section>

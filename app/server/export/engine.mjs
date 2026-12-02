@@ -71,7 +71,7 @@ export async function createExporter({store,dir,media,publish,motion,sound,creat
       if(layered&&(scene.trim_in||Math.abs(layered.reduce((n,q)=>n+q.doc.seconds,0)-seconds)>1e-6))
         throw err(409,'Restore the planned duration before exporting layered motion. Legacy trim does not change saved keyframes.');
       return {id:scene.id,asset:layered?null:asset,layers:layered?[]:layers,seconds,fixedLength,mediaStart:video?scene.trim_in:0,motion:applied,
-        ...(layered?{layered:layered.map(q=>({...q,assets:Object.fromEntries(animationAssetIds(q.composition,q.doc).map(id=>[id,baseAsset(id)]))}))}:{}),sound:{spec:soundData.spec,tracks}};
+        ...(layered?{layered:layered.map(q=>({...q,assets:Object.fromEntries(animationAssetIds(q.composition,q.doc).map(id=>[id,baseAsset(id)]))}))}:{}),sound:{spec:soundData.spec,tracks,...(soundData.dialogue?.length?{dialogue:soundData.dialogue.map(c=>({...c,asset:baseAsset(c.asset_id)}))}:{})}};
     });
     return {format:project.format,options:opts,scenes};
   }

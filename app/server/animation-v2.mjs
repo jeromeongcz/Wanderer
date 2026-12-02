@@ -1,3 +1,4 @@
+import {dialogueLength} from '../shared/sound.ts';
 import {createHash} from 'node:crypto';
 import {CreativeError} from './creative/providers.mjs';
 import {boundaries,defaultTimeline,easings,effectsV2,inspectAnimation,neutral} from '../shared/animation-v2.ts';
@@ -162,6 +163,8 @@ export function createAnimationV2({store,creative,visualProduction,sound,publish
     if(body.op==='approve'){
       if(!before.artApproved||!before.version)fail(409,'Approve current artwork and save the timeline first.');
       validateAnimationV2(before.doc,c.seconds,before.composition);
+      if(c.sceneAudio.dialogue?.some(clip=>clip.start+dialogueLength(clip)>(c.plan?.seconds??c.seconds)+.01))
+        fail(409,'A dialogue clip extends past the end of this scene. Shorten it or move it earlier in Voice & Audio.');
       if(before.doc.character?.lipSync&&!c.sceneAudio.tracks.some(t=>t.slot==='voice'&&t.phones.length))
         fail(409,'Lip sync needs phoneme timing. Synthesize local narration or disable lip sync for this shot.');
       if(!inspectAnimation(before.composition,before.doc).some(x=>x.visible>0))fail(409,'All artwork is hidden or outside the frame.');

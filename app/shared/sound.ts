@@ -9,7 +9,28 @@ export type SoundSpec={effect:typeof effects[number];color:string;strength:numbe
   x:number;y:number;start:number;duration:number;captions:boolean;speaker:boolean;voiceGain:number;bedGain:number;effectGain:number;
   voiceOffset:number;ducking:boolean;timing?:Partial<Record<Slot,AudioTiming>>};
 export type SoundTrack={id:string;slot:Slot;asset_id:string;duration:number|null;phones:Phone[];captions:Caption[];text:string|null};
-export type SceneSound={spec:SoundSpec;tracks:SoundTrack[];version:number};
+export type DialogueSource={asset_id:string;name:string;duration:number};
+export type DialogueClip={id:string;asset_id:string;speaker:string;caption:string;start:number;sourceIn:number;sourceOut:number;gain:number};
+export type SceneSound={spec:SoundSpec;tracks:SoundTrack[];version:number;dialogue?:DialogueClip[];dialogueSources?:DialogueSource[]};
+export const dialogueLength=(clip:DialogueClip)=>clip.sourceOut-clip.sourceIn;
+export function dialogueSourceTime(clip:DialogueClip,time:number){
+  const elapsed=time-clip.start;
+  return elapsed>=0&&elapsed<dialogueLength(clip)&&clip.gain>0?clip.sourceIn+elapsed:null;
+}
+export function voiceBusGain(sound:Pick<SceneSound,'spec'|'tracks'|'dialogue'>){
+  const hasNarration=sound.tracks.some(t=>t.slot==='voice')&&!sound.spec.timing?.voice?.muted;
+  return sound.spec.voiceGain*(hasNarration&&sound.dialogue?.some(c=>c.gain>0) ? .5 : 1);
+}
+export function dialogueCaptions(sound:Pick<SceneSound,'spec'|'dialogue'>):Caption[]{
+  if(!sound.spec.captions||sound.spec.voiceGain<=0)return [];
+  return (sound.dialogue??[]).flatMap(c=>c.gain>0&&c.caption?[{start:c.start,end:c.start+dialogueLength(c),text:c.speaker+': '+c.caption}]:[]);
+}
+export function mixedCaptionAt(sound:SceneSound,t:number):string|undefined{
+  const voice=sound.tracks.find(row=>row.slot==='voice');
+  const narration=sceneCaptions(sound.spec,voice).find(x=>t>=x.start&&t<x.end)?.text;
+  const dialogue=dialogueCaptions(sound).find(x=>t>=x.start&&t<x.end)?.text;
+  return dialogue&&narration?dialogue+' · '+narration:dialogue??narration;
+}
 export const defaultSound:SoundSpec={effect:'None',color:'#ceaeff',strength:.55,speed:1,scale:1,
   x:.5,y:.5,start:0,duration:60,captions:true,speaker:false,voiceGain:.62,bedGain:.27,effectGain:.11,voiceOffset:0,ducking:true};
 export function audioWindow(spec:SoundSpec,slot:Slot,duration?:number|null){
