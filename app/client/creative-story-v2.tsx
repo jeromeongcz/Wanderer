@@ -1,0 +1,163 @@
+import { useRef, useState } from 'react';
+import type { Draft, Shot } from '../shared/creative.ts';
+import { artFields, assetKinds, cameraMoves, capabilities, motionFields, newId, newScene, newShot, referenceUses, resolvedStyle, scriptFields, shotFields, speakingSeconds, subjectActions, timedShots, wordCount } from '../shared/creative-v2.ts';
+import type { DirectionFields, PlanScene, ShotSpec, SubjectMotion } from '../shared/creative-v2.ts';
+import type { LibraryEntry } from '../shared/model.ts';
+
+type Edit=(next:Draft)=>void;
+export type RefineTarget={type:'text';sceneId:string;start:number;end:number;instruction:string}|{type:'shot';sceneId:string;shotId:string;instruction:string}|{type:'identity';kind:'character'|'environment'|'object'|'style';id:string;instruction:string};
+export function Fields({keys,value,onChange}:{keys:readonly string[];value:DirectionFields;onChange:(next:DirectionFields)=>void}){
+  return <div className="direction-grid">{keys.map(k=><label key={k}>{k}<textarea rows={2} maxLength={800} value={value[k]??''}
+    onChange={e=>{const next={...value};if(e.target.value)next[k]=e.target.value;else delete next[k];onChange(next);}}/></label>)}</div>;
+}
+export function Selection({options,value,onChange,label}:{options:{id:string;name:string}[];value:string[];onChange:(ids:string[])=>void;label:string}){
+  return <fieldset><legend>{label}</legend>{options.length?options.map(x=><label key={x.id} className="checkline"><input type="checkbox" checked={value.includes(x.id)}
+    onChange={e=>onChange(e.target.checked?[...value,x.id]:value.filter(i=>i!==x.id))}/>{x.name}</label>):<small>No eligible entries yet.</small>}</fieldset>;
+}
+export const ReusePicker=({library,value,change,label='Approved library assets'}:{library:LibraryEntry[];value:string[];change:(ids:string[])=>void;label?:string})=>{
+  const options=library.filter(x=>x.approved!=null&&x.mime.startsWith('image/'));
+  return <div className="form"><label>{label}<select value="" onChange={e=>change([...new Set([...value,e.target.value])])}>
+    <option value="" disabled>Choose an image</option>{options.filter(x=>!value.includes(x.id)).map(x=><option key={x.id} value={x.id}>{x.title} · {x.role}</option>)}</select></label>
+    <div className="inline">{value.map(id=><button type="button" key={id} onClick={()=>change(value.filter(x=>x!==id))}>Remove {options.find(x=>x.id===id)?.title??'unavailable asset'}</button>)}</div></div>;
+};
+function reorder<T>(rows:T[],i:number,j:number){if(i<0||j<0||i===j||i>=rows.length||j>=rows.length)return rows;const out=[...rows];const [x]=out.splice(i,1);out.splice(j,0,x!);return out;}
+function Rank({index,count,move}:{index:number;count:number;move:(to:number)=>void}){
+  return <><button type="button" disabled={index===0} onClick={()=>move(index-1)}>Move earlier</button>
+    <button type="button" disabled={index===count-1} onClick={()=>move(index+1)}>Move later</button></>;
+}
+function drag(from:number,move:(to:number)=>void,ref:{current:number|null},readonly:boolean){
+  return {draggable:!readonly,onDragStart:(e:React.DragEvent)=>{if((e.target as HTMLElement).closest('input,textarea,select,button')){e.preventDefault();return;}ref.current=from;e.dataTransfer.setData('text/plain',String(from));},
+    onDragOver:(e:React.DragEvent)=>{if(!readonly&&ref.current!=null)e.preventDefault();},
+    onDragEnd:()=>{ref.current=null;},onDrop:(e:React.DragEvent)=>{if(readonly||ref.current==null)return;e.preventDefault();const i=ref.current;ref.current=null;move(i);}};
+}
+const cloneScene=(s:Shot):Shot=>({...structuredClone(s),title:s.title.slice(0,92)+' (copy)',production:s.production?{...structuredClone(s.production),id:newId(),shots:s.production.shots.map(q=>({...structuredClone(q),id:newId()}))}:newScene(s.seconds)});
+export function ScriptDetails({draft,change,disabled,dialogueOn,refine}:{draft:Draft;change:Edit;disabled:boolean;dialogueOn:boolean;refine?:(t:RefineTarget)=>void}){
+  const dragging=useRef<number|null>(null);
+  const [selection,setSelection]=useState<{sceneId:string;start:number;end:number;text:string}|null>(null);
+  const [instruction,setInstruction]=useState('');
+  const [confirm,setConfirm]=useState<number|null>(null);
+  const edit=(i:number,patch:Partial<Shot>)=>change({...draft,scenes:draft.scenes.map((s,j)=>j===i?{...s,...patch}:s)});
+  const counts=draft.scenes.map(s=>[s.narration,...s.dialogue.map(l=>l.line)].join(' ')).join(' ');
+  return <fieldset disabled={disabled} className="form">
+    <legend>Script structure and scene editing</legend>
+    <small>{wordCount(counts)} words · about {speakingSeconds(counts)}s spoken (145 words/minute)</small>
+    <details className="soft-details"><summary>Story progression</summary><Fields keys={scriptFields} value={draft.script??{}} onChange={script=>change({...draft,script})}/></details>
+    <div className="inline"><button type="button" disabled={draft.scenes.length>=24||!draft.environments.length} onClick={()=>change({...draft,scenes:[...draft.scenes,
+      {title:'New scene',seconds:3,beat:'',narration:'',dialogue:[],characters:[],environment:draft.environments[0]!.name,shot:'',art:'',motion:'',transition:'Cut',audio:'',sourceIds:[],production:newScene(3)}]})}>Add script scene</button></div>
+    <ol className="script-cards">{draft.scenes.map((s,i)=>{
+      const data=s.production;
+      const move=(from:number)=>change({...draft,scenes:reorder(draft.scenes,from,i)});
+      return <li key={data?.id??i} className="script-card" {...drag(i,move,dragging,disabled)}>
+        <div className="line"><strong>{i+1}. {s.title}</strong><small>{wordCount(s.narration)} narration words · ~{speakingSeconds(s.narration)}s</small></div>
+        <div className="inline"><Rank index={i} count={draft.scenes.length} move={j=>change({...draft,scenes:reorder(draft.scenes,i,j)})}/>
+          <button type="button" disabled={draft.scenes.length>=24} onClick={()=>change({...draft,scenes:[...draft.scenes.slice(0,i+1),cloneScene(s),...draft.scenes.slice(i+1)]})}>Duplicate script scene</button>
+          <button type="button" disabled={draft.scenes.length===1} onClick={()=>setConfirm(i)}>Remove script scene</button>
+        </div>
+        {confirm===i&&<div className="message"><p>Remove this scene from the draft? Production files are kept.</p><button type="button" onClick={()=>{change({...draft,scenes:draft.scenes.filter((_,j)=>j!==i)});setConfirm(null);}}>Confirm removal</button><button type="button" onClick={()=>setConfirm(null)}>Keep scene</button></div>}
+        {data&&<div className="direction-grid"><label>Scene objective<input maxLength={600} value={data.objective} onChange={e=>edit(i,{production:{...data,objective:e.target.value}})}/></label>
+          <label>Emotional beat<input maxLength={400} value={data.emotion} onChange={e=>edit(i,{production:{...data,emotion:e.target.value}})}/></label></div>}
+        <label>Narration<textarea maxLength={1200} value={s.narration} onChange={e=>{setSelection(null);edit(i,{narration:e.target.value});}} onSelect={e=>{
+          const {selectionStart:start,selectionEnd:end}=e.currentTarget;
+          setSelection(data&&end>start?{sceneId:data.id,start,end,text:s.narration.slice(start,end)}:null);
+        }}/></label>
+        {data&&refine&&selection?.sceneId===data.id&&<div className="inline"><label>Selected-text instruction<input maxLength={500} value={instruction} onChange={e=>setInstruction(e.target.value)}/></label>
+          <button type="button" onClick={()=>refine({type:'text',sceneId:data.id,start:selection.start,end:selection.end,instruction})}>Refine selected narration with AI</button></div>}
+        {s.dialogue.map((line,j)=><div className="inline" key={j}>
+          <label>Speaker<select value={line.speaker} onChange={e=>edit(i,{dialogue:s.dialogue.map((x,k)=>k===j?{...x,speaker:e.target.value}:x)})}>{s.characters.map(c=><option key={c}>{c}</option>)}</select></label>
+          <label>Dialogue line<input maxLength={500} value={line.line} onChange={e=>edit(i,{dialogue:s.dialogue.map((x,k)=>k===j?{...x,line:e.target.value}:x)})}/></label>
+          <button type="button" onClick={()=>edit(i,{dialogue:s.dialogue.filter((_,k)=>j!==k)})}>Remove line</button></div>)}
+        {dialogueOn&&s.characters.length>0&&<button type="button" disabled={s.dialogue.length>=12} onClick={()=>edit(i,{dialogue:[...s.dialogue,{speaker:s.characters[0]!,line:'New dialogue'}]})}>Add dialogue line</button>}
+      </li>;
+    })}</ol>
+  </fieldset>;
+}
+export function StyleOverrides({base,value,onChange,label}:{base:DirectionFields;value:DirectionFields;onChange:(v:DirectionFields)=>void;label:string}){
+  return <details className="soft-details"><summary>{label} · {Object.keys(value).length} overrides</summary><div className="direction-grid">
+    {artFields.map(k=><div key={k}><label>{k}<input maxLength={800} value={value[k]??''} placeholder={base[k]??'Inherit'} onChange={e=>{
+      const next={...value};if(e.target.value)next[k]=e.target.value;else delete next[k];onChange(next);
+    }}/></label><small>{value[k]?'Override':'Inherited'}</small>{value[k]&&<button type="button" onClick={()=>{const next={...value};delete next[k];onChange(next);}}>Restore inherited {k}</button>}</div>)}</div></details>;
+}
+const initialMotion=(id:string,seconds:number):SubjectMotion=>({subjectId:id,capability:'Flat-image transformation',action:'Idle',entranceSeconds:0,start:0,end:seconds,exitSeconds:0,intensity:35,speed:1,loop:false,fields:{}});
+function MotionForm({shot,subjects,change}:{shot:ShotSpec;subjects:{id:string;name:string}[];change:(p:Partial<ShotSpec>)=>void}){
+  const next=(i:number,p:Partial<SubjectMotion>)=>change({motions:shot.motions.map((m,j)=>j===i?{...m,...p}:m)});
+  const available=subjects.filter(s=>!shot.motions.some(m=>m.subjectId===s.id));
+  return <details className="soft-details"><summary>Subject motion · {shot.motions.length}</summary>
+    {!!available.length&&<label>Add subject motion<select value="" onChange={e=>change({motions:[...shot.motions,initialMotion(e.target.value,shot.seconds)]})}>
+      <option disabled value="">Choose subject</option>{available.map(s=><option value={s.id} key={s.id}>{s.name}</option>)}</select></label>}
+    {shot.motions.map((m,i)=><fieldset key={m.subjectId} className="form"><legend>{subjects.find(s=>s.id===m.subjectId)?.name??'Subject'}</legend>
+      <div className="direction-grid">
+        <label>Action<select value={m.action} onChange={e=>next(i,{action:e.target.value as SubjectMotion['action']})}>{subjectActions.map(a=><option key={a}>{a}</option>)}</select></label>
+        <label>Production capability<select value={m.capability} onChange={e=>next(i,{capability:e.target.value as SubjectMotion['capability']})}>{capabilities.map(a=><option key={a}>{a}</option>)}</select></label>
+        {([['entranceSeconds','Entrance duration'],['start','Action start'],['end','Action end'],['exitSeconds','Exit duration'],['intensity','Intensity (0–100)'],['speed','Speed multiplier']] as const).map(([k,name])=>
+          <label key={k}>{name}<input type="number" min={k==='speed'?.1:0} step=".1" value={m[k]} onChange={e=>next(i,{[k]:Number(e.target.value)})}/></label>)}
+        <label className="checkline"><input type="checkbox" checked={m.loop} onChange={e=>next(i,{loop:e.target.checked})}/> Loop</label>
+      </div><Fields keys={motionFields} value={m.fields} onChange={fields=>next(i,{fields})}/>
+      <button type="button" onClick={()=>change({motions:shot.motions.filter((_,j)=>j!==i)})}>Remove subject motion</button>
+    </fieldset>)}
+  </details>;
+}
+function trimMotion(q:ShotSpec,seconds:number){return q.motions.map(m=>{
+  const start=Math.min(m.start,seconds),end=Math.max(start,Math.min(m.end,seconds));
+  return {...m,start,end,entranceSeconds:Math.min(m.entranceSeconds,start),exitSeconds:Math.min(m.exitSeconds,seconds-end)};
+});}
+export function ShotEditor({scene,draft,library,change,disabled,refine,dialogueOn}:{scene:Shot;draft:Draft;library:LibraryEntry[];change:(p:Partial<Shot>)=>void;disabled:boolean;refine?:(t:RefineTarget)=>void;dialogueOn:boolean}){
+  const dragging=useRef<number|null>(null);
+  const [confirm,setConfirm]=useState('');
+  const [instruction,setInstruction]=useState('');
+  const p=scene.production;
+  if(!p)return <button type="button" disabled={disabled} onClick={()=>change({production:newScene(scene.seconds)})}>Initialize shot plan</button>;
+  const cast=draft.characters.flatMap(c=>c.identity?[{id:c.identity.id,name:c.name}]:[]);
+  const props=draft.props??[];
+  const base=draft.artDirection?.fields??{};
+  const patch=(next:Partial<PlanScene>)=>change({production:{...p,...next}});
+  const shots=(next:ShotSpec[])=>change({seconds:next.reduce((sum,q)=>sum+q.seconds,0),production:{...p,shots:next}});
+  const edit=(id:string,v:Partial<ShotSpec>)=>shots(p.shots.map(q=>q.id===id?{...q,...v}:q));
+  return <fieldset className="form" disabled={disabled}><legend>Shots and timing</legend>
+    <Selection options={cast} value={cast.filter(c=>scene.characters.includes(c.name)).map(c=>c.id)} label="Scene cast" onChange={ids=>{
+      const names=cast.filter(c=>ids.includes(c.id)).map(c=>c.name);
+      change({characters:names,dialogue:scene.dialogue.filter(x=>names.includes(x.speaker)),production:{...p,shots:p.shots.map(q=>({...q,characterIds:q.characterIds.filter(x=>ids.includes(x)),
+        dialogue:q.dialogue.filter(x=>ids.includes(x.speakerId)),motions:q.motions.filter(x=>ids.includes(x.subjectId)||q.objectIds.includes(x.subjectId))}))}});
+    }}/>
+    <StyleOverrides base={base} value={p.style} onChange={style=>patch({style})} label="Scene style"/>
+    <button type="button" disabled={p.shots.length>=24} onClick={()=>shots([...p.shots,newShot(3)])}>Add shot</button>
+    <ol className="script-cards">{timedShots(p.shots).map(({shot:q,start,end},i)=>{
+      const subjects=[...cast.filter(x=>q.characterIds.includes(x.id)),...props.filter(x=>q.objectIds.includes(x.id))];
+      return <li className="script-card" key={q.id} {...drag(i,from=>shots(reorder(p.shots,from,i)),dragging,disabled)}>
+        <div className="line"><strong>Shot {i+1} · {q.title}</strong><small>{start}s to {end}s</small></div>
+        <div className="inline"><Rank index={i} count={p.shots.length} move={j=>shots(reorder(p.shots,i,j))}/>
+          <button type="button" disabled={p.shots.length>=24} onClick={()=>shots([...p.shots.slice(0,i+1),{...structuredClone(q),id:newId(),title:q.title.slice(0,92)+' (copy)'},...p.shots.slice(i+1)])}>Duplicate shot</button>
+          <button type="button" disabled={q.seconds<2||p.shots.length>=24} onClick={()=>{
+            const a=Math.floor(q.seconds/2),b=q.seconds-a;
+            shots([...p.shots.slice(0,i),{...q,seconds:a,motions:trimMotion(q,a)},{...structuredClone(q),id:newId(),title:q.title.slice(0,90)+' · part 2',seconds:b,dialogue:[],fields:{...q.fields,Narration:''},motions:trimMotion(q,b)},...p.shots.slice(i+1)]);
+          }}>Split shot</button>
+          <button type="button" disabled={p.shots.length===1} onClick={()=>setConfirm(q.id)}>Remove shot</button>
+        </div>
+        {confirm===q.id&&<div className="message"><p>Remove this shot from the plan?</p><button type="button" onClick={()=>{shots(p.shots.filter(x=>x.id!==q.id));setConfirm('');}}>Confirm removal</button><button type="button" onClick={()=>setConfirm('')}>Keep shot</button></div>}
+        <div className="direction-grid"><label>Shot title<input maxLength={100} value={q.title} onChange={e=>edit(q.id,{title:e.target.value})}/></label>
+          <label>Shot duration<input type="number" min={1} max={600} value={q.seconds} onChange={e=>{const seconds=Math.max(1,Math.min(600,Math.round(Number(e.target.value)||1)));edit(q.id,{seconds,motions:trimMotion(q,seconds)});}}/></label>
+          <label>Camera movement<select value={q.camera} onChange={e=>edit(q.id,{camera:e.target.value as ShotSpec['camera']})}>{cameraMoves.map(a=><option key={a}>{a}</option>)}</select></label></div>
+        <details className="soft-details"><summary>Composition, camera and audio directions</summary><Fields keys={shotFields} value={q.fields} onChange={fields=>edit(q.id,{fields})}/>
+          <Selection label="Shot characters" options={cast.filter(c=>scene.characters.includes(c.name))} value={q.characterIds} onChange={characterIds=>edit(q.id,{characterIds,dialogue:q.dialogue.filter(x=>characterIds.includes(x.speakerId)),motions:q.motions.filter(x=>characterIds.includes(x.subjectId)||q.objectIds.includes(x.subjectId))})}/>
+          <Selection label="Shot props" options={props} value={q.objectIds} onChange={objectIds=>edit(q.id,{objectIds,motions:q.motions.filter(x=>objectIds.includes(x.subjectId)||q.characterIds.includes(x.subjectId))})}/>
+          {q.dialogue.map((d,j)=><div className="inline" key={j}><label>Shot speaker<select value={d.speakerId} onChange={e=>edit(q.id,{dialogue:q.dialogue.map((x,k)=>k===j?{...x,speakerId:e.target.value}:x)})}>
+            {cast.filter(x=>q.characterIds.includes(x.id)).map(x=><option value={x.id} key={x.id}>{x.name}</option>)}</select></label>
+            <label>Shot dialogue<input maxLength={500} value={d.line} onChange={e=>edit(q.id,{dialogue:q.dialogue.map((x,k)=>k===j?{...x,line:e.target.value}:x)})}/></label>
+            <button type="button" onClick={()=>edit(q.id,{dialogue:q.dialogue.filter((_,k)=>k!==j)})}>Remove shot line</button></div>)}
+          {dialogueOn&&q.characterIds.length>0&&<button type="button" disabled={q.dialogue.length>=12} onClick={()=>edit(q.id,{dialogue:[...q.dialogue,{speakerId:q.characterIds[0]!,line:'New dialogue'}]})}>Add shot dialogue</button>}
+        </details>
+        <MotionForm shot={q} subjects={subjects} change={part=>edit(q.id,part)}/>
+        <StyleOverrides label="Shot style" base={resolvedStyle(base,p.style,{})} value={q.style} onChange={style=>edit(q.id,{style})}/>
+        <details className="soft-details"><summary>Shot-specific assets · {q.assets.length}</summary>
+          {q.assets.map((a,j)=><div key={j} className="inline"><label>Asset type<select value={a.kind} onChange={e=>edit(q.id,{assets:q.assets.map((x,k)=>k===j?{...x,kind:e.target.value as typeof a.kind}:x)})}>
+            {assetKinds.map(k=><option key={k}>{k}</option>)}</select></label>
+            <label>Asset specification<input maxLength={100} value={a.name} onChange={e=>edit(q.id,{assets:q.assets.map((x,k)=>k===j?{...x,name:e.target.value}:x)})}/></label>
+            <button type="button" onClick={()=>edit(q.id,{assets:q.assets.filter((_,k)=>k!==j)})}>Remove requirement</button></div>)}
+          <button type="button" disabled={q.assets.length>=24} onClick={()=>edit(q.id,{assets:[...q.assets,{kind:'other',name:'New requirement'}]})}>Add asset requirement</button>
+          <ReusePicker library={library} value={q.reuseIds} change={reuseIds=>edit(q.id,{reuseIds})}/>
+        </details>
+        {refine&&<details className="soft-details"><summary>Refine this shot</summary><label>Shot refinement instruction<input maxLength={500} value={instruction} onChange={e=>setInstruction(e.target.value)}/></label>
+          <button type="button" onClick={()=>refine({type:'shot',sceneId:p.id,shotId:q.id,instruction})}>Refine shot with AI</button></details>}
+      </li>;
+    })}</ol>
+  </fieldset>;
+}

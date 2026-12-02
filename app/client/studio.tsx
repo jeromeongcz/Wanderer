@@ -344,7 +344,7 @@ export function Studio() {
           <CreativePlanner key={project.id} project={project} document={state.creative[project.id]} routes={state.aiRoutes}
             limits={state.aiLimits} active={activeAI?.project_id===project.id?activeAI:undefined}
             online={online} dirtyNotes={dirty} refresh={()=>refresh.current()} openAI={()=>{goto('Settings');setSetting('ai');}}
-            work={work} setFormat={f=>update({format:f},'Saving aspect ratio')} onContinue={()=>{if(!pending)jump(1);}}
+            work={work} library={state.library} setFormat={f=>update({format:f},'Saving aspect ratio')} onContinue={()=>{if(!pending)jump(1);}}
             notes={<div className="form story-notes">
               <h3>Story and production notes</h3><p>Describe the idea. Your notes feed the plan.</p>
               {state.series.some(s=>s.episodes.some(e=>e.project_id===project.id))&&<small>Series-linked: an explicit AI draft request includes selected Bible details and approved earlier episodes, never media files.</small>}
