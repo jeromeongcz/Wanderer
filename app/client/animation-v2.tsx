@@ -5,7 +5,7 @@ import {Progress} from './progress.tsx';
 import {animationAssetIds,applyPreset,boundaries,cameraPreset,cameraPresets,clamp,defaultClip,defaultKey,drawAnimationV2,easings,effectLookAt,effectsV2,inspectAnimation,neutral,presetsV2,transformsAt} from '../shared/animation-v2.ts';
 import type {AnimationRecord,AnimationSpec,CharacterSetup,Clip,Effect,Keyframe,Track,Transform} from '../shared/animation-v2.ts';
 import {frameSize} from '../shared/visual-production.ts';
-import {audioSourceTime,dialogueCaptions,duckByVoice,sceneCaptions,voiceBusGain} from '../shared/sound.ts';
+import {audioSourceTime,dialogueCaptions,duckByVoice,generatedDialogueSpeakers,hasMouthTiming,sceneCaptions,voiceBusGain} from '../shared/sound.ts';
 import type {SceneSound,Slot} from '../shared/sound.ts';
 import {drawEffects} from '../shared/draw-effects.ts';
 const src=(id:string)=>'/api/assets/'+encodeURIComponent(id);
@@ -169,7 +169,8 @@ export function AnimationV2Editor({sceneId,shot,format,view,visible,audioVersion
   const cues=setup.poses.find(p=>p.target===actor?.id)?.cues??[];
   const mouthSources=actor?.kind==='Character'?record.composition.layers.filter(l=>!l.visible&&l.kind===actor.kind&&l.identityId===actor.identityId):[];
   const recordedVoice=record.sound?.tracks.find(t=>t.slot==='voice');
-  const havePhonemes=!!recordedVoice?.phones.length;
+  const speakers=generatedDialogueSpeakers(record.sound);
+  const havePhonemes=hasMouthTiming(record.sound,lip?.speaker);
   const captionCount=record.sound?[...sceneCaptions(record.sound.spec,recordedVoice),...dialogueCaptions(record.sound)].filter(c=>
     c.end>record.sceneOffset&&c.start<record.sceneOffset+seconds).length:0;
   const candidates=actorLayers.filter(l=>{
@@ -229,11 +230,16 @@ export function AnimationV2Editor({sceneId,shot,format,view,visible,audioVersion
         {cues.map(c=><div className="inline" key={c.time}><button onClick={()=>moveClock(c.time)}>{fmt(c.time)}s · {record.composition.layers.find(l=>l.id===c.source)?.title??'Missing pose artwork'}</button>
           <button onClick={()=>editCues(cues.filter(x=>x.time!==c.time))} aria-label={'Remove pose change at '+fmt(c.time)+' seconds'}>Remove pose cue</button></div>)}
         {actor.kind==='Character'&&<details className="soft-details"><summary>Prepared mouth lip sync</summary>
-          <p className="muted">Select the visible closed-mouth layer, then choose a hidden open-mouth image. Use local narration with phoneme timing. Imported recordings do not automatically get phonemes.</p>
-          {!havePhonemes&&<p>No local narration timing is available for this scene.</p>}
-          {lip&&lip.target!==actor.id?<p>One mouth is linked to the scene’s single voice track. Open its layer to edit it.</p>:<>
-            <label>Open-mouth image<select value={lip?.open??''} disabled={!!cues.length} onChange={e=>edit({...doc,character:{...setup,lipSync:e.target.value?{target:actor.id,open:e.target.value}:undefined}})}>
+          <p className="muted">Select the visible closed-mouth layer, then choose a hidden open-mouth image. Choose local narration or a generated dialogue speaker. Imported recordings do not automatically get phonemes.</p>
+          {!havePhonemes&&!speakers.length&&<p>No generated speech timing is available for this scene.</p>}
+          {lip&&lip.target!==actor.id?<p>One mouth can be linked per shot. Select that mouth layer to change its speech source.</p>:<>
+            <label>Open-mouth image<select value={lip?.open??''} disabled={!!cues.length} onChange={e=>edit({...doc,character:{...setup,lipSync:e.target.value?{target:actor.id,open:e.target.value,...(lip?.speaker?{speaker:lip.speaker}:{} )}:undefined}})}>
               <option value="">Off</option>{mouthSources.map(l=><option key={l.id} value={l.id}>{l.title}</option>)}</select></label>
+            {lip&&<label>Lip-sync source<select aria-label="Lip-sync source" value={lip.speaker??''} onChange={e=>edit({...doc,character:{...setup,lipSync:{...lip,speaker:e.target.value||undefined}}})}>
+              <option value="">Local narration</option>
+              {lip.speaker&&!speakers.includes(lip.speaker)&&<option value={lip.speaker}>{lip.speaker} · timing unavailable</option>}
+              {speakers.map(name=><option key={name} value={name}>{name}</option>)}
+            </select></label>}
             {lip&&<label>Rounded-mouth image<select value={lip.round??''} onChange={e=>edit({...doc,character:{...setup,lipSync:{...lip,round:e.target.value||undefined}}})}>
               <option value="">Use open-mouth image</option>{mouthSources.filter(l=>l.id!==lip.open).map(l=><option key={l.id} value={l.id}>{l.title}</option>)}</select></label>}
           </>}
@@ -349,7 +355,7 @@ export function AnimationV2Editor({sceneId,shot,format,view,visible,audioVersion
       <ul>{inspection.map(x=><li key={x.id}>{x.name}: {fmt(x.position*100)}% travel · {fmt(x.rotation)}° rotation · {fmt(x.scale)} scale change · {fmt(x.opacity*100)}% opacity change · {x.visible}/{x.total} in-frame samples · {fmt(x.active)}s active{x.poseChanges>0?' · '+x.poseChanges+' pose cues':''}</li>)}</ul>
       {view==='motion-preview'&&renderPreview&&<><button disabled={!!renderBusy||dirty||record.stale||record.approvedVersion!==record.version||!record.version} onClick={renderPreview}>Draft render approved scene</button>
         {renderBusy&&<Progress label="Rendering scene in Jobs"/>}{previewVideo&&!dirty&&!record.stale&&<video controls playsInline preload="metadata" src={previewVideo}/>}</>}
-      {view==='approve'&&lip&&!havePhonemes&&<p className="error">Lip sync needs local narration with phoneme timing. Add it in Voice &amp; Audio or turn off lip sync.</p>}
+      {view==='approve'&&lip&&!havePhonemes&&<p className="error">The selected lip-sync source has no speech timing. Generate local narration or a dialogue line in Voice &amp; Audio, or turn off lip sync.</p>}
       {view==='approve'&&<><label className="checkline"><input type="checkbox" checked={confirm} onChange={e=>setConfirm(e.target.checked)}/> I reviewed the current animation and timing</label>
         <div className="inline"><button onClick={()=>open('motion')}>Return to Motion Editor</button>
           <button className="primary" disabled={!confirm||dirty||!record.artApproved||!record.version||!!pending||!!lip&&!havePhonemes} onClick={()=>void save('approve',{confirm:true})}>{shot==='scene'?'Approve scene animation':'Approve shot animation'}</button></div></>}

@@ -1,6 +1,6 @@
 import {renderComposition} from './visual-production.ts';
 import type {Composition,Layer} from './visual-production.ts';
-import {audioSourceTime,mouthAt} from './sound.ts';
+import {speechMouthAt} from './sound.ts';
 import type {SceneSound} from './sound.ts';
 
 export const easings=['Linear','Ease In','Ease Out','Ease In Out','Bounce','Elastic'] as const;
@@ -18,7 +18,7 @@ export type Effect={id:string;effect:typeof effectsV2[number];start:number;end:n
 export type Attachment={child:string;parent:string};
 export type PoseCue={time:number;source:string};
 export type PoseTrack={target:string;cues:PoseCue[]};
-export type LipSync={target:string;open:string;round?:string};
+export type LipSync={target:string;open:string;round?:string;speaker?:string};
 export type CharacterSetup={attachments:Attachment[];poses:PoseTrack[];lipSync?:LipSync};
 type SpeechFrame={sound?:SceneSound;time:number};
 export type AnimationSpec={seconds:number;fps:24|30;tracks:Track[];effects:Effect[];character?:CharacterSetup};
@@ -90,9 +90,7 @@ export function composePose(doc:Composition,animation:AnimationSpec,t:number,asp
   const parents=new Map(animation.character?.attachments.map(a=>[a.child,a.parent]));
   const poses=new Map(animation.character?.poses.map(p=>[p.target,p.cues]));
   const lip=animation.character?.lipSync;
-  const voice=speech?.sound?.tracks.find(t=>t.slot==='voice');
-  const sourceTime=speech?.sound?audioSourceTime(speech.sound.spec,'voice',speech.time,voice?.duration):null;
-  const mouth=voice?.phones.length?(sourceTime===null?{open:0,width:1}:mouthAt(voice.phones,sourceTime)):null;
+  const mouth=lip&&speech?speechMouthAt(speech.sound,speech.time,lip.speaker):null;
   const cache=new Map<string,{layer:Layer;factor:number;angle:number;alpha:number;shown:boolean}>();
   const evaluate=(base:Layer,seen=new Set<string>()):NonNullable<ReturnType<typeof cache.get>>=>{
     const saved=cache.get(base.id);if(saved)return saved;

@@ -73,6 +73,18 @@ test('prepared mouth sprites follow local phonemes at the scene time and offset'
   assert.throws(()=>validateAnimationV2(doc,1,{layers:art.layers.map(l=>l.id==='open'?{...l,visible:true}:l)}),/hidden mouth image/);
 });
 
+test('mouth sprites follow only the selected generated speaker and trimmed source time',()=>{
+  const layer=(id,visible)=>({...draftLayer(id,id,'Character'),id,visible});
+  const art={layers:[layer('closed',true),layer('open',false)]};
+  const doc={...defaultTimeline(4),character:{attachments:[],poses:[],lipSync:{target:'closed',open:'open',speaker:'Guide'}}};
+  const clip={id:'clip',asset_id:'guide',speaker:'Guide',caption:'Up.',start:1,sourceIn:.2,sourceOut:.6,gain:1};
+  const sound={spec:defaultSound,tracks:[],dialogue:[clip,{...clip,speaker:'Traveler',start:2}],
+    dialoguePhonemes:{guide:[[0,.23,'pau'],[.23,.45,'aa'],[.45,.65,'pau']]}};
+  const frame=time=>composePose(art,doc,time,1,undefined,{sound,time}).layers[0].assetId;
+  assert.equal(frame(1.13),'open');
+  assert.equal(frame(.8),'closed');
+  assert.equal(frame(2.13),'closed','another speaker must not trigger this mouth');
+});
 test('camera presets produce keyframes; seeded effect look uses validated local time and easing',()=>{
   const art={layers:[draftLayer('bg','Moonlit ridge','Background')]};
   const fx={id:'f',effect:'Fog',start:1,end:4,seed:11,intensity:0,speed:1,angle:0,opacity:0,color:'#ddddff',plane:'front',
@@ -208,16 +220,37 @@ test('layered shot reapproval and actual export queue manifest',async t=>{
   let i=0;
   for(const speaker of ['Guide','Traveler']){
     const caption=i?'I see it.':'Look up.';
-    const bytes=output?(await runSpeech(caption,AbortSignal.timeout(5000))).bytes:synthAmbience(1);
-    const response=await fetch(root+path+'/sound/import/dialogue',{method:'POST',
-      headers:{'x-wanderer':'1','content-type':'audio/wav','x-file-name':speaker+'.wav'},body:bytes});
-    assert.equal(response.status,201,await response.clone().text());
-    const {id:asset_id}=await response.json();
-    const row=(await state()).sound[s.id].dialogueSources.find(x=>x.asset_id===asset_id);
+    let row;
+    if(output){
+      const choice=i?'rms':'slt';
+      const voices=(await req('/sound/voices')).data.voices;
+      assert.ok(voices.some(v=>v.id===choice),'Real sample needs '+choice);
+      const setup={slot:'dialogue',voice:choice,text:caption};
+      const task=await req(path+'/sound/synthesize',setup);
+      assert.equal(task.status,202,JSON.stringify(task.data));
+      await until(async()=>{const j=(await state()).jobs.find(x=>x.id===task.data.id);if(j?.state==='failed')assert.fail(j.detail);return j?.state==='completed';});
+      row=(await state()).sound[s.id].dialogueSources.find(x=>x.voice===choice);
+      assert.equal(row.line,caption);
+      assert.deepEqual((await req(path+'/sound/synthesize',setup)).data,{reused:true,asset_id:row.asset_id});
+    }else{
+      const response=await fetch(root+path+'/sound/import/dialogue',{method:'POST',
+        headers:{'x-wanderer':'1','content-type':'audio/wav','x-file-name':speaker+'.wav'},body:synthAmbience(1)});
+      assert.equal(response.status,201,await response.clone().text());
+      const {id}=await response.json();
+      row=(await state()).sound[s.id].dialogueSources.find(x=>x.asset_id===id);
+    }
+    const {asset_id}=row;
     dialogue.push({id:crypto.randomUUID(),speaker,asset_id,caption,start:i?3:1.5,sourceIn:0,sourceOut:Math.min(1.45,row.duration),gain:.8});
     i++;
   }
-  assert.equal((await req(animation+'?shot='+shot)).data.stale,false,'import alone is not a timeline edit');
+  assert.equal((await req(path+'/sound/synthesize',{slot:'dialogue',voice:'invalid',text:'Unused'})).status,400);
+  if(output){
+    const phrase='The valley is still.';
+    const slt=await runSpeech(phrase,AbortSignal.timeout(5000),'slt'),rms=await runSpeech(phrase,AbortSignal.timeout(5000),'rms');
+    assert.notDeepEqual(slt.bytes,rms.bytes);
+    assert.ok(slt.phones.length&&rms.phones.length);
+  }
+  assert.equal((await req(animation+'?shot='+shot)).data.stale,false,'an unused recording is not a timeline edit');
   const setting={version:timing.data.version,clips:dialogue};
   const overlap=await req(path+'/sound/dialogue',{...setting,clips:dialogue.map(c=>({...c,start:1.5}))});
   assert.equal(overlap.status,400);assert.match(overlap.data.error,/without overlap/);
@@ -227,6 +260,19 @@ test('layered shot reapproval and actual export queue manifest',async t=>{
   const edited=await req(path+'/sound/dialogue',{...setting,version:out.data.version});
   assert.equal(edited.status,200,JSON.stringify(edited.data));assert.equal(edited.data.tracks[0].asset_id,voice.asset_id);
   assert.deepEqual((await state()).sound[s.id].dialogue,dialogue);
+  if(output){
+    const prev=await req(animation+'?shot='+shot);
+    doc.character.lipSync.speaker='Unassigned';
+    const unmatched=await req(animation,{op:'save',shot,version,visualVersion:a.data.version,doc});
+    assert.equal(unmatched.status,200,JSON.stringify(unmatched.data));version=unmatched.data.version;
+    assert.match((await approve()).data.error,/needs speech timing/);
+    doc.character.lipSync.speaker='Traveler';
+    const linked=await req(animation,{op:'save',shot,version,visualVersion:a.data.version,doc});
+    assert.equal(linked.status,200,JSON.stringify(linked.data));version=linked.data.version;
+    assert.equal(linked.data.doc.character.lipSync.speaker,'Traveler');
+    assert.ok(linked.data.sound.dialoguePhonemes[dialogue[1].asset_id].length);
+    assert.equal(prev.data.doc.character.lipSync.speaker,undefined);
+  }
   assert.equal((await req(path+'/sound/dialogue',setting)).status,409);
   assert.equal((await req(animation+'?shot='+shot)).data.stale,true);
   assert.equal((await approve()).status,200);

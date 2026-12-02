@@ -1,4 +1,4 @@
-import {dialogueLength} from '../shared/sound.ts';
+import {dialogueLength,hasMouthTiming} from '../shared/sound.ts';
 import {createHash} from 'node:crypto';
 import {CreativeError} from './creative/providers.mjs';
 import {boundaries,defaultTimeline,easings,effectsV2,inspectAnimation,neutral} from '../shared/animation-v2.ts';
@@ -106,7 +106,8 @@ export function validateAnimationV2(raw,seconds,composition,previous=null){
       const open=checkSource(c.lipSync.open),round=c.lipSync.round===undefined?undefined:checkSource(c.lipSync.round);
       if(round===open)invalid('distinct open and rounded mouth images');
       if(poses.some(p=>p.target===target.id))invalid('remove manual pose cues from the lip-sync mouth layer first');
-      lipSync={target:target.id,open,...(round?{round}:{})};
+      const speaker=c.lipSync.speaker===undefined?undefined:text(c.lipSync.speaker,'dialogue speaker');
+      lipSync={target:target.id,open,...(round?{round}:{}),...(speaker?{speaker}:{})};
     }
     if(attachments.length||poses.length||lipSync)character={attachments,poses,...(lipSync?{lipSync}:{})};
   }
@@ -165,8 +166,8 @@ export function createAnimationV2({store,creative,visualProduction,sound,publish
       validateAnimationV2(before.doc,c.seconds,before.composition);
       if(c.sceneAudio.dialogue?.some(clip=>clip.start+dialogueLength(clip)>(c.plan?.seconds??c.seconds)+.01))
         fail(409,'A dialogue clip extends past the end of this scene. Shorten it or move it earlier in Voice & Audio.');
-      if(before.doc.character?.lipSync&&!c.sceneAudio.tracks.some(t=>t.slot==='voice'&&t.phones.length))
-        fail(409,'Lip sync needs phoneme timing. Synthesize local narration or disable lip sync for this shot.');
+      if(before.doc.character?.lipSync&&!hasMouthTiming(c.sceneAudio,before.doc.character.lipSync.speaker))
+        fail(409,'Lip sync needs speech timing. Generate local narration or a dialogue clip for the selected speaker.');
       if(!inspectAnimation(before.composition,before.doc).some(x=>x.visible>0))fail(409,'All artwork is hidden or outside the frame.');
       if(body.confirm!==true)fail(400,'Confirm the visual and timing review before approving.');
       run('UPDATE animation_head_v2 SET approved_version=?,signature=? WHERE scene_id=? AND shot_id=?',before.version,c.sig,scene,shot);

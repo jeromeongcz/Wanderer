@@ -137,6 +137,24 @@ try{
   await page.getByLabel('Caption (optional)',{exact:true}).fill('Look up.');
   await page.getByRole('button',{name:'Save dialogue clips'}).click();
   await page.getByText('Dialogue saved.',{exact:true}).waitFor();
+  const installed=(await call('/sound/voices')).voices;
+  await page.getByText('Generate a local dialogue recording',{exact:true}).click();
+  if(installed.length){
+    const selected=installed.at(-1);
+    await page.getByLabel('Dialogue voice',{exact:true}).selectOption(selected.id);
+    await page.getByLabel('Line to speak',{exact:true}).fill('I see it.');
+    await page.getByRole('button',{name:'Generate dialogue recording',exact:true}).click();
+    await page.getByText('Synthesis started.',{exact:false}).waitFor();
+    await page.getByLabel('Dialogue recording',{exact:true}).selectOption({label:selected.label+' dialogue.wav · I see it.'});
+    await page.getByRole('button',{name:'Add dialogue clip'}).click();
+    await page.getByRole('button',{name:'Save dialogue clips'}).click();
+    await page.getByText('Dialogue saved.',{exact:true}).waitFor();
+    const audio=page.getByLabel('Audition selected dialogue recording',{exact:true});
+    await audio.evaluate(el=>{el.muted=true;return el.play();});
+    await audio.evaluate(el=>el.pause());
+  }else{
+    await page.getByText('No supported local English voices were found.',{exact:false}).waitFor();
+  }
   await animations.getByRole('tab',{name:'Review & Approval'}).click();
   const motionReview=page.getByRole('region',{name:'Animation review'});
   await motionReview.getByRole('checkbox',{name:'I reviewed the current animation and timing'}).check();

@@ -6,10 +6,46 @@ from pathlib import Path
 import sys
 import wave
 
-TEXT = sys.stdin.read(700).strip()
-if not TEXT or len(TEXT) > 600:
-    raise ValueError("Enter 1–600 characters")
-VOICE = "cmu_us_slt"
+VOICES = {"slt": "cmu_us_slt", "rms": "cmu_us_rms"}
+
+
+def open_library(key, mode=c.DEFAULT_MODE):
+    files = [find_library(key), "lib" + key + ".so.1"]
+    if sys.platform == "darwin":
+        # Ctypes may not search Apple Silicon's Homebrew prefix.
+        names = ("lib" + key + ".dylib", "lib" + key + ".1.dylib")
+        files += [str(Path(prefix) / name) for prefix in ("/opt/homebrew/lib", "/usr/local/lib") for name in names]
+    for path in files:
+        if path:
+            try:
+                return c.CDLL(path, mode=mode)
+            except OSError:
+                continue
+    raise OSError("Local Flite library is unavailable: " + key)
+
+
+def load_engine():
+    return open_library("flite", c.RTLD_GLOBAL)
+
+
+def load_voice(name):
+    code = VOICES[name]
+    return bind(open_library("flite_" + code), "register_" + code, c.c_void_p, c.c_char_p)
+
+
+def installed():
+    try:
+        load_engine()
+    except OSError:
+        return []
+    result = []
+    for name in VOICES:
+        try:
+            load_voice(name)
+            result.append(name)
+        except (OSError, AttributeError):
+            continue
+    return result
 
 
 def bind(lib, name, out, *args):
@@ -19,13 +55,17 @@ def bind(lib, name, out, *args):
     return method
 
 
-def main(folder):
+def main(folder, name):
+    text = sys.stdin.read(700).strip()
+    if not text or len(text) > 600:
+        raise ValueError("Enter 1–600 characters")
     pointer, string = c.c_void_p, c.c_char_p
-    lib = c.CDLL(find_library("flite") or "libflite.so.1", mode=c.RTLD_GLOBAL)
-    voice_lib = c.CDLL(find_library("flite_" + VOICE) or "libflite_" + VOICE + ".so.1")
+    lib = load_engine()
     bind(lib, "flite_init", c.c_int)()
-    voice = bind(voice_lib, "register_" + VOICE, pointer, string)(None)
-    utterance = bind(lib, "flite_synth_text", pointer, string, pointer)(TEXT.encode(), voice)
+    voice = load_voice(name)(None)
+    if not voice:
+        raise RuntimeError("Flite voice could not be registered")
+    utterance = bind(lib, "flite_synth_text", pointer, string, pointer)(text.encode(), voice)
     if not utterance:
         raise RuntimeError("Flite synthesis returned no audio")
     try:
@@ -51,11 +91,14 @@ def main(folder):
         if not phones or abs(phones[-1][1] - seconds) > 0.08:
             raise RuntimeError("Phone timestamps do not match the audio")
         (folder / "speech.json").write_text(json.dumps(
-            {"text": TEXT, "voice": "Flite SLT English", "seconds": seconds, "phones": phones},
+            {"text": text, "voice": name, "seconds": seconds, "phones": phones},
             indent=2) + "\n")
     finally:
         bind(lib, "delete_utterance", None, pointer)(utterance)
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]))
+    if sys.argv[1] == "--list":
+        print(json.dumps(installed()))
+    else:
+        main(Path(sys.argv[1]), sys.argv[2] if len(sys.argv) > 2 else "slt")

@@ -3,7 +3,7 @@ import { open, rename, readFile, rm, mkdtemp } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { spawn } from 'node:child_process';
+import { execFile,spawn } from 'node:child_process';
 import { CreativeError } from '../creative/providers.mjs';
 import { defaultSound,dialogueLength,effects,slots } from '../../shared/sound.ts';
 const err=(status,message)=>new CreativeError(status,message);
@@ -69,22 +69,37 @@ export function captionCues(text,seconds,phones){
     return {start,end,text};
   });
 }
-export function runSpeech(text,signal){
+const voiceLabels={slt:'Flite SLT',rms:'Flite RMS'};
+const knownVoice=id=>typeof id==='string'&&Object.hasOwn(voiceLabels,id);
+const speechEnv=()=>Object.fromEntries(Object.entries(process.env).filter(([k])=>/^(PATH|HOME|LANG|LC_[A-Z]+|TMPDIR|SystemRoot)$/.test(k)));
+export async function installedVoices(){
+  return new Promise(resolve=>{
+    execFile('python3',[flite,'--list'],{env:speechEnv(),timeout:5000,maxBuffer:4096},(error,stdout)=>{
+      if(error){resolve([]);return;}
+      try{
+        const raw=JSON.parse(stdout);
+        resolve(Array.isArray(raw)?raw.filter(knownVoice).map(id=>({id,label:voiceLabels[id],language:'English (US)'})):[]);
+      }catch{resolve([]);}
+    });
+  });
+}
+export function runSpeech(text,signal,voice='slt'){
+  if(!knownVoice(voice))throw err(400,'Select a supported local voice.');
+
   return (async()=>{
     const cwd=await mkdtemp(join(tmpdir(),'wanderer-speech-'));
     try{
       const timeout=AbortSignal.any([signal,AbortSignal.timeout(15_000)]);
       await new Promise((resolve,reject)=>{
-        const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>/^(PATH|HOME|LANG|LC_[A-Z]+|TMPDIR|SystemRoot)$/.test(k)));
-        const child=spawn('python3',[flite,cwd],{cwd,env,signal:timeout,stdio:['pipe','ignore','ignore']});
+        const child=spawn('python3',[flite,cwd,voice],{cwd,env:speechEnv(),signal:timeout,stdio:['pipe','ignore','ignore']});
         child.once('error',()=>reject(err(503,'Local Flite is unavailable. Import a finished voice track instead.')));
-        child.once('close',code=>code===0?resolve():reject(err(503,'Local Flite could not synthesize this line. Check the Flite voice installation.')));
+        child.once('close',code=>code===0?resolve():reject(err(503,'Could not synthesize with '+voiceLabels[voice]+'. Check that voice’s local library; no alternative voice was used.')));
         child.stdin.on('error',()=>{});child.stdin.end(text);
       });
       const [bytes,info]=await Promise.all([readFile(join(cwd,'voice.wav')),readFile(join(cwd,'speech.json'),'utf8')]);
       const v=JSON.parse(info);
-      if(!check(v.seconds,0,60)||!Array.isArray(v.phones)||bytes.length>5_000_000)throw err(400,'The line exceeds the local voice duration limit.');
-      return {bytes,duration:v.seconds,phones:v.phones,captions:captionCues(text,v.seconds,v.phones),text};
+      if(v.voice!==voice||!check(v.seconds,.03,60)||!Array.isArray(v.phones)||bytes.length>5_000_000)throw err(400,'The line exceeds the local voice duration limit.');
+      return {bytes,duration:v.seconds,phones:v.phones,captions:captionCues(text,v.seconds,v.phones),text,voice};
     }finally{await rm(cwd,{recursive:true,force:true});}
   })();
 }
@@ -101,6 +116,10 @@ export function createSound({store,media,publish}){
     CREATE TABLE IF NOT EXISTS dialogue_sources (
       asset_id TEXT PRIMARY KEY REFERENCES assets(id),scene_id TEXT NOT NULL REFERENCES scenes(id),duration REAL NOT NULL);
     CREATE INDEX IF NOT EXISTS dialogue_sources_scene ON dialogue_sources(scene_id);
+    CREATE TABLE IF NOT EXISTS local_dialogue_speech (
+      asset_id TEXT PRIMARY KEY REFERENCES dialogue_sources(asset_id),voice TEXT NOT NULL,line TEXT NOT NULL,
+      phones TEXT NOT NULL,cache_key TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS local_dialogue_cache ON local_dialogue_speech(cache_key);
     CREATE TABLE IF NOT EXISTS dialogue_edits (
       scene_id TEXT PRIMARY KEY REFERENCES scenes(id),clips TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS sound_jobs (job_id TEXT PRIMARY KEY REFERENCES jobs(id));
@@ -112,9 +131,15 @@ export function createSound({store,media,publish}){
     const tracks=all('SELECT id,slot,asset_id,duration,phones,captions,text FROM sound_tracks WHERE scene_id=?',id)
       .map(t=>({...t,phones:JSON.parse(t.phones),captions:JSON.parse(t.captions)}));
     const dialogue=get('SELECT clips FROM dialogue_edits WHERE scene_id=?',id);
-    const dialogueSources=all('SELECT d.asset_id,a.name,d.duration FROM dialogue_sources d JOIN assets a ON a.id=d.asset_id WHERE d.scene_id=? ORDER BY a.created,d.asset_id',id);
-    return {spec:cfg?JSON.parse(cfg.spec):defaultSound,tracks,version:cfg?.version??0,...(dialogue?{dialogue:JSON.parse(dialogue.clips)}:{}),
-      ...(dialogueSources.length?{dialogueSources}:{})};
+    const dialogueSources=all(`SELECT d.asset_id,a.name,d.duration,s.voice,s.line FROM dialogue_sources d JOIN assets a ON a.id=d.asset_id
+      LEFT JOIN local_dialogue_speech s ON s.asset_id=d.asset_id WHERE d.scene_id=? ORDER BY a.created,d.asset_id`,id);
+    const clips=dialogue?JSON.parse(dialogue.clips):[];
+    const used=new Set(clips.map(c=>c.asset_id));
+    const phonemes=used.size?all(`SELECT s.asset_id,s.phones FROM dialogue_sources d JOIN local_dialogue_speech s USING(asset_id)
+      WHERE d.scene_id=?`,id).filter(x=>used.has(x.asset_id)):[];
+    return {spec:cfg?JSON.parse(cfg.spec):defaultSound,tracks,version:cfg?.version??0,...(dialogue?{dialogue:clips}:{}),
+      ...(dialogueSources.length?{dialogueSources}:{}),
+      ...(phonemes.length?{dialoguePhonemes:Object.fromEntries(phonemes.map(x=>[x.asset_id,JSON.parse(x.phones)]))}:{})};
   }
   const list=()=>Object.fromEntries(all(`SELECT scene_id FROM scene_sound UNION SELECT scene_id FROM sound_tracks UNION SELECT scene_id FROM dialogue_sources`).map(({scene_id})=>[scene_id,read(scene_id)]));
   const jobIds=()=>new Set(all('SELECT job_id FROM sound_jobs').map(x=>x.job_id));
@@ -199,13 +224,22 @@ export function createSound({store,media,publish}){
   function synth(scene,b){
     exists(scene);
     if(get("SELECT id FROM jobs WHERE scene_id=? AND state='running'",scene))throw err(409,'This scene already has an active job.');
-    if(!['voice','bed'].includes(b.slot))throw err(400,'Choose local voice or ambience.');
-    const voice=b.slot==='voice';
+    if(!['voice','bed','dialogue'].includes(b.slot))throw err(400,'Choose local narration, dialogue or ambience.');
+    const dialogue=b.slot==='dialogue',voice=b.slot==='voice'||dialogue;
+    const voiceId=dialogue?b.voice:'slt';
+    if(dialogue&&!knownVoice(voiceId))throw err(400,'Choose a local dialogue voice.');
+
     const input=voice?(typeof b.text==='string'?b.text.trim():''):b.seconds;
     if(voice?(input.length<1||input.length>600):!check(input,1,60))throw err(400,voice?'Enter a line from 1 to 600 characters.':'Set a duration from 1 to 60 seconds.');
-    const cacheKey=createHash('sha256').update(JSON.stringify(['sound-v1',b.slot,input])).digest('hex');
-    if(get('SELECT id FROM sound_tracks WHERE scene_id=? AND slot=? AND cache_key=?',scene,b.slot,cacheKey))return {reused:true};
-    const job=randomUUID(),id=randomUUID(),controller=new AbortController(),name=voice?'Local narration.wav':'Moonlit ambience.wav';
+    const cacheKey=createHash('sha256').update(JSON.stringify(dialogue?['dialogue-v1',voiceId,input]:['sound-v1',b.slot,input])).digest('hex');
+    if(dialogue){
+      const cached=get(`SELECT d.asset_id FROM dialogue_sources d JOIN local_dialogue_speech s USING(asset_id)
+        WHERE d.scene_id=? AND s.cache_key=?`,scene,cacheKey);
+      if(cached)return {reused:true,asset_id:cached.asset_id};
+      if((get('SELECT COUNT(*) AS n FROM dialogue_sources WHERE scene_id=?',scene)?.n??0)>=24)
+        throw err(409,'This scene already has 24 dialogue source recordings.');
+    }else if(get('SELECT id FROM sound_tracks WHERE scene_id=? AND slot=? AND cache_key=?',scene,b.slot,cacheKey))return {reused:true};
+    const job=randomUUID(),id=randomUUID(),controller=new AbortController(),name=dialogue?voiceLabels[voiceId]+' dialogue.wav':voice?'Local narration.wav':'Moonlit ambience.wav';
     const path=join(media,id),tmp=path+'.part';
     tx(()=>{
       run('INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?,?,?)',job,scene,name,'running',voice?'Synthesizing local voice':'Preparing local ambience',null,null,Date.now(),Date.now(),null);
@@ -217,7 +251,7 @@ export function createSound({store,media,publish}){
       try{
         // Yield so the job can be observed before generating local samples.
         await new Promise(resolve=>setImmediate(resolve));
-        const data=voice?await runSpeech(input,controller.signal):{bytes:synthAmbience(input),duration:input};
+        const data=voice?await runSpeech(input,controller.signal,voiceId):{bytes:synthAmbience(input),duration:input};
         controller.signal.throwIfAborted();
         const fd=await open(tmp,'wx',0o600);
         try{await fd.writeFile(data.bytes);await fd.sync();}finally{await fd.close();}
@@ -225,7 +259,10 @@ export function createSound({store,media,publish}){
         controller.signal.throwIfAborted();
         tx(()=>{
           run('INSERT INTO assets VALUES (?,?,?,?,?,?)',id,scene,name,'audio/wav',data.bytes.length,Date.now());
-          writeTrack(scene,b.slot,id,{...data,cacheKey});
+          if(dialogue){
+            writeDialogueSource(scene,id,data.duration);
+            run('INSERT INTO local_dialogue_speech VALUES (?,?,?,?,?)',id,voiceId,input,JSON.stringify(data.phones),cacheKey);
+          }else writeTrack(scene,b.slot,id,{...data,cacheKey});
           run("UPDATE jobs SET state='completed',stage='Saved',updated=? WHERE id=?",Date.now(),job);
           note(job,'Sound ready',name+' is ready to audition.');
         });

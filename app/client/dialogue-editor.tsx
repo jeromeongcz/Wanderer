@@ -1,14 +1,17 @@
 import {useEffect,useRef,useState} from 'react';
 import {request,uploadSound} from './api.ts';
+import type {Job} from '../shared/model.ts';
 import {Progress} from './progress.tsx';
 import {dialogueLength} from '../shared/sound.ts';
-import type {DialogueClip,SceneSound} from '../shared/sound.ts';
+import type {DialogueClip,LocalVoice,SceneSound} from '../shared/sound.ts';
 
-export function DialogueEditor({scene,sound,seconds,limited,refresh}:{scene:string;sound:SceneSound;seconds:number;limited:boolean;refresh:()=>void}){
+export function DialogueEditor({scene,sound,seconds,limited,job,refresh}:{scene:string;sound:SceneSound;seconds:number;limited:boolean;job?:Job;refresh:()=>void}){
   const stored=sound.dialogue??[];
   const [clips,setClips]=useState(stored),[version,setVersion]=useState(sound.version),[source,setSource]=useState('');
   const [message,setMessage]=useState(''),[error,setError]=useState(''),[pending,setPending]=useState('');
   const [progress,setProgress]=useState<{done:number;total:number}|null>(null);
+  const [voices,setVoices]=useState<LocalVoice[]|null>(null),[voice,setVoice]=useState(''),[line,setLine]=useState('');
+  const [started,setStarted]=useState('');
   const input=useRef<HTMLInputElement>(null);
   const changed=JSON.stringify(stored)!==JSON.stringify(clips),stale=sound.version!==version;
   const pool=sound.dialogueSources??[];
@@ -26,9 +29,41 @@ export function DialogueEditor({scene,sound,seconds,limited,refresh}:{scene:stri
     }catch(e){setError(e instanceof Error?e.message:'Could not save the dialogue.');}
     finally{setPending('');refresh();}
   }
+  async function loadVoices(){
+    if(pending)return;
+    setError('');setPending('Checking installed voices');
+    try{
+      const r=await request<{voices:LocalVoice[]}>('/sound/voices');
+      setVoices(r.voices);setVoice(r.voices.some(v=>v.id===voice)?voice:r.voices[0]?.id??'');
+    }catch(e){setError(e instanceof Error?e.message:'Could not check installed voices.');}
+    finally{setPending('');}
+  }
+  async function generateLine(){
+    if(!voice||!line.trim()||limited||pending)return;
+    setError('');setMessage('');setPending('Starting local speech');
+    try{
+      const r=await request<{id?:string;reused?:boolean;asset_id?:string}>('/scenes/'+scene+'/sound/synthesize',{slot:'dialogue',voice,text:line});
+      if(r.reused&&r.asset_id){setSource(r.asset_id);setMessage('This line and voice were already generated. Selected the saved recording.');}
+      else if(r.id){setStarted(r.id);setMessage('Synthesis started. When Jobs shows it saved, choose the new recording below.');}
+    }catch(e){setError(e instanceof Error?e.message:'Could not start local speech.');}
+    finally{setPending('');refresh();}
+  }
   const outOfScene=clips.some(c=>c.start+dialogueLength(c)>max+1e-7);
   return <details className="soft-details"><summary>Dialogue clips</summary><div className="form">
     <p className="muted">Import separate recordings for each speaker. Place clips on one lane without overlaps. The original narration stays available; when both lanes have audio, they share the voice gain.</p>
+    <details className="soft-details" onToggle={e=>{if(e.currentTarget.open&&voices===null)void loadVoices();}}>
+      <summary>Generate a local dialogue recording</summary>
+      {voices?.length===0&&<p>No supported local English voices were found. Install Flite and its SLT or RMS voice library on the server, or import a WAV or MP3.</p>}
+      {!!voices?.length&&<fieldset className="form" disabled={limited||!!pending}>
+        <legend>Local English speech</legend>
+        <label>Dialogue voice<select aria-label="Dialogue voice" value={voice} onChange={e=>setVoice(e.target.value)}>
+          {voices.map(v=><option value={v.id} key={v.id}>{v.label} · {v.language}</option>)}
+        </select></label>
+        <label>Line to speak<textarea rows={2} maxLength={600} value={line} onChange={e=>setLine(e.target.value)}/></label>
+        <button type="button" disabled={!voice||!line.trim()} onClick={()=>void generateLine()}>Generate dialogue recording</button>
+      </fieldset>}
+      <button type="button" disabled={!!pending} onClick={()=>void loadVoices()}>Recheck installed voices</button>
+    </details>
     <div className="inline">
       <button type="button" disabled={limited||!!pending||pool.length>=24} onClick={()=>input.current?.click()}>Import dialogue recording</button>
       <input ref={input} hidden type="file" accept=".wav,.mp3,audio/wav,audio/mpeg" onChange={async e=>{
@@ -42,13 +77,15 @@ export function DialogueEditor({scene,sound,seconds,limited,refresh}:{scene:stri
       }}/>
       <label>Dialogue recording<select aria-label="Dialogue recording" value={source} onChange={e=>setSource(e.target.value)}>
         <option value="">Choose a recorded file</option>
-        {pool.map(a=><option key={a.asset_id} value={a.asset_id}>{a.name}</option>)}
+        {pool.map(a=><option key={a.asset_id} value={a.asset_id}>{a.name}{a.line?' · '+a.line.slice(0,55):''}</option>)}
       </select></label>
       <button type="button" disabled={!chosen||limited||!!pending||stale||clips.length>=16||max-totalEnd<.03} onClick={()=>{
         if(!chosen)return;setClips([...clips,{id:crypto.randomUUID(),asset_id:chosen.asset_id,speaker:'Speaker '+(clips.length+1),
-          caption:'',start:totalEnd,sourceIn:0,sourceOut:Math.min(chosen.duration,max-totalEnd),gain:1}]);setMessage('');
+          caption:(chosen.line??'').length<=160?(chosen.line??''):'',start:totalEnd,sourceIn:0,sourceOut:Math.min(chosen.duration,max-totalEnd),gain:1}]);setMessage('');
       }}>Add dialogue clip</button>
     </div>
+    {chosen&&<audio controls preload="none" aria-label="Audition selected dialogue recording" src={'/api/assets/'+chosen.asset_id}/>}
+    {job?.id===started&&job?.state==='running'&&<Progress label={job.stage||'Generating local dialogue'}/>}
     {pending&&<Progress label={pending} done={progress?.done} total={progress?.total}/>}
     {error&&<p className="error" role="alert">{error}</p>}
     {message&&<p role="status">{message}</p>}

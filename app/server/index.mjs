@@ -10,7 +10,7 @@ import { createSeries } from './series.mjs';
 import { createTimeline } from './timeline.mjs';
 import { probe } from './export/native.mjs';
 import { createExporter } from './export/engine.mjs';
-import { createSound } from './audio/engine.mjs';
+import { createSound,installedVoices } from './audio/engine.mjs';
 import { slots } from '../shared/sound.ts';
 import { createMotion } from './motion.mjs';
 import { createArtwork } from './artwork/library.mjs';
@@ -314,6 +314,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     const exported=idRoute('exports','/(mp4|srt)').exec(p);
     if(['GET','HEAD'].includes(method)&&exported)
       return rangeResponse(req,res,exporter.file(exported[1],exported[2]),exported[2]==='mp4'?'video/mp4':'text/plain; charset=utf-8');
+    if(method==='GET'&&p==='/api/sound/voices')return reply(res,200,{voices:await installedVoices()});
     const audioUpload=idRoute('scenes','/sound/import/(voice|bed|effect|dialogue)').exec(p);
     if(method==='POST'&&audioUpload)return receive(req,res,audioUpload[1],url,audioUpload[2]);
     const soundAction=idRoute('scenes','/sound/(save|synthesize|remove|captions|dialogue)').exec(p);
