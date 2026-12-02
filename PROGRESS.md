@@ -95,4 +95,5 @@ Planning update: AI-PROVIDERS.md specifies three providers, free-only OpenRouter
 - Branch: `feature/image-asset-requirements`, stacked on `feature/local-image-generation`. Not merged.
 - Implemented: Assets needed tab (Visuals → Generate), asset list synced from the creative plan with manual edits preserved, batch planning with image count and measured time estimate, confirmation required above 3 images, images grouped by model, failed images recorded and retried without stopping the batch, candidate strip with enlarge, approve (library plus character layer links) and discard.
 - Checks: 25 image tests against the mock ComfyUI (9 new), full `npm test` 62/62, typecheck, build, browser end-to-end.
-- Not verified: a live multi-image batch on the real ComfyUI (timings for batches are only estimates from earlier single-image runs).
+- Live batch on this Mac mini (M1, 16 GB), draft size: two images grouped by model, no errors. SDXL temple background 1024×576 took 169 s; Animagine character 576×1024 took 247 s including the model swap; 416 s total. Both saved to the right assets.
+- Not verified: batches larger than two images and the over-3 confirmation against the real ComfyUI.
