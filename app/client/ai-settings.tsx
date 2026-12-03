@@ -69,9 +69,13 @@ export function AiSettings({routes,limited,refresh}:{routes:Routes;limited:Provi
       try{
         setKeyState(await request('/ai/openrouter-key',{key:keyInput}));
         setKeyInput('');setEditingKey(false);
+      }catch(e){setHealth(old=>({...old,'OpenRouter Free':{ok:false,detail:e instanceof Error?e.message:'Could not verify the key.'}}));throw e;}
+      try{
         await loadCatalog('OpenRouter Free');
-        setStatus('OpenRouter key saved on this computer and verified. Choose a model and click Use this Provider.');
-      }catch(e){setHealth(old=>({...old,'OpenRouter Free':{ok:false,detail:e instanceof Error?e.message:'Could not connect.'}}));throw e;}
+        setStatus('OpenRouter key saved and verified. Choose a model and click Use this Provider.');
+      }catch{
+        setStatus('Your OpenRouter key was verified and saved. No compatible models were loaded yet. Use Refresh models to retry without re-entering the key.');
+      }
     });
   }
   function removeKey(){

@@ -96,6 +96,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
   // OpenRouter key: stored only on this server (0600, git-ignored workspace), never returned to the browser.
   const keyFile=join(dir,'openrouter.key');
   let savedKey=(await readFile(keyFile,'utf8').catch(()=>'')).trim();
+  let changingOpenRouterKey=false;
   const openRouterKey=()=>savedKey||process.env.OPENROUTER_API_KEY||'';
   const creative=createCreative({store,publish,adapters:creativeAdapters??createProviders({getKey:openRouterKey}),seriesContext:series.contextForProject});
   const artwork=createArtwork({store,media,publish});
@@ -314,16 +315,26 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       return reply(res,200,{configured:!!openRouterKey(),source:savedKey?'saved':process.env.OPENROUTER_API_KEY?'environment':null});
     if(method==='POST'&&p==='/api/ai/openrouter-key'){
       const {key}=await jsonBody(req);
-      if(key===null){
-        savedKey='';await rm(keyFile,{force:true});await creative.catalog('OpenRouter Free',true).catch(()=>{});publish();
-        return reply(res,200,{configured:!!openRouterKey(),source:process.env.OPENROUTER_API_KEY?'environment':null});
-      }
-      if(typeof key!=='string'||!/^[\x21-\x7e]{16,300}$/.test(key.trim()))throw new Fault(400,'Enter your OpenRouter API key (it starts with sk-or-).');
-      const previous=savedKey;savedKey=key.trim();
-      try{await creative.catalog('OpenRouter Free',true,true);}
-      catch(e){savedKey=previous;throw e;}
-      await writeFile(keyFile,savedKey+'\n',{mode:0o600});
-      publish();return reply(res,200,{configured:true,source:'saved'});
+      if(changingOpenRouterKey)throw new Fault(409,'An OpenRouter credential change is already in progress.');
+      changingOpenRouterKey=true;
+      try{
+        if(key===null){
+          await rm(keyFile,{force:true});savedKey='';publish();
+          return reply(res,200,{configured:!!openRouterKey(),source:process.env.OPENROUTER_API_KEY?'environment':null});
+        }
+        if(typeof key!=='string'||!/^sk-or-[!-~]{10,294}$/.test(key.trim()))throw new Fault(400,'Enter a regular OpenRouter API key (it starts with sk-or-).');
+        const candidate=key.trim();
+        // A temporary catalog outage does not invalidate an authenticated key.
+        // Do not expose an unverified candidate to concurrent requests.
+        await creative.verifyOpenRouterKey(candidate);
+        const staged=keyFile+'.'+randomUUID()+'.part';
+        try{
+          await writeFile(staged,candidate+'\n',{mode:0o600,flag:'wx'});
+          await rename(staged,keyFile);
+        }catch(e){await rm(staged,{force:true}).catch(()=>{});throw e;}
+        savedKey=candidate;publish();
+        return reply(res,200,{configured:true,source:'saved'});
+      }finally{changingOpenRouterKey=false;}
     }
     if(method==='POST'&&p==='/api/ai/signin'){await creative.signIn((await jsonBody(req)).provider);return reply(res,202,{started:true});}
     if(method==='POST'&&p==='/api/ai/routes')return reply(res,200,await creative.saveRoutes(await jsonBody(req)));
