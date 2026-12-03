@@ -115,7 +115,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
   const getJob = id => get('SELECT * FROM jobs WHERE id=?',id);
   const bootstrap = () => {
     const {jobs,notices,unread,...creativeState}=creative.stats();
-    const artIds=artwork.jobIds(), soundIds=sound.jobIds(), genIds=imagegen.jobIds(), exp=exporter.stats();
+    const artIds=artwork.jobIds(), soundIds=sound.jobIds(), genIds=imagegen.jobIds(), genRetries=imagegen.retryableJobs(), exp=exporter.stats();
     return ({
     ...creativeState,
     motion:motion.list(),sound:sound.list(),exports:exp.items,timelines:timeline.list(),publish:publishKits.list(),gates:gates.list(),imagegen:{settings:imagegen.settings(),results:imagegen.results(),requirements:requirements.list()},series:series.listAll(),
@@ -123,7 +123,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     projects: all('SELECT * FROM projects ORDER BY updated DESC'),
     scenes: timeline.allScenes(),
     assets: all('SELECT * FROM assets ORDER BY created DESC'),
-    jobs: [...jobs,...exp.jobs,...all('SELECT j.*,r.kind AS sequence_operation,i.job_id AS scene_import FROM jobs j LEFT JOIN sequence_job_requests r ON r.job_id=j.id LEFT JOIN scene_import_jobs i ON i.job_id=j.id ORDER BY j.created DESC LIMIT 150').map(j=>({...j,sequenceRetry:!!j.sequence_operation,importRetry:!!j.scene_import,localArtwork:artIds.has(j.id)||soundIds.has(j.id)||genIds.has(j.id)}))].sort((a,b)=>b.created-a.created),
+    jobs: [...jobs,...exp.jobs,...all('SELECT j.*,r.kind AS sequence_operation,i.job_id AS scene_import FROM jobs j LEFT JOIN sequence_job_requests r ON r.job_id=j.id LEFT JOIN scene_import_jobs i ON i.job_id=j.id ORDER BY j.created DESC LIMIT 150').map(j=>({...j,imageRetry:genRetries.has(j.id),sequenceRetry:!!j.sequence_operation,importRetry:!!j.scene_import,localArtwork:artIds.has(j.id)||soundIds.has(j.id)||genIds.has(j.id)}))].sort((a,b)=>b.created-a.created),
     notices: [...notices,...exp.notices,...all('SELECT * FROM notices ORDER BY created DESC LIMIT 100')].sort((a,b)=>b.created-a.created),
     unread: unread+exp.unread+get('SELECT count(*) AS count FROM notices WHERE seen=0').count,
   });};
@@ -450,6 +450,8 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     }
     match=idRoute('imagegen/results','/(use|unuse|discard|remove-background)').exec(p);
     if(method==='POST'&&match)return reply(res,200,match[2]==='use'?imagegen.use(match[1]):match[2]==='unuse'?imagegen.unuse(match[1]):match[2]==='discard'?imagegen.discard(match[1]):await imagegen.removeBackground(match[1]));
+    match=idRoute('jobs','/image-retry').exec(p);
+    if(method==='POST'&&match)return reply(res,202,await imagegen.retryJob(match[1]));
     match=idRoute('jobs','/sequence-retry').exec(p);
     if(method==='POST'&&match)return reply(res,202,await sequences.retryJob(match[1]));
     match=idRoute('jobs','/creative-retry').exec(p);

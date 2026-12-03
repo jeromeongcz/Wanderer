@@ -320,3 +320,34 @@ test('appearance revisions preserve reference history and invalidate only depend
  assert.equal(h.requirements.one(traveler.id).referenceStale,false);
  assert.equal(h.requirements.one(traveler.id).versions.length,2);
 });
+
+test('Jobs retry keeps successful candidates and repeats only unfinished saved recipes',async t=>{
+ const h=await harness(t,{generation:{maxRetries:0}});
+ h.requirements.sync(h.id);
+ const character=h.requirements.list().find(x=>x.kind==='character');
+ h.fail(1);
+ const first=await h.imagegen.batch(h.id,{scope:'selected',requirementIds:[character.id],count:3});
+ await wait(()=>h.job(first.id).state!=='running');
+ assert.equal(h.imagegen.results().length,2);
+ assert.ok(h.imagegen.retryableJobs().has(first.id));
+ const before=h.submissions.map(x=>x.prompt[5].inputs.seed);
+ const retry=await h.imagegen.retryJob(first.id);
+ await wait(()=>h.job(retry.id).state!=='running');
+ assert.equal(h.imagegen.results().length,3);
+ assert.equal(h.submissions.length,4);
+ assert.equal(h.submissions.at(-1).prompt[5].inputs.seed,before[0]);
+ assert.equal(h.job(retry.id).state,'completed');
+ await assert.rejects(h.imagegen.retryJob(first.id),/newer attempt/);
+});
+
+test('Jobs retry refuses a stale saved request without submitting any new image',async t=>{
+ const h=await harness(t,{generation:{maxRetries:0}});
+ const asset=h.sequences.inspect(h.id).assets.find(x=>x.role==='character');
+ h.fail(1);
+ const first=await h.sequences.generate(h.id,asset.uses[0]);
+ await wait(()=>h.job(first.id).state!=='running');
+ assert.ok(h.imagegen.retryableJobs().has(first.id));
+ h.imagegen.saveSettings({quality:'high'});
+ await assert.rejects(h.imagegen.retryJob(first.id),/settings or references changed/);
+ assert.equal(h.submissions.length,1);
+});

@@ -976,3 +976,7 @@ Remaining work includes identity-revision tracking, complete script-to-audio syn
 ### Identity revision tracking (REF-02)
 
 The selected reference records the physical identity it was reviewed against. Appearance and reference-prompt changes flag the reference and dependent frames; shared identities follow their owner's reference. Unrelated frames and saved images are retained. Existing selected references are grandfathered against the appearance at upgrade. An older reference can be reapproved after explicit review. Live character-consistency quality is not established by the automated regression.
+
+### Saved image jobs (JOB-01)
+
+Jobs now offers **Retry unfinished images** for newly tracked failed, interrupted, cancelled or partial image jobs. It keeps successful candidates, repeats the saved prompts and seeds for unfinished tasks, and refuses to reroute when the saved plan, references or local model recipe changed. Legacy jobs without the saved signature still require a targeted retry from the production workspace. Reference changes also invalidate the cached approval check without requiring a Creative Plan edit.

@@ -508,8 +508,9 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
   function approvalStatus(id){
     const creativeState=creative.read(id);
     if(!creativeState.approved||!has(id)||!isSequencePlan(creativeState.draft))return {visuals:false,compose:false,shots:[]};
+    const refs=hash([...(imagegen.requirements?.dependencyKeys(id,creativeState.draft)??[])].sort());
     const cached=approvalCache.get(id);
-    if(cached?.version===creativeState.version)return cached.value;
+    if(cached?.version===creativeState.version&&cached.refs===refs)return cached.value;
     const loaded=load(id),prior=new Map(all('SELECT * FROM sequence_shot_approvals WHERE project_id=?',id).map(x=>[x.shot_id,x.fingerprint]));
     const status=loaded.shots.map(q=>{
       try{
@@ -524,7 +525,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     const compose=visuals&&get('SELECT fingerprint FROM sequence_compose_approvals WHERE project_id=?',id)?.fingerprint===hash(status.map(s=>s.fingerprint));
     const value={visuals,compose:!!compose,shots:status};
     if(approvalCache.size>=100)approvalCache.delete(approvalCache.keys().next().value);
-    approvalCache.set(id,{version:creativeState.version,value});
+    approvalCache.set(id,{version:creativeState.version,refs,value});
     return value;
   }
   function adjustMotion(id,body){

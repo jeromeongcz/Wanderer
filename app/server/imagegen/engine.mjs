@@ -1,7 +1,7 @@
 import {compileImagePrompt,migrateVisualConfig,generationPreset,stableSeed,chooseGenerationMethod,renderingStyles} from '../../shared/image-generation-v2.ts';
 import {routeCheckpoint} from './registry.mjs';
 import {inspectArtwork} from './inspection.mjs';
-import { randomInt, randomUUID } from 'node:crypto';
+import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { open, rename, rm, statfs } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createComfyClient, ImageGenError, loopbackUrl } from './comfyui.mjs';
@@ -49,6 +49,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       job_id TEXT PRIMARY KEY REFERENCES jobs(id), request TEXT NOT NULL, current_index INTEGER NOT NULL DEFAULT 0,
       prompt_id TEXT, client_id TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS imagegen_job_retries (parent_id TEXT PRIMARY KEY, retry_id TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS imagegen_image_tasks (job_id TEXT NOT NULL, task_index INTEGER NOT NULL, state TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, result_id TEXT, error TEXT, PRIMARY KEY(job_id,task_index));
     CREATE TABLE IF NOT EXISTS imagegen_results (
       id TEXT PRIMARY KEY REFERENCES assets(id), job_id TEXT NOT NULL, scene_id TEXT NOT NULL, project_id TEXT NOT NULL,
@@ -533,14 +534,37 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
   }
 
   /** Common start for one image or a whole batch: checks ComfyUI and the models, takes the heavy-job lock, records the job and runs it. */
-  async function startJob(items,{name}){
+  const signatureOf=projectId=>{
+    const project=get('SELECT format FROM projects WHERE id=?',projectId);
+    const plan=get('SELECT config,draft,approved FROM creative_plans WHERE project_id=?',projectId);
+    const refs=all('SELECT id,description,prompt,negative,identity_source,library_id,chosen_asset_id FROM asset_requirements WHERE project_id=? ORDER BY id',projectId);
+    return createHash('sha256').update(JSON.stringify([project,plan,refs,settings()])).digest('hex');
+  };
+  const retryableJobs=()=>new Set(all(`SELECT DISTINCT r.job_id FROM imagegen_jobs r JOIN jobs j ON j.id=r.job_id
+    JOIN imagegen_image_tasks t ON t.job_id=r.job_id AND t.state!='completed' LEFT JOIN imagegen_job_retries u ON u.parent_id=r.job_id
+    WHERE u.parent_id IS NULL AND j.state IN ('failed','interrupted','cancelled','completed') AND json_extract(r.request,'$.signature') IS NOT NULL`).map(x=>x.job_id));
+
+  async function startJob(items,{name,retry=null}){
     const comfy=client();
     let health,found;
     try{health=await comfy.health();found=await comfy.checkpoints();}
     catch(e){throw e instanceof ImageGenError?e:err(503,'ComfyUI is not reachable.','unreachable');}
-    await resolveItems(items,{found,comfy});
-    items.sort((a,b)=>a.checkpoint.localeCompare(b.checkpoint));
-    if(items.some(item=>item.dependency)){
+    if(!retry)await resolveItems(items,{found,comfy});
+    if(retry){
+      // Keep the exact saved model/prompt/seed, and reject changed settings rather than silently rerouting.
+      const current=signatureOf(projectOf(items[0].sceneId).project.id);
+      if(current!==retry.signature)throw err(409,'The project, image settings or references changed. Start a new generation from the current plan.');
+      const proposed=await resolveItems(structuredClone(items),{found,comfy});
+      const graphKeys=['checkpoint','reference','pose','source','method','denoise','dependency','positive','negative','sampler','scheduler'];
+      for(let i=0;i<items.length;i++)if(graphKeys.some(k=>JSON.stringify(items[i][k])!==JSON.stringify(proposed[i][k])))
+        throw err(409,'The installed image recipe has changed. Start a new generation from the current plan.');
+      for(const item of items)if(item.requirementId&&item.identityRevision!==requirements.one(item.requirementId).identityRevision)
+        throw err(409,'The reference appearance changed. Generate a current reference instead.');
+      if(current!==signatureOf(projectOf(items[0].sceneId).project.id))throw err(409,'Image settings changed during retry. Try from the current plan.');
+      if(get('SELECT retry_id FROM imagegen_job_retries WHERE parent_id=?',retry.parent))throw err(409,'This job already has a retry. Open the newest job in Jobs.');
+    }
+    if(!retry)items.sort((a,b)=>a.checkpoint.localeCompare(b.checkpoint));
+    if(!retry&&items.some(item=>item.dependency)){
       const pending=[...items],emitted=new Set();items.length=0;
       while(pending.length){
         const index=pending.findIndex(item=>!item.dependency||emitted.has(item.dependency));
@@ -562,13 +586,37 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     try{
       tx(()=>{
         run('INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?,?,?)',job,sceneId,name,'running','Starting ComfyUI job',0,total,Date.now(),Date.now(),null);
-        run('INSERT INTO imagegen_jobs VALUES (?,?,0,NULL,?)',job,JSON.stringify({items}),randomUUID());
-        const count=items.reduce((n,i)=>n+i.count,0);for(let i=0;i<count;i++)run("INSERT INTO imagegen_image_tasks VALUES (?,?,'pending',0,NULL,NULL)",job,i);
+        const signature=signatureOf(projectOf(sceneId).project.id);
+        run('INSERT INTO imagegen_jobs VALUES (?,?,0,NULL,?)',job,JSON.stringify({items,signature}),randomUUID());
+        if(retry)run('INSERT INTO imagegen_job_retries VALUES (?,?)',retry.parent,job);
+        const count=items.reduce((n,i)=>n+i.count,0);
+        for(let i=0;i<count;i++){
+          const previous=retry?.completed.get(i);
+          run('INSERT INTO imagegen_image_tasks VALUES (?,?,?,0,?,NULL)',job,i,previous?'completed':'pending',previous??null);
+        }
       });
     }catch(e){lock.release(job);throw e;}
     publish();
     void runJob(job,{items},{comfy,version:health.version});
     return {id:job};
+  }
+  async function retryJob(id){
+    if(!retryableJobs().has(id))throw err(409,'This job has no retryable images or already has a newer attempt.');
+    const saved=get('SELECT r.*,j.name FROM imagegen_jobs r JOIN jobs j ON j.id=r.job_id WHERE r.job_id=?',id);
+    const {items,signature}=JSON.parse(saved.request);
+    if(!items?.length||signature!==signatureOf(projectOf(items[0].sceneId).project.id))
+      throw err(409,'The project, image settings or references changed. Start a new generation from the current plan.');
+    const completed=new Map(all("SELECT task_index,result_id FROM imagegen_image_tasks WHERE job_id=? AND state='completed'",id).map(t=>[t.task_index,t.result_id]));
+    if(saved.prompt_id&&!completed.has(saved.current_index)){
+      const current=await client().job(saved.prompt_id);
+      if(['in_progress','pending','running'].includes(current))throw err(409,'ComfyUI is still processing the original image. Do not retry it yet.');
+      if(current==='completed'){
+        const existing=get("SELECT id FROM imagegen_results WHERE job_id=? AND json_extract(meta,'$.promptId')=?",id,saved.prompt_id);
+        if(!existing)throw err(409,'ComfyUI already completed the last image. Recover or import its output before retrying.');
+        completed.set(saved.current_index,existing.id);
+      }
+    }
+    return startJob(items,{name:saved.name.startsWith('Retry · ')?saved.name:'Retry · '+saved.name,retry:{parent:id,signature,completed}});
   }
   async function generate(sceneId,body){
     const {item}=parse(sceneId,body);
@@ -762,7 +810,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     run("UPDATE imagegen_results SET state='discarded' WHERE id=?",r.id);
     publish();return {id:r.id};
   }
-  return {requirements,status,manageModel,deleteCheckpoint,saveSettings,settings,prompt,generate,generateSequences,inspectSequences,segmentFrame,batch,planBatch,recover,use,unuse,discard,removeBackground,results,jobIds,
+  return {requirements,status,manageModel,deleteCheckpoint,saveSettings,settings,prompt,generate,generateSequences,inspectSequences,segmentFrame,batch,planBatch,recover,use,unuse,discard,removeBackground,results,jobIds,retryJob,retryableJobs,
     cancel(id){const t=active.get(id);if(!t)return false;t.controller.abort(err(409,'Cancelled.','cancelled'));return true;},
     async close(){closing=true;await installer.close();const tasks=[...active.values()];for(const t of tasks)t.controller.abort();await Promise.allSettled(tasks.map(t=>t.promise));},
   };
