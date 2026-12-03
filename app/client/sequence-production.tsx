@@ -113,17 +113,18 @@ function SequencePlayer({data,format}:{data:Preview;format:string}){
   </section>;
 }
 
-export function SequenceProduction({project,scenes,assets,jobs,refresh,online,reviewOnly=false}:{project:Project;scenes:Scene[];assets:Asset[];jobs:Job[];refresh:()=>void;online:boolean;reviewOnly?:boolean}){
+export function SequenceProduction({project,scenes,assets,jobs,refresh,online,openImageSettings,openJobs,reviewOnly=false}:{project:Project;scenes:Scene[];assets:Asset[];jobs:Job[];refresh:()=>void;online:boolean;openImageSettings?:()=>void;openJobs?:()=>void;reviewOnly?:boolean}){
   const base='/projects/'+project.id+'/sequences';
   const [timelineDirty,setTimelineDirty]=useState(false);
   const operation=useRef(false);
+  const [referenceFocus,setReferenceFocus]=useState<string[]>([]);
   const [sheet,setSheet]=useState<Sheet|null>(null),[error,setError]=useState(''),[status,setStatus]=useState(''),[work,setWork]=useState('');
   const [view,setView]=useState('Visuals'),[tab,setTab]=useState('Asset Requirements');
   const [history,setHistory]=useState<Record<string,{items:Candidate[];next:number|null}>>({});
   const [scene,setScene]=useState(''),[shot,setShot]=useState(''),[sequence,setSequence]=useState('');
   const [preview,setPreview]=useState<Preview|null>(null),[upload,setUpload]=useState<{done:number;total:number}|null>(null);
   const sceneIds=new Set(scenes.map(s=>s.id));
-  const relevant=jobs.filter(j=>j.scene_id&&sceneIds.has(j.scene_id)&&/Sequence visuals|Prepare sequence|Analyze sequence|Local image/.test(j.name));
+  const relevant=jobs.filter(j=>(j.project_id===project.id||!!j.scene_id&&sceneIds.has(j.scene_id))&&/Sequence visuals|Prepare sequence|Analyze sequence|Local image/.test(j.name));
   const active=relevant.find(j=>j.state==='running');
   const current=relevant[0];
   const jobsKey=relevant.slice(0,4).map(j=>[j.id,j.state]).join('|');
@@ -155,13 +156,35 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
     (selectedLayer.kind==='object'||s.subjectId===selectedLayer.subjectId)&&s.start<=selectedLayer.start&&s.end>=selectedLayer.end)??[];
   const attachment=sheet?.attachments[sequence];
   const missing=rows.filter(x=>!x.binding&&!x.candidates.length).length;
+  const prepared=rows.filter(x=>!x.binding&&x.candidates.some(c=>c.prepared)).length;
+  const unprepared=rows.filter(x=>!x.binding&&x.candidates.length&&!x.candidates.some(c=>c.prepared)).length;
+  const approved=rows.filter(x=>x.binding).length;
+  const scopeKind=sequence?'sequence':shot?'shot':scene?'scene':'project';
+  const scopeTitle=sequence?(scopedShots.flatMap(q=>q.sequences).find(x=>x.id===sequence)?.name??'Selected sequence'):
+    shot?(scopedShots[0]?.title??'Selected shot'):scene?(scopedShots[0]?.sceneTitle??'Selected scene'):'All scenes';
+  const overBudget=sheet?.budget!=null&&missing>0&&sheet.assets.length-sheet.summary.missing+missing>sheet.budget;
+  const scopeHelp=!online?'Reconnect to Wanderer to generate artwork.':active?'A local production job is running.':overBudget?'This selection exceeds the saved image budget. Select a smaller scope or update the budget in Creative Studio.':
+    !rows.length?'No images are required for this selection. Motion and audio sequences do not generate still artwork.':
+    missing?missing+' missing '+(missing===1?'image':'images')+'. Already generated or approved artwork is kept.':
+    unprepared||prepared?'No missing images. Prepare or review your existing artwork.':'All artwork in this selection is approved.';
+  function resetScopeFeedback(){setPreview(null);setError('');setStatus('');setReferenceFocus([]);}
+
   async function act(name:string,path:string,params:unknown,previewMode=false){
     if(operation.current)return;
     operation.current=true;setError('');setStatus('');setWork(name);
     if(previewMode)setPreview(null);
     try{
       if(previewMode)setPreview(await request<Preview>(base+path,params));
-      else{const result=await request<{message?:string}>(base+path,params);setPreview(null);await reload();refresh();setStatus(result.message??(name+' submitted. See Jobs for any background work.'));}
+      else{
+        const result=await request<{message?:string;referenceIds?:string[];id?:string}>(base+path,params);
+        setPreview(null);
+        if(path==='/production-assets'){
+          setReferenceFocus(result.referenceIds??[]);
+          setTab(result.referenceIds?.length?'References':'Generate Artwork');
+        }
+        refresh();await reload();
+        setStatus(result.message??(result.id&&path==='/production-assets'?'Artwork generation queued for this selection. Track it in Jobs.':name+' submitted. See Jobs for any background work.'));
+      }
     }catch(e){
       setError(e instanceof Error?e.message:'The sequence action did not finish.');
       if(path==='/approve-shots'){setPreview(null);await reload().catch(()=>{});}
@@ -179,38 +202,60 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
   const scopeReady=sheet?.approvals.shots.filter(q=>scopedShots.some(s=>s.id===q.id))??[];
   return <section className="panel form" aria-label={reviewOnly?'Automatic composition':'Automatic sequence production'}>
     {reviewOnly?<><h2>Automatic composition</h2><p>Start with the automatic cut, or refine the timeline below.</p></>:<>
-      <div className="inline" aria-label="Production workspaces">{['Visuals','Animation'].map(name=><button type="button" key={name} aria-pressed={view===name} disabled={!!work} onClick={()=>show(name)}>{name}</button>)}</div>
-      <div className="inline" aria-label="Workspace sections">{actions.map(name=><button type="button" key={name} aria-pressed={tab===name} disabled={!!work} onClick={()=>{setTab(name);setPreview(null);}}>{name}</button>)}</div>
+      <div className="sequence-workspace-heading">
+        <div><h2>Sequence Production</h2><p className="muted">Choose what to produce, generate missing artwork, then preview and approve the motion.</p></div>
+        <div className="inline" aria-label="Production workspaces">{['Visuals','Animation'].map(name=><button type="button" key={name} aria-pressed={view===name} disabled={!!work} onClick={()=>show(name)}>{name}</button>)}</div>
+      </div>
     </>}
     {!sheet&&!error&&<Progress label="Reading approved sequence plan"/>}
     {sheet&&<>
       {reviewOnly&&sheet.approvals.visuals&&<SequenceComposition base={base} disabled={busy} onDirty={setTimelineDirty} onSaved={()=>{setPreview(null);void reload().catch(e=>setError(e.message));refresh();}}/>}
-      <div className="direction-grid">
-        <label>Scene<select aria-label="Scene" disabled={!!work} value={scene} onChange={e=>{setScene(e.target.value);setShot('');setSequence('');setPreview(null);}}>
+      <div className={reviewOnly?'direction-grid':'direction-grid sequence-scope-filters'} aria-label="Production selection">
+        <label>Scene<select aria-label="Scene" disabled={!!work} value={scene} onChange={e=>{setScene(e.target.value);setShot('');setSequence('');resetScopeFeedback();}}>
           <option value="">All scenes</option>{[...new Map(sheet.shots.map(q=>[q.sceneId,q.sceneTitle]))].map(([id,title])=><option key={id} value={id}>{title}</option>)}
         </select></label>
-        <label>Shot<select aria-label="Shot" disabled={!!work} value={shot} onChange={e=>{setShot(e.target.value);setSequence('');setPreview(null);}}><option value="">All shots</option>
+        <label>Shot<select aria-label="Shot" disabled={!!work} value={shot} onChange={e=>{setShot(e.target.value);setSequence('');resetScopeFeedback();}}><option value="">All shots</option>
           {sheet.shots.filter(q=>!scene||q.sceneId===scene).map(q=><option key={q.id} value={q.id}>{q.title} ({q.seconds}s)</option>)}</select></label>
-        {!reviewOnly&&<label>Sequence<select aria-label="Sequence" disabled={!!work} value={sequence} onChange={e=>setSequence(e.target.value)}><option value="">All sequences</option>
+        {!reviewOnly&&<label>Sequence<select aria-label="Sequence" disabled={!!work} value={sequence} onChange={e=>{setSequence(e.target.value);resetScopeFeedback();}}><option value="">All sequences</option>
           {scopedShots.flatMap(q=>q.sequences).map(s=><option key={s.id} value={s.id}>{s.name} · {s.kind}</option>)}</select></label>}
       </div>
+      {!reviewOnly&&view==='Visuals'&&<section className="sequence-scope-card" aria-label="Generate artwork for selection">
+        <div className="sequence-scope-copy">
+          <small>{scopeKind.toUpperCase()} SELECTION</small>
+          <h3>{scopeTitle}</h3>
+          <p id="sequence-generation-help">{scopeHelp}</p>
+          {!!rows.length&&<div className="sequence-counts" aria-label="Artwork progress">
+            <span><strong>{missing}</strong> missing</span><span><strong>{unprepared}</strong> to prepare</span>
+            <span><strong>{prepared}</strong> to review</span><span><strong>{approved}</strong> approved</span>
+          </div>}
+        </div>
+        <div className="sequence-scope-actions">
+          <button type="button" className="primary" aria-describedby="sequence-generation-help" disabled={busy||!missing||overBudget} onClick={()=>{
+            if(missing>3&&!window.confirm('Generate artwork for '+scopeTitle+'? Up to '+missing+' missing images. Required references may need approval first.'))return;
+            void act('Checking references and starting artwork','/production-assets',{...scope,confirm:true});
+          }}>Generate {scopeKind==='project'?'all scenes':scopeKind+' artwork'}</button>
+          {!missing&&!!(unprepared||prepared)&&<button type="button" onClick={()=>setTab(unprepared?'Prepare Assets':'Review Artwork')}>{unprepared?'Prepare existing artwork':'Review existing artwork'}</button>}
+          {openJobs&&<button type="button" onClick={openJobs}>View jobs</button>}
+        </div>
+      </section>}
+      {work&&<Progress label={work} done={upload?.done} total={upload?.total}/>}
+      {active&&<div className="inline"><Progress label={active.stage} done={active.done} total={active.total}/><button type="button" disabled={!!work} onClick={async()=>{try{await request('/jobs/'+active.id+'/cancel',{});refresh();}catch(e){setError((e as Error).message);}}}>Cancel job</button></div>}
+      {status&&<p role="status">{status}</p>}
+      {error&&<p role="alert" className="error">{error}</p>}
+      {view==='Visuals'&&openImageSettings&&((error&&/comfy|checkpoint|model|adapter|controlnet|clip vision/i.test(error))||current?.state==='failed'&&!!current.detail)&&
+        <div className="inline">{current?.state==='failed'&&current.detail&&<p className="muted">{current.detail}</p>}<button type="button" onClick={openImageSettings}>Open Image Generation settings</button></div>}
+      {!reviewOnly&&<nav className="sequence-sections" aria-label="Workspace sections">{actions.map(name=><button type="button" key={name} aria-pressed={tab===name} disabled={!!work} onClick={()=>{setTab(name);setPreview(null);}}>{name}</button>)}</nav>}
       {!reviewOnly&&view==='Visuals'&&<>
-        <p className="muted">{rows.length} planned frames · {missing} still need generation · {rows.filter(a=>a.binding).length} approved.
-          {' '}{sheet.summary.unsupported?sheet.summary.unsupported+' unsupported sequence(s) in the project. ':''}
-          {sheet.budget===null?'':('Project image budget: '+sheet.budget+'.')}</p>
         {tab==='Asset Requirements'&&<>
-          <p>These are image assets, not rendered video frames. The project estimate before generation is about {Math.ceil(sheet.summary.estimatedSeconds/60)} min ({sheet.summary.estimate}).</p>
-          <details><summary>Inspect plan and capabilities</summary>
+          <p className="muted">These are image assets, not rendered video frames. Estimated project generation: {Math.ceil(sheet.summary.estimatedSeconds/60)} min ({sheet.summary.estimate}).{sheet.budget!==null?' Project image budget: '+sheet.budget+'.':''}</p>
+          <details><summary>Inspect shot readiness</summary>
             {scopeReady.map(q=><p key={q.id}>{scopedShots.find(s=>s.id===q.id)?.title} · {q.ready?'Ready':q.reason}</p>)}
           </details>
-          <button type="button" onClick={()=>setTab('Generate Artwork')}>Continue to Generate Visuals</button>
         </>}
-        {tab==='References'&&<ReferenceWorkspace projectId={project.id} rows={sheet.references} results={sheet.referenceCandidates} busy={busy} onChange={async()=>{await reload();refresh();}}/>}
-        {tab==='Generate Artwork'&&<button type="button" className="primary" disabled={busy} onClick={()=>{
-          if(rows.length>3&&!window.confirm('Prepare production assets locally, one image at a time? Required references are produced first for approval.'))return;
-          void act('Generating production assets','/production-assets',{...scope,confirm:true});
-        }}>Generate Production Assets</button>}
-        {tab==='Generate Artwork'&&<button type="button" className="primary" disabled={busy||!missing} onClick={()=>generate(scope,missing)}>Generate missing frames</button>}
+        {tab==='References'&&<>
+          {!!referenceFocus.length&&<div className="inline"><strong>References needed for {scopeTitle}</strong><button type="button" onClick={()=>setReferenceFocus([])}>Show all references</button></div>}
+          <ReferenceWorkspace projectId={project.id} rows={sheet.references} focusIds={referenceFocus} results={sheet.referenceCandidates} busy={busy} onChange={async()=>{await reload();refresh();}}/>
+        </>}
         {tab==='Prepare Assets'&&<button type="button" className="primary" disabled={busy||!rows.some(a=>a.candidates.length&&!a.candidates[0]?.prepared)} onClick={()=>void act('Preparing frames','/prepare',scope)}>Prepare generated frames</button>}
         {tab==='Review Artwork'&&character&&<div className="form">
           <button type="button" disabled={busy} onClick={()=>void act('Analyzing character continuity','/landmarks',{sequenceId:sequence})}>Analyze approved frames locally</button>
@@ -388,10 +433,6 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
         <ol className="art-links">{scopeReady.map(q=><li key={q.id}>{scopedShots.find(s=>s.id===q.id)?.title} · {q.approved?'Approved':q.ready?'Ready to review':q.reason}</li>)}</ol>
       </>}
     </>}
-    {work&&<Progress label={work} done={upload?.done} total={upload?.total}/>}
-    {active&&<div className="inline"><Progress label={active.stage} done={active.done} total={active.total}/><button type="button" disabled={!!work} onClick={async()=>{try{await request('/jobs/'+active.id+'/cancel',{});refresh();}catch(e){setError((e as Error).message);}}}>Cancel job</button></div>}
-    {current?.detail&&<p className="muted">{current.detail}</p>}
-    {status&&<p role="status">{status}</p>}
-    {error&&<p role="alert" className="error">{error}</p>}
+    {!sheet&&error&&<div className="form"><p role="alert" className="error">{error}</p><button type="button" disabled={!!work||!online} onClick={async()=>{setWork('Refreshing production plan');try{await reload();setError('');}catch(e){setError((e as Error).message);}finally{setWork('');}}}>Reload production plan</button>{work&&<Progress label={work}/>}</div>}
   </section>;
 }

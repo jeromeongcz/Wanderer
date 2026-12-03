@@ -1079,3 +1079,23 @@ summary:has(>.image-count){display:flex;align-items:center;gap:9px}
 @keyframes toast-in{from{transform:translateY(-8px);opacity:0}to{transform:none;opacity:1}}
 @media(prefers-reduced-motion:reduce){.job-toast{animation:none}}
 div.shot-strip>button small .image-count{margin:0 4px 0 0;font-style:normal;padding:1px 8px;font-size:11px}
+
+/* A single project/scene/shot scope replaces the duplicate legacy scene strip here. */
+.sequence-workspace-heading{display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:.75rem}
+.sequence-workspace-heading h2{margin-bottom:.25rem}
+.sequence-workspace-heading [aria-pressed="true"],.sequence-sections [aria-pressed="true"]{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 16%,var(--surface))}
+.sequence-scope-filters{padding:.75rem;border:1px solid var(--border);border-radius:12px}
+.sequence-scope-filters label,.sequence-scope-filters select{width:100%;min-width:0}
+.sequence-scope-card{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:1rem;align-items:start;padding:clamp(.85rem,3vw,1.35rem);border:1px solid var(--border);border-radius:14px;background:color-mix(in srgb,var(--accent) 6%,var(--surface-top))}
+.sequence-scope-copy{display:grid;gap:.35rem;overflow-wrap:anywhere}
+.sequence-scope-copy>small{letter-spacing:.08em;font-weight:700}
+.sequence-counts,.sequence-sections{display:flex;flex-wrap:wrap;gap:.5rem}
+.sequence-counts{margin-top:.25rem}
+.sequence-counts span{border:1px solid var(--border);border-radius:999px;padding:.2rem .55rem;font-size:12px;color:var(--muted)}
+.sequence-counts strong{color:var(--fg)}
+.sequence-scope-actions{display:grid;gap:.45rem}
+@media(max-width:620px){
+  .sequence-scope-card{grid-template-columns:minmax(0,1fr)}
+  .sequence-scope-actions button{width:100%}
+  .sequence-sections button{flex:1 0 auto}
+}

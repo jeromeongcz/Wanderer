@@ -42,12 +42,12 @@ function ScopedImageInspector({base,scope,assets,references,busy,onGenerate}:Ins
   {error&&<p role="alert" className="error">{error}</p>}
  </details>;
 }
-export function ReferenceWorkspace({projectId,rows,results,onChange,busy}:{projectId:string;rows:ImageGenRequirement[];results:{id:string;requirement_id?:string|null;meta:{seed:number;label:string;flags:string[]}}[];onChange:()=>Promise<void>;busy:boolean}){
+export function ReferenceWorkspace({projectId,rows,focusIds=[],results,onChange,busy}:{projectId:string;rows:ImageGenRequirement[];focusIds?:string[];results:{id:string;requirement_id?:string|null;meta:{seed:number;label:string;flags:string[]}}[];onChange:()=>Promise<void>;busy:boolean}){
  const [work,setWork]=useState(''),[error,setError]=useState('');
  async function act(name:string,path:string,body:unknown){setWork(name);setError('');try{await request(path,body);await onChange();}catch(e){setError((e as Error).message);}finally{setWork('');}}
  return <div className="form"><p>Approved identity references guide artwork. Generate missing references before scene frames, then review and approve each candidate.</p>
   <button type="button" disabled={busy||!!work} onClick={()=>void act('Finding required references','/projects/'+projectId+'/asset-list/sync',{})}>Find required references</button>
-  <div className="sequence-gallery">{rows.map(r=>{const owner=rows.find(x=>x.id===r.identity_source);const current=owner??r;return <details key={r.id}><summary>{r.name} · {r.referenceStale?'Outdated reference':r.identity_source?'Shared identity':r.chosen_asset_id?'Approved':'Needs reference'}</summary>
+  <div className="sequence-gallery">{rows.filter(r=>!focusIds.length||focusIds.includes(r.id)).map(r=>{const owner=rows.find(x=>x.id===r.identity_source);const current=owner??r;return <details key={r.id}><summary>{r.name} · {r.referenceStale?'Outdated reference':r.identity_source?'Shared identity':r.chosen_asset_id?'Approved':'Needs reference'}</summary>
     <p>{r.description}</p>{r.referenceStale&&<p className="warn-text">The approved image may no longer match this identity. Generate a new reference or explicitly reapprove a compatible version.</p>}{owner&&<p>Uses {owner.name}’s reference. Approve or restore the reference on {owner.name}.</p>}
     {current.chosen_asset_id&&<img loading="lazy" src={'/api/assets/'+current.chosen_asset_id} alt={current.name+' approved reference'}/>}
 

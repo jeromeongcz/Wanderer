@@ -380,7 +380,7 @@ export function Studio() {
           </div>
         </div>}
         {project.step>=1&&<>
-          {project.step<3&&<>
+          {project.step<3&&!(project.step===1&&sequenceWorkspace)&&<>
           <div className="production">
             <section className="viewer" aria-label="Scene preview">
               <Preview key={(asset?.id??'blank')+':'+(project.step===2?scene?.trim_in:'')} asset={asset} format={project.format}
@@ -412,7 +412,7 @@ export function Studio() {
           <button className="add-scene" onClick={()=>setDialog('scene')} disabled={!online||!!pending}><Plus size={23}/> Add Scene</button></div>
           {transfer?.scene===scene?.id&&transfer&&<div className="import-progress"><Progress label={transfer.done===transfer.total?'Saving imported asset':'Uploading selected preview'} done={transfer.done===transfer.total?null:transfer.done} total={transfer.total}/></div>}
           </>}
-          {project.step===1&&sequenceWorkspace&&<SequenceProduction key={project.id} project={project} scenes={scenes} assets={state.assets} jobs={state.jobs} refresh={()=>refresh.current()} online={online}/>}
+          {project.step===1&&sequenceWorkspace&&<SequenceProduction key={project.id} project={project} scenes={scenes} assets={state.assets} jobs={state.jobs} refresh={()=>refresh.current()} online={online} openImageSettings={()=>{goto('Settings');setSetting('images');}} openJobs={()=>{setFocusedJob('');setDialog('jobs');}}/>}
           {project.step===1&&!sequenceWorkspace&&<div className="visual-tabs">
             <div className="plan-tabs visual-tabbar" role="tablist" aria-label="Visuals and animation workspaces">{vtabs.map(([id,label,Icon,caption])=>
               <button key={id} role="tab" aria-selected={vtab===id} aria-pressed={vtab===id} onClick={()=>setVtab(id)}><span className="plan-tab-icon"><Icon size={16}/></span><span className="plan-tab-text"><small>{caption}</small>{label}</span></button>)}</div>

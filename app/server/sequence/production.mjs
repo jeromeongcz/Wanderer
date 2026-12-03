@@ -251,14 +251,23 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     return scene;
   }
   const requirementKind=role=>['character','expression','face','mouth'].includes(role)?'character':role==='object'?'object':'background';
+  function checkGenerationScope({shots},{sceneId,shotId,sequenceId,frame}){
+    if(frame!==undefined&&(!sequenceId||!Number.isSafeInteger(frame)||frame<0))throw err(400,'Select one sequence and a valid frame.');
+    if(sceneId&&!shots.some(q=>q.sceneId===sceneId)||shotId&&!shots.some(q=>q.id===shotId)||sequenceId&&!shots.some(q=>q.sequences.some(s=>s.id===sequenceId)))throw err(404,'Production scope not found.');
+  }
+  function checkGenerationBudget({plan,byKey,bindings,budget},count){
+    if(count+plan.assets.filter(x=>byKey.has(x.fingerprint)||bindings.has(x.fingerprint)).length>budget)
+      throw err(409,'This generation would exceed the saved image budget. Use a smaller scope or increase the budget in Creative Studio.');
+  }
   async function productionAssets(id,body={}){
     const loaded=load(id);
     if(!imagegen.requirements)throw err(501,'Reference requirements are unavailable.');
+    checkGenerationScope(loaded,body);
     const {sceneId,shotId,sequenceId,frame}=body;
-    if(frame!==undefined&&(!sequenceId||!Number.isSafeInteger(frame)||frame<0))throw err(400,'Select one sequence and a valid frame.');
     const scoped=generationScope(loaded.plan,{sceneId,shotId,sequenceId,frame})
       .filter(a=>!loaded.byKey.has(a.fingerprint)&&!loaded.bindings.has(a.fingerprint));
-    if(!scoped.length)return generate(id,body);
+    if(!scoped.length)return {message:'No missing artwork in this selection. Prepare or review the existing candidates.'};
+    checkGenerationBudget(loaded,scoped.length);
     const keys=new Set(scoped.filter(a=>a.subjectName).map(a=>requirementKind(a.role)+':'+a.subjectName.trim().toLowerCase()));
     imagegen.requirements.sync(id);
     const refs=imagegen.requirements.list().filter(r=>r.project_id===id&&r.required&&keys.has(r.key));
@@ -267,18 +276,20 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     const missing=refs.filter(r=>enabled(r)&&!imagegen.requirements.referenceFor(id,r.kind,r.name));
     if(missing.length){
       const ready=missing.filter(r=>!imagegen.results().some(x=>{const owner=r.identity_source?imagegen.requirements.one(r.identity_source):r;return x.requirement_id===owner.id&&(x.meta.identityRevision?x.meta.identityRevision===owner.identityRevision:!owner.referenceStale);}));
-      if(prefs.referenceGeneration==='manual'||!ready.length)return {awaitingApproval:true,references:missing.map(r=>r.id),message:'Approve the required reference candidates before producing scene artwork.'};
+      const referenceIds=[...new Set(missing.map(r=>r.identity_source??r.id))];
+      if(prefs.referenceGeneration==='manual'||!ready.length)return {awaitingApproval:true,references:missing.map(r=>r.id),referenceIds,
+        message:ready.length?'Generate or choose the required references below, then approve them before generating artwork.':'Approve the required references below, then generate artwork for this selection.'};
       const targets=[...new Set(ready.map(r=>r.identity_source??r.id))];
       const job=await imagegen.batch(id,{scope:'selected',requirementIds:targets,confirm:body.confirm===true});
-      return {...job,references:true,message:'Reference candidates are being generated. Review and approve them before scene artwork.'};
+      return {...job,references:true,referenceIds,message:'Reference candidates are being generated. Approve them below, then generate artwork for this selection.'};
     }
     return generate(id,body);
   }
   async function generate(id,body,inspectOnly=false){
-    const {project,plan,shots,byKey,bindings,budget}=load(id);
+    const loaded=load(id);
+    const {project,plan,shots,byKey,bindings}=loaded;
     const {sceneId,shotId,sequenceId,frame,confirm}=body??{};
-    if(frame!==undefined&&(!sequenceId||!Number.isSafeInteger(frame)||frame<0))throw err(400,'Select one sequence and a valid frame.');
-    if(sceneId&&!shots.some(q=>q.sceneId===sceneId)||shotId&&!shots.some(q=>q.id===shotId)||sequenceId&&!shots.some(q=>q.sequences.some(s=>s.id===sequenceId)))throw err(404,'Production scope not found.');
+    checkGenerationScope(loaded,body??{});
     const redo=body?.replace===true||inspectOnly;
     let pose=null;
     if(body?.poseAssetId){
@@ -292,8 +303,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     if(redo&&!inspectOnly&&(frame===undefined||!confirm))throw err(409,'Confirm an explicit frame replacement.');
     const selectable=generationScope(plan,{sceneId,shotId,sequenceId,frame,missingOnly:!redo});
     const rows=selectable.filter(x=>redo||(!byKey.has(x.fingerprint)&&!bindings.has(x.fingerprint)));
-    if(rows.length+plan.assets.filter(x=>byKey.has(x.fingerprint)||bindings.has(x.fingerprint)).length>budget&&!redo)
-      throw err(409,'This generation would exceed the saved image budget. Use a smaller scope or increase the budget in Creative Studio.');
+    if(!redo)checkGenerationBudget(loaded,rows.length);
     const queuedKeys=new Set(rows.map(x=>x.fingerprint));
     const generationRows=rows.map(x=>{
       const chosen=x.uses.find(u=>(!sceneId||sceneId===u.sceneId)&&(!shotId||shotId===u.shotId)&&(!sequenceId||sequenceId===u.sequenceId)&&(frame===undefined||frame===u.frame));
