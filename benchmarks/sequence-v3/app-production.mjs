@@ -31,7 +31,7 @@ test('60-second local sequence app path: prepared art via fixture, real local na
       join(assets,input),String(width),String(height),pose>=0?join(assets,'lantern-'+pose+'.png'):''],{maxBuffer:8*1024*1024});
     assert.equal(r.status,0,String(r.stderr));return r.stdout;
   };
-  const plan=forestPlan({minutes:true});
+  const plan=forestPlan({minutes:true,withActions:true});
   const titles=['The tree line','The old path','Through the fog','The distant glow','Wind among cedars','Beyond the forest'];
   const lines=[
     ['The forest grew quiet as the traveler followed the last light.','Then the trees seemed to lean closer.'],
@@ -82,6 +82,10 @@ test('60-second local sequence app path: prepared art via fixture, real local na
   await run('/sequences/audio',{});
   const sheet=(await f.get(base+'/sequences')).body;
   assert.equal(sheet.shots.length,12);assert.ok(sheet.approvals.shots.every(x=>x.ready),JSON.stringify(sheet.approvals));
+  const actionFrames=sheet.assets.filter(x=>x.actionId==='forest-walk-gait-v1');
+  assert.equal(actionFrames.length,3,'the first Forest Journey shot carries three structured action-state requirements');
+  assert.ok(actionFrames.every(x=>x.binding?.approved),'fixture-generated action-state artwork was prepared and explicitly approved through the existing review path');
+  assert.equal(sheet.sequences.find(x=>x.sequenceId==='shot-0-0-walk').actionRequirements[0].capabilityStatus,'available-but-unverified');
   const preview=await post('/sequences/preview',{sceneId:'scene-0'});assert.equal(preview.seconds,10);
   assert.equal(preview.shots.length,2);assert.ok(preview.shots[0].audio.some(x=>x.kind==='narration'));
   if(process.env.WANDERER_SEQUENCE_BROWSER){
@@ -147,7 +151,7 @@ test('60-second local sequence app path: prepared art via fixture, real local na
   assert.equal(result.frames,expectedSeconds*24);assert.equal(result.seconds,expectedSeconds);assert.equal(result.audio,true);
   assert.ok(result.quality.captionCount>=12);
   assert.equal((await post('/export',opts,202)).reused,true);
-  const stats={edited,seconds:expectedSeconds,scenes:6,shots:12,assetImages:mock.state.submissions,imagerySeconds,renderSeconds,frames:result.frames,outputChecks:result.quality,providerRequests:0,source:'Prepared artwork via local protocol fixture; not a live ComfyUI run'};
+  const stats={edited,seconds:expectedSeconds,scenes:6,shots:12,assetImages:mock.state.submissions,actionStateRequirements:actionFrames.length,imagerySeconds,renderSeconds,frames:result.frames,outputChecks:result.quality,providerRequests:0,source:'Prepared artwork via local protocol fixture; not a live ComfyUI run'};
   console.log(JSON.stringify(stats));
   if(target){
     const dir=resolve(target);await mkdir(dir,{recursive:true});

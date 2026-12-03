@@ -10,7 +10,7 @@ test('sequence plans support overlapping independent tracks and a 60-second cont
     assert.equal(checked.scenes.reduce((sum,s)=>sum+s.seconds,0),length);
     assert.ok(checked.scenes.every(s=>s.production.shots.every(q=>q.sequences.length>=8)));
   }
-  const p=forestPlan(), seq=p.scenes[0].production.shots[0].sequences;
+  const p=forestPlan({withActions:true}), seq=p.scenes[0].production.shots[0].sequences;
   assert.equal(cutSequences(seq,2,3,true)[0].start,0);
   assert.notEqual(cutSequences(seq,2,3,true)[0].id,seq[0].id);
   seq[1].track=seq[0].track;
@@ -23,7 +23,7 @@ test('sequence plans support overlapping independent tracks and a 60-second cont
   assert.throws(()=>verify(p),/Duplicate sequence/);
 });
 test('sequence generation has its own output schema and legacy contracts still load without mutation',()=>{
-  const p=forestPlan();delete p.scenes[0].production.shots[0].sequences;
+  const p=forestPlan({withActions:true});delete p.scenes[0].production.shots[0].sequences;
   assert.throws(()=>verify(p),/sequences per shot/);
   const parsed=validatePlan(p,{...configDefault,duration:8},'Folklore',true,{production:true});
   assert.equal(parsed.scenes[0].production.shots[0].sequences,undefined);
@@ -35,10 +35,10 @@ test('sequence generation has its own output schema and legacy contracts still l
 
 import {planAssets,generationScope} from '../app/server/sequence/assets.mjs';
 test('asset planning reuses equal frames, stays perspective- and version-aware, and targets one failed frame',()=>{
-  const p=verify(forestPlan());
+  const p=verify(forestPlan({withActions:true}));
   const plan=planAssets(p,{budget:7,layered:true});
   const close=p.scenes[0].production.shots[1],seq=close.sequences.find(s=>s.kind==='character');
-  assert.equal(plan.summary.missing,11);
+  assert.equal(plan.summary.missing,14);
   assert.equal(plan.summary.exceedsBudget,true);
   const [one,...rest]=generationScope(plan,{shotId:close.id,sequenceId:seq.id,frame:2});
   assert.equal(rest.length,0);assert.equal(one.uses.length,2);
@@ -50,11 +50,17 @@ test('asset planning reuses equal frames, stays perspective- and version-aware, 
   assert.notEqual(diff.fingerprint,one.fingerprint);
   assert.deepEqual(generationScope(plan,{failedFingerprints:new Set([one.fingerprint])}).map(x=>x.fingerprint),[one.fingerprint]);
   assert.equal(generationScope(planAssets(p,{quality:'Draft'}),{sequenceId:seq.id}).length,4);
+  const action=plan.sequences.find(s=>s.sequenceId==='shot-0-0-walk').actionRequirements[0];
+  assert.equal(action.artworks,3);
+  const actionFrames=generationScope(plan,{sequenceId:'shot-0-0-walk',actionId:'forest-walk-gait-v1'});
+  assert.equal(actionFrames.length,3);
+  assert.match(actionFrames[1].prompt,/weight transfers through mid-stride/);
+  assert.equal(generationScope(plan,{sequenceId:'shot-0-0-walk',actionId:'forest-walk-gait-v1',actionFrame:1}).length,1);
 });
 
 import {assembleShots,frameAt} from '../app/server/sequence/playback.mjs';
 test('assembly preserves gait phase across adjacent compatible shots with frame-accurate, seek-safe timing',()=>{
-  const p=verify(forestPlan()),prepared={};
+  const p=verify(forestPlan({withActions:true})),prepared={};
   for(const q of p.scenes[0].production.shots)for(const s of q.sequences){
     if(!['audio','procedural'].includes(s.method))prepared[s.id]={frames:Array.from({length:s.method==='frames'?8:1},(_,i)=>({src:'asset-'+i,duration:s.method==='frames'?.15:8}))};
   }
@@ -72,7 +78,7 @@ test('assembly preserves gait phase across adjacent compatible shots with frame-
 import {compileShots} from '../app/server/sequence/assemble.mjs';
 import {sequenceFrame} from '../app/shared/sequence-frame.ts';
 test('generic compilation rejects missing frames, keeps a selected shot independent, and shares deterministic seeking',()=>{
-  const p=verify(forestPlan());
+  const p=verify(forestPlan({withActions:true}));
   for(const q of p.scenes[0].production.shots)q.sequences=q.sequences.filter(s=>s.method!=='layered');
   const plan=planAssets(p);
   assert.throws(()=>compileShots(p,plan,new Map(),{allowAudio:true}),/Approve missing artwork/);
@@ -102,7 +108,7 @@ test('audio preparation keys never depend on shot position, duck only overlappin
 });
 
 test('local motion adjustment changes playback, not image requirements',()=>{
-  const p=verify(forestPlan());
+  const p=verify(forestPlan({withActions:true}));
   for(const q of p.scenes[0].production.shots)q.sequences=q.sequences.filter(s=>s.method!=='layered');
   const plan=planAssets(p);
   const frames=new Map(plan.assets.map((x,i)=>[x.fingerprint,{assetId:'p-'+i,digest:x.fingerprint,geometry:{x:0,y:0,width:10,height:40,w:10,h:40}}]));
@@ -123,6 +129,9 @@ test('reference-conditioned graph sends the selected sampler through the validat
   const graph=buildWorkflow({...req,reference});
   assert.equal(graph['11'].class_type,'IPAdapterAdvanced');
   assert.deepEqual(graph['5'].inputs.model,['11',0]);
+  const styleOnly=buildWorkflow({...req,reference:{...reference,styleOnly:true}});
+  assert.equal(styleOnly['11'].inputs.weight_type,'style transfer');
+  assert.deepEqual(styleOnly['5'].inputs.model,['11',0]);
   assert.throws(()=>buildWorkflow({...req,reference:{...reference,adapter:'incompatible.safetensors'}}),/ViT-H adapter/);
   assert.throws(()=>validateWorkflow(graph,{checkpoints:[checkpoint]}),/standard seven-node text-to-image graph/);
 });

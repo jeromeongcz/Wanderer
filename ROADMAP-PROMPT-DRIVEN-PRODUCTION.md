@@ -72,6 +72,26 @@ Use [MediaPipe Tasks](https://ai.google.dev/edge/mediapipe/solutions/guide) and 
 Set `WANDERER_SPEECH_FILIPINO`, `WANDERER_SPEECH_CEBUANO`, or `WANDERER_SPEECH_TAGLISH` to `piper:/absolute/path/voice.onnx` (requires the matching `.onnx.json` file and [Piper](https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/CLI.md)), or to `espeak:<installed-voice>` if your [eSpeak NG build](https://github.com/espeak-ng/espeak-ng/blob/master/docs/languages.md) offers a suitable voice. For Piper's optional Rhubarb analysis set `WANDERER_PIPER_PHONETICS=1`. Set `WANDERER_SPEECH_PYTHON` to the local Piper environment's Python if needed. eSpeak uses its local dynamic library, optionally set by `WANDERER_ESPEAK_LIBRARY`. English continues to use Flite.
 
 
+## Action-Driven Visual Production Enhancement — implementation pass
+
+Implementation starts from requested base `feature/comprehensive-creative-planning` at `f8d91f5e56f5699c3043a5d957fad400f276fd49`. This continues V3 through the Visual Production review gate; it does not start Animation & Effects.
+
+| Phase | Implementation in the existing V3 path | Evidence / remaining gate |
+|---|---|---|
+| 1. Action requirements | Added generation scopes for project, scene, shot, subject, sequence, action, requirement and individual action frame. Effective-spec fingerprints deduplicate compatible states without using action names or frame indexes; stable action/frame lineage remains available for version history and stale detection. Existing IDs, legacy sequences, retry and reusable assets remain supported. Unsupported articulated movement declared static is reported as unsupported. | Action, sequence-production and V3 regression tests; full suite. |
+| 2. Artwork references and prompts | Deterministic action requirements inherit project, identity, style, scene, shot, sequence, action and asset guidance. Approved identity and style conditioning use existing local model paths. Accepted compatible preceding action frames are recorded separately from identity references as continuity sources. | Prompt and graph tests are local/mocked. No live model inference or artistic acceptance. There is no separate flattened shot-composition artifact; the existing shot preview is used for composition inspection. |
+| 3. Transparency preparation | Action artwork uses existing preparation and approval/version services. Added bounded multi-item preparation results, persisted per-item outcomes and targeted retries; restart recovery reuses saved jobs. Original/prepared versions remain, requirement changes surface outdated candidates, and approval stays manual. Cutout editor audit found erase and undo; added restore brush, redo, restore-all and original/edit inspection. | Existing local preparation service and API tests; fixture path only. No live segmentation/model availability claim. Restoration uses the selected edit source as the baseline for that editing session. |
+| 4. Gallery and workspace | Extended Scene Assets / Artwork & Assets with action navigation and filtering, multi-selection, batch correction/preparation, contact sheets, movement preview, original/prepared comparison and shot-composition inspection. Per-item progress and retry use existing jobs and the universal bottom progress bar. Automatic preparation remains default; corrections are optional. | Automated API and regression tests; live hands-on artistic review remains open. |
+| 5. Fixture verification | Extended Forest Journey with three structured walking-state requirements and extended the 60-second six-scene/12-shot app-path benchmark. Action-state artwork requirements pass the generation/preparation/review path; the benchmark does not animate them. | Full suite: 185 passed, 2 skipped. Typecheck and production build pass. 8-second render and 60-second app-path fixture evidence are recorded in `PROGRESS.md`. |
+
+### Evidence classes and open review gates
+
+- Automated tests, local mocked-provider/image-job integration, and fixture benchmark output are separate evidence classes. No live inference, actual artwork generation, M1 performance benchmark, or artistic acceptance was performed.
+- The eight-second render verifies technical native MP4 output with fixture imagery; action-state frame composition and action animation are explicitly zero. The 60-second app path uses the test-only local image protocol fixture and verifies persistence, preparation, approval and export plumbing, not live diffusion.
+- Existing desktop/mobile browser regression suite passed using the installed `/usr/bin/chromium`, including Scene Assets filtering, exact draft review, cutout editor, and 390px/1280px sequence controls. This is automated UI evidence, not human artistic review.
+- Stop here for Visual Production review. Animation & Effects execution, downstream action-frame composition, live providers, M1 measurement and artistic acceptance remain deferred.
+
+
 ## Creative Studio structured-action extension — audit and architecture gate
 
 Audit date: 2026-12-03. Audited repository `main` at `7d91074ff1e20f3aeca33b13454de26f19bb0d5d`. This is an additive continuation of the existing V3 roadmap, not a new roadmap or a replacement for the timed-sequence workflow.

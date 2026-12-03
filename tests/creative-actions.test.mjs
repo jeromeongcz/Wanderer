@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {validateActionCollection,validateActionExtension,actionOccurrences,analyzeActionCompatibility} from '../app/server/creative/actions.mjs';
 import {roundHalfUpMilliseconds} from '../app/shared/actions.ts';
-import {planAssets} from '../app/server/sequence/assets.mjs';
+import {generationScope,planAssets} from '../app/server/sequence/assets.mjs';
 import {forestPlan} from '../benchmarks/sequence-v3/plan.mjs';
 import {configDefault,validatePlan} from '../app/server/creative/schema.mjs';
 
@@ -41,13 +41,57 @@ test('track separation does not resolve conflicting movement channels',()=>{
 });
 
 test('action assets receive local requirements and isolated transparency guidance; procedural actions add no artwork',()=>{
-  const plan=validatePlan(forestPlan(),{...configDefault,duration:8},'Folklore',true,{production:true,requireV2:true,requireSequences:true});
+  const plan=validatePlan(forestPlan({withActions:true}),{...configDefault,duration:8},'Folklore',true,{production:true,requireV2:true,requireSequences:true});
   const walk=plan.scenes[0].production.shots[0].sequences.find(s=>s.id==='shot-0-0-walk');
   walk.actionSchemaVersion=1;walk.actions=validateActionCollection([action('gait',{type:'interval',start:0,end:.8})],{sequence:walk,ai:true});
   const estimates=planAssets(plan),row=estimates.sequences.find(x=>x.sequenceId===walk.id),req=row.actionRequirements[0];
-  assert.equal(req.artworks,4);assert.equal(req.transparency,'transparent');assert.equal(req.capabilityStatus,'available-but-unverified');assert.ok(req.requirementIds.every(x=>typeof x==='string'));
+  assert.equal(req.artworks,6);assert.equal(req.transparency,'transparent');assert.equal(req.capabilityStatus,'available-but-unverified');assert.ok(req.requirementIds.every(x=>typeof x==='string'));
   const assets=estimates.assets.filter(x=>x.actionId===walk.actions[0].id);
-  assert.equal(assets.length,4);assert.ok(assets.every(x=>x.preparation.backgroundRemoval&&x.generationBackground==='white'));
+  assert.equal(assets.length,6);assert.ok(assets.every(x=>x.preparation.backgroundRemoval&&x.generationBackground==='white'));
   walk.actions[0].productionMethod='procedural';
   assert.equal(planAssets(plan).sequences.find(x=>x.sequenceId===walk.id).actionRequirements[0].artworks,0);
+});
+
+test('compatible action states share artwork across action IDs while preserving action and frame scopes',()=>{
+  const plan=validatePlan(forestPlan({withActions:true}),{...configDefault,duration:8},'Folklore',true,{production:true,requireV2:true,requireSequences:true});
+  const walk=plan.scenes[0].production.shots[0].sequences.find(s=>s.id==='shot-0-0-walk');
+  walk.actionSchemaVersion=1;
+  const first=validateActionCollection([action('first')],{sequence:walk,ai:true})[0];
+  const second={...structuredClone(first),id:'other-action',name:'A differently named but compatible action'};
+  walk.actions=[first,second];
+  const result=planAssets(plan),frames=result.assets.filter(x=>x.actionId===first.id);
+  assert.ok(frames.length>0);
+  for(const frame of frames){
+    const use=frame.uses.find(x=>x.actionId===second.id);
+    assert.ok(use,'compatible action artwork is reused');
+    assert.equal(use.requirementId,frame.requirementId);
+  }
+  const target=frames[0];
+  assert.deepEqual(generationScope(result,{sequenceId:walk.id,actionId:first.id,actionFrame:target.actionFrame}),[target]);
+  assert.deepEqual(generationScope(result,{sequenceId:walk.id,requirementId:target.requirementId}),[target]);
+  assert.ok(generationScope(result,{subjectId:'traveler'}).includes(target));
+  assert.deepEqual(generationScope(result,{subjectId:'missing-subject'}),[]);
+});
+
+test('articulated movement declared static is surfaced as unsupported, never translated silently',()=>{
+  const plan=validatePlan(forestPlan({withActions:true}),{...configDefault,duration:8},'Folklore',true,{production:true,requireV2:true,requireSequences:true});
+  const walk=plan.scenes[0].production.shots[0].sequences.find(s=>s.id==='shot-0-0-walk');
+  walk.actionSchemaVersion=1;
+  const item=action('static-walk');item.productionMethod='static';
+  walk.actions=validateActionCollection([item],{sequence:walk,ai:true});
+  const result=planAssets(plan),req=result.sequences.find(x=>x.sequenceId===walk.id).actionRequirements[0];
+  assert.equal(req.capabilityStatus,'unsupported');
+  assert.match(req.reason,/cannot be represented by static translation/);
+  assert.equal(req.artworks,0);
+});
+
+test('production changes retain a per-action-frame lineage while changing the current fingerprint',()=>{
+  const plan=validatePlan(forestPlan({withActions:true}),{...configDefault,duration:8},'Folklore',true,{production:true,requireV2:true,requireSequences:true});
+  const walk=plan.scenes[0].production.shots[0].sequences.find(s=>s.id==='shot-0-0-walk');
+  walk.actionSchemaVersion=1;walk.actions=validateActionCollection([action('lineage')],{sequence:walk,ai:true});
+  const first=planAssets(plan).assets.find(x=>x.actionId===walk.actions[0].id);
+  walk.actions[0].guidance.lighting='cool rim light';
+  const revised=planAssets(plan).assets.find(x=>x.actionId===walk.actions[0].id);
+  assert.notEqual(first.fingerprint,revised.fingerprint);
+  assert.equal(first.baseFingerprint,revised.baseFingerprint);
 });

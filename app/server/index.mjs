@@ -470,7 +470,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     match=idRoute('jobs','/image-retry').exec(p);
     if(method==='POST'&&match)return reply(res,202,await imagegen.retryJob(match[1]));
     match=idRoute('jobs','/sequence-retry').exec(p);
-    if(method==='POST'&&match)return reply(res,202,await sequences.retryJob(match[1]));
+    if(method==='POST'&&match)return reply(res,202,await sequences.retryJob(match[1],await jsonBody(req,16_000)));
     match=idRoute('jobs','/creative-retry').exec(p);
     if(method==='POST'&&match)return reply(res,202,await creative.retry(match[1],await jsonBody(req)));
     match=idRoute('jobs','/cancel').exec(p);
