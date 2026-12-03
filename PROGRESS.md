@@ -158,3 +158,5 @@ The first two passes stabilize model installs, pre-approval timing, sequential f
 - Stabilization: added sequence readiness checks, effective quality and prompt settings, pose undo/redo and safe cuts, linked shot speech, and optional transcripts for imported captions. PR #24 incorporates the current Tailscale and OpenRouter fixes from main; live cinematic acceptance remains open.
 
 - Stabilization UI audit: scoped identity preparation and version-bound shot review passed the new focused API and desktop/mobile browser exercises. The broad button audit and live Mara/Lola video are not signed off.
+
+- Stabilization Phases 1–4: surfaced independently authored speech mismatches without changing old cues, required fresh prompt inspection for targeted correction, respected compatible saved checkpoint defaults with clear automatic fallback diagnostics, and rejected stale historical or wrong-role identity references while preserving their artwork. Shared identities display their owner's reference. See the stabilization roadmap for the separate implementation and live acceptance gates.

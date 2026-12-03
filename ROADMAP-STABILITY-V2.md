@@ -1017,3 +1017,12 @@ Sequence approval now uses the same supported effect classification as playback 
 - New shot approvals carry the fingerprints from the reviewed footage. If the artwork or motion changes in another window, the app refuses the stale approval, refreshes, and lets the user preview the new version. Approval on a different shot stays intact. The older API remains compatible with callers that do not yet send review versions.
 - Sequence preview clears a failed or superseded preview instead of leaving mismatched footage on screen. Busy states include single local image jobs; repeated sequence actions are guarded while a request is in flight.
 - Added desktop and phone-width browser coverage for stale approval, preview recovery, selected-shot approval, and preserving the other shot's state. Visual generation in these checks is not a live cinematic benchmark.
+
+### Phases 1–4 follow-up
+
+| Phase | Verified changes | Remaining |
+| --- | --- | --- |
+| 1 · Creative Studio | Review flags differences between authored script and timed narration/dialogue, with shot-level links, without rewriting legacy cues. | Exhaustive editor control audit; deliberately independent cues still require a creative decision. |
+| 2 · Prompt compiler | Inspector displays effective sampler, denoise, seed, source and both reference roles; edited or failed requests must be re-inspected before targeted generation. Browser coverage checks stale settings, invalid checkpoint and recovery without an image submission. | Checkpoint-specific exact tokenizer measurement is not available. |
+| 3 · Models | Explicit compatible global preferences apply below frame/asset and project overrides. Automatic selection can be restored and any rejected global preference is explained. | Live third-party checkpoint quality and every installer control are not signed off. |
+| 4 · Consistency | Rejects wrong asset roles and outdated historical identity references, preserves reference history, and shows the owner's reference for shared identities. | Live visual identity, environment and pose quality on the production Mac are not signed off. |
