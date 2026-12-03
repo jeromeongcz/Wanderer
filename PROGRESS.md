@@ -144,3 +144,21 @@ Linux CI passed 131/131 tests, build and typecheck, then reported document width
 `../ci-failed-second.log` confirms the header checks and all 131 unit tests passed; Linux then failed the 390px no-overflow assertion with Motion Editor open (previously `tests/browser.mjs:265`). Inspected the React structure and scoped the CSS correction to Visuals tabs and Motion Editor: shrinkable single-column grid tracks, a shrinkable canvas wrapper and timeline input, bounded form controls, and wrapping subject chips. No global overflow clipping. Existing width assertions retain their conditions and now report viewport/document widths plus overflowing element classes, actual bounds, client/scroll widths and parent classes for immediate CI triage.
 
 The updated Chrome suite passed on macOS, including the 320px header and 390px Motion Editor checks. JavaScript syntax and diff validation passed. Linux CI reran the suite on the updated branch.
+
+## Image Generation V2 stabilization
+
+See [the stabilization roadmap](ROADMAP-STABILITY-V2.md) for scope and verification evidence. Work starts from the merged PR #23 tree at `faab2ca`, on `fix/image-generation-v2-stability`. Live M1/ComfyUI benchmarks are not yet verified.
+
+The first two passes stabilize model installs, pre-approval timing, sequential frame conditioning, required reference dispatch, artwork candidate history, voice selection, preview buffering, navigation gates, and retry routing for saved sequence preparation/audio/landmark operations. Additive tables store typed job requests and scene import job markers. The main branch is unchanged. The full control audit, sequence timeline editing, identity revision, comprehensive script/audio synchronization and live Mara/Lola acceptance remain open.
+
+- Stabilization: identity reference revisions flag changed appearances and selectively invalidate affected frame requirements. Prior reference versions and unrelated artwork remain intact.
+
+- Stabilization: added script-linked audio invalidation and recording history, plus editable sequence composition. Verified the edited 59-second fixture through the actual HyperFrames export path. Live ComfyUI acceptance remains outstanding.
+
+- Stabilization: added sequence readiness checks, effective quality and prompt settings, pose undo/redo and safe cuts, linked shot speech, and optional transcripts for imported captions. PR #24 incorporates the current Tailscale and OpenRouter fixes from main; live cinematic acceptance remains open.
+
+- Stabilization UI audit: scoped identity preparation and version-bound shot review passed the new focused API and desktop/mobile browser exercises. The broad button audit and live Mara/Lola video are not signed off.
+
+- Stabilization Phases 1–4: surfaced independently authored speech mismatches without changing old cues, required fresh prompt inspection for targeted correction, respected compatible saved checkpoint defaults with clear automatic fallback diagnostics, and rejected stale historical or wrong-role identity references while preserving their artwork. Shared identities display their owner's reference. See the stabilization roadmap for the separate implementation and live acceptance gates.
+
+- Sequence Production now owns its scene/shot/sequence selection instead of showing the unrelated legacy scene strip. Use the scoped Generate button, approve any required references in the automatically opened review panel, then run Generate again without losing selection. The image budget is checked before starting reference work; existing artwork stays intact. Browser regressions exercise scoped jobs, reference review, and budget guidance without live ComfyUI inference.

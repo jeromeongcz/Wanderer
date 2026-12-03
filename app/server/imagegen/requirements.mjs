@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { ImageGenError } from './comfyui.mjs';
 import { modelIds } from './workflow.mjs';
 
@@ -27,8 +27,38 @@ export function createRequirements({store,publish,artwork}){
   store.exec(`CREATE TABLE IF NOT EXISTS imagegen_reference_versions(
     requirement_id TEXT NOT NULL, asset_id TEXT NOT NULL, library_id TEXT NOT NULL, version INTEGER NOT NULL, metadata TEXT NOT NULL,
     created INTEGER NOT NULL, PRIMARY KEY(requirement_id,version))`);
-  const parse=row=>row&&{...row,scenes:JSON.parse(row.scenes),required:!!row.required,edited:!!row.edited,versions:all('SELECT * FROM imagegen_reference_versions WHERE requirement_id=? ORDER BY version DESC',row.id).map(v=>({...v,metadata:JSON.parse(v.metadata)}))};
-  const list=()=>all('SELECT * FROM asset_requirements ORDER BY project_id,kind,created').map(parse);
+  const draftFor=id=>{const row=get('SELECT draft FROM creative_plans WHERE project_id=?',id);return row?.draft?JSON.parse(row.draft):null;};
+  const normalize=value=>String(value??'').trim().replace(/\s+/g,' ');
+  const physical={
+    character:['Physical appearance','Anatomy and proportions','Facial characteristics','Hair','Clothing','Accessories','Appearance restrictions'],
+    background:['Location description','Architecture','Landscape','Color palette','Environmental details'],
+    object:['Materials','Colors','Relative scale'],
+  };
+  function revision(row,draft=draftFor(row.project_id)){
+    const roster=row.kind==='character'?draft?.characters:row.kind==='background'?draft?.environments:draft?.props;
+    const subject=roster?.find(x=>keyOf(row.kind,x.name)===row.key),spec=subject?.identity??subject;
+    const fields=physical[row.kind]??[];
+    return createHash('sha256').update(JSON.stringify([row.kind,spec?.id??row.id,
+      normalize(subject?.description),normalize(row.edited||!subject?row.description:''),normalize(row.prompt),normalize(row.negative),
+      fields.map(k=>normalize(spec?.fields?.[k]))])).digest('hex').slice(0,32);
+  }
+  const versionsFor=id=>all('SELECT * FROM imagegen_reference_versions WHERE requirement_id=? ORDER BY version DESC',id)
+    .map(v=>({...v,metadata:JSON.parse(v.metadata)}));
+  function state(row,draft=draftFor(row.project_id)){
+    const owner=row.identity_source?get('SELECT * FROM asset_requirements WHERE id=? AND project_id=?',row.identity_source,row.project_id):row;
+    if(!owner)return {stale:true,key:null};
+    const current=revision(owner,draft);
+    const version=versionsFor(owner.id).find(v=>v.asset_id===owner.chosen_asset_id&&v.library_id===owner.library_id);
+    const approved=!!owner.library_id&&!!get('SELECT approved FROM library_entries WHERE id=?',owner.library_id)?.approved;
+    const stale=!!owner.chosen_asset_id&&(!approved||!!version?.metadata.identityRevision&&version.metadata.identityRevision!==current);
+    return {owner,version,current,approved,stale,key:stale?'stale:'+current:approved&&!version?.metadata.legacyIdentity?'reference:'+owner.library_id:null};
+  }
+  const parse=(row,draft)=>row&&{...row,scenes:JSON.parse(row.scenes),required:!!row.required,edited:!!row.edited,
+    identityRevision:revision(row,draft),referenceStale:state(row,draft).stale,versions:versionsFor(row.id)};
+  const list=()=>{const drafts=new Map();return all('SELECT * FROM asset_requirements ORDER BY project_id,kind,created').map(row=>{
+    if(!drafts.has(row.project_id))drafts.set(row.project_id,draftFor(row.project_id));
+    return parse(row,drafts.get(row.project_id));
+  });};
   const one=id=>{const r=parse(get('SELECT * FROM asset_requirements WHERE id=?',id));if(!r)throw err(404,'Asset not found.');return r;};
   const project=id=>{const p=get('SELECT * FROM projects WHERE id=?',id);if(!p)throw err(404,'Project not found.');return p;};
   const sceneIds=projectId=>new Set(all('SELECT id FROM scenes WHERE project_id=?',projectId).map(s=>s.id));
@@ -38,6 +68,18 @@ export function createRequirements({store,publish,artwork}){
     return [...new Set(value.filter(id=>typeof id==='string'&&valid.has(id)))];
   };
   const keyOf=(kind,name)=>`${kind}:${name.trim().toLowerCase()}`;
+
+  // Bind only each previously selected reference on first upgrade. Do not assert what unselected historical images depict.
+  store.exec('CREATE TABLE IF NOT EXISTS imagegen_identity_migration (id INTEGER PRIMARY KEY CHECK(id=1))');
+  if(!get('SELECT id FROM imagegen_identity_migration WHERE id=1'))tx(()=>{
+    for(const row of all('SELECT * FROM asset_requirements WHERE chosen_asset_id IS NOT NULL AND library_id IS NOT NULL')){
+      const seen=versionsFor(row.id),current=seen.find(v=>v.asset_id===row.chosen_asset_id&&v.library_id===row.library_id);
+      const metadata=JSON.stringify({...current?.metadata,identityRevision:revision(row),legacyIdentity:true});
+      if(current)run('UPDATE imagegen_reference_versions SET metadata=? WHERE requirement_id=? AND version=?',metadata,row.id,current.version);
+      else run('INSERT INTO imagegen_reference_versions VALUES (?,?,?,?,?,?)',row.id,row.chosen_asset_id,row.library_id,(seen[0]?.version??0)+1,metadata,row.updated);
+    }
+    run('INSERT INTO imagegen_identity_migration VALUES (1)');
+  });
 
   /** Rebuild the list from the plan. Manual edits, models, prompts, optional flags and chosen images are kept. */
   function sync(projectId){
@@ -155,26 +197,45 @@ export function createRequirements({store,publish,artwork}){
     const result=get("SELECT * FROM imagegen_results WHERE id=? AND state!='discarded'",body.resultId);
     if(!result||result.project_id!==row.project_id)throw err(404,'Choose one of this asset’s generated images.');
     const meta=JSON.parse(result.meta);
+    if(row.identity_source)throw err(409,'Approve the reference on the shared identity owner.');
+    const identityRevision=row.identityRevision;
+    if(meta.identityRevision&&meta.identityRevision!==identityRevision&&body.confirmCurrentIdentity!==true)throw err(409,'This image was generated for an older appearance. Generate a new reference or explicitly confirm this image still matches.');
     if(meta.inspection?.blocking?.length)throw err(422,'This image failed technical inspection. Generate or import a valid replacement.');
     const entry=await artwork.promote(result.id,{title:text(body.title??row.name,100,'Title'),role:roleOf[row.kind],
       license:meta.rights,tags:['generated',meta.model,row.kind],parent:null});
+    if(one(id).identityRevision!==identityRevision||one(id).identity_source)throw err(409,'The identity changed while approving. Review the current reference again.');
     artwork.approve(entry.id);
     tx(()=>{
       if(row.library_id&&row.library_id!==entry.id)for(const sceneId of row.scenes)run('DELETE FROM artwork_layers WHERE scene_id=? AND item_id=?',sceneId,row.library_id);
       const version=(get('SELECT MAX(version) AS n FROM imagegen_reference_versions WHERE requirement_id=?',id)?.n??0)+1;
-      run('INSERT INTO imagegen_reference_versions VALUES (?,?,?,?,?,?)',id,result.id,entry.id,version,JSON.stringify({...meta,scenes:row.scenes,identity:row.key}),Date.now());
+      run('INSERT INTO imagegen_reference_versions VALUES (?,?,?,?,?,?)',id,result.id,entry.id,version,JSON.stringify({...meta,scenes:row.scenes,identity:row.key,identityRevision,legacyIdentity:false}),Date.now());
       run('UPDATE asset_requirements SET chosen_asset_id=?,library_id=?,last_error=NULL,updated=? WHERE id=?',result.id,entry.id,Date.now(),id);
       if(row.kind==='character'||row.kind==='object')for(const sceneId of row.scenes)run('INSERT OR IGNORE INTO artwork_layers VALUES (?,?)',sceneId,entry.id);
     });
     publish();return {id,libraryId:entry.id,linkedScenes:row.kind==='character'?row.scenes.length:0};
   }
   function referenceFor(projectId,kind,name){
-    let r=list().find(r=>r.project_id===projectId&&r.kind===kind&&r.name.toLowerCase()===name.toLowerCase());
-    if(r?.identity_source)r=one(r.identity_source);
-    if(!r?.chosen_asset_id||!r.library_id)return null;
-    const approved=get('SELECT approved FROM library_entries WHERE id=?',r.library_id);
-    if(!approved?.approved)return null;
-    return {...r,versions:all('SELECT version,asset_id,library_id,metadata,created FROM imagegen_reference_versions WHERE requirement_id=? ORDER BY version DESC',r.id).map(v=>({...v,metadata:JSON.parse(v.metadata)}))};
+    const row=get('SELECT * FROM asset_requirements WHERE project_id=? AND key=?',projectId,keyOf(kind,name));
+    if(!row)return null;
+    const {owner,approved,stale}=state(row);
+    return approved&&!stale&&owner?.chosen_asset_id?parse(owner):null;
   }
-  return {referenceFor,list,one,sync,add,update,remove,approve,adopt,setError,roleOf};
+  function dependencyKeys(projectId,draft){
+    const result=new Map();
+    for(const row of all('SELECT * FROM asset_requirements WHERE project_id=?',projectId)){
+      const value=state(row,draft);
+      if(value.key)result.set(row.key,value.key);
+    }
+    return result;
+  }
+  function staleLibrary(projectId,id){
+    const rows=all(`SELECT * FROM asset_requirements r WHERE r.project_id=? AND
+      (r.library_id=? OR EXISTS(SELECT 1 FROM imagegen_reference_versions v WHERE v.requirement_id=r.id AND v.library_id=?))`,projectId,id,id);
+    return rows.some(row=>{
+      if(row.library_id===id&&!row.identity_source)return state(row).stale;
+      const old=versionsFor(row.id).find(v=>v.library_id===id)?.metadata.identityRevision;
+      return !!old&&old!==revision(row);
+    });
+  }
+  return {referenceFor,dependencyKeys,staleLibrary,list,one,sync,add,update,remove,approve,adopt,setError,roleOf};
 }

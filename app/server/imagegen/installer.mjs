@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, open, rename, rm, stat, statfs, realpath, lstat } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { mkdir, open, link, rename, rm, stat, statfs, realpath, lstat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join,resolve,sep,basename } from 'node:path';
 import { catalog } from './setup.mjs';
@@ -15,6 +16,7 @@ const present=async path=>{try{const s=await stat(path);return s.isFile()?s:null
  */
 export function createInstaller({files=catalog(),fetchImpl=fetch,trashDir=join(homedir(),'.Trash'),publish=()=>{}}={}){
   const downloads=new Map();
+  const busy=()=>[...downloads.values()].some(d=>d.active);
   const entry=id=>files[id]??(()=>{throw err(404,'Wanderer cannot install that item.');})();
   async function locate(id,lists){
     const g=entry(id);
@@ -26,57 +28,75 @@ export function createInstaller({files=catalog(),fetchImpl=fetch,trashDir=join(h
     if(!files[id])return null;
     const g=files[id],path=await locate(id,lists),d=downloads.get(id);
     return {file:g.file,bytes:g.bytes,onDisk:path?(await present(path))?.size??null:null,folder:lists[g.folder]?.[0]??null,path,
-      canInstall:!path&&!!lists[g.folder]?.[0]&&d?.state!=='downloading'&&d?.state!=='verifying',canDelete:!!path,
+      canInstall:!path&&!!lists[g.folder]?.[0]&&!busy(),canDelete:!!path&&!busy(),
       download:d?{state:d.state,received:d.received,total:g.bytes,error:d.error??null}:null};
   }
   async function install(id,lists){
     const g=entry(id),folder=lists[g.folder]?.[0];
     if(!folder)throw err(409,'ComfyUI did not say where this file belongs. Start ComfyUI and press Re-check.');
-    if([...downloads.values()].some(d=>d.state==='downloading'||d.state==='verifying'))throw err(409,'Another download is running. Wait for it or cancel it.');
-    if(await locate(id,lists))throw err(409,'This file is already installed.');
-    await mkdir(folder,{recursive:true});
-    const space=await statfs(folder);
-    if(space.bavail*space.bsize<g.bytes*1.05+1e9)throw err(507,`Not enough free disk space. This download needs about ${(g.bytes/1e9).toFixed(1)} GB plus 1 GB spare.`);
-    const state={state:'downloading',received:0,controller:new AbortController(),task:null};
-    downloads.set(id,state);
+    if(busy())throw err(409,'Another download is running. Wait for it or cancel it.');
+    const state={state:'downloading',received:0,controller:new AbortController(),task:null,active:true};
+    const signal=state.controller.signal;
+    downloads.set(id,state); // Reserve synchronously, including the preflight checks.
     const final=join(folder,g.file),part=`${final}.${randomUUID()}.part`;
+    let prepared=false;
+    let accept,reject;
+    const ready=new Promise((resolve,rejectReady)=>{accept=resolve;reject=rejectReady;});
     state.task=(async()=>{
-      let handle;
+      let handle,preflightError;
       try{
-        const response=await fetchImpl(g.url,{redirect:'follow',signal:state.controller.signal});
+        if(await locate(id,lists))throw err(409,'This file is already installed.');
+        await mkdir(folder,{recursive:true});
+        const space=await statfs(folder);
+        if(space.bavail*space.bsize<g.bytes*1.05+1e9)throw err(507,`Not enough free disk space. This download needs about ${(g.bytes/1e9).toFixed(1)} GB plus 1 GB spare.`);
+        signal.throwIfAborted();
+        prepared=true;accept({id,total:g.bytes});
+        const response=await fetchImpl(g.url,{redirect:'follow',signal});
         if(!response.ok||!response.body)throw err(502,`The download server answered ${response.status}.`);
         if(response.url&&!response.url.startsWith('https://'))throw err(502,'The download was redirected to an insecure address.');
+        signal.throwIfAborted();
         handle=await open(part,'wx',0o644);
-        const hash=createHash('sha256');
         for await(const chunk of response.body){
+          signal.throwIfAborted();
+          if(state.received+chunk.length>g.bytes)throw err(502,'The download is larger than the expected file.');
+          for(let offset=0;offset<chunk.length;){
+            const {bytesWritten}=await handle.write(chunk,offset,chunk.length-offset);
+            if(!bytesWritten)throw err(502,'Could not write the downloaded file.');
+            offset+=bytesWritten;
+          }
           state.received+=chunk.length;
-          if(state.received>g.bytes)throw err(502,'The download is larger than the expected file.');
-          hash.update(chunk);await handle.write(chunk);
         }
-        state.state='verifying';
+        state.state='verifying';publish();
         if(state.received!==g.bytes)throw err(502,'The download stopped early. Try again.');
-        if(hash.digest('hex')!==g.sha256)throw err(502,'The downloaded file did not match the publisher’s checksum, so it was thrown away.');
         await handle.sync();await handle.close();handle=null;
-        if(await present(final))throw err(409,'A file with this name appeared while downloading. Nothing was overwritten.');
-        await rename(part,final);
+        const hash=createHash('sha256');
+        for await(const chunk of createReadStream(part,{signal}))hash.update(chunk);
+        if(hash.digest('hex')!==g.sha256)throw err(502,'The downloaded file did not match the publisher’s checksum, so it was thrown away.');
+        signal.throwIfAborted();
+        // Same directory / filesystem; link publishes atomically without replacing any existing path.
+        try{await link(part,final);}catch(e){if(e.code==='EEXIST')throw err(409,'A file with this name appeared while downloading. Nothing was overwritten.');throw e;}
         state.state='done';
       }catch(e){
-        state.state=state.controller.signal.aborted?'cancelled':'failed';
+        state.state=signal.aborted?'cancelled':'failed';
         state.error=state.state==='cancelled'?'Cancelled. Nothing was installed.':e instanceof InstallError?e.message:'The download failed. Check your internet connection and try again.';
+        if(!prepared)preflightError=e instanceof InstallError?e:err(signal.aborted?409:500,state.error);
       }finally{
         await handle?.close().catch(()=>{});
         await rm(part,{force:true}).catch(()=>{});
+        state.active=false;
+        if(preflightError)reject(preflightError);
         publish();
       }
     })();
-    publish();return {id,total:g.bytes};
+    publish();return ready;
   }
   function cancel(id){
     const d=downloads.get(id);
-    if(!d||d.state!=='downloading')throw err(409,'This download is no longer running.');
+    if(!d?.active||!['downloading','verifying'].includes(d.state))throw err(409,'This download is no longer running.');
     d.controller.abort();return {id};
   }
   async function remove(id,lists){
+    if(busy())throw err(409,'Wait for the model installation to finish.');
     const path=await locate(id,lists);
     if(!path)throw err(404,'That file is not installed where Wanderer can manage it.');
     const target=join(trashDir,`${entry(id).file}.${Date.now()}`);
@@ -85,6 +105,7 @@ export function createInstaller({files=catalog(),fetchImpl=fetch,trashDir=join(h
     downloads.delete(id);publish();return {id,trashed:target};
   }
   async function removeCheckpoint(filename,lists){
+    if(busy())throw err(409,'Wait for the model installation to finish.');
     if(typeof filename!=='string'||filename.length>240||!filename.toLowerCase().endsWith('.safetensors'))throw err(400,'Choose an installed safetensors checkpoint.');
     for(const folder of lists.checkpoints??[]){
       const root=await realpath(folder),candidate=resolve(root,filename);

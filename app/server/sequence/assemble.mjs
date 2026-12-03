@@ -1,13 +1,11 @@
+import {effectKind} from '../../shared/sequence-readiness.ts';
 import {poseDurations} from '../../shared/image-generation-v2.ts';
 import {assembleShots} from './playback.mjs';
 import {CreativeError} from '../creative/providers.mjs';
 const fail=text=>{throw new CreativeError(409,text);};
 const entity=s=>['character','expression','face','mouth','object'].includes(s.kind);
 const effect=(s,intensity)=>{
-  const text=(s.action+' '+s.description).toLowerCase();
-  const kind=/\bfog\b|\bmist\b|\bsmoke\b/.test(text)?'fog':/\brain\b/.test(text)?'rain':/\bsnow\b/.test(text)?'snow':
-    /\bember\b|\bembers\b|\bparticles\b/.test(text)?'embers':/\bwater\b|\bripples\b/.test(text)?'water':/\bfire\b|\bflame\b/.test(text)?'fire':
-    /\bshadow\b|\bshadows\b/.test(text)?'shadow':s.kind==='lighting'||/\blighting\b/.test(text)?'light':/\bwind\b|\bfoliage\b/.test(text)?'wind':null;
+  const kind=effectKind(s);
   if(!kind)fail('No local procedural implementation for '+s.name+'. Supply a static or frame sequence instead.');
   return {kind,start:s.start,end:s.end,intensity:.7*intensity};
 };

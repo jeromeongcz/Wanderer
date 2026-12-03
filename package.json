@@ -11,7 +11,7 @@
     "server:dev": "node --disable-warning=ExperimentalWarning app/server/index.mjs --dev",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
-    "test:browser": "node tests/browser.mjs"
+    "test:browser": "node tests/browser.mjs && node --test tests/browser-sequence-controls.mjs"
   },
   "repository": {
     "type": "git",

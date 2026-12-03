@@ -1,3 +1,7 @@
+import {effectiveGenerationQuality} from '../../shared/image-generation-v2.ts';
+import {synchronizeSpeech} from './speech-sync.mjs';
+import {migrateVisualConfig} from '../../shared/image-generation-v2.ts';
+import {planAssets} from '../sequence/assets.mjs';
 import {generateLongSequencePlan} from './continuation.mjs';
 import { wantsSequences } from '../../shared/sequences.ts';
 import { inspectProduction } from '../../shared/creative-review.ts';
@@ -173,7 +177,9 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
   function saveDraft(id,body){
     const p=projectBy(id), c=read(id);requireVersion(body,c);
     if(c.approved)throw error(409,'Unlock the approved plan before editing.');
-    const draft=guardVisual(c.draft,validatePlan(body.draft,c.config,p.kind,false,validation(id,{workInProgress:body.draft?.schemaVersion===2})));
+    const opts=validation(id,{workInProgress:body.draft?.schemaVersion===2});
+    const validated=validatePlan(body.draft,c.config,p.kind,false,opts);
+    const draft=guardVisual(c.draft,validatePlan(synchronizeSpeech(c.draft,validated,error),c.config,p.kind,false,opts));
     tx(()=>persist(id,{...c,draft,version:c.version+1}));publish();return read(id);
   }
   function restore(id,body){
@@ -206,6 +212,11 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     if(c.approved)return c;
     if(!c.draft)throw error(400,'Save a valid draft before approval.');
     const draft=validatePlan(c.draft,c.config,p.kind,false,validation(id,{requireSequences:wantsSequences(c.config.details?.fields)}));
+    // Use the same frame planning rules before committing approval as Visuals uses afterwards.
+    if(wantsSequences(c.config.details?.fields)) {
+      try{planAssets(draft,{quality:effectiveGenerationQuality(c.config.quality,{quality:c.config.generation?.quality??'project'}),config:c.config,format:p.format});}
+      catch(e){if(e instanceof CreativeError)throw error(400,e.message);throw e;}
+    }
     const library=all(`SELECT l.*, a.mime,a.bytes FROM library_entries l JOIN assets a ON a.id=l.asset_id WHERE l.approved IS NOT NULL`);
     const review=inspectProduction({draft,previous:c.previousApproved,config:c.config,kind:p.kind,concept:p.premise,library,existingSceneAssets:c.existingSceneAssets});
     const blocking=review.issues.find(issue=>issue.severity==='Blocking');
@@ -252,6 +263,9 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     if(c.approved)throw error(409,'Unlock the approved plan before making a new draft.');
     if(c.config.mode==='Manual')throw error(409,'Manual mode does not call an AI provider. Edit or import a draft locally.');
     const sourcesMode=body.sources===true;
+    const visual=migrateVisualConfig(c.config,(c.previousApproved?.artDirection??(c.draft?.artDirection?.approved?c.draft.artDirection:null))?.fields);
+    if(!sourcesMode&&visual.requiresStyleConfirmation)throw error(409,'Confirm a rendering style in the production brief before regenerating this legacy project.');
+
     const requireSequences=wantsSequences(c.config.details?.fields);
     if(sourcesMode&&c.config.details&&c.config.details.research!=='automatic')throw error(400,'Choose automatic source suggestions in the production brief.');
     if(sourcesMode&&(body.target||body.scene!=null))throw error(400,'Choose one creative operation.');
@@ -267,7 +281,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     if(!route)throw error(400,'Choose and save a default AI route or a process override first.');
     if(get("SELECT id FROM creative_jobs WHERE state='running'"))throw error(409,'Another creative job is already running.');
     const continuity=seriesContext(p);
-    const prompt=target?.prompt??(sourcesMode?buildSourcePrompt(p,c.config):buildPrompt(p,c.config,scene===null?null:c.draft,scene,change,continuity,scene===null&&referToExisting?c.draft:null));
+    const prompt=target?.prompt??(sourcesMode?buildSourcePrompt(p,c.config):buildPrompt(p,{...c.config,renderingStyle:visual.renderingStyle},scene===null?null:c.draft,scene,change,continuity,scene===null&&referToExisting?c.draft:null));
     if(Buffer.byteLength(prompt)>28_000)throw error(400,'Shorten the creative brief and source evidence before generation.');
     const continued=requireSequences&&process==='plan'&&!target&&!sourcesMode&&scene===null&&(c.config.duration>90||c.config.sceneCount>8);
     const key=hash([continued?'creative-production-v3-batches':'creative-production-v2',id,route,prompt]);

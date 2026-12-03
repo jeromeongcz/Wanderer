@@ -5,7 +5,7 @@ type MouthPatch={mouth:[number,number];width:number;opening:number;angle:number;
 export type Attachment={parent:string;track?:'face'|'mouth'|'left-hand'|'right-hand';x:number;y:number;scale:number;poses:({x:number;y:number}|null)[]};
 export type Layer={id:string;kind:string;subjectId:string;start:number;end:number;speed:number;phase:number;loop:boolean;hold:boolean;frames:PreparedFrame[];z:number;index:number;count:number;zoom:number;scroll:number;travel:number;fit:'cover'|'subject'|'close-up'|'overlay';attach?:Attachment;mouthCues?:Cue[];autoMouthFrames?:(MouthPatch|null)[];autoMouthExcluded?:[number,number][];autoMouthCues?:Cue[]};
 export type Effect={start:number;end:number;kind:'fog'|'rain'|'snow'|'embers'|'wind'|'water'|'fire'|'shadow'|'light';intensity:number};
-export type SequenceShot={id:string;seconds:number;start:number;end:number;layers:Layer[];camera:{pan:number;tilt:number;zoom:number;shake:number;focus?:number;start:number;end:number};effects:Effect[]};
+export type SequenceShot={id:string;seconds:number;start:number;end:number;sourceOffset?:number;layers:Layer[];camera:{pan:number;tilt:number;zoom:number;shake:number;focus?:number;start:number;end:number};effects:Effect[]};
 export function sequenceFrame(layer:Layer,time:number):PreparedFrame|null{
   if(time<layer.start||time>=layer.end)return null;
   if(layer.mouthCues){const cue=layer.mouthCues.find(c=>time>=c.start&&time<c.end);return layer.frames[cue?.frame??0]??null;}
@@ -40,6 +40,7 @@ function drawMouthPatch(ctx:CanvasRenderingContext2D,patch:MouthPatch,cue:number
   ctx.restore();
 }
 export function drawSequence(ctx:CanvasRenderingContext2D,w:number,h:number,shot:SequenceShot,images:ReadonlyMap<string,CanvasImageSource>,time:number){
+  time+=shot.sourceOffset??0;
   ctx.fillStyle='#101922';ctx.fillRect(0,0,w,h);
   const cam=shot.camera;
   const p=limit((time-cam.start)/Math.max(.001,cam.end-cam.start),0,1);

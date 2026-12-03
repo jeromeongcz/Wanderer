@@ -29,12 +29,13 @@ export async function discoverRegistry(names,folders=[],customStyles={}){
  reason:compatible?(verified?'SDXL tensor architecture verified; recipe quality needs local review':'Legacy validated SDXL recipe'):'SDXL compatibility unverified: readable safetensors tensor header required',license:known?.[1].license??'Check custom checkpoint publisher license'});
  }return rows;
 }
-export function routeCheckpoint({registry,override,project,style,global}){
+export function routeCheckpoint({registry,override,overrideScope='Asset',project,style,global}){
  const exact=value=>registry.find(r=>(r.filename===value)&&r.compatible)??registry.find(r=>r.id===value&&r.compatible);
- for(const [value,reason] of [[override,'Asset override'],[project,'Project override']])if(value){const row=exact(value);if(!row)throw new Error(reason+' checkpoint is not installed or incompatible. Wanderer never downloads models automatically.');if(!row.styles.includes(style))throw new Error(reason+' checkpoint does not declare support for '+style+'. Choose a compatible checkpoint.');return {...row,reason};}
+ for(const [value,reason] of [[override,overrideScope+' override'],[project,'Project override']])if(value){const row=exact(value);if(!row)throw new Error(reason+' checkpoint is not installed or incompatible. Wanderer never downloads models automatically.');if(!row.styles.includes(style))throw new Error(reason+' checkpoint does not declare support for '+style+'. Choose a compatible checkpoint.');return {...row,reason};}
  const preferred=style==='Anime'?['animagine','sdxl']:['Photorealistic','Documentary'].includes(style)?['juggernaut','realvis','sdxl']:['dreamshaper','sdxl'];
- const fit=preferred.map(exact).find(r=>r&&r.styles.includes(style));if(fit)return {...fit,reason:'Rendering style-compatible checkpoint'};
  const def=exact(global);if(def&&def.styles.includes(style))return {...def,reason:'Compatible global default'};
- const fallback=registry.find(r=>r.compatible&&r.styles.includes(style));if(fallback)return {...fallback,reason:'Compatible fallback; preferred checkpoint unavailable'};
+ const warning=global?'Global checkpoint preference '+global+(def?' does not support '+style:' is not installed or verified')+'. A compatible automatic checkpoint was selected.':null;
+ const fit=preferred.map(exact).find(r=>r&&r.styles.includes(style));if(fit)return {...fit,reason:'Automatic · rendering style-compatible checkpoint',warning};
+ const fallback=registry.find(r=>r.compatible&&r.styles.includes(style));if(fallback)return {...fallback,reason:'Automatic · compatible fallback',warning};
  throw new Error('No verified checkpoint supports '+style+'. Install or validate a compatible SDXL checkpoint; no style substitution was made.');
 }

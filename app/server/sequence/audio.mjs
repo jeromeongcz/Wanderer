@@ -10,7 +10,7 @@ const speechKinds=new Set(['narration','dialogue']);
 export const localVoices=['cmu_us_slt','cmu_us_kal','cmu_us_awb','cmu_us_rms'];
 export const audioKey=(seq,language,voice=localVoices[0])=>createHash('sha256').update(JSON.stringify(['seq-audio-v1',
   seq.kind,seq.subjectId,seq.description,seq.action,seq.end-seq.start,language,...(voice===localVoices[0]?[]:[voice])])).digest('hex');
-export async function buildAudio(seq,language,{input=null,mime=null,analyse=false,voice=localVoices[0],route=localLanguageRoute(language),signal}={}){
+export async function buildAudio(seq,language,{input=null,mime=null,analyse=false,transcript=null,voice=localVoices[0],route=localLanguageRoute(language),signal}={}){
   const seconds=seq.end-seq.start, line=seq.description, spoken=speechKinds.has(seq.kind);
   let data;
   if(input){
@@ -18,7 +18,7 @@ export async function buildAudio(seq,language,{input=null,mime=null,analyse=fals
     if(!stream)throw err(422,'The selected source does not contain audio.');
     const duration=Number(stream.duration??info.format.duration);
     if(!Number.isFinite(duration)||duration<=0)throw err(422,'The selected audio has no valid duration.');
-    data={duration:Math.min(seconds,duration),phones:[],captions:spoken?captionCues(line,Math.min(seconds,duration),[]):[]};
+    data={duration:Math.min(seconds,duration),phones:[],captions:spoken?captionCues(transcript??line,Math.min(seconds,duration),[]):[]};
     if(spoken&&duration>seconds+1/24)throw err(422,'The recording exceeds its planned speaking interval. Adjust its timing before approval.');
     if(analyse){
       if(seq.kind!=='dialogue')throw err(400,'Choose a character dialogue recording for phonetic analysis.');

@@ -50,6 +50,12 @@ def main(folder):
             item = step(item)
         with wave.open(str(output), "rb") as wav:
             seconds = wav.getnframes() / wav.getframerate()
+        # Some voices truncate their synthesized trailing pause. Trim silence, not
+        # spoken phonemes, to match the waveform that the player actually hears.
+        while phones and phones[-1][0] >= seconds and phones[-1][2] in {"pau", "sil"}:
+            phones.pop()
+        if phones and phones[-1][2] in {"pau", "sil"} and phones[-1][1] > seconds:
+            phones[-1][1] = seconds
         if not phones or abs(phones[-1][1] - seconds) > 0.08:
             raise RuntimeError("Phone timestamps do not match the audio")
         (folder / "speech.json").write_text(json.dumps(

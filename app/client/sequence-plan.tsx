@@ -1,7 +1,20 @@
 import { Images, Layers } from 'lucide-react';
 import {useState} from 'react';
-import { newSequence, plannedFrames, sequenceKinds, sequenceMethods } from '../shared/sequences.ts';
+import { newSequence, plannedFrames, trimSequence, sequenceKinds, sequenceMethods } from '../shared/sequences.ts';
 import type { Sequence } from '../shared/sequences.ts';
+
+const poseLines=(value:string)=>value.split('\n').map(s=>s.trim()).filter(Boolean);
+function PoseList({poses,change}:{poses:string[];change:(poses:string[])=>void}){
+  const saved=poses.join('\n');
+  const [input,setInput]=useState({base:saved,value:saved});
+  // Preserve raw line breaks during typing without mirroring the parent into a delayed effect.
+  // Undo, redo and reloaded drafts select the parent value immediately.
+  const value=input.base===saved?input.value:saved;
+  return <label>Ordered pose or state per line<textarea rows={4} value={value} onChange={e=>{
+    const raw=e.target.value,parsed=poseLines(raw);
+    setInput({base:parsed.join('\n'),value:raw});change(parsed);
+  }}/></label>;
+}
 
 export function SequencePlan({seconds,items,subjects,change,quality}:{quality:string;seconds:number;items:Sequence[];subjects:{id:string;name:string}[];change:(items:Sequence[])=>void}){
   const [selected,setSelected]=useState('');
@@ -34,10 +47,10 @@ export function SequencePlan({seconds,items,subjects,change,quality}:{quality:st
           <label key={key}>{label}<input type="number" min={min} max={max} step={step} value={s[key]} onChange={e=>patch(s.id,{[key]:Number(e.target.value)})}/></label>)}
         {([['description','Description',500],['action','Action',160],['perspective','Perspective',160],['positive','Visual guidance',650],['negative','Avoid',400],['continuity','Continuity',400],['reuseKey','Reuse key',80]] as const).map(([k,label,max])=>
           <label key={k}>{label}<textarea rows={2} maxLength={max} value={s[k]} onChange={e=>patch(s.id,{[k]:e.target.value})}/></label>)}
-        <label>Ordered pose or state per line<textarea rows={4} defaultValue={s.poses.join('\n')} onBlur={e=>patch(s.id,{poses:e.target.value.split('\n').map(x=>x.trim()).filter(Boolean)})}/></label>
+        <PoseList poses={s.poses} change={poses=>patch(s.id,{poses})}/>
         {([['loop','Loop'],['hold','Hold last state'],['alpha','Transparent artwork']] as const).map(([k,label])=><label key={k}><input type="checkbox" checked={s[k]} onChange={e=>patch(s.id,{[k]:e.target.checked})}/>{label}</label>)}
       </div>
-      <button type="button" disabled={items.length>=32||s.end<=s.start} onClick={()=>{const a=(s.start+s.end)/2;change(items.flatMap(x=>x===s?[{...s,end:a},{...s,id:crypto.randomUUID(),start:a}]:[x]));}}>Split timing</button>
+      <button type="button" disabled={items.length>=32||s.end<=s.start} onClick={()=>{const a=(s.start+s.end)/2;change(items.flatMap(x=>x===s?[trimSequence(s,s.start,a),{...trimSequence(s,a,s.end),id:crypto.randomUUID()}]:[x]));}}>Split timing</button>
       <button type="button" disabled={items.length>=32||!s.track.trim()} onClick={()=>change([...items,{...s,id:crypto.randomUUID(),track:(s.track.slice(0,49)+'-'+crypto.randomUUID().slice(0,8))}])}>Duplicate on another track</button>
       <button type="button" onClick={()=>{if(window.confirm('Remove this sequence from the plan?'))change(items.filter(x=>x!==s));}}>Remove sequence</button>
     </details>;})}

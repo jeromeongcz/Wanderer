@@ -132,13 +132,15 @@ function JobRow({job,scene,project,open,full,cancel,retry,manage}:{job:Job;scene
       {full&&job.nativeExport&&['queued','paused'].includes(job.state)&&<div className="inline">
         <button className="subtle" onClick={()=>manage(job.state==='queued'?'pause':'resume')}>{job.state==='queued'?'Pause before render':'Resume export'}</button>
         <button className="subtle" onClick={()=>manage('priority')}>Cycle priority ({job.priority??0})</button></div>}
+      {full&&job.sequenceRetry&&(['failed','interrupted','cancelled'].includes(job.state)||job.state==='completed'&&!!job.detail)&&<button className="subtle" onClick={()=>manage('sequence-retry')}>Retry saved sequence operation</button>}
+      {full&&job.imageRetry&&<button className="subtle" onClick={()=>manage('image-retry')}>Retry unfinished images</button>}
       {full&&job.creativeRetry&&<button className="subtle" onClick={()=>manage('creative-retry')}>Retry creative request</button>}
       {full&&job.nativeExport&&!!job.saved_plan&&['failed','interrupted','cancelled'].includes(job.state)&&
         <button className="subtle" onClick={()=>manage('retry')}>Retry saved export</button>}
       {full&&open&&<button className="text-button" onClick={open}>{job.route?'Open project':'Open scene'} <ChevronRight size={14}/></button>}
     </div>
     {(['queued','paused','running'].includes(job.state))?<button className="subtle" onClick={cancel}>Cancel</button>:
-      full&&!job.route&&!job.localArtwork&&['failed','interrupted','cancelled'].includes(job.state)?<button className="subtle" onClick={retry}>Retry</button>:null}
+      full&&job.importRetry&&['failed','cancelled','interrupted'].includes(job.state)?<button className="subtle" onClick={retry}>Choose original file to retry</button>:null}
   </li>;
 }
 
@@ -198,7 +200,10 @@ export function Studio() {
     try{localStorage.setItem('wanderer.view',JSON.stringify({page:page==='Workspace'?savedView().page:page,setting,scene:selected&&selectedScene?{project:selected,id:selectedScene}:undefined}));}catch{ /* storage unavailable */ }
   },[page,setting,selected,selectedScene]);
 
-  const project=state.projects.find(p=>p.id===selected);
+  const savedProject=state.projects.find(p=>p.id===selected);
+  const gate=(savedProject&&state.gates[savedProject.id])||{plan:false,visuals:false,compose:false,max:0};
+  const stageOutdated=!!savedProject&&savedProject.step>gate.max;
+  const project=stageOutdated&&savedProject?{...savedProject,step:gate.max}:savedProject;
   const draft=notes?.project===project?.id?notes?.value??'':project?.premise??'';
   const dirty=!!project&&draft!==project.premise;
   const scenes=state.scenes.filter(s=>s.project_id===project?.id);
@@ -220,11 +225,10 @@ export function Studio() {
   const shownJobs=focusedJob?[...currentJobs].sort((a,b)=>Number(b.id===focusedJob)-Number(a.id===focusedJob)):currentJobs;
   const ready=scenes.filter(s=>!!s.asset_id).length;
   // Actual completion comes from the server's gate rules: approved plan; every scene has media and approved motion; approved composition; a finished full render.
-  const gate=(project&&state.gates[project.id])||{plan:false,visuals:false,compose:false,max:0};
   const stepDone=project?[gate.plan,gate.visuals,gate.compose,
     state.exports.some(e=>e.project_id===project.id&&e.state==='completed'&&!e.options.sceneId&&!e.sequenceStale)]:[false,false,false,false];
   // A step opens only when every earlier step is approved; going back is always allowed.
-  const canOpen=(i:number)=>!!project&&(i<=project.step||i<=gate.max);
+  const canOpen=(i:number)=>!!project&&i<=gate.max;
   const sequenceWorkspace=wantsSequences(state.creative[project?.id??'']?.config.details?.fields);
   const readyScenes=scenes.filter(s=>{const m=state.motion[s.id];return !!byScene(s)&&!!m&&m.approved!=null&&!m.stale;}).length;
   const composeApprove=(on:boolean)=>{if(project)void action(on?'Approving composition':'Withdrawing approval',()=>request('/projects/'+project.id+'/compose/'+(on?'approve':'revoke'),{version:state.timelines[project.id]?.version??0}));};
@@ -255,7 +259,7 @@ export function Studio() {
   const update=(data:unknown,label='Saving project',onSaved?:()=>void)=> {
     if(project)void action(label,()=>request('/projects/'+project.id,data),()=>onSaved?.(),label==='Saving project'?'Project saved.':undefined);
   };
-  const jump=(n:number)=>{if(project&&n>project.step&&!canOpen(n)){setError(gateMessages[Math.min(n,3)-1]??'');return;}if(project?.step!==n)update({step:n,...(dirty?{premise:draft}:{})},'Opening '+steps[n]);};
+  const jump=(n:number)=>{if(project&&!canOpen(n)){setError(gateMessages[Math.min(n,3)-1]??'');return;}if(savedProject?.step!==n)update({step:n,...(dirty?{premise:draft}:{})},'Opening '+steps[n]);};
   function choose(s:Scene|undefined,retry?:string) {
     if(!s||!online||transfer||running.some(j=>j.scene_id===s.id)) return;
     target.current={scene:s.id,retry};
@@ -275,7 +279,7 @@ export function Studio() {
       return <JobRow key={j.id} job={j} scene={s} project={p} full={full} open={p?()=>open(p):s?()=>openScene(s):undefined}
         cancel={()=>void action('Cancelling job',()=>request('/jobs/'+j.id+'/cancel',{}))}
         retry={()=>choose(s,j.id)}
-        manage={op=>{if(op==='creative-retry'){setDialog(null);setCreativeRetry(j);}else void action('Updating export queue',()=>request('/jobs/'+j.id+'/native',{action:op}));}}/>;
+        manage={op=>{if(op==='creative-retry'){setDialog(null);setCreativeRetry(j);}else if(op==='image-retry'){void action('Retrying unfinished images',()=>request('/jobs/'+j.id+'/image-retry',{}));}else if(op==='sequence-retry'){void action('Retrying saved sequence operation',()=>request('/jobs/'+j.id+'/sequence-retry',{}));}else void action('Updating export queue',()=>request('/jobs/'+j.id+'/native',{action:op}));}}/>;
     })}</ul>;
   }
 
@@ -359,6 +363,7 @@ export function Studio() {
         </div>
         <nav className="stepper" aria-label="Production steps">{steps.map((name,i)=><button key={name} aria-current={i===project.step?'step':undefined} data-done={stepDone[i]||undefined}
           disabled={!!pending||!online||!canOpen(i)} title={canOpen(i)?undefined:gateMessages[i-1]} onClick={()=>jump(i)}><b>{stepDone[i]?<Check size={14}/>:i+1}</b><span>{name}</span>{stepDone[i]&&<span className="visually-hidden"> completed</span>}</button>)}</nav>
+        {(gate.issue||stageOutdated)&&<p role="status" className="muted">{gate.issue??gateMessages[gate.max]} Saved assets and earlier renders are kept.</p>}
         {project.step===0&&<div className="creative-studio">
           <div className="studio-col">
           <CreativePlanner key={project.id} project={project} document={state.creative[project.id]} routes={state.aiRoutes}
@@ -375,7 +380,7 @@ export function Studio() {
           </div>
         </div>}
         {project.step>=1&&<>
-          {project.step<3&&<>
+          {project.step<3&&!(project.step===1&&sequenceWorkspace)&&<>
           <div className="production">
             <section className="viewer" aria-label="Scene preview">
               <Preview key={(asset?.id??'blank')+':'+(project.step===2?scene?.trim_in:'')} asset={asset} format={project.format}
@@ -407,7 +412,7 @@ export function Studio() {
           <button className="add-scene" onClick={()=>setDialog('scene')} disabled={!online||!!pending}><Plus size={23}/> Add Scene</button></div>
           {transfer?.scene===scene?.id&&transfer&&<div className="import-progress"><Progress label={transfer.done===transfer.total?'Saving imported asset':'Uploading selected preview'} done={transfer.done===transfer.total?null:transfer.done} total={transfer.total}/></div>}
           </>}
-          {project.step===1&&sequenceWorkspace&&<SequenceProduction key={project.id} project={project} scenes={scenes} assets={state.assets} jobs={state.jobs} refresh={()=>refresh.current()} online={online}/>}
+          {project.step===1&&sequenceWorkspace&&<SequenceProduction key={project.id} project={project} scenes={scenes} assets={state.assets} jobs={state.jobs} refresh={()=>refresh.current()} online={online} openImageSettings={()=>{goto('Settings');setSetting('images');}} openJobs={()=>{setFocusedJob('');setDialog('jobs');}}/>}
           {project.step===1&&!sequenceWorkspace&&<div className="visual-tabs">
             <div className="plan-tabs visual-tabbar" role="tablist" aria-label="Visuals and animation workspaces">{vtabs.map(([id,label,Icon,caption])=>
               <button key={id} role="tab" aria-selected={vtab===id} aria-pressed={vtab===id} onClick={()=>setVtab(id)}><span className="plan-tab-icon"><Icon size={16}/></span><span className="plan-tab-text"><small>{caption}</small>{label}</span></button>)}</div>

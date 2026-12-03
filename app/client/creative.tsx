@@ -1,4 +1,4 @@
-import {renderingStyles,migrateVisualConfig} from '../shared/image-generation-v2.ts';
+import {renderingStyles,migrateVisualConfig,effectiveGenerationQuality} from '../shared/image-generation-v2.ts';
 import { ReviewV2, useProductionReview } from './creative-review-v2.tsx';
 import { index, oneOf, useRemembered } from './remember.ts';
 import { wantsSequences } from '../shared/sequences.ts';
@@ -51,6 +51,7 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
     });
   }
   const report=useProductionReview(draft,persisted.previousApproved,config,project,library,requirements,images,persisted.existingSceneAssets??{});
+  const visual=migrateVisualConfig(config,(persisted.approved||draft?.artDirection?.approved?draft?.artDirection:persisted.previousApproved?.artDirection)?.fields);
   const blocked=report?.issues.some(x=>x.severity==='Blocking');
   const sceneBlocks=report?.issues.filter(x=>x.severity==='Blocking'&&x.area==='scenes')??[];
   const [seenVersion,setSeenVersion]=useState(persisted.version);
@@ -171,7 +172,8 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
           <div className="concept-block"><div className="line"><strong>Visual theme</strong><small className="muted">The look of the artwork.</small></div>
             <SampleGrid label="Visual theme" items={['AI decides','Cinematic fantasy','Dark folklore','Minimalist']} art={styleArt} selected={[migrateVisualConfig(config).visualTheme||'AI decides']} onPick={name=>patch('visualTheme',name==='AI decides'?'':name)}/></div>
           <label>Visual atmosphere<input value={migrateVisualConfig(config).visualTheme} maxLength={300} onChange={e=>patch('visualTheme',e.target.value)}/></label>
-          <label>Rendering style<select value={migrateVisualConfig(config).renderingStyle} onChange={e=>patch('renderingStyle',e.target.value as typeof renderingStyles[number])}>{select([...renderingStyles])}</select></label>
+          <label>Rendering style<select value={visual.requiresStyleConfirmation?'':visual.renderingStyle} onChange={e=>patch('renderingStyle',e.target.value as typeof renderingStyles[number])}>{visual.requiresStyleConfirmation&&<option value="" disabled>Confirm rendering style</option>}{select([...renderingStyles])}</select></label>
+          {visual.requiresStyleConfirmation&&<small className="muted">Your old theme specifies atmosphere, not rendering technique. Pick a style before generating new artwork. Existing artwork is kept.</small>}
           <details><summary>Image generation preferences</summary><div className="form">
             <label>Checkpoint override<input placeholder="Automatic (installed compatible SDXL)" value={config.generation?.checkpoint??''} onChange={e=>patch('generation',{...migrateVisualConfig(config).generation,checkpoint:e.target.value||null})}/></label>
             {(['characterConsistency','environmentConsistency','frameContinuity','inspection'] as const).map(key=><label key={key}><input type="checkbox" checked={migrateVisualConfig(config).generation[key]} onChange={e=>patch('generation',{...migrateVisualConfig(config).generation,[key]:e.target.checked})}/>{({characterConsistency:'Character consistency',environmentConsistency:'Environment consistency',frameContinuity:'Frame continuity',inspection:'Quality inspection'})[key]}</label>)}
@@ -279,7 +281,7 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
               <label>Structured draft JSON<textarea className="plan-json" rows={12} value={editJson} onChange={e=>setEditJson(e.target.value)}/></label>}
           </details>
         </fieldset>
-        {shot&&<ShotEditor quality={config.quality} focus={focusShot} key={shot.production?.id??selected} blocks={sceneBlocks} scene={shot} draft={draft} library={library} change={shotPatch} disabled={disabled||locked||stale} refine={refineTarget} dialogueOn={config.dialogue}/>}
+        {shot&&<ShotEditor quality={effectiveGenerationQuality(config.quality,visual.generation)} focus={focusShot} key={shot.production?.id??selected} blocks={sceneBlocks} scene={shot} draft={draft} library={library} change={shotPatch} disabled={disabled||locked||stale} refine={refineTarget} dialogueOn={config.dialogue}/>}
         {shot&&!locked&&refineOpen&&<form className="form refine-form" onSubmit={(e:FormEvent)=>{e.preventDefault();confirmAi(refinement,'Refine this scene with AI?',[change.trim()?`The AI will follow your instruction for scene ${selected+1}: “${change.trim().slice(0,140)}${change.trim().length>140?'…':''}”`:`You gave no instruction, so the AI will decide what to improve in scene ${selected+1}: pacing, narration, continuity and direction.`,'Sends only this scene and a short summary of the scenes next to it, not the whole plan.','Its length, cast and environment names stay the same. Other scenes and your media are kept.'],'Refine this Scene',()=>void send('generate','Starting scene refinement',{version:seenVersion,scene:selected,change},false));}}>
           <strong>Refine this Scene <small className="muted">(scene {selected+1})</small></strong>
           <small className="muted">{showRoute(refinement)}. Other scenes and your existing media will be kept.</small>
