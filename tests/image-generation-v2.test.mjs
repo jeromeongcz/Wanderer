@@ -376,3 +376,33 @@ test('scoped production submits only references used by that sequence, not its s
  assert.equal(h.requirements.one(results[0].requirement_id).kind,'character');
  assert.equal(h.submissions.length,1);
 });
+
+test('explicit checkpoint precedence distinguishes frame, project, global and automatic defaults',()=>{
+ const registry=[
+  {id:'sdxl',filename:'sdxl.safetensors',compatible:true,styles:['Photorealistic','Anime']},
+  {id:'animagine',filename:'anime.safetensors',compatible:true,styles:['Anime']},
+  {id:'realvis',filename:'realvis.safetensors',compatible:true,styles:['Photorealistic']},
+ ];
+ const base={registry,style:'Photorealistic'};
+ assert.equal(routeCheckpoint(base).id,'realvis');
+ assert.equal(routeCheckpoint({...base,global:'sdxl'}).id,'sdxl');
+ assert.equal(routeCheckpoint({...base,global:'sdxl',project:'realvis'}).reason,'Project override');
+ assert.equal(routeCheckpoint({...base,overrideScope:'Frame',override:'sdxl',project:'realvis'}).reason,'Frame override');
+ assert.throws(()=>routeCheckpoint({...base,override:'animagine',global:'sdxl'}),/does not declare support/);
+ assert.match(routeCheckpoint({...base,global:'animagine'}).warning,/does not support Photorealistic/);
+ assert.match(routeCheckpoint({...base,global:'missing'}).warning,/not installed or verified/);
+});
+
+test('saved role preference is used or explained, and automatic routing can be restored',async t=>{
+ const h=await harness(t);
+ const scope=h.sequences.inspect(h.id).assets.find(a=>a.role==='character').uses[0];
+ const inspect=async()=> (await h.sequences.inspectGeneration(h.id,scope)).items[0];
+ assert.match((await inspect()).routing,/Automatic/);
+ h.imagegen.saveSettings({roleDefaults:{character:'sdxl'}});
+ assert.match((await inspect()).routing,/Compatible global default/);
+ h.imagegen.saveSettings({roleDefaults:{character:'animagine'}});
+ assert.match((await inspect()).warnings.join('\n'),/does not support Photorealistic/);
+ h.imagegen.saveSettings({roleDefaults:{character:null}});
+ assert.match((await inspect()).routing,/Automatic/);
+ assert.equal(h.submissions.length,0);
+});

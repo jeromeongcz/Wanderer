@@ -21,7 +21,7 @@ const pause=(ms,signal)=>new Promise((ok,fail)=>{
 });
 const defaultSettings=()=>({
   url:'http://127.0.0.1:8188',quality:'draft',
-  roleDefaults:{background:'sdxl',character:'animagine',object:'sdxl'},customStyles:{},
+  roleDefaults:{background:'sdxl',character:'animagine',object:'sdxl'},explicitRoleDefaults:[],customStyles:{},
   models:Object.fromEntries(modelIds.map(id=>[id,{...models[id].defaults}])),
 });
 const err=(status,message,code)=>new ImageGenError(status,message,code);
@@ -65,7 +65,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     const stored=get('SELECT data FROM imagegen_settings WHERE id=1');
     const base=defaultSettings();
     if(!stored)return base;
-    try{const s=JSON.parse(stored.data);return {...base,...s,roleDefaults:{...base.roleDefaults,...s.roleDefaults},models:Object.fromEntries(modelIds.map(id=>[id,{...base.models[id],...s.models?.[id]}]))};}
+    try{const s=JSON.parse(stored.data);return {...base,...s,explicitRoleDefaults:s.explicitRoleDefaults??Object.keys(base.roleDefaults).filter(k=>s.roleDefaults?.[k]&&s.roleDefaults[k]!==base.roleDefaults[k]),roleDefaults:{...base.roleDefaults,...s.roleDefaults},models:Object.fromEntries(modelIds.map(id=>[id,{...base.models[id],...s.models?.[id]}]))};}
     catch{return base;}
   };
   const client=(extra={})=>createComfyClient({baseUrl:settings().url,...clientOptions,...extra});
@@ -150,8 +150,14 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     if(body.quality!==undefined){if(!qualities.includes(body.quality))throw err(400,'Choose Draft, Cinematic or High quality.');next.quality=body.quality;}
     if(body.roleDefaults){
       for(const [k,v] of Object.entries(body.roleDefaults)){
+        if(v===null&&kinds.includes(k)){
+          next.roleDefaults={...next.roleDefaults,[k]:defaultSettings().roleDefaults[k]};
+          next.explicitRoleDefaults=next.explicitRoleDefaults.filter(role=>role!==k);
+          continue;
+        }
         if(!kinds.includes(k)||typeof v!=='string'||v.length>240||(!modelIds.includes(v)&&(!/^[\w .()\/\\-]+\.safetensors$/i.test(v)||v.split(/[\\/]/).includes('..'))))throw err(400,'Choose a compatible SDXL checkpoint.');
         next.roleDefaults={...next.roleDefaults,[k]:v};
+        next.explicitRoleDefaults=[...new Set([...next.explicitRoleDefaults,k])];
       }
     }
     if(body.customStyles!==undefined){
@@ -184,17 +190,17 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
   };
   async function resolveItems(items,{found,comfy=client()}={}){
     found??=await comfy.checkpoints();
-    const registry=decorateRegistry(found.registry);
+    const registry=decorateRegistry(found.registry),prefs=settings();
     for(const item of items){
       const {project}=projectOf(item.sceneId),{config,visual,preset}=projectPolicy(project.id);
       if(visual.requiresStyleConfirmation)throw err(409,'Confirm the rendering style in Creative Studio before generating new artwork. Existing artwork is kept.','style_confirmation');
-      const picked=(()=>{try{return routeCheckpoint({registry,override:item.modelOverride??(!config?item.model:null),project:visual.generation.checkpoint,
-        style:config?visual.renderingStyle:(item.model==='animagine'?'Anime':'Illustrated'),global:settings().roleDefaults[item.kind]});}catch(e){throw err(409,e.message,'no_model');}})();
+      const picked=(()=>{try{return routeCheckpoint({registry,override:item.modelOverride??(!config?item.model:null),overrideScope:item.sequenceKey?'Frame':'Asset',project:visual.generation.checkpoint,
+        style:config?visual.renderingStyle:(item.model==='animagine'?'Anime':'Illustrated'),global:prefs.explicitRoleDefaults.includes(item.kind)?prefs.roleDefaults[item.kind]:null});}catch(e){throw err(409,e.message,'no_model');}})();
       item.model=picked.id;item.label=picked.label;item.checkpoint=picked.filename;item.verifiedCheckpoint=picked.verified;item.routing=picked.reason;
       if(item.requirementId){const r=requirements.one(item.requirementId);Object.assign(item,requirementPrompt(r,picked.id,project),{identityRevision:r.identityRevision});}
       if(item.recipeSampling){const defaults=settings().models[picked.id]??settings().models.sdxl;item.sampler=defaults.sampler;item.scheduler=defaults.scheduler;}
       item.renderingStyle=config?visual.renderingStyle:(item.model==='animagine'?'Anime':'Illustrated');
-      item.warnings??=[];item.inspectionPolicy=visual.generation.inspection?'standard':'technical-only';
+      item.warnings??=[];if(picked.warning&&!item.warnings.includes(picked.warning))item.warnings.push(picked.warning);item.inspectionPolicy=visual.generation.inspection?'standard':'technical-only';
       if(item.reference){
         const meta=get('SELECT meta FROM imagegen_results WHERE id=?',item.reference.asset);const ref=meta?JSON.parse(meta.meta):null;
         if(ref?.renderingStyle&&ref.renderingStyle!==item.renderingStyle)throw err(409,'The approved reference uses another rendering style. Choose a compatible reference.','reference_style');

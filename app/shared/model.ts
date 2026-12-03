@@ -22,7 +22,7 @@ export type Gate = { plan:boolean; visuals:boolean; compose:boolean; max:number;
 export const gateMessages = ['Approve the creative plan in Creative Studio first.','Every scene needs artwork and approved motion in Visuals & Animation first.','Approve the composition in Compose and Refine first.'] as const;
 export type ImageModel = string;
 export type ImageSampling={steps:number;cfg:number;sampler:string;scheduler:string};
-export type ImageGenSettings = { url:string; quality:'draft'|'standard'|'high'; customStyles?:Record<string,string[]>;roleDefaults:Record<'background'|'character'|'object',ImageModel>;
+export type ImageGenSettings = { url:string; quality:'draft'|'standard'|'high'; customStyles?:Record<string,string[]>;explicitRoleDefaults?:string[];roleDefaults:Record<'background'|'character'|'object',ImageModel>;
   models:Record<ImageModel,ImageSampling>&{sdxl:ImageSampling;animagine:ImageSampling} };
 export type ImageGenResult = { id:string; job_id:string; scene_id:string; project_id:string; state:string; created:number;
   meta:{model:ImageModel;label:string;kind:string;quality:string;seed:number;width:number;height:number;steps:number;cfg:number;sampler:string;

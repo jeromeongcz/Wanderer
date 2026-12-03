@@ -145,8 +145,10 @@ export function ImageGenSettingsPanel({settings,refresh}:{settings:ImageGenSetti
       <label>Quality<select value={settings.quality} onChange={e=>void save({quality:e.target.value})}>
         <option value="draft">Draft (smaller, faster)</option><option value="standard">Cinematic (648×1152 portrait)</option><option value="high">High (larger, slower)</option></select></label>
       {(['background','character','object'] as const).map(kind=><label key={kind}>Model for {kind==='background'?'backgrounds':kind==='character'?'characters':'objects'}
-        <select value={settings.roleDefaults[kind]} onChange={e=>void save({roleDefaults:{[kind]:e.target.value}})}>
+        <select value={settings.explicitRoleDefaults?.includes(kind)?settings.roleDefaults[kind]:''} onChange={e=>void save({roleDefaults:{[kind]:e.target.value||null}})}>
+          <option value="">Automatic by rendering style</option>
           {[...new Map<string,string>([['sdxl','Stable Diffusion XL'],['animagine','Animagine XL'],...(status?.registry?.filter(r=>r.compatible).map(r=>[r.filename,r.label+' · '+r.filename] as [string,string])??[])])].map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>)}
+      <small className="muted">Creative Plan artwork uses these preferences only when they match the rendering style. Project and frame choices take precedence.</small>
       <small className="muted">Images are generated one at a time. Maximum concurrent jobs: 1. A video render and an image never run together on this Mac.</small>
     </fieldset>
     <details className="soft-details"><summary>Sampling defaults (advanced)</summary>
