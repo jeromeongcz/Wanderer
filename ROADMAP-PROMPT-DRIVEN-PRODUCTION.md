@@ -106,3 +106,6 @@ Audit date: 2026-12-03. Audited repository `main` at `7d91074ff1e20f3aeca33b1345
 The audit is complete for the inspected latest-main contracts; the persistence blocker above is the first implementation dependency. Milestone B must implement and test extension preservation before structured actions can be saved. No action schema, generation, or UI implementation is included in this audit update.
 
 The existing `feature/production-v3-foundation` branch was a direct ancestor of audited `main` with no unique commits and was fast-forwarded to the audited main commit before this documentation update. The existing integration branch `feature/prompt-driven-production` is 42 commits behind main; refresh it from the current baseline before integrating later milestone branches. Main remains unchanged. No test suite or provider call was run for this documentation-only audit.
+
+
+**Roadmap chronology note (2026-12-03):** The earlier checkpoint above saying milestones 4–7 had not started is a historical snapshot. The later “V3 application implementation and acceptance” and “V3 follow-through” sections record subsequent implementation; their remaining verification gates are the current status.
