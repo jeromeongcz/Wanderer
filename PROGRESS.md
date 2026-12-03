@@ -234,3 +234,8 @@ The first two passes stabilize model installs, pre-approval timing, sequential f
 
 - At the user's explicit request, merged PR [#31](https://github.com/jeromeongcz/Wanderer/pull/31) into `main` as merge commit `199db77ab5dad4fdc11895a514cfd72c9586f17d`.
 - This records code integration only. Visual Production and action-animation human review, live inference/artwork quality, artistic acceptance and M1 performance measurement remain open. The implementation stops at the action-animation review gate; Animation & Effects remains out of scope.
+
+## Creative Studio workflow settings — 2026-12-04
+
+- Moved Generation quality and the character, environment and frame consistency controls into the Workflow section. Moved the Image generation preferences disclosure to the bottom of Workflow; advanced generation settings and Quality inspection remain inside it.
+- `npm run typecheck`, `npm run build`, browser workflow and 13 sequence-control checks passed. The build retains the existing large JavaScript chunk advisory.

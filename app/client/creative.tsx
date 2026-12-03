@@ -174,13 +174,6 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
           <label>Visual atmosphere<input value={migrateVisualConfig(config).visualTheme} maxLength={300} onChange={e=>patch('visualTheme',e.target.value)}/></label>
           <label>Rendering style<select value={visual.requiresStyleConfirmation?'':visual.renderingStyle} onChange={e=>patch('renderingStyle',e.target.value as typeof renderingStyles[number])}>{visual.requiresStyleConfirmation&&<option value="" disabled>Confirm rendering style</option>}{select([...renderingStyles])}</select></label>
           {visual.requiresStyleConfirmation&&<small className="muted">Your old theme specifies atmosphere, not rendering technique. Pick a style before generating new artwork. Existing artwork is kept.</small>}
-          <details><summary>Image generation preferences</summary><div className="form">
-            <label>Checkpoint override<input placeholder="Automatic (installed compatible SDXL)" value={config.generation?.checkpoint??''} onChange={e=>patch('generation',{...migrateVisualConfig(config).generation,checkpoint:e.target.value||null})}/></label>
-            {(['characterConsistency','environmentConsistency','frameContinuity','inspection'] as const).map(key=><label key={key}><input type="checkbox" checked={migrateVisualConfig(config).generation[key]} onChange={e=>patch('generation',{...migrateVisualConfig(config).generation,[key]:e.target.checked})}/>{({characterConsistency:'Character consistency',environmentConsistency:'Environment consistency',frameContinuity:'Frame continuity',inspection:'Quality inspection'})[key]}</label>)}
-            {(['poseGuidance','referenceGeneration','quality','seedMode'] as const).map(key=><label key={key}>{({poseGuidance:'Pose guidance',referenceGeneration:'Reference generation',quality:'Generation quality',seedMode:'Seed management'})[key]}<select value={migrateVisualConfig(config).generation[key]} onChange={e=>patch('generation',{...migrateVisualConfig(config).generation,[key]:e.target.value})}>{select(({poseGuidance:['auto','off'],referenceGeneration:['auto','manual'],quality:['project','Draft','Cinematic','Premium'],seedMode:['auto','sequence','manual']})[key])}</select></label>)}
-            <label>Maximum retries<input type="number" min={0} max={2} value={migrateVisualConfig(config).generation.maxRetries} onChange={e=>patch('generation',{...migrateVisualConfig(config).generation,maxRetries:Number(e.target.value)})}/></label>
-            <label>Manual seed<input type="number" min={0} max={4294967295} value={migrateVisualConfig(config).generation.seed} onChange={e=>patch('generation',{...migrateVisualConfig(config).generation,seed:Number(e.target.value)})}/></label>
-          </div></details>
         </fieldset>
         <fieldset className="brief-card" disabled={disabled||locked||stale}>
           <legend><Clock3 size={15}/> Format</legend>
@@ -200,7 +193,9 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
         <fieldset className="brief-card" disabled={disabled||locked||stale}>
           <legend><Settings2 size={15}/> Workflow</legend>
           <label>Mode<select value={config.mode} onChange={e=>patch('mode',e.target.value)}>{select(['Automatic','Guided','Manual'])}</select></label>
+          <label>Generation quality<select value={migrateVisualConfig(config).generation.quality} onChange={e=>patch('generation',{...migrateVisualConfig(config).generation,quality:e.target.value as 'project'|'Draft'|'Cinematic'|'Premium'})}>{select(['project','Draft','Cinematic','Premium'])}</select></label>
           <div className="chip-toggles">
+            {(['characterConsistency','environmentConsistency','frameContinuity'] as const).map(key=><label className={'chip-toggle'+(migrateVisualConfig(config).generation[key]?' on':'')} key={key}><input type="checkbox" checked={migrateVisualConfig(config).generation[key]} onChange={e=>patch('generation',{...migrateVisualConfig(config).generation,[key]:e.target.checked})}/>{({characterConsistency:'Character consistency',environmentConsistency:'Environment consistency',frameContinuity:'Frame continuity'})[key]}</label>)}
             <label className={'chip-toggle'+(config.dialogue?' on':'')}><input type="checkbox" checked={config.dialogue} onChange={e=>patch('dialogue',e.target.checked)}/> Dialogue</label>
             <label className={'chip-toggle'+(config.captions?' on':'')}><input type="checkbox" checked={config.captions} onChange={e=>patch('captions',e.target.checked)}/> Captions</label>
           </div>
@@ -210,6 +205,13 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
           <label>Research mode<select value={config.details?.research??'automatic'} onChange={e=>patchDetails({research:e.target.value as BriefDetails['research']})}>
             <option value="automatic">AI suggests sources (you confirm)</option><option value="manual">Manual sources</option><option value="disabled">Disabled</option></select>
             {fact&&<small className="muted">Factual plans always need reviewed sources before approval.</small>}</label>
+          <details><summary>Image generation preferences</summary><div className="form">
+            <label>Checkpoint override<input placeholder="Automatic (installed compatible SDXL)" value={config.generation?.checkpoint??''} onChange={e=>patch('generation',{...migrateVisualConfig(config).generation,checkpoint:e.target.value||null})}/></label>
+            <label><input type="checkbox" checked={migrateVisualConfig(config).generation.inspection} onChange={e=>patch('generation',{...migrateVisualConfig(config).generation,inspection:e.target.checked})}/>Quality inspection</label>
+            {(['poseGuidance','referenceGeneration','seedMode'] as const).map(key=><label key={key}>{({poseGuidance:'Pose guidance',referenceGeneration:'Reference generation',seedMode:'Seed management'})[key]}<select value={migrateVisualConfig(config).generation[key]} onChange={e=>patch('generation',{...migrateVisualConfig(config).generation,[key]:e.target.value})}>{select(({poseGuidance:['auto','off'],referenceGeneration:['auto','manual'],seedMode:['auto','sequence','manual']})[key])}</select></label>)}
+            <label>Maximum retries<input type="number" min={0} max={2} value={migrateVisualConfig(config).generation.maxRetries} onChange={e=>patch('generation',{...migrateVisualConfig(config).generation,maxRetries:Number(e.target.value)})}/></label>
+            <label>Manual seed<input type="number" min={0} max={4294967295} value={migrateVisualConfig(config).generation.seed} onChange={e=>patch('generation',{...migrateVisualConfig(config).generation,seed:Number(e.target.value)})}/></label>
+          </div></details>
         </fieldset>
       </div>
       {notes}
