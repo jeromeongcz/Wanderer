@@ -583,17 +583,19 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     return {...started,images:plan.images,estimateSeconds:plan.estimateSeconds};
   }
 
-  async function sequenceItems(project,rows,options={}){
-    const s=settings(),{visual,preset}=projectPolicy(project.id),prefs=visual.generation;
+  async function sequenceItems(project,rows,options={},inspectOnly=false){
+    const s=settings(),{config,visual,preset}=projectPolicy(project.id),prefs=visual.generation;
+    if(options.bypassConsistency!==undefined&&typeof options.bypassConsistency!=='boolean')throw err(400,'Choose whether to allow a frame without a reference.');
     for(const key of ['checkpoint','referenceId','styleReferenceId','sourceId','maskId'])if(options[key]!==undefined&&(typeof options[key]!=='string'||options[key].length>240||/[\x00\r\n]/.test(options[key])))throw err(400,'Invalid '+key+'.');
     return Promise.all(rows.map(async row=>{
       const kind=['character','expression','face','mouth'].includes(row.role)?'character':row.role==='object'?'object':'background';
       const model=options.checkpoint??row.checkpoint??s.roleDefaults[kind],quality=preset.quality;
       const referenceEnabled=kind==='character'?prefs.characterConsistency:kind==='background'?prefs.environmentConsistency:true;
-      const refs=referenceEnabled?row.refs:[];
-      if(refs.length>2)throw err(409,'The validated workflow supports one identity and one style reference. Reduce references explicitly.','multiple_references');
-      let refId=refs[0];
-      if(options.referenceId)refId=options.referenceId;
+      const identityRefs=referenceEnabled?(row.identityRefs??row.refs??[]):[];
+      const styleRefs=referenceEnabled?(row.styleRefs??[]):[];
+      if(identityRefs.length>1&&!options.referenceId||styleRefs.length>1&&!options.styleReferenceId)
+        throw err(409,'This workflow needs one identity and at most one style reference. Select the compatible references explicitly.','multiple_references');
+      const refId=options.referenceId||identityRefs[0];
       let reference=null;
       if(refId){
         const a=get(`SELECT a.id,a.mime,a.bytes FROM library_entries l JOIN assets a ON a.id=l.asset_id WHERE l.id=? AND l.approved IS NOT NULL`,refId);
@@ -603,7 +605,15 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         const r=requirements?.referenceFor(project.id,kind,row.subjectName??'');
         if(r)reference={...localAsset(project.id,r.chosen_asset_id,'reference'),weight:preset.referenceWeight,libraryId:r.library_id,version:r.versions[0]?.version??1};
       }
-      const styleRef=options.styleReferenceId??refs[1];
+      const consistencySetting=kind==='character'?'characterConsistency':kind==='background'?'environmentConsistency':null;
+      const requiresReference=!!(row.subjectId&&consistencySetting&&config?.generation?.[consistencySetting]===true);
+      const bypass=options.bypassConsistency===true&&rows.length===1&&Number.isSafeInteger(options.frame);
+      const warnings=[];
+      if(requiresReference&&!reference){
+        if(!inspectOnly&&!bypass)throw err(409,'Approve a compatible '+kind+' reference for '+(row.subjectName||row.name)+' before generation. A one-frame bypass is available in the prompt inspector.','reference_missing');
+        warnings.push(bypass?'Explicit one-frame bypass: generation will run without the required identity reference.':'This frame cannot generate yet. Approve its identity reference, or explicitly allow a one-frame bypass.');
+      }
+      const styleRef=options.styleReferenceId||styleRefs[0];
       if(styleRef){
         if(!reference)throw err(400,'Select an identity reference before adding a separate style reference.');
         const a=get(`SELECT a.id,a.mime,a.bytes FROM library_entries l JOIN assets a ON a.id=l.asset_id WHERE l.id=? AND l.approved IS NOT NULL`,styleRef);
@@ -620,14 +630,14 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         const info=validatePng(await readFile(join(media,mask.asset)),{expect:{width,height}});
         if(!info.alpha)throw err(400,'The inpainting mask needs an alpha channel. Transparent pixels mark the correction region.');source.mask=mask.asset;
       }
-      const seed=options.seed!==undefined?number(options.seed,0,2**32-1,'Seed',true):row.seed??stableSeed(prefs.seedMode==='sequence'?project.id+row.sequenceId:row.fingerprint,prefs.seedMode==='manual'?prefs.seed:undefined);
+      const seed=options.seed!==undefined?number(options.seed,0,2**32-1,'Seed',true):(options.replace===true&&row.seed!==undefined?randomInt(2**32):row.seed)??stableSeed(prefs.seedMode==='sequence'?project.id+row.sequenceId:row.fingerprint,prefs.seedMode==='manual'?prefs.seed:undefined);
       return {sceneId:row.sceneId,requirementId:null,sequenceKey:row.fingerprint,name:row.name,model,modelOverride:options.checkpoint??row.checkpoint??null,
-        quality,kind,positive,negative,width,height,seed,recipeSampling:true,transparent:row.alpha,count:1,reference,source,sourceExplicit:!!options.sourceId,dependency:!source&&prefs.frameContinuity?row.dependency:null,change:row.change,
+        quality,kind,positive,negative,width,height,seed,warnings,recipeSampling:true,transparent:row.alpha,count:1,reference,source,sourceExplicit:!!options.sourceId,dependency:!source&&prefs.frameContinuity?row.dependency:null,change:row.change,
         pose:prefs.poseGuidance==='off'?null:row.pose??null,compiler:row.compiler,denoise:options.denoise===undefined?undefined:number(options.denoise,.01,1,'Denoise'),
         maxRetries:Math.min(prefs.maxRetries,preset.retries),...checkSampling({...s.models[model]??s.models.sdxl,steps:preset.steps,cfg:preset.cfg},models[model]?.label??model)};
     }));
   }
-  async function inspectSequences(project,rows,options={}){return resolveItems(await sequenceItems(project,rows,options));}
+  async function inspectSequences(project,rows,options={}){return resolveItems(await sequenceItems(project,rows,options,true));}
   async function generateSequences(project,rows,{confirm=false,...options}={}){
     if(!rows.length)throw err(409,'No missing frames match this selection.','nothing');
     if(rows.length>120)throw err(409,'Generate up to 120 selected images at a time. Choose a smaller scope.','scope_size');

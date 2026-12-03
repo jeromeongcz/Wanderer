@@ -8,7 +8,7 @@ import {configDefault} from '../app/server/creative/schema.mjs';
 async function project(f,modify=()=>{}){
   const {body:{id}}=await f.post('/projects',{title:'Forest',kind:'Folklore',format:'16:9',premise:'A lantern in the forest.'});
   const base='/projects/'+id;
-  const cfg={...configDefault,duration:8,quality:'Draft',details:{research:'disabled',fields:{'Production plan format':'Sequences'}}};
+  const cfg={...configDefault,duration:8,quality:'Draft',generation:{characterConsistency:false,environmentConsistency:false},details:{research:'disabled',fields:{'Production plan format':'Sequences'}}};
   assert.equal((await f.post(base+'/creative/config',{version:0,config:cfg})).status,200);
   const draft=forestPlan();
   for(const q of draft.scenes[0].production.shots)q.sequences=q.sequences.filter(s=>['background','character','camera','narration','environment'].includes(s.kind));
@@ -57,7 +57,13 @@ test('approved sequence uses existing local image jobs; target exactly one frame
   const replace=await f.post(base+'/sequences',{...request,replace:true,confirm:true});
   assert.equal(replace.status,202);
   await until(async()=>(await job(f,replace.body.id))?.state==='completed');
-  assert.equal((await f.get(base+'/sequences')).body.assets.find(a=>a.fingerprint===after.fingerprint).candidates.length,2);
+  const versions=(await f.get(base+'/sequences')).body.assets.find(a=>a.fingerprint===after.fingerprint).candidates;
+  assert.equal(versions.length,2);
+  assert.notEqual(versions[0].meta.seed,versions[1].meta.seed);
+  const repeat=await f.post(base+'/sequences',{...request,replace:true,confirm:true,seed:versions[0].meta.seed});
+  assert.equal(repeat.status,202);
+  await until(async()=>(await job(f,repeat.body.id))?.state==='completed');
+  assert.equal((await f.get(base+'/sequences')).body.assets.find(a=>a.fingerprint===after.fingerprint).candidates[0].meta.seed,versions[0].meta.seed);
 });
 
 test('importing a prepared PNG creates a review candidate without invoking ComfyUI or touching the legacy scene picture',async t=>{
@@ -112,4 +118,55 @@ test('selected local dialogue voice is saved, synthesized and reflected in produ
   assert.deepEqual(Buffer.from(bytes),expected.bytes);
   const info=(await f.get(base+'/sequences')).body.audio.find(a=>a.id===sequenceId);
   assert.equal(info.voice,voice);assert.equal(info.hasAudio,true);
+});
+
+test('older frame versions remain pageable, preparable and approvable',async t=>{
+ const f=await app(t),{base,approve}=await project(f);
+ assert.equal((await approve()).status,200);
+ const key=(await f.get(base+'/sequences')).body.assets.find(a=>a.role==='background').fingerprint;
+ const ids=[];
+ for(let i=0;i<11;i++){
+  const data=encodePng({width:32,height:32,rgba:Buffer.alloc(32*32*4,255-i*2)});
+  const r=await fetch(f.url()+'/api'+base+'/sequences/import/'+key,{method:'POST',headers:{'Content-Type':'image/png','X-Wanderer':'1','X-File-Name':'plate.png'},body:data});
+  assert.equal(r.status,201,await r.clone().text());ids.push((await r.json()).id);
+ }
+ const sheet=() => f.get(base+'/sequences').then(r=>r.body.assets.find(a=>a.fingerprint===key));
+ assert.equal((await sheet()).candidateCount,11);assert.equal((await sheet()).candidates.length,8);
+ const history=await f.get(base+'/sequences/history/'+key);
+ assert.equal(history.status,200);assert.ok(history.body.next);
+ const older=await f.get(base+'/sequences/history/'+key+'?before='+history.body.next);
+ assert.equal(older.body.next,null);assert.equal(older.body.items.length,3);
+ const old=older.body.items.at(-1).id;
+ const prep=await f.post(base+'/sequences/prepare',{fingerprint:key,candidateId:old});
+ assert.equal(prep.status,202,JSON.stringify(prep.body));
+ await until(async()=>(await job(f,prep.body.id))?.state==='completed');
+ assert.equal((await f.post(base+'/sequences/approve-frames',{fingerprint:key,candidateId:old})).status,200);
+ const latest=await sheet();
+ assert.equal(latest.binding.original_id,old);
+ assert.ok(latest.candidates.find(c=>c.id===old)?.prepared);
+});
+
+test('failed timed audio jobs retry the saved operation, not a file picker',async t=>{
+ const f=await app(t);
+ let sequenceId;
+ const {base,approve}=await project(f,draft=>{
+  const shot=draft.scenes[0].production.shots[0],narration=shot.sequences.find(s=>s.kind==='narration');
+  sequenceId=narration.id;Object.assign(narration,{kind:'music',description:'Imported music'});
+ });
+ assert.equal((await approve()).status,200);
+ const start=await f.post(base+'/sequences/audio',{sequenceId});assert.equal(start.status,202);
+ await until(async()=>(await job(f,start.body.id))?.state==='failed');
+ const original=await job(f,start.body.id);
+ assert.equal(original.sequenceRetry,true);
+ assert.equal(original.importRetry,false);
+ const retry=await f.post('/jobs/'+start.body.id+'/sequence-retry',{});
+ assert.equal(retry.status,202,JSON.stringify(retry.body));
+ await until(async()=>(await job(f,retry.body.id))?.state==='failed');
+ assert.equal((await job(f,retry.body.id)).name,original.name);
+ const snapshot=(await f.get(base+'/creative')).body;
+ const version=snapshot.version??2+1;
+ const unlocked=await f.post(base+'/creative/unlock',{version});
+ assert.equal(unlocked.status,200,JSON.stringify(unlocked.body));
+ const stale=await f.post('/jobs/'+start.body.id+'/sequence-retry',{});
+ assert.equal(stale.status,409);assert.match(JSON.stringify(stale.body),/Creative Plan has changed/);
 });

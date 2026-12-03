@@ -9,7 +9,7 @@ import type {Sequence} from '../shared/sequences.ts';
 
 type Use={sceneId:string;shotId:string;sequenceId:string;frame:number};
 type Candidate={id:string;alpha:boolean;model:string;meta?:ImageGenResult['meta']&{checkpoint?:string;method?:string;reference?:{asset:string}|null};prepared:{asset_id:string;digest:string;geometry:{w:number;h:number;x:number;y:number;width:number;height:number}}|null};
-type Frame={fingerprint:string;role:string;alpha:boolean;prompt:string;negative:string;uses:Use[];candidates:Candidate[];binding:{asset_id:string;original_id:string}|null};
+type Frame={fingerprint:string;role:string;alpha:boolean;prompt:string;negative:string;uses:Use[];candidateCount:number;candidates:Candidate[];binding:{asset_id:string;original_id:string}|null};
 type Shot={id:string;sceneId:string;localSceneId:string|null;sceneTitle:string;title:string;seconds:number;sequences:Sequence[]};
 type Decision={id:string;sceneId:string;approved:boolean;ready:boolean;reason?:string};
 type Sheet={references:ImageGenRequirement[];referenceCandidates:ImageGenResult[];shots:Shot[];assets:Frame[];summary:{unsupported:number;missing:number;estimatedSeconds:number;estimate:string;exceedsBudget:boolean};budget:number|null;
@@ -116,6 +116,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
   const base='/projects/'+project.id+'/sequences';
   const [sheet,setSheet]=useState<Sheet|null>(null),[error,setError]=useState(''),[status,setStatus]=useState(''),[work,setWork]=useState('');
   const [view,setView]=useState('Visuals'),[tab,setTab]=useState('Asset Requirements');
+  const [history,setHistory]=useState<Record<string,{items:Candidate[];next:number|null}>>({});
   const [scene,setScene]=useState(''),[shot,setShot]=useState(''),[sequence,setSequence]=useState('');
   const [preview,setPreview]=useState<Preview|null>(null),[upload,setUpload]=useState<{done:number;total:number}|null>(null);
   const sceneIds=new Set(scenes.map(s=>s.id));
@@ -128,7 +129,15 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
     request<Sheet>(base).then(x=>{if(live)setSheet(x);}).catch(e=>{if(live)setError(e.message);});
     return ()=>{live=false;};
   },[base,jobsKey]);
-  const reload=async()=>setSheet(await request<Sheet>(base));
+  const reload=async()=>{setSheet(await request<Sheet>(base));setHistory({});};
+  async function moreVersions(row:Frame){
+    setWork('Loading artwork versions');setError('');
+    try{
+      const prior=history[row.fingerprint];
+      const page=await request<{items:Candidate[];next:number|null}>(base+'/history/'+row.fingerprint+(prior?.next?'?before='+prior.next:''));
+      setHistory(v=>({...v,[row.fingerprint]:{items:[...(prior?.items??[]),...page.items],next:page.next}}));
+    }catch(e){setError((e as Error).message);}finally{setWork('');}
+  }
   const busy=!!work||!!active||!online;
   const scope:Scope={...(scene?{sceneId:scene}:{}),...(shot?{shotId:shot}:{}),...(sequence?{sequenceId:sequence}:{})};
   const scopedShots=sheet?.shots.filter(s=>(!scene||s.sceneId===scene)&&(!shot||s.id===shot))??[];
@@ -219,11 +228,14 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
           <div className="sequence-gallery">{rows.map(row=>{
             const use=row.uses.find(u=>(!scene||u.sceneId===scene)&&(!shot||u.shotId===shot)&&(!sequence||u.sequenceId===sequence))!;
             const name=scopedShots.find(q=>q.id===use.shotId)?.sequences.find(s=>s.id===use.sequenceId)?.name??row.role;
+            const older=history[row.fingerprint];
+            const candidates=[...new Map([...(older?.items??[]),...row.candidates].map(c=>[c.id,c])).values()];
             return <details key={row.fingerprint}><summary>{name} · frame {use.frame+1} · {row.binding?'Approved':row.candidates.length?'Candidate':'Missing'}</summary>
               <p>{row.prompt}</p><small>{row.negative}</small>
               <ImagePromptInspector base={base} scope={use} assets={assets.filter(a=>!!a.scene_id&&sceneIds.has(a.scene_id)&&['image/png','image/jpeg','image/webp'].includes(a.mime))} references={sheet.references} busy={busy} onGenerate={options=>generate({...use,...options},1,!!row.candidates.length)}/>
 
-              {row.candidates.map(c=><div key={c.id} className="form">
+              {candidates.map(c=><div key={c.id} className="form">
+                {c.id===row.binding?.original_id&&<strong>Currently approved</strong>}
                 <img loading="lazy" src={media(c.prepared?.asset_id??c.id)} alt={name+' frame '+(use.frame+1)}/>
                 {c.meta&&<><small>{c.meta.checkpoint??c.model} · {c.meta.method??'import'} · seed {c.meta.seed} · reference {c.meta.reference?.asset??'none'}</small>{c.meta.flags?.map((f,i)=><small className="warn-text" key={i}>{f}</small>)}</>}
 
@@ -231,6 +243,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
                   <div className="inline"><button type="button" disabled={busy} onClick={()=>void act('Preparing selected frame','/prepare',{fingerprint:row.fingerprint,candidateId:c.id})}>Prepare this candidate</button>
                     {row.alpha&&<button type="button" disabled={busy} onClick={()=>void act('Segmenting selected frame','/prepare',{fingerprint:row.fingerprint,candidateId:c.id,segment:true})}>Remove complex background (local model)</button>}</div>}
               </div>)}
+              {candidates.length<row.candidateCount&&(!older||older.next!==null)&&<button type="button" disabled={busy} onClick={()=>void moreVersions(row)}>Load older versions ({candidates.length} of {row.candidateCount} shown)</button>}
               <label>Import prepared PNG<input type="file" accept="image/png,.png" disabled={busy||!!upload} onChange={async e=>{
                 const file=e.target.files?.[0];if(!file)return;
                 setWork('Importing prepared frame');setError('');
@@ -253,6 +266,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
                 </form>
               </details>}
               <button type="button" disabled={busy} onClick={()=>generate({...use,frame:use.frame},1,!!row.candidates.length)}>Generate {row.candidates.length?'new candidate':'this frame'}</button>
+              {Number.isInteger(row.candidates[0]?.meta?.seed)&&<button type="button" disabled={busy} onClick={()=>generate({...use,frame:use.frame,seed:row.candidates[0]?.meta?.seed},1,true)}>Reuse previous seed</button>}
             </details>;
           })}</div>
         </details>}

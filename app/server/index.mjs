@@ -109,6 +109,9 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
   const requirements=createRequirements({store,publish,artwork});
   const imagegen=createImageGen({store,media,publish,lock:heavyLock,requirements,exporter,clientOptions:imagegenClient});
   sequences=createSequenceProduction({store,creative,imagegen,publish,media,lock:heavyLock,exporter});
+  store.exec(`CREATE TABLE IF NOT EXISTS scene_import_jobs(job_id TEXT PRIMARY KEY REFERENCES jobs(id));
+    INSERT OR IGNORE INTO scene_import_jobs SELECT id FROM jobs WHERE stage IN ('Receiving file','Saving asset','Import failed','Import cancelled','Import interrupted')
+      AND id NOT IN (SELECT job_id FROM sound_jobs);`);
   const getJob = id => get('SELECT * FROM jobs WHERE id=?',id);
   const bootstrap = () => {
     const {jobs,notices,unread,...creativeState}=creative.stats();
@@ -120,7 +123,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     projects: all('SELECT * FROM projects ORDER BY updated DESC'),
     scenes: timeline.allScenes(),
     assets: all('SELECT * FROM assets ORDER BY created DESC'),
-    jobs: [...jobs,...exp.jobs,...all('SELECT * FROM jobs ORDER BY created DESC LIMIT 150').map(j=>({...j,localArtwork:artIds.has(j.id)||soundIds.has(j.id)||genIds.has(j.id)}))].sort((a,b)=>b.created-a.created),
+    jobs: [...jobs,...exp.jobs,...all('SELECT j.*,r.kind AS sequence_operation,i.job_id AS scene_import FROM jobs j LEFT JOIN sequence_job_requests r ON r.job_id=j.id LEFT JOIN scene_import_jobs i ON i.job_id=j.id ORDER BY j.created DESC LIMIT 150').map(j=>({...j,sequenceRetry:!!j.sequence_operation,importRetry:!!j.scene_import,localArtwork:artIds.has(j.id)||soundIds.has(j.id)||genIds.has(j.id)}))].sort((a,b)=>b.created-a.created),
     notices: [...notices,...exp.notices,...all('SELECT * FROM notices ORDER BY created DESC LIMIT 100')].sort((a,b)=>b.created-a.created),
     unread: unread+exp.unread+get('SELECT count(*) AS count FROM notices WHERE seen=0').count,
   });};
@@ -145,7 +148,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     if (retry&&(slot||frame))throw new Fault(400,'Retry an audio upload from the selected track.');
     if (retry) {
       const previous = expect(getJob(retry),'Job');
-      if (previous.scene_id!==scene.id || !['failed','cancelled','interrupted'].includes(previous.state) || previous.name!==name)
+      if (previous.scene_id!==scene.id || !['failed','cancelled','interrupted'].includes(previous.state) || !get('SELECT job_id FROM scene_import_jobs WHERE job_id=?',retry) || previous.name!==name)
         throw new Fault(409,'Retry requires the original file for this scene.');
       job=retry;
       run("UPDATE jobs SET state='running',stage='Receiving file',done=0,total=?,created=?,updated=?,detail=NULL WHERE id=?",size,Date.now(),Date.now(),job);
@@ -153,6 +156,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       tx(()=>{
         run('INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?,?,?)',job,scene.id,name,'running','Receiving file',0,size,Date.now(),Date.now(),null);
         if(slot)run('INSERT INTO sound_jobs VALUES (?)',job);
+        else if(!frame)run('INSERT INTO scene_import_jobs VALUES (?)',job);
       });
     }
     const active = { cancelled:false, req };
@@ -335,6 +339,8 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     }
     const seqImport=idRoute('projects','/sequences/import/([0-9a-f]{32})').exec(p);
     if(method==='POST'&&seqImport)return receive(req,res,sequences.frameDestination(seqImport[1],seqImport[2]),url,null,seqImport[2]);
+    const seqHistory=idRoute('projects','/sequences/history/([0-9a-f]{32})').exec(p);
+    if(method==='GET'&&seqHistory)return reply(res,200,sequences.candidateHistory(seqHistory[1],seqHistory[2],url.searchParams.get('before')));
     const seqRoute=idRoute('projects','/sequences').exec(p);
     if(method==='GET'&&seqRoute)return reply(res,200,sequences.inspect(seqRoute[1]));
     if(method==='POST'&&seqRoute)return reply(res,202,await sequences.generate(seqRoute[1],await jsonBody(req)));
@@ -444,6 +450,8 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     }
     match=idRoute('imagegen/results','/(use|unuse|discard|remove-background)').exec(p);
     if(method==='POST'&&match)return reply(res,200,match[2]==='use'?imagegen.use(match[1]):match[2]==='unuse'?imagegen.unuse(match[1]):match[2]==='discard'?imagegen.discard(match[1]):await imagegen.removeBackground(match[1]));
+    match=idRoute('jobs','/sequence-retry').exec(p);
+    if(method==='POST'&&match)return reply(res,202,await sequences.retryJob(match[1]));
     match=idRoute('jobs','/creative-retry').exec(p);
     if(method==='POST'&&match)return reply(res,202,await creative.retry(match[1],await jsonBody(req)));
     match=idRoute('jobs','/cancel').exec(p);
@@ -493,15 +501,15 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       server.once('error',fail);
       server.listen(port,'127.0.0.1',()=>{server.removeListener('error',fail);addr=server.address();ok();});
     });
-    heavyLock.releaseKind('sequence-landmarks');
+    for(const kind of ['sequence-landmarks','sequence-audio','sequence-prepare','model-management'])heavyLock.releaseKind(kind);
     tx(() => {
       // Image-generation jobs are recovered by their own engine, which can reattach to ComfyUI.
-      for (const job of all("SELECT id,name FROM jobs WHERE state='running' AND id NOT IN (SELECT job_id FROM imagegen_jobs)")) {
-        const landmark=job.name==='Analyze sequence landmarks';
-        const detail=landmark?'Landmark analysis was interrupted. Earlier analysis was kept. Run the analysis again for the current frames.':
-          'Wanderer stopped before the file was saved. Select the same file to retry this import.';
+      for (const job of all("SELECT j.id,j.name,r.kind AS sequence_operation,i.job_id AS scene_import FROM jobs j LEFT JOIN sequence_job_requests r ON r.job_id=j.id LEFT JOIN scene_import_jobs i ON i.job_id=j.id WHERE j.state='running' AND j.id NOT IN (SELECT job_id FROM imagegen_jobs)")) {
+        const detail=job.sequence_operation?'Wanderer stopped during this sequence operation. Completed work was kept; retry the saved operation.':
+          job.scene_import?'Wanderer stopped before the file was saved. Select the same file to retry this import.':
+          'Wanderer stopped during this operation. Open the affected workspace to start it again.';
         run("UPDATE jobs SET state='interrupted', stage='Interrupted', detail=?, updated=? WHERE id=?",detail,Date.now(),job.id);
-        notice(job.id,landmark?'Landmark analysis interrupted':'Import interrupted',detail);
+        notice(job.id,job.scene_import?'Import interrupted':'Local operation interrupted',detail);
       }
     });
     // Orphans can remain if the process died between file staging/rename and the SQLite commit.

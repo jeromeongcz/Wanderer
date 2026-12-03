@@ -32,7 +32,8 @@ export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSe
           const pose=s.method==='frames'?states[Math.floor(i*states.length/count)]??'':'';
           const legacyPrompt=compact(subject?.name,subject?.description,Object.entries(spec?.fields??{}).sort().map(([k,v])=>k+': '+v).join('; '),visualStyle,s.perspective,s.description,s.action,s.positive,pose,s.alpha?'Isolated complete subject with clean silhouette, for a transparent layer':'',s.continuity?'Continuity: '+s.continuity:'');
           const legacyNegative=compact(style['Negative prompt'],s.negative,'illegible text, inconsistent costume, distorted anatomy');
-          const refs=[...new Set([...(spec?.referenceIds??[]),...(draft.artDirection?.referenceIds??[])])];
+          const identityRefs=[...new Set(spec?.referenceIds??[])],styleRefs=[...new Set(draft.artDirection?.referenceIds??[])].filter(x=>!identityRefs.includes(x));
+          const refs=[...identityRefs,...styleRefs];
           // Never let an arbitrary reuse label override changed content, framing/perspective or identity.
           const legacyFingerprint=id([s.reuseKey||s.id,s.kind,s.subjectId,s.perspective,s.alpha,s.method,format,legacyPrompt,legacyNegative,refs,i,count]);
           const visual=migrateVisualConfig(config??{style:'Illustrated'},draft.artDirection?.fields), kind=['character','expression','face','mouth'].includes(s.kind)?'character':s.kind==='object'?'object':'background';
@@ -47,7 +48,7 @@ export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSe
             preservedFingerprints.has(previousFingerprint)?previousFingerprint:preservedFingerprints.has(legacyFingerprint)?legacyFingerprint:config?currentFingerprint:legacyFingerprint;
           const existing=assets.get(fingerprint);
           if(existing)existing.uses.push({...use,frame:i});
-          else assets.set(fingerprint,{fingerprint,role:s.kind,alpha:s.alpha,prompt,negative,refs,subjectId:s.subjectId,subjectName:subject?.name??'',frame:i,change:compact(s.action,pose),sequenceId:s.id,duration:durations?.[i]??null,compiler:config?compiled.compiler:null,assetId:approved.get(fingerprint)??null,uses:[{...use,frame:i}]});
+          else assets.set(fingerprint,{fingerprint,role:s.kind,alpha:s.alpha,prompt,negative,refs,identityRefs,styleRefs,subjectId:s.subjectId,subjectName:subject?.name??'',frame:i,change:compact(s.action,pose),sequenceId:s.id,duration:durations?.[i]??null,compiler:config?compiled.compiler:null,assetId:approved.get(fingerprint)??null,uses:[{...use,frame:i}]});
           row.assets.push(fingerprint);
         }
       }

@@ -962,3 +962,13 @@ Unverified requirements remain open. Do not interpret this initial audit as comp
 - The image queue can condition supported consecutive frames on preceding candidates, including after partial generation; it does not approve those candidates. A failed upstream frame stops its dependents.
 - Fixed voice selection propagation, Flite trailing-silence handling, preview buffering and playback feedback, and stale workflow navigation controls.
 - Do not mark any phase complete based on this pass. Browser, queue and compatibility verification and remaining implementation are in progress.
+
+### Second stabilization pass (in progress)
+
+- Explicitly enabled consistency now blocks direct sequence generation until an approved identity reference is available. A one-frame bypass is explicit and recorded. Global art references remain separate from identity conditioning.
+- Artwork history is paged. An approved candidate is still visible after it leaves the newest eight, and an older version can be prepared and approved without re-generation.
+- Generating an alternative uses a new seed by default; reusing a seed is available deliberately. Inspector shows the resolved sampler and scheduler.
+- New preparation, timed audio and landmark jobs save their operation and plan version for retry. Older unknown jobs no longer offer a generic upload retry. The new tables for saved sequence requests and import-job markers are additive.
+- Linux builds and the existing browser suite have passed; see the pull request for the latest exact run results. The existing suite is not an exhaustive audit of every button or a live production benchmark.
+
+Remaining work includes identity-revision tracking, complete script-to-audio synchronization and version review, generation-job retry routing, the full button audit, sequence-based multitrack composition, and live cinematic acceptance. Do not mark any remaining verification complete from mock results.

@@ -53,7 +53,7 @@ async function harness(t,{nodes=true,style='Photorealistic',quality='Draft',gene
  const sequences=createSequenceProduction({store,creative,imagegen,publish,media,lock});
  t.after(async()=>{await imagegen.close();await sequences.close();await artwork.close();await creative.close();store.close();await rm(dir,{recursive:true,force:true});});
  const id='v2-project';store.run('INSERT INTO projects (id,title,format,kind,premise,updated) VALUES (?,?,?,?,?,?)',id,'Forest','9:16','Folklore','A forest',Date.now());
- const config={...configDefault,quality,duration:8,renderingStyle:style,generation,details:{research:'disabled',fields:{'Production plan format':'Sequences'}}};
+ const config={...configDefault,quality,duration:8,renderingStyle:style,generation:{characterConsistency:false,environmentConsistency:false,...generation},details:{research:'disabled',fields:{'Production plan format':'Sequences'}}};
  creative.saveConfig(id,{version:0,config});
  const draft=forestPlan();for(const q of draft.scenes[0].production.shots)q.sequences=q.sequences.filter(s=>['background','character','camera','environment'].includes(s.kind));
  modify(draft);
@@ -119,7 +119,7 @@ test('integrated dispatch uses project quality/style, saves immutable routing, p
  const report=h.sequences.inspect(h.id),a=report.assets.find(a=>a.role==='character'),scope=a.uses[0];
  const inspect=await h.sequences.inspectGeneration(h.id,scope),item=inspect.items[0];
  assert.equal(item.model,'sdxl');assert.equal(item.width,648);assert.equal(item.steps,28);assert.equal(item.seed,stableSeed(a.fingerprint));
- assert.ok(item.warnings.some(w=>/No approved/.test(w)));
+ assert.equal(item.reference,null);
  const started=await h.sequences.generate(h.id,scope);await wait(()=>h.job(started.id).state!=='running');
  assert.equal(h.job(started.id).state,'completed',h.job(started.id).detail);assert.equal(h.submissions.length,2);
  const result=h.imagegen.results()[0];assert.equal(result.meta.checkpoint,'sd_xl_base_1.0.safetensors');assert.equal(result.meta.renderingStyle,'Photorealistic');assert.equal(result.meta.method,'text-to-image');
@@ -129,7 +129,7 @@ test('integrated dispatch uses project quality/style, saves immutable routing, p
  assert.equal(h.lock.holder(),null);
 });
 test('production resolves reference prerequisites, versions and shared physical identities before scene generation',async t=>{
- const h=await harness(t);const started=await h.sequences.productionAssets(h.id,{confirm:true});
+ const h=await harness(t,{generation:{characterConsistency:true,environmentConsistency:true}});const started=await h.sequences.productionAssets(h.id,{confirm:true});
  assert.equal(started.references,true);await wait(()=>h.job(started.id).state!=='running');
  const pending=await h.sequences.productionAssets(h.id,{confirm:true});assert.equal(pending.awaitingApproval,true);
  for(const r of h.requirements.list()){
@@ -145,7 +145,7 @@ test('production resolves reference prerequisites, versions and shared physical 
  const flow=h.submissions.at(-1).prompt;assert.equal(flow[11].class_type,'IPAdapterAdvanced');
 });
 test('required conditioning fails before dispatch and paid/provider calls never occur',async t=>{
- const h=await harness(t,{nodes:false});h.requirements.sync(h.id);
+ const h=await harness(t,{nodes:false,generation:{characterConsistency:true,environmentConsistency:true}});h.requirements.sync(h.id);
  const r=h.requirements.list().find(r=>r.kind==='character'),scene=h.store.get('SELECT id FROM scenes WHERE project_id=?',h.id).id,asset='ref-local';
  await writeFile(join(h.media,asset),image());h.store.run('INSERT INTO assets VALUES (?,?,?,?,?,?)',asset,scene,'reference.png','image/png',100,Date.now());
  const entry=await h.artwork.promote(asset,{title:'Reference',role:'Character',license:'Fixture',tags:[],parent:null});h.artwork.approve(entry.id);h.store.run('UPDATE asset_requirements SET chosen_asset_id=?,library_id=? WHERE id=?',asset,entry.id,r.id);
@@ -180,7 +180,7 @@ test('cancel and duplicate prevention share the render lock and preserve complet
 });
 
 test('reference and style conditioning are independently chained and rejected when the node lacks style transfer',async t=>{
- const h=await harness(t);h.requirements.sync(h.id);const ready=await h.sequences.productionAssets(h.id,{confirm:true});await wait(()=>h.job(ready.id).state!=='running');
+ const h=await harness(t,{generation:{characterConsistency:true,environmentConsistency:true}});h.requirements.sync(h.id);const ready=await h.sequences.productionAssets(h.id,{confirm:true});await wait(()=>h.job(ready.id).state!=='running');
  for(const r of h.requirements.list()){const c=h.imagegen.results().find(x=>x.requirement_id===r.id);if(c)await h.requirements.approve(r.id,{resultId:c.id});}
  const refs=h.requirements.list(),a=h.sequences.inspect(h.id).assets.find(a=>a.role==='character');
  await assert.rejects(h.sequences.inspectGeneration(h.id,{...a.uses[0],styleReferenceId:refs[0].library_id}),/style transfer/);
@@ -258,4 +258,31 @@ test('failed frame pauses its dependent frames without burning more image genera
  const recovered=await h.sequences.generate(h.id,{sequenceId,confirm:true});
  await wait(()=>h.job(recovered.id).state!=='running');assert.equal(h.job(recovered.id).state,'completed');
  assert.equal(h.submissions.length,5);
+});
+
+test('legacy atmosphere does not silently become an explicit illustration preference',()=>{
+ const legacy={...configDefault,style:'Dark folklore'};
+ delete legacy.renderingStyle;
+ const saved=settingsInput(legacy);
+ assert.equal(saved.visualTheme,'Dark folklore');
+ assert.equal(saved.renderingStyle,undefined);
+ assert.equal(migrateVisualConfig(saved).requiresStyleConfirmation,true);
+ assert.equal(migrateVisualConfig(saved,{'Art style':'Photorealistic horror'}).renderingStyle,'Photorealistic');
+ assert.equal(migrateVisualConfig(saved,{'Art style':'Photorealistic horror'}).requiresStyleConfirmation,false);
+ assert.equal(migrateVisualConfig(saved,{'Art style':'Not anime'}).requiresStyleConfirmation,true);
+ assert.equal(migrateVisualConfig({...saved,renderingStyle:'Illustrated'},{'Art style':'Photorealistic horror'}).renderingStyle,'Illustrated');
+});
+
+test('enabled identity consistency blocks direct generation and allows only an explicit one-frame bypass',async t=>{
+ const h=await harness(t,{generation:{characterConsistency:true}});
+ const asset=h.sequences.inspect(h.id).assets.find(a=>a.role==='character');
+ const {sequenceId,frame}=asset.uses[0];
+ const inspected=await h.sequences.inspectGeneration(h.id,{sequenceId,frame});
+ assert.match(inspected.items[0].warnings.join(' '),/cannot generate yet/);
+ await assert.rejects(h.sequences.generate(h.id,{sequenceId,frame}),/Approve a compatible/);
+ await assert.rejects(h.sequences.generate(h.id,{sequenceId,confirm:true,bypassConsistency:true}),/Approve a compatible/);
+ assert.equal(h.submissions.length,0);
+ const start=await h.sequences.generate(h.id,{sequenceId,frame,bypassConsistency:true});
+ await wait(()=>h.job(start.id).state!=='running');assert.equal(h.job(start.id).state,'completed');
+ assert.match(h.imagegen.results()[0].meta.flags.join(' '),/Explicit one-frame bypass/);
 });

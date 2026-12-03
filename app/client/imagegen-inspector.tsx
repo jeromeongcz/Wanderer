@@ -2,16 +2,18 @@ import {useState} from 'react';
 import {request} from './api.ts';
 import {Progress} from './progress.tsx';
 import type {Asset,ImageGenRequirement} from '../shared/model.ts';
-export type CompiledImage={positive:string;negative:string;seed:number;width:number;height:number;checkpoint:string;method:string;denoise:number;reference:{asset:string;libraryId?:string}|null;source:{asset:string;mask?:string}|null;warnings:string[];routing:string;steps:number;cfg:number};
+export type CompiledImage={positive:string;negative:string;seed:number;width:number;height:number;checkpoint:string;method:string;denoise:number;reference:{asset:string;libraryId?:string}|null;source:{asset:string;mask?:string}|null;warnings:string[];routing:string;steps:number;cfg:number;sampler:string;scheduler:string};
 export function ImagePromptInspector({base,scope,assets,references,busy,onGenerate}:{base:string;scope:Record<string,unknown>;assets:Asset[];references:ImageGenRequirement[];busy:boolean;onGenerate:(options:Record<string,unknown>)=>void}){
  const [item,setItem]=useState<CompiledImage|null>(null),[options,setOptions]=useState<Record<string,unknown>>({}),[work,setWork]=useState(false),[error,setError]=useState('');
  async function inspect(){setWork(true);setError('');try{const result=await request<{items:CompiledImage[]}>(base+'/inspect-generation',{...scope,...options});setItem(result.items[0]??null);}catch(e){setError((e as Error).message);}finally{setWork(false);}}
- const field=(key:string,value:unknown)=>setOptions(v=>({...v,[key]:value}));
+ const field=(key:string,value:unknown)=>setOptions(v=>{
+   const next={...v,[key]:value};if(value==='')delete next[key];return next;
+ });
  return <details className="form"><summary>Prompt inspector and targeted correction</summary>
   <button type="button" disabled={busy||work} onClick={()=>void inspect()}>Inspect final generation request</button>
   {work&&<Progress label="Compiling and checking installed capabilities"/>}
   {item&&<div className="form">
-    <p>{item.checkpoint} · {item.method} · {item.width}×{item.height} · {item.steps} steps · CFG {item.cfg}</p>
+    <p>{item.checkpoint} · {item.method} · {item.width}×{item.height} · {item.steps} steps · CFG {item.cfg} · {item.sampler} / {item.scheduler}</p>
     <small>{item.routing}. Reference: {item.reference?.asset??'none'}. Source: {item.source?.asset??'none'}. Compiler uses no AI calls.</small>
     {item.warnings.map((w,i)=><small className="warn-text" key={i}>{w}</small>)}
     <label>Positive prompt<textarea rows={4} maxLength={4000} value={String(options.positive??item.positive)} onChange={e=>field('positive',e.target.value)}/></label>
@@ -19,6 +21,7 @@ export function ImagePromptInspector({base,scope,assets,references,busy,onGenera
     <label>Checkpoint override<input value={String(options.checkpoint??item.checkpoint)} onChange={e=>field('checkpoint',e.target.value)}/></label>
     <label>Seed<input type="number" min={0} max={4294967295} value={Number(options.seed??item.seed)} onChange={e=>field('seed',Number(e.target.value))}/></label>
     <label>Approved reference<select value={String(options.referenceId??item.reference?.libraryId??'')} onChange={e=>field('referenceId',e.target.value)}><option value="">Automatic</option>{references.filter(r=>r.library_id).map(r=><option key={r.id} value={r.library_id!}>{r.name}</option>)}</select></label>
+    <label><input type="checkbox" checked={options.bypassConsistency===true} onChange={e=>field('bypassConsistency',e.target.checked)}/> Allow this frame only without its required identity reference</label>
     <label>Separate approved style reference<select value={String(options.styleReferenceId??'')} onChange={e=>field('styleReferenceId',e.target.value)}><option value="">None</option>{references.filter(r=>r.library_id).map(r=><option key={r.id} value={r.library_id!}>{r.name}</option>)}</select></label>
     <label>Source image for small changes or inpainting<select value={String(options.sourceId??'')} onChange={e=>field('sourceId',e.target.value)}><option value="">Automatic accepted preceding frame</option>{assets.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
     <label>Correction mask (PNG, transparent pixels mark region)<select value={String(options.maskId??'')} onChange={e=>field('maskId',e.target.value)}><option value="">No regional correction</option>{assets.filter(a=>a.mime==='image/png').map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>

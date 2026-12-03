@@ -132,13 +132,14 @@ function JobRow({job,scene,project,open,full,cancel,retry,manage}:{job:Job;scene
       {full&&job.nativeExport&&['queued','paused'].includes(job.state)&&<div className="inline">
         <button className="subtle" onClick={()=>manage(job.state==='queued'?'pause':'resume')}>{job.state==='queued'?'Pause before render':'Resume export'}</button>
         <button className="subtle" onClick={()=>manage('priority')}>Cycle priority ({job.priority??0})</button></div>}
+      {full&&job.sequenceRetry&&(['failed','interrupted','cancelled'].includes(job.state)||job.state==='completed'&&!!job.detail)&&<button className="subtle" onClick={()=>manage('sequence-retry')}>Retry saved sequence operation</button>}
       {full&&job.creativeRetry&&<button className="subtle" onClick={()=>manage('creative-retry')}>Retry creative request</button>}
       {full&&job.nativeExport&&!!job.saved_plan&&['failed','interrupted','cancelled'].includes(job.state)&&
         <button className="subtle" onClick={()=>manage('retry')}>Retry saved export</button>}
       {full&&open&&<button className="text-button" onClick={open}>{job.route?'Open project':'Open scene'} <ChevronRight size={14}/></button>}
     </div>
     {(['queued','paused','running'].includes(job.state))?<button className="subtle" onClick={cancel}>Cancel</button>:
-      full&&!job.route&&!job.localArtwork&&['failed','interrupted','cancelled'].includes(job.state)?<button className="subtle" onClick={retry}>Retry</button>:null}
+      full&&job.importRetry&&['failed','cancelled','interrupted'].includes(job.state)?<button className="subtle" onClick={retry}>Choose original file to retry</button>:null}
   </li>;
 }
 
@@ -277,7 +278,7 @@ export function Studio() {
       return <JobRow key={j.id} job={j} scene={s} project={p} full={full} open={p?()=>open(p):s?()=>openScene(s):undefined}
         cancel={()=>void action('Cancelling job',()=>request('/jobs/'+j.id+'/cancel',{}))}
         retry={()=>choose(s,j.id)}
-        manage={op=>{if(op==='creative-retry'){setDialog(null);setCreativeRetry(j);}else void action('Updating export queue',()=>request('/jobs/'+j.id+'/native',{action:op}));}}/>;
+        manage={op=>{if(op==='creative-retry'){setDialog(null);setCreativeRetry(j);}else if(op==='sequence-retry'){void action('Retrying saved sequence operation',()=>request('/jobs/'+j.id+'/sequence-retry',{}));}else void action('Updating export queue',()=>request('/jobs/'+j.id+'/native',{action:op}));}}/>;
     })}</ul>;
   }
 
