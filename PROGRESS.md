@@ -144,3 +144,7 @@ Linux CI passed 131/131 tests, build and typecheck, then reported document width
 `../ci-failed-second.log` confirms the header checks and all 131 unit tests passed; Linux then failed the 390px no-overflow assertion with Motion Editor open (previously `tests/browser.mjs:265`). Inspected the React structure and scoped the CSS correction to Visuals tabs and Motion Editor: shrinkable single-column grid tracks, a shrinkable canvas wrapper and timeline input, bounded form controls, and wrapping subject chips. No global overflow clipping. Existing width assertions retain their conditions and now report viewport/document widths plus overflowing element classes, actual bounds, client/scroll widths and parent classes for immediate CI triage.
 
 The updated Chrome suite passed on macOS, including the 320px header and 390px Motion Editor checks. JavaScript syntax and diff validation passed. Linux CI reran the suite on the updated branch.
+
+## Image Generation V2 stabilization
+
+See [the stabilization roadmap](ROADMAP-STABILITY-V2.md) for scope and verification evidence. Work starts from the merged PR #23 tree at `faab2ca`, on `fix/image-generation-v2-stability`. Live M1/ComfyUI benchmarks are not yet verified.
