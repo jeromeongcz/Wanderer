@@ -1,3 +1,4 @@
+import type {RenderingStyle,GenerationPreferences} from './image-generation-v2.ts';
 import type { BriefDetails, DirectionFields, Identity, PlanHistory, PlanScene, Prop, VisualSpec } from './creative-v2.ts';
 export type Provider='Codex'|'Claude Code'|'OpenRouter Free';
 export type Route={provider:Provider;model:string;reasoning:string};
@@ -5,7 +6,7 @@ export type Routes={default:Route|null;overrides:Record<string,Route>};
 export type ModelOption={id:string;label:string;reasoning:string[]};
 export type Source={id:string;title:string;url:string;excerpt:string;verified:boolean};
 export type CreativeConfig={genre:string[];style:string;duration:number;language:string;quality:string;
-  mode:string;dialogue:boolean;captions:boolean;sceneCount:number;shotsPerScene?:number;sources:Source[];details?:BriefDetails};
+  visualTheme?:string;renderingStyle?:RenderingStyle;generation?:GenerationPreferences;mode:string;dialogue:boolean;captions:boolean;sceneCount:number;shotsPerScene?:number;sources:Source[];details?:BriefDetails};
 export type Profile={name:string;description:string;identity?:Identity};
 export type Shot={title:string;seconds:number;beat:string;narration:string;dialogue:{speaker:string;line:string}[];
   characters:string[];environment:string;shot:string;art:string;motion:string;transition:string;audio:string;sourceIds:string[];production?:PlanScene};

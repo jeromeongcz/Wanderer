@@ -1,0 +1,97 @@
+{
+  "fixture": "Mara / Lola 30-second horror",
+  "seconds": 30,
+  "imageRequirements": 34,
+  "uses": 38,
+  "reuseRate": 0.10526315789473684,
+  "compileMilliseconds": 10.73970799999995,
+  "processPeakRssBytes": 108658688,
+  "providerCalls": 0,
+  "imageInferenceCalls": 0,
+  "scenarios": [
+    {
+      "id": "B01",
+      "scenario": "Photorealistic Mara reference",
+      "automated": "Fixture and deterministic compilation only",
+      "hardwareGeneration": "Not run",
+      "humanQuality": "Not reviewed"
+    },
+    {
+      "id": "B02",
+      "scenario": "Photorealistic Lola reference",
+      "automated": "Fixture and deterministic compilation only",
+      "hardwareGeneration": "Not run",
+      "humanQuality": "Not reviewed"
+    },
+    {
+      "id": "B03",
+      "scenario": "Bamboo house continuity",
+      "automated": "Fixture and deterministic compilation only",
+      "hardwareGeneration": "Not run",
+      "humanQuality": "Not reviewed"
+    },
+    {
+      "id": "B04",
+      "scenario": "Mara looks up at 1.5 seconds, turns at 3.5 seconds",
+      "automated": "Fixture and deterministic compilation only",
+      "hardwareGeneration": "Not run",
+      "humanQuality": "Not reviewed"
+    },
+    {
+      "id": "B05",
+      "scenario": "Lola looks toward the roof",
+      "automated": "Fixture and deterministic compilation only",
+      "hardwareGeneration": "Not run",
+      "humanQuality": "Not reviewed"
+    },
+    {
+      "id": "B06",
+      "scenario": "Walking sequence",
+      "automated": "Fixture and deterministic compilation only",
+      "hardwareGeneration": "Not run",
+      "humanQuality": "Not reviewed"
+    },
+    {
+      "id": "B07",
+      "scenario": "Wide to close-up",
+      "automated": "Fixture and deterministic compilation only",
+      "hardwareGeneration": "Not run",
+      "humanQuality": "Not reviewed"
+    },
+    {
+      "id": "B08",
+      "scenario": "Two-character dialogue",
+      "automated": "Fixture and deterministic compilation only",
+      "hardwareGeneration": "Not run",
+      "humanQuality": "Not reviewed"
+    },
+    {
+      "id": "B09",
+      "scenario": "Duplicate shares Lola identity",
+      "automated": "Fixture and deterministic compilation only",
+      "hardwareGeneration": "Not run",
+      "humanQuality": "Not reviewed"
+    },
+    {
+      "id": "B10",
+      "scenario": "Complete 30-second horror film",
+      "automated": "Fixture and deterministic compilation only",
+      "hardwareGeneration": "Not run",
+      "humanQuality": "Not reviewed"
+    }
+  ],
+  "nativeSmoke": {
+    "status": "blocked",
+    "compiledSeconds": 3,
+    "compiledFrames": 72,
+    "requestedResolution": [
+      720,
+      1280
+    ],
+    "renderer": "native HyperFrames 0.10.4",
+    "failedPhase": "file_server / Starting frame capture",
+    "reason": "listen EPERM: operation not permitted 127.0.0.1",
+    "outputMp4": null
+  },
+  "measurementNotes": "Compilation is deterministic CPU work; peak RSS is the benchmark process including diagnostic raster fixture preparation, not ComfyUI/MPS model memory. No image inference was performed."
+}

@@ -1,0 +1,48 @@
+import {useState} from 'react';
+import {request} from './api.ts';
+import {Progress} from './progress.tsx';
+import type {Asset,ImageGenRequirement} from '../shared/model.ts';
+export type CompiledImage={positive:string;negative:string;seed:number;width:number;height:number;checkpoint:string;method:string;denoise:number;reference:{asset:string;libraryId?:string}|null;source:{asset:string;mask?:string}|null;warnings:string[];routing:string;steps:number;cfg:number};
+export function ImagePromptInspector({base,scope,assets,references,busy,onGenerate}:{base:string;scope:Record<string,unknown>;assets:Asset[];references:ImageGenRequirement[];busy:boolean;onGenerate:(options:Record<string,unknown>)=>void}){
+ const [item,setItem]=useState<CompiledImage|null>(null),[options,setOptions]=useState<Record<string,unknown>>({}),[work,setWork]=useState(false),[error,setError]=useState('');
+ async function inspect(){setWork(true);setError('');try{const result=await request<{items:CompiledImage[]}>(base+'/inspect-generation',{...scope,...options});setItem(result.items[0]??null);}catch(e){setError((e as Error).message);}finally{setWork(false);}}
+ const field=(key:string,value:unknown)=>setOptions(v=>({...v,[key]:value}));
+ return <details className="form"><summary>Prompt inspector and targeted correction</summary>
+  <button type="button" disabled={busy||work} onClick={()=>void inspect()}>Inspect final generation request</button>
+  {work&&<Progress label="Compiling and checking installed capabilities"/>}
+  {item&&<div className="form">
+    <p>{item.checkpoint} · {item.method} · {item.width}×{item.height} · {item.steps} steps · CFG {item.cfg}</p>
+    <small>{item.routing}. Reference: {item.reference?.asset??'none'}. Source: {item.source?.asset??'none'}. Compiler uses no AI calls.</small>
+    {item.warnings.map((w,i)=><small className="warn-text" key={i}>{w}</small>)}
+    <label>Positive prompt<textarea rows={4} maxLength={4000} value={String(options.positive??item.positive)} onChange={e=>field('positive',e.target.value)}/></label>
+    <label>Negative prompt<textarea rows={3} maxLength={4000} value={String(options.negative??item.negative)} onChange={e=>field('negative',e.target.value)}/></label>
+    <label>Checkpoint override<input value={String(options.checkpoint??item.checkpoint)} onChange={e=>field('checkpoint',e.target.value)}/></label>
+    <label>Seed<input type="number" min={0} max={4294967295} value={Number(options.seed??item.seed)} onChange={e=>field('seed',Number(e.target.value))}/></label>
+    <label>Approved reference<select value={String(options.referenceId??item.reference?.libraryId??'')} onChange={e=>field('referenceId',e.target.value)}><option value="">Automatic</option>{references.filter(r=>r.library_id).map(r=><option key={r.id} value={r.library_id!}>{r.name}</option>)}</select></label>
+    <label>Separate approved style reference<select value={String(options.styleReferenceId??'')} onChange={e=>field('styleReferenceId',e.target.value)}><option value="">None</option>{references.filter(r=>r.library_id).map(r=><option key={r.id} value={r.library_id!}>{r.name}</option>)}</select></label>
+    <label>Source image for small changes or inpainting<select value={String(options.sourceId??'')} onChange={e=>field('sourceId',e.target.value)}><option value="">Automatic accepted preceding frame</option>{assets.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+    <label>Correction mask (PNG, transparent pixels mark region)<select value={String(options.maskId??'')} onChange={e=>field('maskId',e.target.value)}><option value="">No regional correction</option>{assets.filter(a=>a.mime==='image/png').map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+    <label>Denoise<input type="number" min={.01} max={1} step={.01} value={Number(options.denoise??item.denoise)} onChange={e=>field('denoise',Number(e.target.value))}/></label>
+    <button type="button" disabled={busy||work} onClick={()=>onGenerate({...options,positive:options.positive??item.positive,negative:options.negative??item.negative,checkpoint:options.checkpoint??item.checkpoint,seed:options.seed??item.seed})}>Generate corrected candidate</button>
+    <small>Re-inspect after changing settings to check the final method and capabilities. Approved artwork and older versions are retained.</small>
+  </div>}
+  {error&&<p role="alert" className="error">{error}</p>}
+ </details>;
+}
+export function ReferenceWorkspace({projectId,rows,results,onChange,busy}:{projectId:string;rows:ImageGenRequirement[];results:{id:string;requirement_id?:string|null;meta:{seed:number;label:string;flags:string[]}}[];onChange:()=>Promise<void>;busy:boolean}){
+ const [work,setWork]=useState(''),[error,setError]=useState('');
+ async function act(name:string,path:string,body:unknown){setWork(name);setError('');try{await request(path,body);await onChange();}catch(e){setError((e as Error).message);}finally{setWork('');}}
+ return <div className="form"><p>Approved identity references guide artwork. Generate missing references before scene frames, then review and approve each candidate.</p>
+  <button type="button" disabled={busy||!!work} onClick={()=>void act('Finding required references','/projects/'+projectId+'/asset-list/sync',{})}>Find required references</button>
+  <div className="sequence-gallery">{rows.map(r=><details key={r.id}><summary>{r.name} · {r.chosen_asset_id?'Approved':r.identity_source?'Shared identity':'Needs reference'}</summary>
+    <p>{r.description}</p>{r.chosen_asset_id&&<img loading="lazy" src={'/api/assets/'+r.chosen_asset_id} alt={r.name+' approved reference'}/>}
+
+    <label>Share physical identity with<select disabled={busy||!!work} value={r.identity_source??''} onChange={e=>void act('Saving shared identity','/asset-list/'+r.id+'/update',{identitySource:e.target.value||null})}><option value="">Own identity</option>{rows.filter(x=>x.id!==r.id&&x.kind===r.kind&&!x.identity_source).map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
+    <button type="button" disabled={busy||!!work} onClick={()=>void act('Generating reference','/projects/'+projectId+'/imagegen/batch',{scope:'selected',requirementIds:[r.identity_source??r.id]})}>Generate reference candidate</button>
+    {results.filter(c=>c.requirement_id===r.id).map(c=><div key={c.id} className="form"><img loading="lazy" src={'/api/assets/'+c.id} alt={r.name+' reference'}/><small>{c.meta.label} · seed {c.meta.seed}</small>
+      {c.meta.flags?.map((f,i)=><small key={i}>{f}</small>)}<button type="button" disabled={busy||!!work||r.chosen_asset_id===c.id} onClick={()=>void act('Approving reference','/asset-list/'+r.id+'/approve',{resultId:c.id})}>Approve this reference</button></div>)}
+    {!!r.versions?.length&&<details><summary>Reference version history</summary>{r.versions.map(v=><div key={v.version}><small>v{v.version} · seed {v.metadata.seed}</small><button type="button" disabled={busy||!!work||r.chosen_asset_id===v.asset_id} onClick={()=>void act('Restoring approved reference','/asset-list/'+r.id+'/approve',{resultId:v.asset_id})}>Restore this reference</button></div>)}</details>}
+  </details>)}</div>
+  {work&&<Progress label={work}/>} {error&&<p className="error" role="alert">{error}</p>}
+ </div>;
+}

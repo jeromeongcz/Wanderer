@@ -33,7 +33,10 @@ Deferred: remote access/Tailscale, server management/startup/monitoring, advance
 - [ ] Server-enforced approval gates in Guided mode.
 
 ## Local image generation (feature/local-image-generation)
-Optional, local, free: ComfyUI with Stable Diffusion XL 1.0 and Animagine XL 3.1 only. See [IMAGE-GENERATION.md](IMAGE-GENERATION.md).
+Optional, local, free: ComfyUI with compatible SDXL checkpoints. The original two-model scope is expanded by user authorization; see [Image Generation V2 implementation and acceptance gates](ROADMAP-IMAGE-GENERATION-V2.md). See [IMAGE-GENERATION.md](IMAGE-GENERATION.md).
+
+V2 verification (2026-12-03) passed all 131 tests, typecheck, build and the mocked Chrome suite. A live SDXL Base Mara portrait took 240 s on the M1. A separate native HyperFrames diagnostic rendered 72 frames at 720×1280 using fixture artwork. See the [benchmark results and remaining live acceptance checks](benchmarks/image-generation-v2/README.md).
+
 - [x] Milestone 1: ComfyUI connection and settings (loopback only), standard seven-node workflow built in code, SDXL and Animagine prompts, one-scene generation with real progress, targeted cancel, duplicate-job prevention, restart reattach, image validation, drafts with metadata, shared heavy-job lock with the export queue.
 - [x] Milestone 2: per-project asset list derived from the plan (editable), generate missing/scene/selected assets grouped by model, candidate comparison and approval linked to the library and Motion Editor layers, large-batch time warning and confirmation, per-image failure retry. Verified with mock ComfyUI and browser checks; a live multi-image batch has not been run.
 - [ ] Milestone 3: background removal, character consistency (reference images or LoRA), image sequences, layered composition.

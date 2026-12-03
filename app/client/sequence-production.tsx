@@ -1,17 +1,18 @@
+import {ImagePromptInspector,ReferenceWorkspace} from './imagegen-inspector.tsx';
 import {useEffect,useRef,useState} from 'react';
 import {request,uploadSound,uploadSequenceFrame} from './api.ts';
 import {Progress} from './progress.tsx';
 import {drawSequence} from '../shared/sequence-frame.ts';
 import type {Attachment,SequenceShot} from '../shared/sequence-frame.ts';
-import type {Asset,Job,Project,Scene} from '../shared/model.ts';
+import type {Asset,Job,Project,Scene,ImageGenRequirement,ImageGenResult} from '../shared/model.ts';
 import type {Sequence} from '../shared/sequences.ts';
 
 type Use={sceneId:string;shotId:string;sequenceId:string;frame:number};
-type Candidate={id:string;alpha:boolean;model:string;prepared:{asset_id:string;digest:string;geometry:{w:number;h:number;x:number;y:number;width:number;height:number}}|null};
+type Candidate={id:string;alpha:boolean;model:string;meta?:ImageGenResult['meta']&{checkpoint?:string;method?:string;reference?:{asset:string}|null};prepared:{asset_id:string;digest:string;geometry:{w:number;h:number;x:number;y:number;width:number;height:number}}|null};
 type Frame={fingerprint:string;role:string;alpha:boolean;prompt:string;negative:string;uses:Use[];candidates:Candidate[];binding:{asset_id:string;original_id:string}|null};
 type Shot={id:string;sceneId:string;localSceneId:string|null;sceneTitle:string;title:string;seconds:number;sequences:Sequence[]};
 type Decision={id:string;sceneId:string;approved:boolean;ready:boolean;reason?:string};
-type Sheet={shots:Shot[];assets:Frame[];summary:{unsupported:number;missing:number;estimatedSeconds:number;estimate:string;exceedsBudget:boolean};budget:number|null;
+type Sheet={references:ImageGenRequirement[];referenceCandidates:ImageGenResult[];shots:Shot[];assets:Frame[];summary:{unsupported:number;missing:number;estimatedSeconds:number;estimate:string;exceedsBudget:boolean};budget:number|null;
   landmarks:Record<string,{stale:boolean;autoMouth:boolean;frames?:number;faces?:number;hands?:number;poses?:number;comparisons?:number;observations?:{frame:number|null;message:string}[]}>;attachments:Record<string,Attachment>;adjustments:Record<string,{speed:number;intensity:number;start?:number;end?:number}>;audio:{id:string;title:string;shotId:string;hasAudio:boolean;kind:string;voice:string;language:string;engine:string|null}[];approvals:{visuals:boolean;compose:boolean;shots:Decision[]}};
 type Preview={seconds:number;shots:(SequenceShot&{playStart:number;playEnd:number;title:string;cues:{start:number;end:number;text:string}[];audio:{src:string;start:number;duration:number;offset:number;gain:number}[]})[]};
 type Scope={sceneId?:string;shotId?:string;sequenceId?:string;frame?:number};
@@ -88,7 +89,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
   const [scene,setScene]=useState(''),[shot,setShot]=useState(''),[sequence,setSequence]=useState('');
   const [preview,setPreview]=useState<Preview|null>(null),[upload,setUpload]=useState<{done:number;total:number}|null>(null);
   const sceneIds=new Set(scenes.map(s=>s.id));
-  const relevant=jobs.filter(j=>j.scene_id&&sceneIds.has(j.scene_id)&&/Sequence visuals|Prepare sequence|Analyze sequence/.test(j.name));
+  const relevant=jobs.filter(j=>j.scene_id&&sceneIds.has(j.scene_id)&&/Sequence visuals|Prepare sequence|Analyze sequence|Local images/.test(j.name));
   const active=relevant.find(j=>j.state==='running');
   const current=relevant[0];
   const jobsKey=relevant.slice(0,4).map(j=>[j.id,j.state]).join('|');
@@ -116,18 +117,18 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
     setError('');setStatus('');setWork(name);
     try{
       if(previewMode)setPreview(await request<Preview>(base+path,params));
-      else{await request(base+path,params);setPreview(null);await reload();refresh();setStatus(name+' submitted. See Jobs for any background work.');}
+      else{const result=await request<{message?:string}>(base+path,params);setPreview(null);await reload();refresh();setStatus(result.message??(name+' submitted. See Jobs for any background work.'));}
     }catch(e){setError(e instanceof Error?e.message:'The sequence action did not finish.');}
     finally{setWork('');}
   }
-  function generate(params:Scope&{poseAssetId?:string;poseDetect?:boolean;poseStrength?:number},n:number,replace=false){
+  function generate(params:Scope&Record<string,unknown>,n:number,replace=false){
     if((replace||n>3)&&!window.confirm(replace?'Generate a new candidate for this frame? The approved version will be kept.':'Generate '+n+' local images? ComfyUI runs one at a time.'))return;
     void act('Generating sequence visuals','',{...params,replace,confirm:replace||n>3});
   }
   function show(which:string){
     setView(which);setTab(which==='Visuals'?'Asset Requirements':'Generate Motion');setPreview(null);
   }
-  const actions=view==='Visuals'?['Asset Requirements','Generate Visuals','Prepare Assets','Review Artwork']:['Generate Motion','Scene Preview','Review & Approval'];
+  const actions=view==='Visuals'?['Asset Requirements','References','Generate Artwork','Prepare Assets','Review Artwork']:['Generate Motion','Scene Preview','Review & Approval'];
   const scopeReady=sheet?.approvals.shots.filter(q=>scopedShots.some(s=>s.id===q.id))??[];
   return <section className="panel form" aria-label={reviewOnly?'Automatic composition':'Automatic sequence production'}>
     {reviewOnly?<><h2>Automatic composition</h2><p>All approved shots are placed in Creative Studio order with their planned motion and sound.</p></>:<>
@@ -154,9 +155,14 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
           <details><summary>Inspect plan and capabilities</summary>
             {scopeReady.map(q=><p key={q.id}>{scopedShots.find(s=>s.id===q.id)?.title} · {q.ready?'Ready':q.reason}</p>)}
           </details>
-          <button type="button" onClick={()=>setTab('Generate Visuals')}>Continue to Generate Visuals</button>
+          <button type="button" onClick={()=>setTab('Generate Artwork')}>Continue to Generate Visuals</button>
         </>}
-        {tab==='Generate Visuals'&&<button type="button" className="primary" disabled={busy||!missing} onClick={()=>generate(scope,missing)}>Generate missing frames</button>}
+        {tab==='References'&&<ReferenceWorkspace projectId={project.id} rows={sheet.references} results={sheet.referenceCandidates} busy={busy} onChange={async()=>{await reload();refresh();}}/>}
+        {tab==='Generate Artwork'&&<button type="button" className="primary" disabled={busy} onClick={()=>{
+          if(rows.length>3&&!window.confirm('Prepare production assets locally, one image at a time? Required references are produced first for approval.'))return;
+          void act('Generating production assets','/production-assets',{...scope,confirm:true});
+        }}>Generate Production Assets</button>}
+        {tab==='Generate Artwork'&&<button type="button" className="primary" disabled={busy||!missing} onClick={()=>generate(scope,missing)}>Generate missing frames</button>}
         {tab==='Prepare Assets'&&<button type="button" className="primary" disabled={busy||!rows.some(a=>a.candidates.length&&!a.candidates[0]?.prepared)} onClick={()=>void act('Preparing frames','/prepare',scope)}>Prepare generated frames</button>}
         {tab==='Review Artwork'&&character&&<div className="form">
           <button type="button" disabled={busy} onClick={()=>void act('Analyzing character continuity','/landmarks',{sequenceId:sequence})}>Analyze approved frames locally</button>
@@ -185,8 +191,12 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
             const name=scopedShots.find(q=>q.id===use.shotId)?.sequences.find(s=>s.id===use.sequenceId)?.name??row.role;
             return <details key={row.fingerprint}><summary>{name} · frame {use.frame+1} · {row.binding?'Approved':row.candidates.length?'Candidate':'Missing'}</summary>
               <p>{row.prompt}</p><small>{row.negative}</small>
+              <ImagePromptInspector base={base} scope={use} assets={assets.filter(a=>!!a.scene_id&&sceneIds.has(a.scene_id)&&['image/png','image/jpeg','image/webp'].includes(a.mime))} references={sheet.references} busy={busy} onGenerate={options=>generate({...use,...options},1,!!row.candidates.length)}/>
+
               {row.candidates.map(c=><div key={c.id} className="form">
                 <img loading="lazy" src={media(c.prepared?.asset_id??c.id)} alt={name+' frame '+(use.frame+1)}/>
+                {c.meta&&<><small>{c.meta.checkpoint??c.model} · {c.meta.method??'import'} · seed {c.meta.seed} · reference {c.meta.reference?.asset??'none'}</small>{c.meta.flags?.map((f,i)=><small className="warn-text" key={i}>{f}</small>)}</>}
+
                 {c.prepared?<button type="button" disabled={busy||row.binding?.original_id===c.id} onClick={()=>void act('Approving frame version','/approve-frames',{fingerprint:row.fingerprint,candidateId:c.id})}>Use this version</button>:
                   <div className="inline"><button type="button" disabled={busy} onClick={()=>void act('Preparing selected frame','/prepare',{fingerprint:row.fingerprint,candidateId:c.id})}>Prepare this candidate</button>
                     {row.alpha&&<button type="button" disabled={busy} onClick={()=>void act('Segmenting selected frame','/prepare',{fingerprint:row.fingerprint,candidateId:c.id,segment:true})}>Remove complex background (local model)</button>}</div>}
@@ -198,7 +208,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
                 catch(e){setError((e as Error).message);}
                 finally{setUpload(null);setWork('');}
               }}/></label>
-              {tab==='Generate Visuals'&&row.role==='character'&&<details><summary>Generate with a pose guide</summary>
+              {tab==='Generate Artwork'&&row.role==='character'&&<details><summary>Generate with a pose guide</summary>
                 <form className="form" onSubmit={e=>{
                   e.preventDefault();const data=new FormData(e.currentTarget);
                   generate({...use,poseAssetId:String(data.get('pose')),poseDetect:data.get('detect')==='on',poseStrength:Number(data.get('strength'))},1,!!row.candidates.length);

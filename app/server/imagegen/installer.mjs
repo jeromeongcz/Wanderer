@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, open, rename, rm, stat, statfs } from 'node:fs/promises';
+import { mkdir, open, rename, rm, stat, statfs, realpath, lstat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join,resolve,sep,basename } from 'node:path';
 import { catalog } from './setup.mjs';
 
 export class InstallError extends Error{constructor(status,message,code='install'){super(message);this.status=status;this.code=code;this.name='InstallError';}}
@@ -84,7 +84,20 @@ export function createInstaller({files=catalog(),fetchImpl=fetch,trashDir=join(h
     catch{throw err(500,`Wanderer could not move the file to the Trash. Delete it yourself if you want it gone: ${path}`);}
     downloads.delete(id);publish();return {id,trashed:target};
   }
-  return {describe,install,cancel,remove,
+  async function removeCheckpoint(filename,lists){
+    if(typeof filename!=='string'||filename.length>240||!filename.toLowerCase().endsWith('.safetensors'))throw err(400,'Choose an installed safetensors checkpoint.');
+    for(const folder of lists.checkpoints??[]){
+      const root=await realpath(folder),candidate=resolve(root,filename);
+      if(!candidate.startsWith(root+sep))continue;
+      let path;try{if(!(await lstat(candidate)).isFile())continue;path=await realpath(candidate);}catch{continue;}
+      if(path!==candidate||!path.startsWith(root+sep))continue;
+      const target=join(trashDir,basename(path)+'.'+randomUUID());
+      try{await rename(path,target);}catch{throw err(500,'Could not move the checkpoint to Trash. Remove it manually in ComfyUI if needed.');}
+      publish();return {filename,trashed:target};
+    }
+    throw err(404,'Checkpoint not found in the reported ComfyUI folders.');
+  }
+  return {describe,install,cancel,remove,removeCheckpoint,
     async close(){for(const d of downloads.values())d.controller.abort();await Promise.allSettled([...downloads.values()].map(d=>d.task));},
     wait:id=>downloads.get(id)?.task,
   };

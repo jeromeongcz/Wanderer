@@ -23,7 +23,11 @@ export function createRequirements({store,publish,artwork}){
     scenes TEXT NOT NULL DEFAULT '[]', prompt TEXT, negative TEXT, chosen_asset_id TEXT, library_id TEXT, last_error TEXT,
     source TEXT NOT NULL, edited INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL, updated INTEGER NOT NULL,
     UNIQUE(project_id,key))`);
-  const parse=row=>row&&{...row,scenes:JSON.parse(row.scenes),required:!!row.required,edited:!!row.edited};
+  if(!all('PRAGMA table_info(asset_requirements)').some(c=>c.name==='identity_source'))store.exec('ALTER TABLE asset_requirements ADD COLUMN identity_source TEXT');
+  store.exec(`CREATE TABLE IF NOT EXISTS imagegen_reference_versions(
+    requirement_id TEXT NOT NULL, asset_id TEXT NOT NULL, library_id TEXT NOT NULL, version INTEGER NOT NULL, metadata TEXT NOT NULL,
+    created INTEGER NOT NULL, PRIMARY KEY(requirement_id,version))`);
+  const parse=row=>row&&{...row,scenes:JSON.parse(row.scenes),required:!!row.required,edited:!!row.edited,versions:all('SELECT * FROM imagegen_reference_versions WHERE requirement_id=? ORDER BY version DESC',row.id).map(v=>({...v,metadata:JSON.parse(v.metadata)}))};
   const list=()=>all('SELECT * FROM asset_requirements ORDER BY project_id,kind,created').map(parse);
   const one=id=>{const r=parse(get('SELECT * FROM asset_requirements WHERE id=?',id));if(!r)throw err(404,'Asset not found.');return r;};
   const project=id=>{const p=get('SELECT * FROM projects WHERE id=?',id);if(!p)throw err(404,'Project not found.');return p;};
@@ -53,6 +57,14 @@ export function createRequirements({store,publish,artwork}){
       const sceneId=links.get(i)??null;
       if(shot.environment)want('background',shot.environment,draft.environments.find(e=>e.name===shot.environment)?.description,sceneId);
       for(const name of shot.characters??[])want('character',name,draft.characters.find(c=>c.name===name)?.description,sceneId);
+      for(const q of shot.production?.shots??[])for(const seq of q.sequences??[]){
+        const char=draft.characters.find(c=>c.identity?.id===seq.subjectId);
+        const env=draft.environments.find(c=>c.identity?.id===seq.subjectId);
+        const prop=draft.props?.find(c=>c.id===seq.subjectId);
+        if(char)want('character',char.name,char.description,sceneId);
+        if(env)want('background',env.name,env.description,sceneId);
+        if(prop)want('object',prop.name,prop.description??Object.values(prop.fields??{}).join('; '),sceneId);
+      }
     });
     const result={added:0,updated:0,removed:0};
     tx(()=>{
@@ -94,8 +106,13 @@ export function createRequirements({store,publish,artwork}){
     if(body.name!==undefined){const n=text(body.name,80,'Name');set('name',n);set('key',keyOf(row.kind,n));}
     if(body.description!==undefined){set('description',text(body.description,600,'Description',{empty:true}));set('edited',1);}
     if(body.model!==undefined){
-      if(body.model!==null&&!modelIds.includes(body.model))throw err(400,'Choose Stable Diffusion XL, Animagine XL or the default.');
+      if(body.model!==null&&(typeof body.model!=='string'||body.model.length>240||(!modelIds.includes(body.model)&&(!/^[\w .()\/\\-]+\.safetensors$/i.test(body.model)||body.model.split(/[\\/]/).includes('..')))))throw err(400,'Choose Stable Diffusion XL, Animagine XL or the default.');
       set('model',body.model);
+    }
+    if(body.identitySource!==undefined){
+      if(body.identitySource!==null){const target=one(body.identitySource);if(target.project_id!==row.project_id||target.kind!==row.kind||target.id===id||target.identity_source)throw err(400,'Share identity with an original reference of the same kind in this project.');
+        if(get('SELECT id FROM asset_requirements WHERE identity_source=?',id))throw err(400,'This reference already provides another identity.');}
+      set('identity_source',body.identitySource);
     }
     if(body.required!==undefined)set('required',body.required?1:0);
     if(body.prompt!==undefined)set('prompt',body.prompt===null||body.prompt===''?null:text(body.prompt,4000,'Prompt'));
@@ -109,6 +126,7 @@ export function createRequirements({store,publish,artwork}){
   }
   function remove(id){
     const row=one(id);
+    if(get('SELECT id FROM asset_requirements WHERE identity_source=?',id))throw err(409,'Other characters share this visual identity. Unlink them before removing the reference.');
     if(row.chosen_asset_id)throw err(409,'This asset has an approved image. Choose another image first, or keep the asset.');
     tx(()=>{
       run("UPDATE imagegen_results SET requirement_id=NULL WHERE requirement_id=?",id);
@@ -137,15 +155,26 @@ export function createRequirements({store,publish,artwork}){
     const result=get("SELECT * FROM imagegen_results WHERE id=? AND state!='discarded'",body.resultId);
     if(!result||result.project_id!==row.project_id)throw err(404,'Choose one of this asset’s generated images.');
     const meta=JSON.parse(result.meta);
+    if(meta.inspection?.blocking?.length)throw err(422,'This image failed technical inspection. Generate or import a valid replacement.');
     const entry=await artwork.promote(result.id,{title:text(body.title??row.name,100,'Title'),role:roleOf[row.kind],
       license:meta.rights,tags:['generated',meta.model,row.kind],parent:null});
     artwork.approve(entry.id);
     tx(()=>{
       if(row.library_id&&row.library_id!==entry.id)for(const sceneId of row.scenes)run('DELETE FROM artwork_layers WHERE scene_id=? AND item_id=?',sceneId,row.library_id);
+      const version=(get('SELECT MAX(version) AS n FROM imagegen_reference_versions WHERE requirement_id=?',id)?.n??0)+1;
+      run('INSERT INTO imagegen_reference_versions VALUES (?,?,?,?,?,?)',id,result.id,entry.id,version,JSON.stringify({...meta,scenes:row.scenes,identity:row.key}),Date.now());
       run('UPDATE asset_requirements SET chosen_asset_id=?,library_id=?,last_error=NULL,updated=? WHERE id=?',result.id,entry.id,Date.now(),id);
       if(row.kind==='character'||row.kind==='object')for(const sceneId of row.scenes)run('INSERT OR IGNORE INTO artwork_layers VALUES (?,?)',sceneId,entry.id);
     });
     publish();return {id,libraryId:entry.id,linkedScenes:row.kind==='character'?row.scenes.length:0};
   }
-  return {list,one,sync,add,update,remove,approve,adopt,setError,roleOf};
+  function referenceFor(projectId,kind,name){
+    let r=list().find(r=>r.project_id===projectId&&r.kind===kind&&r.name.toLowerCase()===name.toLowerCase());
+    if(r?.identity_source)r=one(r.identity_source);
+    if(!r?.chosen_asset_id||!r.library_id)return null;
+    const approved=get('SELECT approved FROM library_entries WHERE id=?',r.library_id);
+    if(!approved?.approved)return null;
+    return {...r,versions:all('SELECT version,asset_id,library_id,metadata,created FROM imagegen_reference_versions WHERE requirement_id=? ORDER BY version DESC',r.id).map(v=>({...v,metadata:JSON.parse(v.metadata)}))};
+  }
+  return {referenceFor,list,one,sync,add,update,remove,approve,adopt,setError,roleOf};
 }

@@ -1,3 +1,4 @@
+import {poseDurations} from '../../shared/image-generation-v2.ts';
 import {assembleShots} from './playback.mjs';
 import {CreativeError} from '../creative/providers.mjs';
 const fail=text=>{throw new CreativeError(409,text);};
@@ -63,7 +64,8 @@ export function compileShots(draft,plan,frames,{sceneId,shotId,allowAudio=false,
         const baseDuration=s.method==='static'?(s.end-s.start)*s.speed:
           s.loop?1/8:(s.end-s.start)*s.speed/ordered.length;
         const attach=attachments.get(s.id);
-        const e={...(attach?{attach,z:35}:{}),frames:ordered.map(f=>({src:f.assetId,crop:f.geometry,digest:f.digest,duration:baseDuration})),
+        const durations=poseDurations([...new Set(s.poses)],ordered.length,s.start,s.end);
+        const e={...(attach?{attach,z:35}:{}),frames:ordered.map((f,i)=>({src:f.assetId,crop:f.geometry,digest:f.digest,duration:durations?durations[i]*s.speed:baseDuration})),
           index,count:Math.max(1,ids.length),fit,zoom:isCharacter?(close?1.36:.69):.31,
           scroll:fit==='cover'&&/scroll|parallax|track/i.test(s.action)?(s.kind==='foreground'?.15:s.kind==='midground'?.085:.038)*(/right/i.test(s.action)?-1:1):0,
           travel:walk?(right?1:-1)*.12*intensity:0};

@@ -338,9 +338,11 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     const seqRoute=idRoute('projects','/sequences').exec(p);
     if(method==='GET'&&seqRoute)return reply(res,200,sequences.inspect(seqRoute[1]));
     if(method==='POST'&&seqRoute)return reply(res,202,await sequences.generate(seqRoute[1],await jsonBody(req)));
-    const seqAction=idRoute('projects','/sequences/(prepare|approve-frames|audio|voice|preview|approve-shots|adjust-motion|attach-layer|landmarks|disable-mouth)').exec(p);
+    const seqAction=idRoute('projects','/sequences/(prepare|approve-frames|audio|voice|preview|approve-shots|adjust-motion|attach-layer|landmarks|disable-mouth|inspect-generation|production-assets)').exec(p);
     if(method==='POST'&&seqAction){
       const body=await jsonBody(req);
+      if(seqAction[2]==='inspect-generation')return reply(res,200,await sequences.inspectGeneration(seqAction[1],body));
+      if(seqAction[2]==='production-assets')return reply(res,202,await sequences.productionAssets(seqAction[1],body));
       if(seqAction[2]==='approve-shots')return reply(res,200,sequences.approveShots(seqAction[1],body));
       if(seqAction[2]==='adjust-motion')return reply(res,200,sequences.adjustMotion(seqAction[1],body));
       if(seqAction[2]==='landmarks')return reply(res,202,sequences.analyzeLandmarks(seqAction[1],body));
@@ -420,6 +422,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     if(method==='GET'&&p==='/api/imagegen/status')return reply(res,200,await imagegen.status());
     {const model=/^\/api\/imagegen\/models\/([a-z-]{1,40})\/(install|cancel|delete)$/.exec(p);
       if(method==='POST'&&model)return reply(res,model[2]==='install'?202:200,await imagegen.manageModel(model[1],model[2],await jsonBody(req)));}
+    if(method==='POST'&&p==='/api/imagegen/checkpoints/delete')return reply(res,200,await imagegen.deleteCheckpoint(await jsonBody(req)));
     if(method==='POST'&&p==='/api/imagegen/settings')return reply(res,200,imagegen.saveSettings(await jsonBody(req)));
     match=idRoute('scenes','/imagegen/prompt').exec(p);
     if(method==='POST'&&match)return reply(res,200,imagegen.prompt(match[1],await jsonBody(req)));
@@ -432,7 +435,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     match=idRoute('projects','/imagegen/(plan|batch)').exec(p);
     if(method==='POST'&&match){
       const body=await jsonBody(req,32_000);
-      return match[2]==='plan'?reply(res,200,imagegen.planBatch(match[1],body)):reply(res,202,await imagegen.batch(match[1],body));
+      return match[2]==='plan'?reply(res,200,await imagegen.planBatch(match[1],body)):reply(res,202,await imagegen.batch(match[1],body));
     }
     match=idRoute('asset-list','/(update|delete|approve|adopt)').exec(p);
     if(method==='POST'&&match){

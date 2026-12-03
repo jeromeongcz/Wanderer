@@ -1,3 +1,4 @@
+import {workload,renderingStyles} from '../shared/image-generation-v2.ts';
 import { useEffect, useState } from 'react';
 import { Check, Dices, Download, ImageIcon, Mountain, Package, RefreshCw, Trash2, User } from 'lucide-react';
 import { request } from './api.ts';
@@ -11,7 +12,7 @@ const schedulers=['karras','normal'];
 // Backgrounds follow the project's shape; characters are portrait and objects square because they become separate layers.
 type Shape='auto'|'landscape'|'portrait'|'square';
 const shapeOf=(format:string,kind:string,shape:Shape)=>shape!=='auto'?shape:kind==='character'?'portrait':kind==='object'?'square':format==='16:9'?'landscape':format==='9:16'?'portrait':'square';
-const dims=(quality:string,s:'landscape'|'portrait'|'square'):[number,number]=>quality==='high'?(s==='landscape'?[1344,768]:s==='portrait'?[768,1344]:[1024,1024]):(s==='landscape'?[1024,576]:s==='portrait'?[576,1024]:[768,768]);
+const dims=(quality:string,s:'landscape'|'portrait'|'square'):[number,number]=>quality==='standard'?(s==='landscape'?[1152,648]:s==='portrait'?[648,1152]:[896,896]):quality==='high'?(s==='landscape'?[1344,768]:s==='portrait'?[768,1344]:[1024,1024]):(s==='landscape'?[1024,576]:s==='portrait'?[576,1024]:[768,768]);
 const sizeText=(quality:string,format:string,kind:string,shape:Shape='auto')=>{const [w,h]=dims(quality,shapeOf(format,kind,shape));return `${w}×${h}`;};
 const kindChoices=[['background','Background','A place or scene',Mountain],['character','Character','One figure, portrait',User],['object','Object','A prop, square',Package]] as const;
 const shapeChoices=[['auto','Automatic','Follows the type'],['landscape','Landscape','16:9'],['portrait','Portrait','9:16'],['square','Square','1:1']] as const;
@@ -84,6 +85,7 @@ function SetupSteps({label,guide,busy,recheck}:{label:string;guide:SetupGuide;bu
     </div></details>;
 }
 export function ImageGenSettingsPanel({settings,refresh}:{settings:ImageGenSettings;refresh:()=>void}){
+  const [deleteFile,setDeleteFile]=useState<string|null>(null);
   const [status,setStatus]=useState<ImageGenStatus|null>(null);
   const [url,setUrl]=useState(settings.url);
   const [busy,setBusy]=useState('');
@@ -122,22 +124,33 @@ export function ImageGenSettingsPanel({settings,refresh}:{settings:ImageGenSetti
         <button type="button" disabled={!!busy} onClick={()=>void check()}><RefreshCw size={15}/> Test Connection</button>
         <button type="button" disabled={!!busy} onClick={()=>void check('Refreshing models')}>Refresh Models</button></div>
     </form>
-    <h3>Installed models</h3>
+    <h3>Installed models</h3><small>Free checkpoint disk space: {status?.diskFreeBytes?size(status.diskFreeBytes):'Unavailable'}</small>
+    {status?.registry&&<div className="form">{status.registry.map(row=><details key={row.filename}><summary>{row.label} · {row.compatible?'Compatible SDXL':'Unverified'}</summary>
+      <small>{row.filename} · {row.reason}</small><small>{row.license}</small>
+      <small>{row.bytes?size(row.bytes)+' on disk':'Disk size unavailable'}. No automatic downloads. Install compatible checkpoints in ComfyUI/models/checkpoints, then re-check.</small>
+      <button type="button" disabled={!!busy||!!status.busy} onClick={()=>setDeleteFile(row.filename)}>Move checkpoint to Trash</button>
+      {row.custom&&row.compatible&&<label>Custom checkpoint rendering styles<select multiple value={settings.customStyles?.[row.filename]??[]} disabled={!!busy} onChange={e=>void save({customStyles:{...settings.customStyles,[row.filename]:[...e.target.selectedOptions].map(o=>o.value)}})}>{renderingStyles.map(style=><option key={style}>{style}</option>)}</select></label>}
+    </details>)}</div>}
+    {deleteFile&&<ComputeConfirmDialog title="Move checkpoint to Trash?" lines={[deleteFile,'Other apps using this ComfyUI checkpoint will need it restored. No approved artwork is deleted.']} confirm="Move to Trash" onCancel={()=>setDeleteFile(null)} onConfirm={()=>{
+      const filename=deleteFile;setDeleteFile(null);setBusy('Moving checkpoint to Trash');setError('');
+      void request('/imagegen/checkpoints/delete',{filename,confirm:true}).then(()=>check('Checking checkpoints')).catch(e=>setError(e.message)).finally(()=>setBusy(''));
+    }}/>}
+    <WorkloadEstimator/>
     <ul className="model-list">{(['sdxl','animagine'] as ImageModel[]).map(id=><li key={id}>
       <span className={'pill '+(status?.installed[id]?'good':'neutral')}>{status?.installed[id]?'Installed':status?'Not found':'—'}</span>
-      <div><strong>{status?.models[id].label??(id==='sdxl'?'Stable Diffusion XL':'Animagine XL')}</strong><small>{status?.installed[id]??'sd_xl_base_1.0.safetensors / animagine-xl-3.1.safetensors expected'}</small>
-        <small className="muted">{status?.models[id].use}</small></div></li>)}</ul>
+      <div><strong>{status?.models[id]?.label??(id==='sdxl'?'Stable Diffusion XL':'Animagine XL')}</strong><small>{status?.installed[id]??'sd_xl_base_1.0.safetensors / animagine-xl-3.1.safetensors expected'}</small>
+        <small className="muted">{status?.models[id]?.use}</small></div></li>)}</ul>
     <fieldset className="form" disabled={!!busy}>
       <legend>Defaults</legend>
       <label>Quality<select value={settings.quality} onChange={e=>void save({quality:e.target.value})}>
-        <option value="draft">Draft (smaller, faster)</option><option value="high">High (larger, slower)</option></select></label>
+        <option value="draft">Draft (smaller, faster)</option><option value="standard">Cinematic (648×1152 portrait)</option><option value="high">High (larger, slower)</option></select></label>
       {(['background','character','object'] as const).map(kind=><label key={kind}>Model for {kind==='background'?'backgrounds':kind==='character'?'characters':'objects'}
         <select value={settings.roleDefaults[kind]} onChange={e=>void save({roleDefaults:{[kind]:e.target.value}})}>
-          <option value="sdxl">Stable Diffusion XL</option><option value="animagine">Animagine XL</option></select></label>)}
+          {[...new Map<string,string>([['sdxl','Stable Diffusion XL'],['animagine','Animagine XL'],...(status?.registry?.filter(r=>r.compatible).map(r=>[r.filename,r.label+' · '+r.filename] as [string,string])??[])])].map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>)}
       <small className="muted">Images are generated one at a time. Maximum concurrent jobs: 1. A video render and an image never run together on this Mac.</small>
     </fieldset>
     <details className="soft-details"><summary>Sampling defaults (advanced)</summary>
-      {(['sdxl','animagine'] as ImageModel[]).map(id=><SamplingEditor key={id+JSON.stringify(settings.models[id])} id={id} value={settings.models[id]} disabled={!!busy} onSave={v=>void save({models:{[id]:v}})}/>)}
+      {(['sdxl','animagine'] as const).map(id=><SamplingEditor key={id+JSON.stringify(settings.models[id])} id={id} value={settings.models[id]} disabled={!!busy} onSave={v=>void save({models:{[id]:v}})}/>)}
       <small className="muted">These are starting points, not guaranteed best settings.</small>
     </details>
     {status&&Object.keys(status.averages).length>0&&<small className="muted">Measured so far: {Object.entries(status.averages).map(([k,v])=>`${k.replace(':',' · ')} ≈ ${mins(v)} per image`).join(' · ')}</small>}
@@ -176,14 +189,14 @@ export function LocalImagePanel({scene,format,settings,results,jobs,library,refr
   const [model,setModel]=useState<ImageModel>(settings.roleDefaults.background);
   const [positive,setPositive]=useState('');
   const [negative,setNegative]=useState('');
-  const [quality,setQuality]=useState<'draft'|'high'>(settings.quality);
+  const [quality,setQuality]=useState<'draft'|'standard'|'high'>(settings.quality);
   const [shape,setShape]=useState<Shape>('auto');
   const [edited,setEdited]=useState(false);
   const [transparent,setTransparent]=useState(true);
   const [big,setBig]=useState<ImageGenResult|null>(null);
   const [seed,setSeed]=useState('');
   const [count,setCount]=useState(1);
-  const [sampling,setSampling]=useState(settings.models[settings.roleDefaults.background]);
+  const [sampling,setSampling]=useState(settings.models[settings.roleDefaults.background]??settings.models.sdxl);
   const [busy,setBusy]=useState('');
   const [status,setStatus]=useState<ImageGenStatus|null>(null);
   const [saving,setSaving]=useState<{id:string;role:string;title:string}|null>(null);
@@ -191,7 +204,7 @@ export function LocalImagePanel({scene,format,settings,results,jobs,library,refr
   const mine=results.filter(r=>r.scene_id===scene.id);
   const average=status?.averages[`${model}:${quality}`];
   useEffect(()=>{request<ImageGenStatus>('/imagegen/status').then(setStatus).catch(()=>setStatus(null));},[]);
-  const pick=(nextKind:typeof kind,nextModel:ImageModel)=>{setKind(nextKind);setModel(nextModel);setSampling(settings.models[nextModel]);};
+  const pick=(nextKind:typeof kind,nextModel:ImageModel)=>{setKind(nextKind);setModel(nextModel);setSampling(settings.models[nextModel]??settings.models.sdxl);};
   const run=async(label:string,fn:()=>Promise<void>)=>{
     setBusy(label);setError('');setFeedback('');
     try{await fn();}catch(e){setError(e instanceof Error?e.message:'Image generation failed.');}
@@ -295,4 +308,16 @@ export function LocalImagePanel({scene,format,settings,results,jobs,library,refr
       </article>;})}</div></div>}
     {big&&<ImageViewer image={big} onClose={()=>setBig(null)}/>}
   </div>;
+}
+
+function WorkloadEstimator(){
+ const [images,setImages]=useState(12),[minutes,setMinutes]=useState(3),[quality,setQuality]=useState('Cinematic');
+ const seconds=workload(images,minutes);
+ return <details><summary>Local workload estimator</summary><div className="form">
+  <label>Quality<select value={quality} onChange={e=>setQuality(e.target.value)}>{['Draft','Cinematic','Premium'].map(q=><option key={q}>{q}</option>)}</select></label>
+  <label>Number of images: {images}<input type="range" min={1} max={120} value={images} onChange={e=>setImages(+e.target.value)}/></label>
+  <label>Measured minutes per image: {minutes}<input type="range" min={.5} max={15} step={.5} value={minutes} onChange={e=>setMinutes(+e.target.value)}/></label>
+  <output>Estimated {Math.floor(seconds/3600)}h {Math.round(seconds%3600/60)}m</output>
+  <small>{quality} · One image at a time. Enter your measured time for this preset; the 3 min initial value is an assumption. Excludes references, retries and rendering.</small>
+ </div></details>;
 }

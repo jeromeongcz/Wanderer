@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: Install local browser and media dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg python3 libflite1 espeak-ng iproute2 util-linux
+          npx --no-install playwright-core install --with-deps chromium
+          node --input-type=module -e 'import {chromium} from "playwright-core"; console.log("WANDERER_BROWSER=" + chromium.executablePath()); console.log("HYPERFRAMES_BROWSER_PATH=" + chromium.executablePath())' >> "$GITHUB_ENV"
+      - run: npm run typecheck
+      - run: npm run build
+      - name: Run unit and mocked browser suites with loopback only
+        # The namespace has no external interface or route. HTTP/WebSocket mocks work;
+        # neither Node nor Chromium can reach a provider or download a model.
+        # Dependency/browser installation above is the only networked setup.
+        run: |
+          sudo env "PATH=$PATH" "WANDERER_BROWSER=$WANDERER_BROWSER" "HYPERFRAMES_BROWSER_PATH=$HYPERFRAMES_BROWSER_PATH" \
+            unshare --net bash -euo pipefail -c '
+              ip link set lo up
+              npm test
+              npm run test:browser
+            '
