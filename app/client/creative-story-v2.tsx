@@ -1,3 +1,4 @@
+import {fitShotsToScene} from '../shared/shot-timing.ts';
 import { cutSequences, plannedFrames } from '../shared/sequences.ts';
 import { SequencePlan } from './sequence-plan.tsx';
 import { useEffect, useRef, useState } from 'react';
@@ -126,6 +127,11 @@ export function ShotEditor({quality,scene,draft,library,change,disabled,refine,d
   const total=p.shots.reduce((sum,q)=>sum+q.seconds,0);
   return <fieldset className="form shots-editor" disabled={disabled} aria-label="Shots and timing">
     <div className="shots-head"><span className="shots-head-icon" aria-hidden="true"><Camera size={18}/></span><div><h3>Shots and timing</h3><small>{p.shots.length} shot{p.shots.length===1?'':'s'} · {total}s in this scene</small></div></div>
+    {total!==scene.seconds&&<div className="inline">
+      <small role="status">Shots total {total}s; scene is {scene.seconds}s.</small>
+      {p.shots.length>0&&p.shots.length<=scene.seconds?<button type="button" onClick={()=>{const next=fitShotsToScene(p.shots,scene.seconds);if(next)patch({shots:next});}}>Fit shots to scene</button>:
+        <small>Allow at least one second per shot, or remove a shot.</small>}
+    </div>}
     <div className="shot-strip" role="tablist" aria-label="Shots">{timedShots(p.shots).map(({shot:q,start,end},i)=>
       <button type="button" key={q.id} role="tab" aria-selected={q.id===current} aria-label={`Shot ${i+1}: ${q.title}`} title={`${q.title} · ${start}s to ${end}s`} 
         className={blocks.some(x=>x.shotId===q.id)?'blocked':undefined} onClick={()=>setOpen(q.id)}><strong>Shot {i+1}</strong><span>{q.title}</span><small>{(()=>{const n=(q.sequences??[]).reduce((sum,x)=>sum+plannedFrames(x,quality).count,0);return n?<em className="image-count"><Images size={11}/> {n} image{n===1?'':'s'}</em>:null;})()}<Clock3 size={12}/> {q.seconds}s</small></button>)}</div>

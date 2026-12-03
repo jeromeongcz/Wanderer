@@ -100,7 +100,9 @@ export function inspectProduction(input:Inputs){
     const speech=speakingSeconds([scene.narration,...scene.dialogue.map(x=>x.line)].join(' '));
     if(speech>scene.seconds)add('Warning','script',tag+'estimated speech lasts '+speech+'s for '+scene.seconds+'s of picture.',id);
     if(fact&&(!scene.sourceIds.length||scene.sourceIds.some(x=>!refSources.has(x))))add('Blocking','scenes',tag+'cite a reviewed source.',id);
-    if(!picks.length||picks.reduce((n,q)=>n+q.seconds,0)!==scene.seconds)add('Blocking','scenes',tag+'shot lengths must equal scene duration.',id);
+    const shotSeconds=picks.reduce((n,q)=>n+q.seconds,0);
+    if(!picks.length||shotSeconds!==scene.seconds)add('Blocking','scenes',tag+'shots total '+shotSeconds+'s; the scene is '+scene.seconds+'s.'+
+      (picks.length>0&&picks.length<=scene.seconds?' Use Fit shots to scene in Scene & Shot Planning.':''),id);
     for(const q of picks){
       if(q.reuseIds.some(x=>brokenLink(x,library)))add('Blocking','scenes',tag+q.title+' links to a library image that is no longer approved.',id,q.id);
       if(!config.dialogue&&q.dialogue.length)add('Blocking','script',tag+'remove shot dialogue or enable dialogue in the brief.',id,q.id);
