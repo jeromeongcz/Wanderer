@@ -341,6 +341,9 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     if(method==='POST'&&seqImport)return receive(req,res,sequences.frameDestination(seqImport[1],seqImport[2]),url,null,seqImport[2]);
     const seqHistory=idRoute('projects','/sequences/history/([0-9a-f]{32})').exec(p);
     if(method==='GET'&&seqHistory)return reply(res,200,sequences.candidateHistory(seqHistory[1],seqHistory[2],url.searchParams.get('before')));
+    const seqCompose=idRoute('projects','/sequences/composition').exec(p);
+    if(method==='GET'&&seqCompose)return reply(res,200,sequences.composition(seqCompose[1]));
+    if(method==='POST'&&seqCompose)return reply(res,200,sequences.saveComposition(seqCompose[1],await jsonBody(req,160_000)));
     const seqRoute=idRoute('projects','/sequences').exec(p);
     if(method==='GET'&&seqRoute)return reply(res,200,sequences.inspect(seqRoute[1]));
     if(method==='POST'&&seqRoute)return reply(res,202,await sequences.generate(seqRoute[1],await jsonBody(req)));

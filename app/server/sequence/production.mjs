@@ -1,3 +1,4 @@
+import {applyComposition,normalizeComposition} from './composition.mjs';
 import {migrateVisualConfig} from '../../shared/image-generation-v2.ts';
 import {localLanguageRoute} from '../audio/multilingual.mjs';
 import {describeConsistency,detectLandmarks,trackPoints} from './landmarks.mjs';
@@ -50,6 +51,9 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     CREATE TABLE IF NOT EXISTS sequence_shot_approvals(
       project_id TEXT NOT NULL REFERENCES projects(id), shot_id TEXT NOT NULL, fingerprint TEXT NOT NULL, approved INTEGER NOT NULL,
       PRIMARY KEY(project_id,shot_id)
+    );
+    CREATE TABLE IF NOT EXISTS sequence_composition_edits(
+      project_id TEXT PRIMARY KEY REFERENCES projects(id), version INTEGER NOT NULL, basis TEXT, edits TEXT
     );
     CREATE TABLE IF NOT EXISTS sequence_compose_approvals(
       project_id TEXT PRIMARY KEY REFERENCES projects(id), fingerprint TEXT NOT NULL, approved INTEGER NOT NULL
@@ -227,14 +231,15 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
   }
   function candidateHistory(id,fingerprint,before){
     const {plan,byVersion}=load(id);
-    if(!plan.assets.some(a=>a.fingerprint===fingerprint))throw err(404,'This frame is not part of the approved plan.');
+    const frame=plan.assets.find(a=>a.fingerprint===fingerprint);
+    if(!frame)throw err(404,'This frame is not part of the approved plan.');
     const cursor=before==null?Number.MAX_SAFE_INTEGER:Number(before);
     if(!Number.isSafeInteger(cursor)||cursor<1)throw err(400,'Invalid version history cursor.');
     const rows=all(`SELECT r.rowid AS cursor,r.id,r.meta,r.scene_id,a.mime FROM imagegen_results r JOIN assets a ON a.id=r.id
-      WHERE r.project_id=? AND json_extract(r.meta,'$.sequenceKey')=? AND r.state!='discarded'
-      AND json_extract(r.meta,'$.matteOf') IS NULL AND r.rowid<? ORDER BY r.rowid DESC LIMIT 9`,id,fingerprint,cursor);
+      WHERE r.project_id=? AND (json_extract(r.meta,'$.sequenceKey') IN (?,?) OR json_extract(r.meta,'$.frameBaseKey')=?) AND r.state!='discarded'
+      AND json_extract(r.meta,'$.matteOf') IS NULL AND r.rowid<? ORDER BY r.rowid DESC LIMIT 9`,id,fingerprint,frame.baseFingerprint,frame.baseFingerprint,cursor);
     const page=rows.slice(0,8);
-    return {items:page.map(r=>{const meta=JSON.parse(r.meta);return {id:r.id,mime:r.mime,sceneId:r.scene_id,alpha:meta.alpha,model:meta.model,meta,prepared:byVersion.get(fingerprint+':'+r.id)??null};}),
+    return {items:page.map(r=>{const meta=JSON.parse(r.meta);return {id:r.id,mime:r.mime,sceneId:r.scene_id,alpha:meta.alpha,model:meta.model,meta,outdated:meta.sequenceKey!==fingerprint,prepared:byVersion.get(meta.sequenceKey+':'+r.id)??null};}),
       next:rows.length>8?page.at(-1).cursor:null};
   }
   function frameDestination(id,fingerprint){
@@ -557,7 +562,8 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       }
     });
     const visuals=!!status.length&&status.every(s=>s.approved);
-    const compose=visuals&&get('SELECT fingerprint FROM sequence_compose_approvals WHERE project_id=?',id)?.fingerprint===hash(status.map(s=>s.fingerprint));
+    const composedVersion=visuals?compositionSignature(id,status):null;
+    const compose=!!composedVersion&&get('SELECT fingerprint FROM sequence_compose_approvals WHERE project_id=?',id)?.fingerprint===composedVersion;
     const value={visuals,compose:!!compose,shots:status};
     if(approvalCache.size>=100)approvalCache.delete(approvalCache.keys().next().value);
     approvalCache.set(id,{version:creativeState.version,refs,value});
@@ -618,7 +624,9 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
   function preview(id,body){
     if(!body?.shotId&&!body?.sceneId&&body?.all!==true)throw err(400,'Select a shot, scene or the whole project for preview.');
     const {shotId,sceneId}=body;
-    const shots=compile(id,{shotId,sceneId});
+    const loaded=load(id);
+    const shots=body.composition===true?composed(id,loaded).filter(q=>(!shotId||q.id===shotId)&&(!sceneId||loaded.shots.find(s=>s.id===q.id)?.sceneId===sceneId)):
+      compile(id,{shotId,sceneId},loaded);
     let seconds=0;
     const timeline=shots.map(s=>{const playStart=seconds;seconds+=s.seconds;return {...s,playStart,playEnd:seconds};});
     return {seconds,shots:timeline};
@@ -636,11 +644,41 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     });
     invalidate(id);publish();return approvalStatus(id);
   }
+  const compositionRow=id=>get('SELECT version,basis,edits FROM sequence_composition_edits WHERE project_id=?',id);
+  const basisOf=shots=>hash(shots.map(shotSignature));
+  function composition(id){
+    const row=compositionRow(id),shots=compile(id);
+    return {version:row?.version??0,stale:!!row?.edits&&row.basis!==basisOf(shots),edits:row?.edits?JSON.parse(row.edits):null,
+      shots:shots.map(q=>({id:q.id,title:q.title,seconds:q.seconds,layers:q.layers.map(l=>({id:l.id,kind:l.kind,start:l.start,end:l.end})),
+        audio:q.audio.map(t=>({id:t.id,kind:t.kind,start:t.start,end:t.start+t.duration}))}))};
+  }
+  function saveComposition(id,body){
+    if(!get('SELECT id FROM projects WHERE id=?',id)||!has(id))throw err(404,'Sequence project not found.');
+    const row=compositionRow(id);
+    if(!Number.isSafeInteger(body?.version)||body.version!==(row?.version??0))throw err(409,'Another editor changed the composition. Reload it before saving.');
+    const shots=body.edits===null?null:compile(id),edits=shots?normalizeComposition(shots,body.edits):null;
+    run(`INSERT INTO sequence_composition_edits VALUES (?,?,?,?) ON CONFLICT(project_id) DO UPDATE SET
+      version=excluded.version,basis=excluded.basis,edits=excluded.edits`,id,body.version+1,edits?basisOf(shots):null,edits?JSON.stringify(edits):null);
+    invalidate(id);publish();return {version:body.version+1,edits};
+  }
+  function composed(id,loaded){
+    const shots=compile(id,{},loaded),row=compositionRow(id);
+    if(!row?.edits)return shots;
+    if(row.basis!==basisOf(shots))throw err(409,'The source shots changed. Review and save the timeline again, or reset to automatic composition.');
+    return applyComposition(shots,JSON.parse(row.edits));
+  }
+  function compositionSignature(id,status){
+    const raw=hash(status.map(s=>s.fingerprint)),row=compositionRow(id);
+    if(!row?.edits)return raw;
+    return row.basis===raw?hash([raw,row.edits]):null;
+  }
   function approveComposition(id){
     const a=approvalStatus(id);
     if(!a.visuals)throw err(409,'Approve all sequence shots before approving the composition.');
+    const version=compositionSignature(id,a.shots);
+    if(!version)throw err(409,'The source shots changed. Review and save the timeline again before approving.');
     run(`INSERT INTO sequence_compose_approvals VALUES (?,?,?) ON CONFLICT(project_id) DO UPDATE SET
-      fingerprint=excluded.fingerprint,approved=excluded.approved`,id,hash(a.shots.map(s=>s.fingerprint)),Date.now());
+      fingerprint=excluded.fingerprint,approved=excluded.approved`,id,version,Date.now());
     invalidate(id);publish();return approvalStatus(id);
   }
   function revokeComposition(id){run('DELETE FROM sequence_compose_approvals WHERE project_id=?',id);invalidate(id);publish();}
@@ -648,7 +686,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     const status=known??approvalStatus(id);
     const planId=scene?get('SELECT plan_id FROM creative_scene_keys WHERE project_id=? AND scene_id=? AND present=1',id,scene)?.plan_id:null;
     const shots=scene?status.shots.filter(s=>s.sceneId===planId):status.shots;
-    return shots.length&&shots.every(s=>s.approved)&& (scene||status.compose)?hash(shots.map(x=>x.fingerprint)):null;
+    return shots.length&&shots.every(s=>s.approved)&& (scene||status.compose)?(scene?hash(shots.map(x=>x.fingerprint)):compositionSignature(id,shots)):null;
   }
   function exportSnapshot(id,opts){
     const loaded=load(id),status=approvalStatus(id);
@@ -662,7 +700,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       if(!a)throw err(409,'A sequence asset is missing. Review the affected shot.');
       return a;
     };
-    const scenes=compile(id,{sceneId},loaded).map(q=>({
+    const scenes=(sceneId?compile(id,{sceneId},loaded):composed(id,loaded)).map(q=>({
       id:q.id,seconds:q.seconds,layers:[],asset:null,fixedLength:true,motion:{seconds:q.seconds},sound:null,
       sequence:{...q,layers:q.layers.map(l=>({...l,frames:l.frames.map(f=>({...f,asset:asset(f.src)}))})),
         audio:q.audio.map(t=>({...t,asset:asset(t.src)}))}
@@ -671,5 +709,5 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
   }
   function cancel(id){const job=active.get(id);if(!job)return false;job.controller.abort();return true;}
   async function close(){const tasks=[...active.values()];for(const x of tasks)x.controller.abort();await Promise.allSettled(tasks.map(x=>x.promise));}
-  return {load,inspect,generate,retryJob,productionAssets,inspectGeneration:(id,body)=>generate(id,body,true),candidateHistory,frameDestination,prepare,approveFrames,prepareAudio,restoreAudio,setVoice,compile,has,approvalStatus,approveShots,preview,adjustMotion,attachLayer,analyzeLandmarks,disableMouth,approveComposition,revokeComposition,exportSnapshot,exportVersion,cancel,close,isSequencePlan};
+  return {load,inspect,generate,retryJob,productionAssets,inspectGeneration:(id,body)=>generate(id,body,true),candidateHistory,frameDestination,prepare,approveFrames,prepareAudio,restoreAudio,setVoice,compile,has,approvalStatus,approveShots,preview,adjustMotion,attachLayer,analyzeLandmarks,disableMouth,approveComposition,revokeComposition,composition,saveComposition,exportSnapshot,exportVersion,cancel,close,isSequencePlan};
 }

@@ -152,3 +152,5 @@ See [the stabilization roadmap](ROADMAP-STABILITY-V2.md) for scope and verificat
 The first two passes stabilize model installs, pre-approval timing, sequential frame conditioning, required reference dispatch, artwork candidate history, voice selection, preview buffering, navigation gates, and retry routing for saved sequence preparation/audio/landmark operations. Additive tables store typed job requests and scene import job markers. The main branch is unchanged. The full control audit, sequence timeline editing, identity revision, comprehensive script/audio synchronization and live Mara/Lola acceptance remain open.
 
 - Stabilization: identity reference revisions flag changed appearances and selectively invalidate affected frame requirements. Prior reference versions and unrelated artwork remain intact.
+
+- Stabilization: added script-linked audio invalidation and recording history, plus editable sequence composition. Verified the edited 59-second fixture through the actual HyperFrames export path. Live ComfyUI acceptance remains outstanding.

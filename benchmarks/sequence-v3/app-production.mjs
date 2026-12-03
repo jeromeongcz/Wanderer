@@ -12,6 +12,7 @@ import {configDefault} from '../../app/server/creative/schema.mjs';
 import {probe} from '../../app/server/export/native.mjs';
 
 const target=process.env.WANDERER_SEQUENCE_OUTPUT;
+const edited=process.env.WANDERER_SEQUENCE_EDITED==='1';
 test('60-second local sequence app path: prepared art via fixture, real local narration, full native HyperFrames export',async t=>{
   const assets=await mkdtemp(join(tmpdir(),'wanderer-v3-art-'));
   t.after(()=>rm(assets,{recursive:true,force:true}));
@@ -57,7 +58,7 @@ test('60-second local sequence app path: prepared art via fixture, real local na
   }
   const created=await f.post('/projects',{title:plan.title,kind:'Folklore',format:'16:9',premise:plan.logline});assert.equal(created.status,201);
   const base='/projects/'+created.body.id;
-  const cfg={...configDefault,duration:60,quality:'Cinematic',details:{research:'disabled',fields:{'Production plan format':'Sequences'}}};
+  const cfg={...configDefault,duration:60,quality:'Cinematic',generation:{characterConsistency:false,environmentConsistency:false},details:{research:'disabled',fields:{'Production plan format':'Sequences'}}};
   const configured=await f.post(base+'/creative/config',{version:0,config:cfg});assert.equal(configured.status,200,JSON.stringify(configured.body));
   const saved=await f.post(base+'/creative/draft',{version:configured.body.version,draft:plan});assert.equal(saved.status,200,JSON.stringify(saved.body));
   const approved=await f.post(base+'/creative/approve',{version:saved.body.version,continue:true});assert.equal(approved.status,200,JSON.stringify(approved.body));
@@ -103,19 +104,56 @@ test('60-second local sequence app path: prepared art via fixture, real local na
   assert.equal(whole.seconds,60);assert.equal(whole.shots[11].playEnd,60);
   await post('/sequences/approve-shots',{});
   await post('/compose/approve',{version:0});
+  if(edited){
+    const timeline=(await f.get(base+'/sequences/composition')).body;
+    const [first,second,...remaining]=timeline.shots;
+    const edits=[{id:second.id,end:3},{id:first.id,hidden:[first.layers.find(l=>l.kind==='foreground').id],
+      audio:{[first.audio.find(a=>a.kind==='ambience').id]:.5}},...remaining.map(q=>({id:q.id}))];
+    await post('/sequences/composition',{version:timeline.version,edits});
+    await post('/sequences/composition',{version:timeline.version,edits},409);
+    await post('/export',opts,409);
+    const cut=await post('/sequences/preview',{all:true,composition:true});
+    assert.equal(cut.seconds,59);assert.equal(cut.shots[0].id,second.id);
+    assert.ok(!cut.shots[1].layers.some(l=>l.kind==='foreground'));
+    assert.equal((await post('/sequences/preview',{all:true})).seconds,60);
+    await post('/compose/approve',{version:0});
+    if(process.env.WANDERER_SEQUENCE_BROWSER){
+      await post('',{step:2});
+      const {chromium}=await import('playwright-core');
+      const browser=await chromium.launch({executablePath:process.env.WANDERER_SEQUENCE_BROWSER,args:['--no-sandbox','--disable-dev-shm-usage']});
+      try{
+        const page=await browser.newPage({viewport:{width:390,height:844}});
+        await page.goto(f.url()+'/#project='+created.body.id,{waitUntil:'domcontentloaded'});
+        const editor=page.getByRole('region',{name:'Automatic composition'});
+        await editor.getByText('Multitrack timeline',{exact:true}).click();
+        const firstTrim=editor.getByLabel(second.title+' trim end',{exact:true}).first();
+        await firstTrim.fill('3.25');
+        assert.equal(await firstTrim.inputValue(),'3.25');
+        await editor.getByRole('button',{name:'Undo',exact:true}).click();
+        assert.equal(await firstTrim.inputValue(),'3');
+        const button=editor.getByRole('button',{name:'Preview all scenes'});
+        await button.click();
+        const play=editor.getByRole('button',{name:'Play preview'});
+        await play.click();await editor.getByRole('button',{name:'Pause preview'}).click();
+        await editor.getByLabel('Preview position').fill('1');
+        assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),390);
+      }finally{await browser.close();}
+    }
+  }
+  const expectedSeconds=edited?59:60;
   const renderStart=performance.now(), exported=await run('/export',opts);
   const renderSeconds=(performance.now()-renderStart)/1000;
   const result=(await f.state()).exports.find(e=>e.id===exported).result;
-  assert.equal(result.frames,1440);assert.equal(result.seconds,60);assert.equal(result.audio,true);
+  assert.equal(result.frames,expectedSeconds*24);assert.equal(result.seconds,expectedSeconds);assert.equal(result.audio,true);
   assert.ok(result.quality.captionCount>=12);
   assert.equal((await post('/export',opts,202)).reused,true);
-  const stats={scenes:6,shots:12,assetImages:mock.state.submissions,imagerySeconds,renderSeconds,frames:result.frames,outputChecks:result.quality,providerRequests:0,source:'Prepared artwork via local protocol fixture; not a live ComfyUI run'};
+  const stats={edited,seconds:expectedSeconds,scenes:6,shots:12,assetImages:mock.state.submissions,imagerySeconds,renderSeconds,frames:result.frames,outputChecks:result.quality,providerRequests:0,source:'Prepared artwork via local protocol fixture; not a live ComfyUI run'};
   console.log(JSON.stringify(stats));
   if(target){
     const dir=resolve(target);await mkdir(dir,{recursive:true});
-    const out=join(dir,'Wanderer-V3-The-Last-Light.mp4');
+    const out=join(dir,edited?'Wanderer-The-Last-Light-Edited.mp4':'Wanderer-V3-The-Last-Light.mp4');
     await copyFile(join(f.dir,'exports',exported+'.mp4'),out);const info=await probe(out);
-    assert.equal(+info.format.duration,60);
+    assert.equal(+info.format.duration,expectedSeconds);
     await writeFile(join(dir,'metrics.json'),JSON.stringify(stats,null,2)+'\n');
   }
   const first=(await f.state()).creative[created.body.id];

@@ -980,3 +980,11 @@ The selected reference records the physical identity it was reviewed against. Ap
 ### Saved image jobs (JOB-01)
 
 Jobs now offers **Retry unfinished images** for newly tracked failed, interrupted, cancelled or partial image jobs. It keeps successful candidates, repeats the saved prompts and seeds for unfinished tasks, and refuses to reroute when the saved plan, references or local model recipe changed. Legacy jobs without the saved signature still require a targeted retry from the production workspace. Reference changes also invalidate the cached approval check without requiring a Creative Plan edit.
+
+### Audio and sequence composition
+
+Clear scene-script edits now update already-linked timed speech; ambiguous narration splits require a manual timing edit instead of silently rendering the old line. Recording history allows playback and restoration of compatible versions. Independent cues in legacy plans are not automatically reassigned.
+
+Compose & Refine now supports shot reorder, non-destructive trims, layer visibility, audio gain, undo/redo and reset. Saved edits affect preview and full export and require fresh composition approval. Scene exports keep the original approved shot versions.
+
+The edited prepared-art benchmark rendered and fully decoded a 59-second, 1,416-frame HyperFrames MP4 with AAC narration, ambience and captions. It exercised the mobile timeline, undo, playback, seeking and export approval on an isolated Linux instance. This was not a live ComfyUI or Mac performance test. The complete control-by-control audit, independent legacy cue reconciliation and live Mara/Lola acceptance remain open.
