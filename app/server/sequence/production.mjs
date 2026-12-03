@@ -42,6 +42,11 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       asset_id TEXT NOT NULL REFERENCES assets(id), duration REAL NOT NULL, metadata TEXT NOT NULL,
       created INTEGER NOT NULL, PRIMARY KEY(project_id,sequence_id,key)
     );
+    CREATE TABLE IF NOT EXISTS sequence_audio_history(
+      id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), sequence_id TEXT NOT NULL, key TEXT NOT NULL,
+      asset_id TEXT NOT NULL REFERENCES assets(id), duration REAL NOT NULL, metadata TEXT NOT NULL, created INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS sequence_audio_history_cue ON sequence_audio_history(project_id,sequence_id,created DESC);
     CREATE TABLE IF NOT EXISTS sequence_shot_approvals(
       project_id TEXT NOT NULL REFERENCES projects(id), shot_id TEXT NOT NULL, fingerprint TEXT NOT NULL, approved INTEGER NOT NULL,
       PRIMARY KEY(project_id,shot_id)
@@ -210,7 +215,10 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       return [[s.id,{autoMouth:row.autoMouth,stale:!row.frames,...(row.frames?describeConsistency(row.frames,peers):{})}]];
     }));
     const language=loaded.config.language,engine=language==='English'?'Flite':localLanguageRoute(language)?.engine??null;
-    const audio=audioRows(id,loaded,{}).map(({seq,shot,saved,voice})=>({id:seq.id,title:seq.name,shotId:shot.id,hasAudio:!!saved,kind:seq.kind,voice,language,engine}));
+    const audio=audioRows(id,loaded,{}).map(({seq,shot,saved,voice,key})=>({
+      id:seq.id,title:seq.name,shotId:shot.id,hasAudio:!!saved,kind:seq.kind,voice,language,engine,
+      assetId:saved?.asset_id??null,versions:audioHistory(id,seq.id,key),
+    }));
     const approvals=approvalStatus(id);
     const missing=plan.assets.filter(x=>!bindings.has(x.fingerprint)&&!byKey.has(x.fingerprint)).length;
     const measured=[...byKey.values()].flatMap(x=>x.slice(0,1)).map(x=>x.seconds).filter(n=>Number.isFinite(n)&&n>1);
@@ -408,6 +416,33 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     run('INSERT INTO sequence_voices VALUES (?,?,?) ON CONFLICT(project_id,identity) DO UPDATE SET voice=excluded.voice',id,item.seq.subjectId,body.voice);
     invalidate(id);publish();return {voice:body.voice};
   }
+  function audioHistory(id,sequenceId,key){
+    return all(`SELECT id,key,asset_id,duration,metadata,created FROM sequence_audio_history WHERE project_id=? AND sequence_id=?
+      UNION ALL SELECT NULL,key,asset_id,duration,metadata,created FROM sequence_audio WHERE project_id=? AND sequence_id=? AND key!=?
+      ORDER BY created DESC LIMIT 12`,id,sequenceId,id,sequenceId,key).map(v=>({
+      id:v.id,assetId:v.asset_id,duration:v.duration,created:v.created,compatible:v.key===key,
+      source:JSON.parse(v.metadata).source??'saved audio',
+    }));
+  }
+  function storeAudio(id,sequenceId,key,assetId,duration,meta){
+    const previous=get('SELECT * FROM sequence_audio WHERE project_id=? AND sequence_id=? AND key=?',id,sequenceId,key);
+    if(previous)run('INSERT INTO sequence_audio_history VALUES (?,?,?,?,?,?,?,?)',randomUUID(),id,sequenceId,key,
+      previous.asset_id,previous.duration,previous.metadata,previous.created);
+    run(`INSERT INTO sequence_audio VALUES (?,?,?,?,?,?,?) ON CONFLICT(project_id,sequence_id,key) DO UPDATE SET
+      asset_id=excluded.asset_id,duration=excluded.duration,metadata=excluded.metadata,created=excluded.created`,id,sequenceId,key,assetId,duration,meta,Date.now());
+  }
+  function restoreAudio(id,body){
+    if(lock.holder())throw err(409,'Wait for the current media job before changing audio versions.');
+    const {sequenceId,versionId}=body??{};
+    if(typeof sequenceId!=='string'||typeof versionId!=='string')throw err(400,'Choose a cue and a saved version.');
+    const row=audioRows(id,load(id),{sequenceId})[0];
+    const version=get('SELECT * FROM sequence_audio_history WHERE id=? AND project_id=? AND sequence_id=?',versionId,id,sequenceId);
+    if(!row||!version)throw err(404,'Saved cue version not found.');
+    if(row.key!==version.key)throw err(409,'This recording is from a different script, voice or speaking window. Review it in history.');
+    if(row.saved?.asset_id===version.asset_id&&row.saved?.metadata===version.metadata)return {sequenceId,assetId:version.asset_id};
+    tx(()=>storeAudio(id,sequenceId,row.key,version.asset_id,version.duration,version.metadata));invalidate(id);publish();
+    return {sequenceId,assetId:version.asset_id};
+  }
   async function prepareAudio(id,scope){
     const loaded=load(id),rows=audioRows(id,loaded,scope??{});
     const source=scope?.sourceId?get(`SELECT a.* FROM assets a JOIN scenes s ON s.id=a.scene_id WHERE a.id=? AND s.project_id=? AND a.mime IN ('audio/wav','audio/mpeg')`,scope.sourceId,id):null;
@@ -448,9 +483,9 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
             try{
               tx(()=>{
                 if(result.bytes)run('INSERT INTO assets VALUES (?,?,?,?,?,?)',assetId,sceneId,seq.name+'.wav','audio/wav',result.bytes.length,Date.now());
-                run(`INSERT INTO sequence_audio VALUES (?,?,?,?,?,?,?) ON CONFLICT(project_id,sequence_id,key) DO UPDATE SET
-                  asset_id=excluded.asset_id,duration=excluded.duration,metadata=excluded.metadata,created=excluded.created`,id,seq.id,key,assetId,result.duration,
-                  JSON.stringify({phones:result.phones??[],visemes:result.visemes??[],captions:result.captions??[]}),Date.now());
+                storeAudio(id,seq.id,key,assetId,result.duration,JSON.stringify({
+                  source:source?'imported recording':'local synthesis',phones:result.phones??[],visemes:result.visemes??[],captions:result.captions??[],
+                }));
               });
             }catch(e){if(result.bytes)await rm(join(media,assetId),{force:true});throw e;}
             invalidate(id);saved++;
@@ -636,5 +671,5 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
   }
   function cancel(id){const job=active.get(id);if(!job)return false;job.controller.abort();return true;}
   async function close(){const tasks=[...active.values()];for(const x of tasks)x.controller.abort();await Promise.allSettled(tasks.map(x=>x.promise));}
-  return {load,inspect,generate,retryJob,productionAssets,inspectGeneration:(id,body)=>generate(id,body,true),candidateHistory,frameDestination,prepare,approveFrames,prepareAudio,setVoice,compile,has,approvalStatus,approveShots,preview,adjustMotion,attachLayer,analyzeLandmarks,disableMouth,approveComposition,revokeComposition,exportSnapshot,exportVersion,cancel,close,isSequencePlan};
+  return {load,inspect,generate,retryJob,productionAssets,inspectGeneration:(id,body)=>generate(id,body,true),candidateHistory,frameDestination,prepare,approveFrames,prepareAudio,restoreAudio,setVoice,compile,has,approvalStatus,approveShots,preview,adjustMotion,attachLayer,analyzeLandmarks,disableMouth,approveComposition,revokeComposition,exportSnapshot,exportVersion,cancel,close,isSequencePlan};
 }

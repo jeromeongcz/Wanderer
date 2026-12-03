@@ -344,7 +344,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     const seqRoute=idRoute('projects','/sequences').exec(p);
     if(method==='GET'&&seqRoute)return reply(res,200,sequences.inspect(seqRoute[1]));
     if(method==='POST'&&seqRoute)return reply(res,202,await sequences.generate(seqRoute[1],await jsonBody(req)));
-    const seqAction=idRoute('projects','/sequences/(prepare|approve-frames|audio|voice|preview|approve-shots|adjust-motion|attach-layer|landmarks|disable-mouth|inspect-generation|production-assets)').exec(p);
+    const seqAction=idRoute('projects','/sequences/(prepare|approve-frames|audio|audio-restore|voice|preview|approve-shots|adjust-motion|attach-layer|landmarks|disable-mouth|inspect-generation|production-assets)').exec(p);
     if(method==='POST'&&seqAction){
       const body=await jsonBody(req);
       if(seqAction[2]==='inspect-generation')return reply(res,200,await sequences.inspectGeneration(seqAction[1],body));
@@ -356,6 +356,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       if(seqAction[2]==='attach-layer')return reply(res,200,sequences.attachLayer(seqAction[1],body));
       if(seqAction[2]==='preview')return reply(res,200,sequences.preview(seqAction[1],body));
       if(seqAction[2]==='voice')return reply(res,200,sequences.setVoice(seqAction[1],body));
+      if(seqAction[2]==='audio-restore')return reply(res,200,sequences.restoreAudio(seqAction[1],body));
       if(seqAction[2]==='audio')return reply(res,202,await sequences.prepareAudio(seqAction[1],body));
       return seqAction[2]==='prepare'?reply(res,202,sequences.prepare(seqAction[1],body)):reply(res,200,sequences.approveFrames(seqAction[1],body));
     }

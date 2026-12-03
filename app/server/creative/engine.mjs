@@ -1,3 +1,4 @@
+import {synchronizeSpeech} from './speech-sync.mjs';
 import {migrateVisualConfig} from '../../shared/image-generation-v2.ts';
 import {planAssets} from '../sequence/assets.mjs';
 import {generateLongSequencePlan} from './continuation.mjs';
@@ -170,7 +171,9 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
   function saveDraft(id,body){
     const p=projectBy(id), c=read(id);requireVersion(body,c);
     if(c.approved)throw error(409,'Unlock the approved plan before editing.');
-    const draft=guardVisual(c.draft,validatePlan(body.draft,c.config,p.kind,false,validation(id,{workInProgress:body.draft?.schemaVersion===2})));
+    const opts=validation(id,{workInProgress:body.draft?.schemaVersion===2});
+    const validated=validatePlan(body.draft,c.config,p.kind,false,opts);
+    const draft=guardVisual(c.draft,validatePlan(synchronizeSpeech(c.draft,validated,error),c.config,p.kind,false,opts));
     tx(()=>persist(id,{...c,draft,version:c.version+1}));publish();return read(id);
   }
   function restore(id,body){

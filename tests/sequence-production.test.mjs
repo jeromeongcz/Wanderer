@@ -170,3 +170,30 @@ test('failed timed audio jobs retry the saved operation, not a file picker',asyn
  const stale=await f.post('/jobs/'+start.body.id+'/sequence-retry',{});
  assert.equal(stale.status,409);assert.match(JSON.stringify(stale.body),/Creative Plan has changed/);
 });
+
+test('script narration edits invalidate only the linked audio and keep recordings in history',async t=>{
+ const f=await app(t),{base,draft,approve}=await project(f);
+ const ok=await approve();assert.equal(ok.status,200);
+ const q=draft.scenes[0].production.shots[0],voice=q.sequences.find(s=>s.kind==='narration').id;
+ const prepared=await f.post(base+'/sequences/audio',{sequenceId:voice});
+ await until(async()=>(await job(f,prepared.body.id))?.state!=='running');
+ assert.equal((await job(f,prepared.body.id)).state,'completed');
+ const first=(await f.get(base+'/sequences')).body.audio.find(a=>a.id===voice);
+ const replacement=await f.post(base+'/sequences/audio',{sequenceId:voice,replaceSpeech:true});
+ await until(async()=>(await job(f,replacement.body.id))?.state==='completed');
+ const version=(await f.get(base+'/sequences')).body.audio.find(a=>a.id===voice).versions[0];
+ assert.equal(version.assetId,first.assetId);
+ const restore=await f.post(base+'/sequences/audio-restore',{sequenceId:voice,versionId:version.id});assert.equal(restore.status,200);
+ const unlocked=await f.post(base+'/creative/unlock',{version:ok.body.version});
+ assert.equal(unlocked.status,200,JSON.stringify(unlocked.body));
+ const edited=structuredClone(unlocked.body.draft);
+ edited.scenes[0].narration='A lantern lit the path. Then the trees seemed to lean closer.';
+ const save=await f.post(base+'/creative/draft',{version:unlocked.body.version,draft:edited});
+ assert.equal(save.status,200,JSON.stringify(save.body));
+ assert.equal(save.body.draft.scenes[0].production.shots[0].sequences.find(s=>s.id===voice).description,'A lantern lit the path.');
+ const approved=await f.post(base+'/creative/approve',{version:save.body.version});assert.equal(approved.status,200);
+ const changed=(await f.get(base+'/sequences')).body.audio.find(a=>a.id===voice);
+ assert.equal(changed.hasAudio,false);
+ assert.ok(changed.versions.some(v=>v.assetId===first.assetId&&!v.compatible));
+ assert.equal((await f.post(base+'/sequences/audio-restore',{sequenceId:voice,versionId:version.id})).status,409);
+});
