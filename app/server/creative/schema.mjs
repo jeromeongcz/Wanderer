@@ -1,3 +1,4 @@
+import {migrateVisualConfig,renderingStyles} from '../../shared/image-generation-v2.ts';
 import { repairLengths } from './repair.mjs';
 import { wantsSequences } from '../../shared/sequences.ts';
 import { randomUUID } from 'node:crypto';
@@ -30,7 +31,15 @@ function list(v,max,name,map,min=0){
 function object(v){if(!v||typeof v!=='object'||Array.isArray(v))throw bad('Expected an object.');return v;}
 export function settingsInput(value){
   const v=object(value);
-  const result={
+  if(v.generation!==undefined)object(v.generation);
+  const visual=migrateVisualConfig(v);
+  if(v.renderingStyle!==undefined&&!renderingStyles.includes(v.renderingStyle))throw bad('Invalid rendering style.');
+  const g=visual.generation;
+  for(const k of ['characterConsistency','environmentConsistency','frameContinuity','inspection'])if(typeof g[k]!=='boolean')throw bad('Invalid generation preference '+k);
+  for(const [k,allowed] of Object.entries({poseGuidance:['auto','off'],referenceGeneration:['auto','manual'],quality:['project','Draft','Cinematic','Premium'],seedMode:['auto','sequence','manual']}))if(!allowed.includes(g[k]))throw bad('Invalid generation preference '+k);
+  integer(g.maxRetries,0,2,'generation retries');integer(g.seed,0,2**32-1,'generation seed');
+  if(g.checkpoint!==null)string(g.checkpoint,240,'checkpoint');
+  const result={...visual,visualTheme:string(visual.visualTheme,300,'visual theme',true),
     ...(v.details!==undefined?{details:briefInput(v.details)}:{}),
     genre:[...new Set(list(v.genre,3,'genres',g=>choice(g,genres,'genre'),1))],
     style:choice(v.style,looks,'look'),duration:integer(v.duration,3,600,'duration'),
@@ -115,7 +124,7 @@ export function buildPrompt(project,config,plan,index,change,continuity,baseline
   if(fact&&!sourceInput.length)throw bad('Add and check at least one source in Research & Ideas before planning factual content.');
   const brief={
     project:project.title,kind:project.kind,format:project.format,idea:project.premise.slice(0,3600),
-    genre:config.genre,style:config.style,language:config.language,quality:config.quality,plannedSeconds:config.duration,...(config.sceneCount>0?{requiredSceneCount:config.sceneCount}:{}),
+    genre:config.genre,style:migrateVisualConfig(config).renderingStyle,visualTheme:migrateVisualConfig(config).visualTheme,renderingStyle:migrateVisualConfig(config).renderingStyle,language:config.language,quality:config.quality,plannedSeconds:config.duration,...(config.sceneCount>0?{requiredSceneCount:config.sceneCount}:{}),
     ...(config.details?{productionBrief:config.details.fields}:{}),useDialogue:config.dialogue,captions:config.captions,sources:sourceInput,
     ...(baseline?{existingIdentities:[...baseline.characters,...baseline.environments,...baseline.props].map(x=>({id:(x.identity??x).id,name:x.name,approved:(x.identity??x).approved})),existingScenes:baseline.scenes.map(s=>({id:s.production.id,title:s.title})),approvedStyle:baseline.artDirection?.approved?baseline.artDirection.fields:null}:{}),
     ...(continuity?{seriesContinuity:JSON.parse(continuity)}:{}),

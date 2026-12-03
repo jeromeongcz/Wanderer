@@ -1,0 +1,46 @@
+/** Local, deterministic generation policy. No inference, network or asset mutation. */
+export const renderingStyles=['Photorealistic','Anime','Stylized 3D','Painterly','Illustrated','Documentary'] as const;
+export type RenderingStyle=typeof renderingStyles[number];
+export type GenerationPreferences={checkpoint:string|null;characterConsistency:boolean;environmentConsistency:boolean;frameContinuity:boolean;poseGuidance:'auto'|'off';referenceGeneration:'auto'|'manual';quality:'project'|'Draft'|'Cinematic'|'Premium';inspection:boolean;maxRetries:number;seedMode:'auto'|'sequence'|'manual';seed:number};
+export const generationDefaults:GenerationPreferences={checkpoint:null,characterConsistency:true,environmentConsistency:true,frameContinuity:true,poseGuidance:'auto',referenceGeneration:'auto',quality:'project',inspection:true,maxRetries:1,seedMode:'auto',seed:1};
+export function migrateVisualConfig(c:{style?:string;visualTheme?:string;renderingStyle?:string;generation?:Partial<GenerationPreferences>}){
+  const legacy=c.style??'AI decides';
+  const renderingStyle=renderingStyles.includes(c.renderingStyle as RenderingStyle)?c.renderingStyle as RenderingStyle:
+    legacy==='Anime'?'Anime':legacy==='Realistic'?'Photorealistic':legacy==='Stylized 3D'?'Stylized 3D':legacy==='Painterly'?'Painterly':legacy==='Documentary'?'Documentary':'Illustrated';
+  return {visualTheme:c.visualTheme??(renderingStyles.includes(legacy as RenderingStyle)||legacy==='Realistic'?'':legacy==='AI decides'?'':legacy),renderingStyle,generation:{...generationDefaults,...c.generation}};
+}
+export const qualityPresets={Draft:{quality:'draft',steps:20,cfg:5,retries:0,referenceWeight:.55},Cinematic:{quality:'standard',steps:28,cfg:6,retries:1,referenceWeight:.65},Premium:{quality:'high',steps:35,cfg:6,retries:2,referenceWeight:.75}} as const;
+export function generationPreset(projectQuality:string,prefs:GenerationPreferences){return qualityPresets[(prefs.quality==='project'?projectQuality:prefs.quality) as keyof typeof qualityPresets]??qualityPresets.Cinematic;}
+export function stableSeed(key:string,manual?:number){if(manual!==undefined)return manual;let h=2166136261;for(const c of key){h^=c.charCodeAt(0);h=Math.imul(h,16777619);}return h>>>0;}
+const banned=/\b(?:captions?|subtitles?|publishing|publish|export|fps|timestamps?|duration|animate|animation|keyframes?|narration|dialogue|soundtrack|transitions?|render video)\b/i;
+const styleWords=/\b(?:anime|photorealistic|photorealism|documentary|painterly|illustrated|illustration|stylized 3d)\b/gi;
+const fragments=(value:unknown)=>String(value??'').split(/[,;\n.]+/).map(s=>s.replace(/\b\d+(?:\.\d+)?\s*(?:s|seconds?)\b/gi,'').replace(/\b\d+:\d+(?::\d+)?\b/g,'').trim()).filter(s=>s&&!banned.test(s));
+const compact=(parts:unknown[],budget:number)=>{const out:string[]=[];let size=0;for(const p of parts.flatMap(fragments)){const key=p.toLowerCase();if(out.some(s=>s.toLowerCase()===key||(key.length>4&&s.toLowerCase().includes(key))))continue;const words=p.split(/\s+/).length;if(size>=budget)break;const clipped=p.split(/\s+/).slice(0,budget-size).join(' ');out.push(clipped);size+=Math.min(words,budget-size);}return out.join(', ');};
+export function compileImagePrompt({subject='',fields={},environment='',pose='',perspective='',positive='',negative='',theme='',style='Illustrated',kind='character',format='single',tags=false,budget=72}:{subject?:string;fields?:Record<string,string>;environment?:string;pose?:string;perspective?:string;positive?:string;negative?:string;theme?:string;style?:string;kind?:string;format?:'single'|'sheet';tags?:boolean;budget?:number}){
+  const clean=(s:string)=>s.replace(styleWords,'').trim();
+  const relevant=Object.entries(fields).filter(([k])=>!banned.test(k)&&!/(narrative|personality|body language|expressions?|poses?|variations?|requirements?|prompt|Art style|Illustration technique|design rules)/i.test(k)).map(([,v])=>v);
+  const base=kind==='background'?['environment only','no people',environment,...relevant]:[kind==='character'?'single person':'single object',subject,pose,...relevant];
+  const pos=compact([tags?'masterpiece, best quality':'',style,format==='single'?'single cinematic image':'',...base.map(clean),clean(perspective),clean(theme),clean(positive),'consistent lighting, detailed texture, no text'],Math.max(24,Math.min(120,budget)));
+  const neg=compact([clean(negative),'lowres, blurry, watermark, text, deformed anatomy',format==='single'?'comic panels, storyboard grid, character sheet, expression sheet, collage, duplicate subjects, split screen, multiple views':''],100);
+  return {positive:pos,negative:neg,compiler:{version:2,wordBudget:budget,conditioning:'Word budget is conservative; exact checkpoint tokenizer usage is unavailable.'}};
+}
+export function chooseGenerationMethod({previous=false,reference=false,pose=false,change='',continuity=true,mask=false}:{previous?:boolean;reference?:boolean;pose?:boolean;change?:string;continuity?:boolean;mask?:boolean}){
+  if(mask)return {method:'inpainting',denoise:.45};
+  if(pose)return {method:'pose-guided',denoise:1};
+  if(previous&&continuity&&!/wide|close.?up|perspective|walk|run|turn around|new shot/i.test(change))return {method:/expression|eyes|smile|frown/i.test(change)?'expression-guided':'image-to-image',denoise:.32};
+  return {method:reference?'reference-to-image':'text-to-image',denoise:1};
+}
+export function timedPose(value:string,index:number,count:number,start:number,end:number){
+  const m=/^\s*(\d+(?:\.\d+)?)\s*s?\s*[-:—]\s*(.+)$/.exec(value);
+  return {pose:m?.[2]??value,time:m?Math.max(start,Math.min(end,Number(m[1]))):start+(end-start)*index/Math.max(1,count)};
+}
+export function workload(images:number,minutes:number){if(!Number.isInteger(images)||images<1||images>120||!Number.isFinite(minutes)||minutes<.5||minutes>15)throw new Error('Choose 1–120 images and 0.5–15 measured minutes per image.');return Math.round(images*minutes*60);}
+
+/** Explicit shot-relative pose times remain independent of video FPS. Reject invalid / unsorted keyframes. */
+export function poseDurations(poses:string[],count:number,start:number,end:number):number[]|null{
+ if(!poses.some(p=>/^\s*\d+(?:\.\d+)?\s*s?\s*[-:—]/.test(p)))return null;
+ if(poses.length!==count)throw new Error('Timed poses require one image per pose. Match Suggested images and quality to the timed pose count.');
+ const times=poses.map(p=>{const m=/^\s*(\d+(?:\.\d+)?)\s*s?\s*[-:—]/.exec(p);if(!m)throw new Error('Give every pose a shot-relative time.');return Number(m[1]);});
+ if(times[0]!==start||times.some((t,i)=>t<start||t>=end||(i>0&&t<=times[i-1]!)))throw new Error('Pose times must start at the sequence start, increase and stay before its end.');
+ return times.map((t,i)=>(times[i+1]??end)-t);
+}

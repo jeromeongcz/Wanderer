@@ -1,0 +1,213 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,mkdir,writeFile,rm,readFile,symlink} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {compileImagePrompt,migrateVisualConfig,chooseGenerationMethod,generationPreset,stableSeed,poseDurations,workload} from '../app/shared/image-generation-v2.ts';
+import {discoverRegistry,routeCheckpoint} from '../app/server/imagegen/registry.mjs';
+import {buildWorkflow,models,validateWorkflow} from '../app/server/imagegen/workflow.mjs';
+import {inspectArtwork} from '../app/server/imagegen/inspection.mjs';
+import {encodePng} from '../app/server/imagegen/matte.mjs';
+import {createStore} from '../app/server/store.mjs';
+import {createCreative} from '../app/server/creative/engine.mjs';
+import {configDefault,settingsInput} from '../app/server/creative/schema.mjs';
+import {createArtwork} from '../app/server/artwork/library.mjs';
+import {createRequirements} from '../app/server/imagegen/requirements.mjs';
+import {createImageGen} from '../app/server/imagegen/engine.mjs';
+import {createHeavyLock} from '../app/server/heavy-lock.mjs';
+import {createSequenceProduction} from '../app/server/sequence/production.mjs';
+import {planAssets} from '../app/server/sequence/assets.mjs';
+import {forestPlan} from '../benchmarks/sequence-v3/plan.mjs';
+
+function image(w=32,h=32,n=1){const rgba=Buffer.alloc(w*h*4);for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=(y*w+x)*4;rgba[i]=n*20;rgba[i+1]=y%255;rgba[i+2]=x%255;rgba[i+3]=x>w*.25&&x<w*.75&&y>h*.1&&y<h*.9?255:0;}return encodePng({width:w,height:h,rgba});}
+const wait=async(fn)=>{for(let i=0;i<200;i++){const r=fn();if(r)return r;await new Promise(r=>setTimeout(r,5));}assert.fail('Timed out');};
+async function harness(t,{nodes=true,style='Photorealistic',quality='Draft',generation={},modify=()=>{}}={}){
+ const dir=await mkdtemp(join(tmpdir(),'wanderer-v2-')),media=join(dir,'media');await mkdir(media);
+ const store=createStore(join(dir,'db.sqlite')),events=[],jobs=new Map(),submissions=[];
+ const publish=()=>events.push(store.all('SELECT stage,state,done,total FROM jobs'));
+ const creative=createCreative({store,publish,adapters:{}}),artwork=createArtwork({store,media,publish}),requirements=createRequirements({store,publish,artwork}),lock=createHeavyLock({store});
+ let fail=0,hold=false;
+ const fetchImpl=async(url,opt={})=>{
+  const u=new URL(url),path=u.pathname;let data={};
+  if(path==='/system_stats')data={system:{comfyui_version:'mock-v2',ram_total:16e9,ram_free:4e9}};
+  else if(path==='/object_info/CheckpointLoaderSimple')data={CheckpointLoaderSimple:{input:{required:{ckpt_name:[['sd_xl_base_1.0.safetensors','animagine-xl-3.1.safetensors']]}}}};
+  else if(path.startsWith('/object_info/')){
+   const node=path.split('/').at(-1),opts={ipadapter_file:[['ip-adapter-plus_sdxl_vit-h.safetensors']],clip_name:[['CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors']],control_net_name:[['openpose-sdxl.safetensors']]};
+   if(!nodes)return Response.json({}, {status:404});data={[node]:{input:{required:opts}}};
+  }else if(path==='/upload/image')data={name:opt.body.get('image').name,type:'temp',subfolder:''};
+  else if(path==='/prompt'){
+   const b=JSON.parse(opt.body);submissions.push(b);jobs.set(b.prompt_id,{workflow:b.prompt,state:fail-->0?'failed':'completed',index:submissions.length});data={prompt_id:b.prompt_id};
+  }else if(path.startsWith('/api/jobs/')){
+   const id=path.split('/')[3],j=jobs.get(id);
+   if(path.endsWith('/cancel')){if(j)j.state='cancelled';return Response.json({cancelled:true});}
+   if(!j)return Response.json({error:'Job not found'}, {status:404});data={status:hold?'in_progress':j.state};
+  }else if(path.startsWith('/history/')){
+   const id=path.split('/').at(-1),j=jobs.get(id);data={[id]:{outputs:{7:{images:[{filename:id+'.png',type:'temp'}]}}}};
+  }else if(path==='/view'){
+   const j=jobs.get(u.searchParams.get('filename').slice(0,-4)),size=j.workflow[4].inputs;return new Response(image(size.width,size.height,j.index));
+  }else if(path==='/internal/folder_paths')data={};
+  else return Response.json({}, {status:404});
+  return Response.json(data);
+ };
+ const imagegen=createImageGen({store,media,publish,lock,requirements,clientOptions:{fetchImpl,WebSocketImpl:null,pollMs:1}});
+ const sequences=createSequenceProduction({store,creative,imagegen,publish,media,lock});
+ t.after(async()=>{await imagegen.close();await sequences.close();await artwork.close();await creative.close();store.close();await rm(dir,{recursive:true,force:true});});
+ const id='v2-project';store.run('INSERT INTO projects (id,title,format,kind,premise,updated) VALUES (?,?,?,?,?,?)',id,'Forest','9:16','Folklore','A forest',Date.now());
+ const config={...configDefault,quality,duration:8,renderingStyle:style,generation,details:{research:'disabled',fields:{'Production plan format':'Sequences'}}};
+ creative.saveConfig(id,{version:0,config});
+ const draft=forestPlan();for(const q of draft.scenes[0].production.shots)q.sequences=q.sequences.filter(s=>['background','character','camera','environment'].includes(s.kind));
+ modify(draft);
+ const saved=creative.saveDraft(id,{version:1,draft});creative.approve(id,{version:saved.version,continue:true});
+ return {id,dir,store,media,fetchImpl,creative,artwork,requirements,imagegen,sequences,lock,events,submissions,draft,fail:n=>{fail=n;},hold:value=>{hold=value;},job:id=>store.get('SELECT * FROM jobs WHERE id=?',id)};
+}
+
+test('V2 preferences migrate old styles without mutating legacy inputs and validate saved choices',()=>{
+ const old={style:'Dark folklore',approved:['asset']},before=structuredClone(old);
+ const c=migrateVisualConfig(old);assert.equal(c.visualTheme,'Dark folklore');assert.equal(c.renderingStyle,'Illustrated');assert.deepEqual(old,before);
+ assert.equal(migrateVisualConfig({style:'Realistic'}).renderingStyle,'Photorealistic');
+ assert.throws(()=>settingsInput({...configDefault,generation:{seed:-1}}));
+ assert.equal(generationPreset('Premium',c.generation).steps,35);
+ assert.equal(workload(12,3),2160);assert.throws(()=>workload(0,3));
+});
+test('compiler selects one subject, strips operational/style conflicts, bounds conditioning and stays deterministic',()=>{
+ const input={subject:'Mara blue shirt',fields:{Hair:'black hair',Dialogue:'Lola speaks',Clothing:'blue shirt','Required poses':'laughing, crying, lying down',Personality:'talkative'},pose:'eyes lift',positive:'Anime. animate at 30 fps. captions. 00:01. export video. detailed face',style:'Photorealistic',theme:'anime rural dread',negative:'blurry, blurry'};
+ const a=compileImagePrompt(input);assert.deepEqual(a,compileImagePrompt(input));
+ assert.match(a.positive,/Photorealistic/);assert.match(a.positive,/eyes lift/);assert.doesNotMatch(a.positive,/anime|Lola|fps|caption|export|00:|laughing|crying|talkative/i);
+ assert.ok(a.positive.split(/\s+/).length<=72);assert.match(a.negative,/comic panels/);
+ assert.equal((a.negative.match(/blurry/g)??[]).length,1);
+});
+test('registry requires real SDXL tensor evidence for expanded/custom checkpoints and style routing is explicit',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'wanderer-registry-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const name='JuggernautXL_test.safetensors',header=Buffer.from(JSON.stringify({'model.diffusion_model.input_blocks.0.0.weight':{shape:[320,4,3,3]},'model.diffusion_model.attn2.to_k.weight':{shape:[320,2048]},'conditioner.embedders.1.model':{shape:[1]}})),n=Buffer.alloc(8);n.writeBigUInt64LE(BigInt(header.length));await writeFile(join(dir,name),Buffer.concat([n,header]));
+ const registry=await discoverRegistry(['animagine-xl-3.1.safetensors',name,'fake.safetensors'],[dir]);
+ assert.equal(registry[1].verified,true);assert.equal(registry[2].compatible,false);
+ assert.equal(routeCheckpoint({registry,style:'Photorealistic',global:'animagine'}).filename,name);
+ assert.throws(()=>routeCheckpoint({registry,style:'Photorealistic',override:'animagine'}),/does not declare/);
+ assert.equal((await discoverRegistry([name]))[0].compatible,false);
+});
+test('dynamic graph combines identity, pose, source latent and regional mask without dropping conditioning',()=>{
+ const id='c931233a-1021-4222-ac74-19d431c9a93a',base={checkpoint:'sd_xl_base_1.0.safetensors',positive:'Mara',negative:'',width:576,height:1024,seed:9,...models.sdxl.defaults};
+ for(const detect of [false,true])for(const mask of [false,true]){
+  const reference={filename:`wanderer-ref-${id}.png [temp]`,adapter:'ip-adapter-plus_sdxl_vit-h.safetensors',clip:'CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors',weight:.6};
+  const pose={filename:`wanderer-pose-${id}.png [temp]`,model:'openpose-sdxl.safetensors',strength:.7,detect};
+  const source={filename:`wanderer-source-${id}.png [temp]`,...(mask?{mask:`wanderer-mask-${id}.png [temp]`}:{})};
+  const flow=buildWorkflow({...base,reference,pose,source,denoise:.32});assert.deepEqual(flow[5].inputs.model,['11',0]);assert.notDeepEqual(flow[5].inputs.latent_image,['4',0]);assert.equal(validateWorkflow(flow,{checkpoints:[base.checkpoint],reference,pose,source}),true);
+ }
+ assert.equal(chooseGenerationMethod({previous:true,change:'eyes lift'}).method,'expression-guided');
+ assert.equal(chooseGenerationMethod({previous:true,reference:true,change:'wide to close-up'}).method,'reference-to-image');
+ assert.deepEqual(poseDurations(['0s - down','1.5s - up','3.5s - turn'],3,0,5),[1.5,2,1.5]);
+ assert.throws(()=>poseDurations(['0s - down','0s - turn'],2,0,3));
+ assert.equal(stableSeed('seq'),stableSeed('seq'));
+});
+test('local inspection compares decoded pixels, validates integrity and reports semantic uncertainty',()=>{
+ const bytes=image(),first=inspectArtwork(bytes,{width:32,height:32,alpha:true}),second=inspectArtwork(bytes,{previous:first});
+ assert.ok(second.warnings.some(x=>/Identical/.test(x)));assert.equal(second.unverified.length,4);
+ assert.throws(()=>inspectArtwork(bytes,{width:64,height:64}));assert.throws(()=>inspectArtwork(bytes.subarray(0,30)));
+});
+test('integrated dispatch uses project quality/style, saves immutable routing, preserves approvals and supports targeted retry',async t=>{
+ const h=await harness(t,{quality:'Cinematic'});h.fail(1);
+ const report=h.sequences.inspect(h.id),a=report.assets.find(a=>a.role==='character'),scope=a.uses[0];
+ const inspect=await h.sequences.inspectGeneration(h.id,scope),item=inspect.items[0];
+ assert.equal(item.model,'sdxl');assert.equal(item.width,648);assert.equal(item.steps,28);assert.equal(item.seed,stableSeed(a.fingerprint));
+ assert.ok(item.warnings.some(w=>/No approved/.test(w)));
+ const started=await h.sequences.generate(h.id,scope);await wait(()=>h.job(started.id).state!=='running');
+ assert.equal(h.job(started.id).state,'completed',h.job(started.id).detail);assert.equal(h.submissions.length,2);
+ const result=h.imagegen.results()[0];assert.equal(result.meta.checkpoint,'sd_xl_base_1.0.safetensors');assert.equal(result.meta.renderingStyle,'Photorealistic');assert.equal(result.meta.method,'text-to-image');
+ assert.equal(h.store.get('SELECT attempts FROM imagegen_image_tasks WHERE job_id=?',started.id).attempts,1);
+ assert.ok(h.events.some(rows=>rows.some(j=>/retry/.test(j.stage))));
+ await assert.rejects(h.sequences.generate(h.id,scope),/No missing/);
+ assert.equal(h.lock.holder(),null);
+});
+test('production resolves reference prerequisites, versions and shared physical identities before scene generation',async t=>{
+ const h=await harness(t);const started=await h.sequences.productionAssets(h.id,{confirm:true});
+ assert.equal(started.references,true);await wait(()=>h.job(started.id).state!=='running');
+ const pending=await h.sequences.productionAssets(h.id,{confirm:true});assert.equal(pending.awaitingApproval,true);
+ for(const r of h.requirements.list()){
+  const result=h.imagegen.results().find(a=>a.requirement_id===r.id);if(result)await h.requirements.approve(r.id,{resultId:result.id});
+ }
+ const char=h.requirements.list().find(r=>r.kind==='character');
+ const twin=h.requirements.add(h.id,{kind:'character',name:'Supernatural duplicate'});h.requirements.update(twin.id,{identitySource:char.id});
+ assert.equal(h.requirements.referenceFor(h.id,'character','Supernatural duplicate').chosen_asset_id,char.chosen_asset_id);
+ assert.equal(h.requirements.one(char.id).versions.length,1);
+ assert.throws(()=>h.imagegen.discard(char.chosen_asset_id),/approved|reference/);
+ const a=h.sequences.inspect(h.id).assets.find(a=>a.role==='character');const inspect=await h.sequences.inspectGeneration(h.id,a.uses[0]);assert.ok(inspect.items[0].reference);
+ const generated=await h.sequences.generate(h.id,a.uses[0]);await wait(()=>h.job(generated.id).state!=='running');assert.equal(h.job(generated.id).state,'completed',h.job(generated.id).detail);
+ const flow=h.submissions.at(-1).prompt;assert.equal(flow[11].class_type,'IPAdapterAdvanced');
+});
+test('required conditioning fails before dispatch and paid/provider calls never occur',async t=>{
+ const h=await harness(t,{nodes:false});h.requirements.sync(h.id);
+ const r=h.requirements.list().find(r=>r.kind==='character'),scene=h.store.get('SELECT id FROM scenes WHERE project_id=?',h.id).id,asset='ref-local';
+ await writeFile(join(h.media,asset),image());h.store.run('INSERT INTO assets VALUES (?,?,?,?,?,?)',asset,scene,'reference.png','image/png',100,Date.now());
+ const entry=await h.artwork.promote(asset,{title:'Reference',role:'Character',license:'Fixture',tags:[],parent:null});h.artwork.approve(entry.id);h.store.run('UPDATE asset_requirements SET chosen_asset_id=?,library_id=? WHERE id=?',asset,entry.id,r.id);
+ const a=h.sequences.inspect(h.id).assets.find(a=>a.role==='character');await assert.rejects(h.sequences.generate(h.id,a.uses[0]),/IP-Adapter/);assert.equal(h.submissions.length,0);
+});
+test('legacy asset keys survive compiler migration and changed specifications invalidate them',()=>{
+ const draft=forestPlan(),legacy=planAssets(draft,{quality:'Draft'}),key=legacy.assets[0].fingerprint;
+ const v2=planAssets(draft,{quality:'Draft',config:{renderingStyle:'Photorealistic'},preservedFingerprints:new Set([key]),approvedAssets:[{fingerprint:key,assetId:'approved',approved:true}]});
+ assert.equal(v2.assets[0].fingerprint,key);assert.equal(v2.assets[0].assetId,'approved');
+ draft.environments[0].description='Changed architecture';assert.notEqual(planAssets(draft,{quality:'Draft',config:{renderingStyle:'Photorealistic'},preservedFingerprints:new Set([key])}).assets[0].fingerprint,key);
+});
+
+
+test('accepted previous frame drives img2img for small changes while deterministic keyframe times survive compilation',async t=>{
+ const h=await harness(t,{modify:d=>{for(const q of d.scenes[0].production.shots)for(const s of q.sequences)if(s.kind==='character'){s.action='subtle expression change';s.loop=false;}}});
+ const seq=h.draft.scenes[0].production.shots[0].sequences.find(s=>s.kind==='character'),scope={sequenceId:seq.id,frame:0};
+ const started=await h.sequences.generate(h.id,scope);await wait(()=>h.job(started.id).state!=='running');
+ const row=h.sequences.inspect(h.id).assets.find(a=>a.uses.some(u=>u.sequenceId===seq.id&&u.frame===0)),candidate=row.candidates[0];
+ const prepared=h.sequences.prepare(h.id,{fingerprint:row.fingerprint,candidateId:candidate.id});await wait(()=>h.job(prepared.id).state!=='running');
+ h.sequences.approveFrames(h.id,{fingerprint:row.fingerprint,candidateId:candidate.id});
+ const next=await h.sequences.inspectGeneration(h.id,{sequenceId:seq.id,frame:1});assert.equal(next.items[0].method,'expression-guided');assert.equal(next.items[0].source.asset,candidate.id);
+ const generated=await h.sequences.generate(h.id,{sequenceId:seq.id,frame:1});await wait(()=>h.job(generated.id).state!=='running');
+ assert.ok(Object.values(h.submissions.at(-1).prompt).some(n=>n.class_type==='VAEEncode'));
+ assert.equal(h.sequences.inspect(h.id).assets.find(a=>a.fingerprint===row.fingerprint).binding.original_id,candidate.id);
+});
+
+test('cancel and duplicate prevention share the render lock and preserve completed assets',async t=>{
+ const h=await harness(t);h.hold(true);const a=h.sequences.inspect(h.id).assets[0];
+ const started=await h.sequences.generate(h.id,a.uses[0]);await wait(()=>h.submissions.length===1);
+ await assert.rejects(h.sequences.generate(h.id,a.uses[0]),/already being generated|heavy job/);
+ assert.equal(h.imagegen.cancel(started.id),true);await wait(()=>h.job(started.id).state==='cancelled');assert.equal(h.lock.holder(),null);assert.equal(h.imagegen.results().length,0);
+});
+
+test('reference and style conditioning are independently chained and rejected when the node lacks style transfer',async t=>{
+ const h=await harness(t);h.requirements.sync(h.id);const ready=await h.sequences.productionAssets(h.id,{confirm:true});await wait(()=>h.job(ready.id).state!=='running');
+ for(const r of h.requirements.list()){const c=h.imagegen.results().find(x=>x.requirement_id===r.id);if(c)await h.requirements.approve(r.id,{resultId:c.id});}
+ const refs=h.requirements.list(),a=h.sequences.inspect(h.id).assets.find(a=>a.role==='character');
+ await assert.rejects(h.sequences.inspectGeneration(h.id,{...a.uses[0],styleReferenceId:refs[0].library_id}),/style transfer/);
+ const id='c931233a-1021-4222-ac74-19d431c9a93a';
+ const flow=buildWorkflow({checkpoint:'sd_xl_base_1.0.safetensors',positive:'Mara',negative:'',width:576,height:1024,seed:2,...models.sdxl.defaults,
+ reference:{filename:`wanderer-ref-${id}.png [temp]`,adapter:'ip-adapter-plus_sdxl_vit-h.safetensors',clip:'CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors',weight:.6,styleReference:{filename:`wanderer-style-${id}.png [temp]`,weight:.3}}});
+ assert.deepEqual(flow[13].inputs.model,['11',0]);assert.equal(flow[13].inputs.weight_type,'style transfer');assert.deepEqual(flow[5].inputs.model,['13',0]);
+});
+
+test('Mara/Lola fixture retains exact pose timing and a thirty-second native composition contract',async()=>{
+ const {horrorPlan}=await import('../benchmarks/image-generation-v2/plan.mjs');const {validatePlan}=await import('../app/server/creative/schema.mjs');const {compileShots}=await import('../app/server/sequence/assemble.mjs');const {sequenceFrame}=await import('../app/shared/sequence-frame.ts');
+ const config={...configDefault,duration:30,quality:'Draft',renderingStyle:'Photorealistic'};
+ const draft=validatePlan(horrorPlan(),config,'Folklore',true,{production:true,requireV2:true,requireSequences:true}),plan=planAssets(draft,{quality:'Draft',config});
+ const prepared=new Map(plan.assets.map(a=>[a.fingerprint,{assetId:a.fingerprint,digest:a.fingerprint,geometry:{w:64,h:64,x:0,y:0,width:64,height:64}}]));
+ const shots=compileShots(draft,plan,prepared,{allowAudio:true});assert.equal(shots.reduce((n,s)=>n+s.seconds,0),30);
+ const mara=shots[0].layers.find(l=>l.subjectId==='mara');assert.deepEqual(mara.frames.map(f=>f.duration),[1.5,2,1.5]);assert.equal(sequenceFrame(mara,1.5).src,mara.frames[1].src);assert.equal(sequenceFrame(mara,3.5).src,mara.frames[2].src);
+});
+
+
+test('restart recovery reattaches the current image and completes remaining persisted tasks without duplicates',async t=>{
+ const h=await harness(t);h.hold(true);
+ const sequence=h.draft.scenes[0].production.shots[0].sequences.find(s=>s.kind==='character');
+ const started=await h.sequences.generate(h.id,{sequenceId:sequence.id,confirm:true});await wait(()=>h.submissions.length===1);
+ await h.imagegen.close();assert.equal(h.job(started.id).state,'running');h.hold(false);
+ const restored=createImageGen({store:h.store,media:h.media,publish:()=>{},lock:h.lock,requirements:h.requirements,clientOptions:{fetchImpl:h.fetchImpl,WebSocketImpl:null,pollMs:1}});
+ try{await restored.recover();await wait(()=>h.job(started.id).state!=='running');
+  assert.equal(h.job(started.id).state,'completed',h.job(started.id).detail);assert.equal(h.submissions.length,4);assert.equal(restored.results().length,4);assert.equal(h.lock.holder(),null);
+  const counts=(await restored.status()).imageJobs.find(j=>j.job_id===started.id);assert.deepEqual([counts.completed,counts.remaining,counts.failed],[4,0,0]);
+ }finally{await restored.close();}
+});
+
+test('safe checkpoint deletion moves only a discovered regular file inside model roots to recoverable Trash',async t=>{
+ const {createInstaller}=await import('../app/server/imagegen/installer.mjs');
+ const dir=await mkdtemp(join(tmpdir(),'wanderer-delete-'));t.after(()=>rm(dir,{recursive:true,force:true}));const root=join(dir,'models'),trash=join(dir,'trash');await mkdir(root);await mkdir(trash);
+ await writeFile(join(root,'custom.safetensors'),'fixture');await writeFile(join(dir,'outside.safetensors'),'private fixture');await symlink(join(dir,'outside.safetensors'),join(root,'linked.safetensors'));
+ const installer=createInstaller({files:{},trashDir:trash});
+ await assert.rejects(installer.removeCheckpoint('../outside.safetensors',{checkpoints:[root]}),/not found/);
+ await assert.rejects(installer.removeCheckpoint('linked.safetensors',{checkpoints:[root]}),/not found/);
+ const result=await installer.removeCheckpoint('custom.safetensors',{checkpoints:[root]});assert.equal(await readFile(result.trashed,'utf8'),'fixture');assert.equal(await readFile(join(dir,'outside.safetensors'),'utf8'),'private fixture');
+});

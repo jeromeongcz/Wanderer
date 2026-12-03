@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import {configDefault} from '../app/shared/creative.ts';
+import {generationDefaults} from '../app/shared/image-generation-v2.ts';
 import { mockComfy, app, until, job, sleep } from './helpers/imagegen-fixtures.mjs';
 
 const shot=(title,environment,characters)=>({title,seconds:15,beat:'b',narration:'n',dialogue:[],characters,environment,shot:'s',art:'Cinematic anime, cold blue dusk',
@@ -11,7 +13,8 @@ const plan={title:'Ember',logline:'L',storyArc:'A',
 
 async function project(f){
   const {body:{id}}=await f.post('/projects',{title:'Ember',kind:'Folklore',format:'16:9'});
-  const d=await f.post(`/projects/${id}/creative/draft`,{version:0,draft:plan});
+  await f.post(`/projects/${id}/creative/config`,{version:0,config:{...configDefault,renderingStyle:'Illustrated',generation:{...generationDefaults,maxRetries:0}}});
+  const d=await f.post(`/projects/${id}/creative/draft`,{version:1,draft:plan});
   assert.equal((await f.post(`/projects/${id}/creative/approve`,{version:d.body.version})).status,200);
   const scenes=(await f.state()).scenes.filter(s=>s.project_id===id);
   return {id,scenes};
@@ -56,12 +59,12 @@ test('a batch plan groups images by model, counts them, and gives no time estima
   const f=await app(t,{mock});const {id,scenes}=await project(f);await f.post(`/projects/${id}/asset-list/sync`);
   const p=await f.post(`/projects/${id}/imagegen/plan`,{scope:'missing',count:1});
   assert.equal(p.status,200);assert.equal(p.body.images,4);
-  assert.deepEqual(p.body.byModel,{sdxl:2,animagine:2});assert.equal(p.body.swaps,1);assert.equal(p.body.estimateSeconds,null);
-  assert.deepEqual(p.body.items.map(i=>i.model),['sdxl','sdxl','animagine','animagine'],'each checkpoint loads once');
+  assert.deepEqual(p.body.byModel,{sdxl:4});assert.equal(p.body.swaps,0);assert.equal(p.body.estimateSeconds,null);
+  assert.deepEqual(p.body.items.map(i=>i.model),['sdxl','sdxl','sdxl','sdxl'],'each checkpoint loads once');
   const back=p.body.items.find(i=>i.name==='Temple');
-  assert.deepEqual([back.width,back.height],[1024,576]);assert.match(back.positive,/no people/);
+  assert.deepEqual([back.width,back.height],[1152,648]);assert.match(back.positive,/no people/);
   const kael=p.body.items.find(i=>i.name==='Kael');
-  assert.deepEqual([kael.width,kael.height],[576,1024],'characters are portrait');assert.match(kael.positive,/single character/);assert.doesNotMatch(kael.positive,/temple|mist/i,'no scene tags on a character');
+  assert.deepEqual([kael.width,kael.height],[648,1152],'characters are portrait');assert.match(kael.positive,/single person/);assert.doesNotMatch(kael.positive,/temple|mist/i,'no scene tags on a character');
   const scoped=await f.post(`/projects/${id}/imagegen/plan`,{scope:'scene',sceneId:scenes[1].id});
   assert.deepEqual(scoped.body.assets.map(a=>a.name).sort(),['Forest','Kael']);
   assert.equal((await f.post(`/projects/${id}/imagegen/plan`,{scope:'selected',requirementIds:[]})).status,400);
@@ -77,9 +80,9 @@ test('more than three images needs confirmation; a batch fills the list and then
   const started=await f.post(`/projects/${id}/imagegen/batch`,{scope:'missing',count:1,confirm:true});
   assert.equal(started.status,202);assert.equal(started.body.images,4);
   const done=await until(async()=>{const j=await job(f,started.body.id);return j?.state==='completed'&&j;},'batch never completed',8000);
-  assert.equal(done.total,25*2+28*2);assert.equal(done.done,done.total);
+  assert.equal(done.total,28*4);assert.equal(done.done,done.total);
   const order=[...mock.state.jobs.values()].map(j=>j.workflow[1].inputs.ckpt_name);
-  assert.deepEqual(order,['sd_xl_base_1.0.safetensors','sd_xl_base_1.0.safetensors','animagine-xl-3.1.safetensors','animagine-xl-3.1.safetensors']);
+  assert.deepEqual(order,['sd_xl_base_1.0.safetensors','sd_xl_base_1.0.safetensors','sd_xl_base_1.0.safetensors','sd_xl_base_1.0.safetensors']);
   const s=await f.state();const list=s.imagegen.requirements.filter(r=>r.project_id===id);
   assert.equal(s.imagegen.results.length,4);
   for(const r of list)assert.equal(s.imagegen.results.filter(x=>x.requirement_id===r.id).length,1,`${r.name} has its image`);

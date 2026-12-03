@@ -1,3 +1,4 @@
+import {renderingStyles,migrateVisualConfig} from '../shared/image-generation-v2.ts';
 import { ReviewV2, useProductionReview } from './creative-review-v2.tsx';
 import { index, oneOf, useRemembered } from './remember.ts';
 import { wantsSequences } from '../shared/sequences.ts';
@@ -167,8 +168,17 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
                 if(base.includes(name)){const rest=base.filter(g=>g!==name);patch('genre',rest.length?rest:['AI decides']);}
                 else patch('genre',[...base,name].slice(-2));
               }}/></div>
-          <div className="concept-block"><div className="line"><strong>Visual style</strong><small className="muted">The look of the artwork.</small></div>
-            <SampleGrid label="Visual style" items={looks} art={styleArt} selected={[config.style]} onPick={name=>patch('style',name)}/></div>
+          <div className="concept-block"><div className="line"><strong>Visual theme</strong><small className="muted">The look of the artwork.</small></div>
+            <SampleGrid label="Visual theme" items={['AI decides','Cinematic fantasy','Dark folklore','Minimalist']} art={styleArt} selected={[migrateVisualConfig(config).visualTheme||'AI decides']} onPick={name=>patch('visualTheme',name==='AI decides'?'':name)}/></div>
+          <label>Visual atmosphere<input value={migrateVisualConfig(config).visualTheme} maxLength={300} onChange={e=>patch('visualTheme',e.target.value)}/></label>
+          <label>Rendering style<select value={migrateVisualConfig(config).renderingStyle} onChange={e=>patch('renderingStyle',e.target.value as typeof renderingStyles[number])}>{select([...renderingStyles])}</select></label>
+          <details><summary>Image generation preferences</summary><div className="form">
+            <label>Checkpoint override<input placeholder="Automatic (installed compatible SDXL)" value={config.generation?.checkpoint??''} onChange={e=>patch('generation',{...migrateVisualConfig(config).generation,checkpoint:e.target.value||null})}/></label>
+            {(['characterConsistency','environmentConsistency','frameContinuity','inspection'] as const).map(key=><label key={key}><input type="checkbox" checked={migrateVisualConfig(config).generation[key]} onChange={e=>patch('generation',{...migrateVisualConfig(config).generation,[key]:e.target.checked})}/>{({characterConsistency:'Character consistency',environmentConsistency:'Environment consistency',frameContinuity:'Frame continuity',inspection:'Quality inspection'})[key]}</label>)}
+            {(['poseGuidance','referenceGeneration','quality','seedMode'] as const).map(key=><label key={key}>{({poseGuidance:'Pose guidance',referenceGeneration:'Reference generation',quality:'Generation quality',seedMode:'Seed management'})[key]}<select value={migrateVisualConfig(config).generation[key]} onChange={e=>patch('generation',{...migrateVisualConfig(config).generation,[key]:e.target.value})}>{select(({poseGuidance:['auto','off'],referenceGeneration:['auto','manual'],quality:['project','Draft','Cinematic','Premium'],seedMode:['auto','sequence','manual']})[key])}</select></label>)}
+            <label>Maximum retries<input type="number" min={0} max={2} value={migrateVisualConfig(config).generation.maxRetries} onChange={e=>patch('generation',{...migrateVisualConfig(config).generation,maxRetries:Number(e.target.value)})}/></label>
+            <label>Manual seed<input type="number" min={0} max={4294967295} value={migrateVisualConfig(config).generation.seed} onChange={e=>patch('generation',{...migrateVisualConfig(config).generation,seed:Number(e.target.value)})}/></label>
+          </div></details>
         </fieldset>
         <fieldset className="brief-card" disabled={disabled||locked||stale}>
           <legend><Clock3 size={15}/> Format</legend>

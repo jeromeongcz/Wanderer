@@ -1,11 +1,13 @@
+import {compileImagePrompt,migrateVisualConfig,timedPose,poseDurations} from '../../shared/image-generation-v2.ts';
 import { plannedFrames } from '../../shared/sequences.ts';
+import {CreativeError} from '../creative/providers.mjs';
 import {createHash} from 'node:crypto';
 import {resolvedStyle} from '../../shared/creative-v2.ts';
 
 const id=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0,32);
 const compact=(...parts)=>parts.filter(Boolean).join('. ');
 
-export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSeconds,format='16:9',approvedAssets=[],layered=false,rig=false}={}){
+export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSeconds,format='16:9',approvedAssets=[],layered=false,rig=false,config=null,preservedFingerprints=new Set()}={}){
   const identities=new Map([...draft.characters,...draft.environments,...(draft.props??[])].map(x=>[(x.identity??x).id,x]));
   const assets=new Map(), sequences=[];
   const approved=new Map(approvedAssets.filter(x=>x.approved&&x.assetId&&x.fingerprint).map(x=>[x.fingerprint,x.assetId]));
@@ -25,16 +27,24 @@ export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSe
         if(!['frames','static'].includes(s.method))continue;
         const states=[...new Set(s.poses)];
         const count=plannedFrames(s,quality).count;
+        let durations;try{durations=poseDurations(states,count,s.start,s.end);}catch(e){throw new CreativeError(409,s.name+': '+e.message);}
         for(let i=0;i<count;i++){
           const pose=s.method==='frames'?states[Math.floor(i*states.length/count)]??'':'';
-          const prompt=compact(subject?.name,subject?.description,Object.entries(spec?.fields??{}).sort().map(([k,v])=>k+': '+v).join('; '),visualStyle,s.perspective,s.description,s.action,s.positive,pose,s.alpha?'Isolated complete subject with clean silhouette, for a transparent layer':'',s.continuity?'Continuity: '+s.continuity:'');
-          const negative=compact(style['Negative prompt'],s.negative,'illegible text, inconsistent costume, distorted anatomy');
+          const legacyPrompt=compact(subject?.name,subject?.description,Object.entries(spec?.fields??{}).sort().map(([k,v])=>k+': '+v).join('; '),visualStyle,s.perspective,s.description,s.action,s.positive,pose,s.alpha?'Isolated complete subject with clean silhouette, for a transparent layer':'',s.continuity?'Continuity: '+s.continuity:'');
+          const legacyNegative=compact(style['Negative prompt'],s.negative,'illegible text, inconsistent costume, distorted anatomy');
           const refs=[...new Set([...(spec?.referenceIds??[]),...(draft.artDirection?.referenceIds??[])])];
           // Never let an arbitrary reuse label override changed content, framing/perspective or identity.
-          const fingerprint=id([s.reuseKey||s.id,s.kind,s.subjectId,s.perspective,s.alpha,s.method,format,prompt,negative,refs,i,count]);
+          const legacyFingerprint=id([s.reuseKey||s.id,s.kind,s.subjectId,s.perspective,s.alpha,s.method,format,legacyPrompt,legacyNegative,refs,i,count]);
+          const visual=migrateVisualConfig(config??{style:'Illustrated'}), kind=['character','expression','face','mouth'].includes(s.kind)?'character':s.kind==='object'?'object':'background';
+          const compiled=compileImagePrompt({subject:subject?.description||subject?.name||s.name,fields:{...spec?.fields,...style},environment:subject?.description||s.description,
+            pose:timedPose(pose,i,count,s.start,s.end).pose,perspective:s.perspective,positive:compact(s.description,s.positive,spec?.fields?.['Positive prompt'],style['Positive prompt'],s.alpha?'isolated complete subject on plain background':''),
+            negative:compact(spec?.fields?.['Negative prompt'],style['Negative prompt'],s.negative),theme:visual.visualTheme,style:visual.renderingStyle,kind,tags:visual.renderingStyle==='Anime'});
+          const prompt=config?compiled.positive:legacyPrompt,negative=config?compiled.negative:legacyNegative;
+          // Preserve stored artwork fingerprints across compiler migration. Changed creative specifications still invalidate them.
+          const fingerprint=preservedFingerprints.has(legacyFingerprint)?legacyFingerprint:config?id([s.reuseKey||s.id,s.kind,s.subjectId,s.perspective,s.alpha,s.method,format,prompt,negative,refs,i,count]):legacyFingerprint;
           const existing=assets.get(fingerprint);
           if(existing)existing.uses.push({...use,frame:i});
-          else assets.set(fingerprint,{fingerprint,role:s.kind,alpha:s.alpha,prompt,negative,refs,assetId:approved.get(fingerprint)??null,uses:[{...use,frame:i}]});
+          else assets.set(fingerprint,{fingerprint,role:s.kind,alpha:s.alpha,prompt,negative,refs,subjectId:s.subjectId,subjectName:subject?.name??'',frame:i,change:compact(s.action,pose),sequenceId:s.id,duration:durations?.[i]??null,compiler:config?compiled.compiler:null,assetId:approved.get(fingerprint)??null,uses:[{...use,frame:i}]});
           row.assets.push(fingerprint);
         }
       }

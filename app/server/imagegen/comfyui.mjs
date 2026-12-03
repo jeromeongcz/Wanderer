@@ -1,3 +1,4 @@
+import {discoverRegistry} from './registry.mjs';
 import {poseModel} from './workflow.mjs';
 import { models } from './workflow.mjs';
 
@@ -53,21 +54,20 @@ export function createComfyClient({baseUrl='http://127.0.0.1:8188',fetchImpl=fet
     const names=r.data?.CheckpointLoaderSimple?.input?.required?.ckpt_name?.[0];
     if(!r.ok||!Array.isArray(names))throw new ImageGenError(502,'ComfyUI did not list its checkpoints.','no_models');
     const found={};
-    for(const [id,m] of Object.entries(models)){
-      const file=names.find(n=>typeof n==='string'&&m.match.test(n.split(/[\\/]/).pop()));
-      found[id]=file??null;
-    }
-    return {all:names.length,...found};
+    const folders=await folderLists();
+    const registry=await discoverRegistry(names,folders.checkpoints??[]);
+    for(const r of registry)if(r.compatible){found[r.filename]=r.filename;found[r.id]??=r.filename;}
+    return {all:names.length,...found,registry};
   }
   /** What ComfyUI has beyond the two checkpoints, for the Settings system check. Read-only; nothing is installed or changed. */
   async function extras(){
     const info=async node=>{const r=await call(`/object_info/${node}`);return r.ok&&r.data?.[node]?r.data[node]:null;};
     // ComfyUI describes a list either as [[names]] or, for newer nodes, as ['COMBO',{options:[names]}].
     const options=(d,key)=>{const spec=d?.input?.required?.[key],o=spec?.[0]==='COMBO'?spec[1]?.options:spec?.[0];return Array.isArray(o)?o.filter(x=>typeof x==='string'):[];};
-    const [ipNode,clipNode,rmNode,advanced,load,control,pose,inpaint,apply,remove,maskImage]=await Promise.all(['IPAdapterModelLoader','CLIPVisionLoader','LoadBackgroundRemovalModel',
-      'IPAdapterAdvanced','LoadImage','ControlNetLoader','OpenposePreprocessor','VAEEncodeForInpaint','ControlNetApplyAdvanced','RemoveBackground','MaskToImage'].map(info));
+    const [ipNode,clipNode,rmNode,advanced,load,control,pose,inpaint,apply,remove,maskImage,encode,scale]=await Promise.all(['IPAdapterModelLoader','CLIPVisionLoader','LoadBackgroundRemovalModel',
+      'IPAdapterAdvanced','LoadImage','ControlNetLoader','OpenposePreprocessor','VAEEncodeForInpaint','ControlNetApplyAdvanced','RemoveBackground','MaskToImage','VAEEncode','ImageScale'].map(info));
     const [ipFiles,clipFiles,rmFiles]=[options(ipNode,'ipadapter_file'),options(clipNode,'clip_name'),options(rmNode,'bg_removal_name')];
-    return {ipadapterNode:!!ipNode,referenceNodes:!!ipNode&&!!clipNode&&!!advanced&&!!load,controlNode:!!control,poseNode:!!pose,poseGraph:!!control&&!!apply&&!!load,
+    return {separateStyleReference:options(advanced,'weight_type').includes('style transfer'),imageToImage:!!load&&!!encode&&!!scale,inpaintGraph:!!load&&!!inpaint&&!!scale,ipadapterNode:!!ipNode,referenceNodes:!!ipNode&&!!clipNode&&!!advanced&&!!load,controlNode:!!control,poseNode:!!pose,poseGraph:!!control&&!!apply&&!!load,
       poseModel:options(control,'control_net_name').find(poseModel)??null,matteGraph:!!rmNode&&!!remove&&!!maskImage&&!!load,inpaintNode:!!inpaint,ipadapterModel:ipFiles.find(n=>/ip-adapter-plus_sdxl_vit-h/i.test(n))??null,
       clipVision:clipFiles.find(n=>/CLIP-ViT-H-14-laion2B/i.test(n))??null,bgRemovalNode:!!rmNode,bgRemovalModel:rmFiles[0]??null};
   }
