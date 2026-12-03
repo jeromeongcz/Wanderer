@@ -42,3 +42,14 @@ The prototype is loopback-only. Remote service management and Tailscale are not 
 - [Phase status](PROGRESS.md)
 
 The final feature branch includes the preceding app phases and the exact original Phase 0 benchmark fixtures. Running benchmarks only calls local tooling. No developer or personal credentials are included.
+
+### Private remote access with Tailscale
+
+Wanderer listens on `127.0.0.1` only. By default it accepts localhost requests and has no enabled remote hostname. If you want to access it from another device on your tailnet:
+
+1. Copy `.env.example` to `.env` in the repository root. Set `WANDERER_PORT=4317`, `WANDERER_ALLOWED_HOSTS=studio.example-tailnet.ts.net` and `WANDERER_ALLOWED_ORIGINS=https://studio.example-tailnet.ts.net`. Replace the placeholders with the exact hostname shown by Tailscale Serve. Do not include a path, trailing slash or wildcard. Multiple host/origin pairs can be separated by commas.
+2. Build the app with `npm run build`, then start or restart `npm run server`. The server reads the root `.env` at startup even when launched directly with Node; existing process environment values take precedence. Keep `.env` private and out of Git.
+3. On the Wanderer computer, use [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve): `tailscale serve --bg http://127.0.0.1:4317`. Use the matching port if you changed it. Check `tailscale serve status`, then open the printed HTTPS URL from an allowed device on the tailnet. Serve can keep its proxy running in the background, but Wanderer must also be running.
+4. Restrict Serve access with your tailnet policy to devices and people you trust with your entire Wanderer workspace. Wanderer does not add an application login in this mode. Do **not** use Tailscale Funnel, a public proxy, or router port forwarding.
+
+Remote write requests must use the same configured HTTPS origin and the usual Wanderer request marker. This is not cross-origin API access: open the app at its configured HTTPS URL, not from a different site. Use the built app rather than exposing the Vite dev server.

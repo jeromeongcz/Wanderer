@@ -1,3 +1,4 @@
+import {loadLocalEnvironment,readPort,readRemoteAccess,requestAccess} from './remote-access.mjs';
 import {validatePng} from './imagegen/png.mjs';
 import {createSequenceProduction} from './sequence/production.mjs';
 import { createServer } from 'node:http';
@@ -75,7 +76,8 @@ function validSignature(header, mime) {
   })[mime]?.() ?? false;
 }
 
-export async function start({port=4317, dir=join(mainDir,'workspace'), development=false, creativeAdapters, renderer, imagegenClient={}} = {}) {
+export async function start({port=4317, dir=join(mainDir,'workspace'), development=false, creativeAdapters, renderer, imagegenClient={}, remoteEnvironment=process.env} = {}) {
+  const remoteAccess=readRemoteAccess(remoteEnvironment);
   const media = join(dir,'media');
   await mkdir(media, {recursive:true, mode:0o700});
   const store = createStore(join(dir,'wanderer.sqlite'));
@@ -255,17 +257,12 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
 
   async function dispatch(req,res) {
     if (!ready || closing) throw new Fault(503,'Studio is shutting down.');
-    if (![`127.0.0.1:${addr.port}`,`localhost:${addr.port}`].includes(req.headers.host))
-      throw new Fault(403,'Use the local Wanderer address.');
+    const access=requestAccess(req,addr.port,development,remoteAccess);
+    if(access==='host')throw new Fault(403,'Use the local Wanderer address or a configured private HTTPS address.');
+    if(access==='origin')throw new Fault(403,'Request is not from Wanderer.');
     const url=new URL(req.url,'http://127.0.0.1');
     const p=url.pathname;
     const method=req.method;
-    if (method==='POST') {
-      const origin=req.headers.origin;
-      const origins=[`http://127.0.0.1:${addr.port}`,`http://localhost:${addr.port}`];
-      if (development) origins.push('http://127.0.0.1:5173','http://localhost:5173');
-      if (req.headers['x-wanderer']!=='1' || (origin && !origins.includes(origin))) throw new Fault(403,'Request is not from Wanderer.');
-    }
     if (method==='GET'&&p==='/api/state') return reply(res,200,bootstrap());
     if (method==='GET'&&p==='/api/events') {
       res.writeHead(200,{'content-type':'text/event-stream','cache-control':'no-cache','connection':'keep-alive'});
@@ -546,7 +543,8 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
   };
 }
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
-  const server=await start({development:process.argv.includes('--dev'),dir:process.env.WANDERER_DATA_DIR || undefined});
+  loadLocalEnvironment(join(mainDir,'.env'));
+  const server=await start({port:readPort(process.env.WANDERER_PORT),development:process.argv.includes('--dev'),dir:process.env.WANDERER_DATA_DIR || undefined});
   console.log(`Wanderer listening on http://127.0.0.1:${server.port}`);
   for (const signal of ['SIGTERM','SIGINT']) process.once(signal,()=>void server.close());
 }
