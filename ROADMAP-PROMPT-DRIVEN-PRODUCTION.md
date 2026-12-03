@@ -70,3 +70,103 @@ Local optional components: [ComfyUI ControlNet nodes](https://github.com/Comfy-O
 Use [MediaPipe Tasks](https://ai.google.dev/edge/mediapipe/solutions/guide) and Pillow in a local Python environment. Set `WANDERER_VISION_PYTHON` to that Python if needed, and set one or more of `WANDERER_FACE_MODEL`, `WANDERER_HAND_MODEL` and `WANDERER_POSE_MODEL` to local task-model paths. Use **Review Artwork → Analyze approved frames locally** or **Animation → Automatic face and hand tracking** on a selected character sequence. Generated mouth artwork needs the face model and a dialogue sequence for the same character. Occluded, small, or highly stylized features may not be detected.
 
 Set `WANDERER_SPEECH_FILIPINO`, `WANDERER_SPEECH_CEBUANO`, or `WANDERER_SPEECH_TAGLISH` to `piper:/absolute/path/voice.onnx` (requires the matching `.onnx.json` file and [Piper](https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/CLI.md)), or to `espeak:<installed-voice>` if your [eSpeak NG build](https://github.com/espeak-ng/espeak-ng/blob/master/docs/languages.md) offers a suitable voice. For Piper's optional Rhubarb analysis set `WANDERER_PIPER_PHONETICS=1`. Set `WANDERER_SPEECH_PYTHON` to the local Piper environment's Python if needed. eSpeak uses its local dynamic library, optionally set by `WANDERER_ESPEAK_LIBRARY`. English continues to use Flite.
+
+
+## Action-Driven Visual Production Enhancement — implementation pass
+
+Implementation starts from requested base `feature/comprehensive-creative-planning` at `f8d91f5e56f5699c3043a5d957fad400f276fd49`. This continues V3 through the Visual Production review gate; it does not start Animation & Effects.
+
+| Phase | Implementation in the existing V3 path | Evidence / remaining gate |
+|---|---|---|
+| 1. Action requirements | Added generation scopes for project, scene, shot, subject, sequence, action, requirement and individual action frame. Effective-spec fingerprints deduplicate compatible states without using action names or frame indexes; stable action/frame lineage remains available for version history and stale detection. Existing IDs, legacy sequences, retry and reusable assets remain supported. Unsupported articulated movement declared static is reported as unsupported. | Action, sequence-production and V3 regression tests; full suite. |
+| 2. Artwork references and prompts | Deterministic action requirements inherit project, identity, style, scene, shot, sequence, action and asset guidance. Approved identity and style conditioning use existing local model paths. Accepted compatible preceding action frames are recorded separately from identity references as continuity sources. | Prompt and graph tests are local/mocked. No live model inference or artistic acceptance. There is no separate flattened shot-composition artifact; the existing shot preview is used for composition inspection. |
+| 3. Transparency preparation | Action artwork uses existing preparation and approval/version services. Added bounded multi-item preparation results, persisted per-item outcomes and targeted retries; restart recovery reuses saved jobs. Original/prepared versions remain, requirement changes surface outdated candidates, and approval stays manual. Cutout editor audit found erase and undo; added restore brush, redo, restore-all and original/edit inspection. | Existing local preparation service and API tests; fixture path only. No live segmentation/model availability claim. Restoration uses the selected edit source as the baseline for that editing session. |
+| 4. Gallery and workspace | Extended Scene Assets / Artwork & Assets with action navigation and filtering, multi-selection, batch correction/preparation, contact sheets, movement preview, original/prepared comparison and shot-composition inspection. Per-item progress and retry use existing jobs and the universal bottom progress bar. Automatic preparation remains default; corrections are optional. | Automated API and regression tests; live hands-on artistic review remains open. |
+| 5. Fixture verification | Extended Forest Journey with three structured walking-state requirements and extended the 60-second six-scene/12-shot app-path benchmark. Both now exercise the deterministic action-state schedule; the application fixture uses approved local-protocol artwork. | Full suite: 185 passed, 2 skipped. Typecheck and production build pass. 8-second render and 60-second app-path fixture evidence are recorded in `PROGRESS.md`. |
+
+### Evidence classes and open review gates
+
+- Automated tests, local mocked-provider/image-job integration, and fixture benchmark output are separate evidence classes. No live inference, actual artwork generation, M1 performance benchmark, or artistic acceptance was performed.
+- The eight-second render verifies technical native MP4 output with prepared fixture imagery and the shared 24 fps action-state scheduler. The 60-second app path uses the test-only local image protocol fixture and verifies persistence, preparation, approval, frame-rate revalidation, action-state preview and HyperFrames export, not live diffusion.
+- Existing desktop/mobile browser regression suite passed using the installed `/usr/bin/chromium`, including Scene Assets filtering, exact draft review, cutout editor, and 390px/1280px sequence controls. This is automated UI evidence, not human artistic review.
+- Stop here for Visual Production review. At this milestone, Animation & Effects execution, downstream action-frame composition, live providers, M1 measurement and artistic acceptance remained deferred.
+
+## Animate Structured Actions in V3 — implementation pass
+
+Implemented after Visual Production work on the existing V3 sequence path. The requested review is after implementation; the current stopping point is the action-animation review gate. No merge to `main` is authorized.
+
+- Reused `actionOccurrences` as the only timing evaluator for authored timing, sequence speed, cycle phase and event boundaries. Millisecond rounding remains in the evaluator; output-frame mapping is half-open and never lengthens authored intervals. Action speed changes state cadence only within the evaluator's occurrence, avoiding double application.
+- Final state holds are reserved inside each interval. States with no output frame at 24 or 30 fps produce warnings and block shot readiness. Output-rate changes persist, recompile timing, invalidate the matching shot fingerprints and revalidate readiness.
+- Combined-pose requirements are sampled from actually overlapping scheduled states, then deterministically deduplicated by effective visual production specification. Combined prompts include the active underlying movement and attached object direction. Composite output overrides only its observed spans and retains parent movement phase/attachment anchors.
+- Crossfades require matching crop bounds, alpha behavior and explicit alignment guidance; uncertain transitions cut. Preview, seek and native HyperFrames rendering share `sequenceFramesAt`/`drawSequence`.
+- Shot fingerprints include output rate and the compiled action schedule, which references the selected approved action and combined-pose asset versions. Existing review tokens, approval rows, jobs and progress reporting remain the workflow.
+- Fixture benchmarks now exercise scheduled action states. No live visual inference or artistic acceptance was performed. Automated results and the action-animation review gate are recorded in `PROGRESS.md`.
+
+### Verification and stop point
+
+- Required checks: targeted action scheduler and sequence V3 tests; full repository tests; `npm run typecheck`; production build; Forest Journey 8-second render; 60-second application fixture; desktop/mobile browser regressions.
+- The Visual Production implementation is present, but human review was intentionally deferred until after this work per the latest user direction. Visual Production acceptance and action-animation acceptance remain open; this implementation stops before those reviews.
+
+## Product workspace integration — 2026-12-03
+
+Creative Studio and Visuals & Animation are presented as two panes within one Creative Studio workspace. The project stepper now shows three user-facing stages: Creative Studio, Compose and Refine, and Export & Publish. The combined workspace provides an internal Creative Plan / Visuals & Animation switch, gated by the existing plan approval.
+
+This is a presentation integration on the existing V3 workflow. Persisted `Project.step` values, server gate behavior, sequence production, approval fingerprints, jobs, progress reporting and export remain unchanged. Existing projects resume in their prior plan or visual pane. Compose and export remain separate downstream stages; this does not cross the Visual Production or action-animation review gates.
+- Remaining acceptance is human review of action pose visibility, combined poses, attachment continuity and cross-shot motion. Live model inference/artwork, artistic acceptance and M1 measurement remain deferred. Automated fixtures cannot establish those qualities.
+- No Blender, skeletal rig, new animation engine or unrelated Animation & Effects work was introduced. No merge to `main` is authorized.
+
+
+## Creative Studio structured-action extension — audit and architecture gate
+
+Audit date: 2026-12-03. Audited repository `main` at `7d91074ff1e20f3aeca33b13454de26f19bb0d5d`. This is an additive continuation of the existing V3 roadmap, not a new roadmap or a replacement for the timed-sequence workflow.
+
+### Verified current capabilities
+
+- Creative Studio retains the five existing workspaces and the versioned plan, provider routes, saved history, approval, job and notification infrastructure. The existing plan contract is schema version 2; sequence planning is an opt-in extension of the legacy scene/shot plan.
+- Sequence v1 stores stable sequence IDs, category, subject, track, shot-relative `start`/`end` seconds, `speed`, `loop`/`hold`, method, general `action`, ordered `poses`, prompt guidance, continuity, and reuse key. There is no explicit authored cycle duration, cycle phase, action collection, or action-level timing model. Existing sequence cuts and frame playback already carry phase across compatible adjacent shots.
+- Server sequence validation checks known categories, methods, subjects, shot bounds, positive sequence duration, pose lists, and overlaps on the same track. AI track reassignment is organizational; current validation does not compare overlapping actions by body region or production compatibility. Readiness explicitly rejects rig, layered, and unsupported methods in the current sequence workflow.
+- The 8-second Forest Journey benchmark verifies a native 1280×720/24 fps MP4 with prepared artwork, gait phase across a cut, parallax, fog, narration, and full decode. The 60-second application benchmark exercises the actual app and export queue using a test-only ComfyUI protocol fixture and authored imagery; it is not live diffusion or live text-provider evidence. Live generation, M1 measurements, appearance consistency across generated perspectives, and human artistic sign-off remain open as recorded above.
+
+### Compatibility findings and decisions
+
+- Keep plan schema version 2 and Sequence v1. Add `actionSchemaVersion: 1` only alongside an `actions` collection. Preserve existing `action`, `poses`, timing, sequence IDs, and methods.
+- **Persistence blocker:** the current provider sequence schema uses `additionalProperties: false`, and `validateSequences` reconstructs a fixed list of known fields. An `actions` property would currently be rejected by the strict schema or dropped by validation. Before enabling action persistence, add an explicit supported/opaque extension adapter across validation, save, read, refinement, restore, and round-trip operations. Unknown action versions must remain opaque and unchanged; actions-dependent edit or execution must be gated while legacy fields remain readable.
+- Generate persistent action IDs locally. Provider temporary keys may express relationships only within a response and must be reconciled locally. Keep logical asset requirement IDs separate from library asset IDs; resolve reuse against approved library entries and fingerprints. Provider output must never assert that a generated asset exists.
+- Existing asset planning is deterministic and fingerprint-based. It counts static/frame artwork, deduplicates compatible uses, resolves approved artwork by fingerprint, and tracks scene/shot/sequence scope. It does not yet create action-level requirements, and its existing alpha guidance is a boolean plus prompt text rather than a full background/alpha-preparation specification.
+- Existing prompt construction covers project brief and identities, scene/shot direction, sequence guidance, resolved style and generated asset prompts. Action-level prompt inheritance and frame/state compilation are not implemented.
+- Existing Creative Studio plan history and approval are version-based. Downstream shot and composition approvals and generated/prepared asset versions use fingerprints and retain earlier versions. There is no action-level dependency graph. Extend current fingerprints and dependency relationships; do not introduce a parallel approval system.
+- Existing method/readiness checks are deterministic, but there is no general evidence registry proving a capability on a particular environment. Reuse existing checks and report verified status only when representative execution evidence applies; dependency presence or schema tests alone are insufficient.
+
+### Architecture decisions for the next implementation gate
+
+- Persist seconds to three decimal places, calculate through integer milliseconds, use round-half-up only at final evaluated boundaries, and use half-open intervals for duration actions. Preserve full precision in playback/cycle calculation and derive cumulative scene/shot positions by integer duration accumulation.
+- For repeating actions, use authored cycle-relative times, explicit cycle duration and initial phase, and derive each repetition from the original sequence start. Sequence speed changes evaluated playback rate without changing its scheduled shot-relative bounds. Truncate the final incomplete cycle at the sequence boundary and preserve its evaluated outgoing state without extending the sequence.
+- Use explicit interval/event timing types. A cycle-end event belongs to the next cycle start and fires once; normalization alone must not fire it at the initial sequence start. Only an explicitly marked exit/transition event may fire at the final sequence endpoint. Apply the same evaluator and rounding rule in validation, timeline, preview, and downstream timing data.
+- Validate overlap by subject, component/body region, movement channel, effective interval, method, asset representation, and supported composition. Separate tracks do not prove compatibility. Preserve unresolved or unverified movement requirements visibly; do not downgrade articulated movement to translation.
+- Propagate invalidation through existing production fingerprints and dependency/approval records. Preserve approvals when the normalized consumed specification is unchanged, and invalidate only transitive dependents when it changes.
+
+### Milestone A completion and branch gate
+
+The audit is complete for the inspected latest-main contracts; the persistence blocker above is the first implementation dependency. Milestone B must implement and test extension preservation before structured actions can be saved. No action schema, generation, or UI implementation is included in this audit update.
+
+### Creative Studio structured-action implementation — 2026-12-03
+
+Milestone A decisions were confirmed against the audited source before implementation. Plan schema v2 and Sequence v1 remain in place. Structured actions are an optional `actionSchemaVersion: 1` extension. The existing whitelist validator is the compatibility adapter: supported v1 data is normalized and validated; unknown positive versions are preserved opaquely, shown as unsupported, and are not interpreted. Legacy action strings and ordered poses remain unchanged. Stable action IDs are assigned locally; AI receives temporary keys only.
+
+Implementation completed on `feature/comprehensive-creative-planning`:
+
+- Added category/channel-aware structured action types and server validation, interval/event semantics, cycle metadata, millisecond round-half-up normalization, cycle endpoint event normalization and occurrence evaluation.
+- Extended V3 structured provider output and planning instructions for meaningful action phases, movement state, repeat cycles, production guidance, compatibility, isolation, transparency and local IDs. Existing V2 plan and Sequence v1 fields remain intact.
+- Added targeted single-action refinement using the existing provider/job flow; the selected persistent ID and dependencies survive refinement, and unrelated sequences/assets remain untouched.
+- Added optional action inspection/editing inside the existing Scene & Shot Planning sequence panel. No workspace or workflow stage was added.
+- Extended local asset planning to derive action-state requirements, local stable requirement keys, reuse fingerprints, transparent subject defaults, solid-background prompts, and preparation/alignment metadata. Procedural, static and audio actions can add no new artwork.
+- Added action conflict checks independent of track assignment. Same-channel overlaps are rejected; full-character frame overlaps are surfaced as combined-pose requirements; composition capabilities remain unverified unless supported by existing evidence.
+- Updated sequence copy/cut handling to remap action IDs/dependencies and preserve cycle phase or clip non-repeating action timing.
+- Added focused timing, unknown-version, local-ID, cycle-event and track-conflict tests.
+
+Verification on 2026-12-03: final `npm test` passed 181 tests with 2 environment-dependent skips and no failures; `npm run typecheck`, `npm run build` and `git diff --check` passed. `npm run test:browser` could not start because this environment has no installed Playwright Chromium executable. No live text provider, image generation, transparency processing or new animation/render execution was run. Existing 8-second and 60-second proofs remain planning/production evidence as described in the benchmark section; this implementation does not upgrade their evidence status. Human creative review and actual action rendering remain downstream gates. The existing creative plan approval is version-specific at plan scope; this change reuses existing asset specification fingerprints for selective artwork reuse but does not introduce a new fine-grained approval graph. Action execution capability remains unverified unless existing downstream evidence establishes it.
+
+The existing `feature/production-v3-foundation` branch was a direct ancestor of audited `main` with no unique commits and was fast-forwarded to the audited main commit before this documentation update. The existing integration branch `feature/prompt-driven-production` is 42 commits behind main; refresh it from the current baseline before integrating later milestone branches. Main remains unchanged. No test suite or provider call was run for this documentation-only audit.
+
+
+**Roadmap chronology note (2026-12-03):** The earlier checkpoint above saying milestones 4–7 had not started is a historical snapshot. The later “V3 application implementation and acceptance” and “V3 follow-through” sections record subsequent implementation; their remaining verification gates are the current status.

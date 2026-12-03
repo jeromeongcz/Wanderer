@@ -3,13 +3,15 @@ import { plannedFrames } from '../../shared/sequences.ts';
 import {CreativeError} from '../creative/providers.mjs';
 import {createHash} from 'node:crypto';
 import {resolvedStyle} from '../../shared/creative-v2.ts';
+import {actionOccurrences} from '../creative/actions.mjs';
+import {scheduleActionOccurrence,actionStateAtFrame} from '../../shared/action-playback.ts';
 
 const id=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0,32);
 const compact=(...parts)=>parts.filter(Boolean).join('. ');
 
-export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSeconds,format='16:9',approvedAssets=[],layered=false,rig=false,config=null,preservedFingerprints=new Set(),identityDependencies=new Map()}={}){
+export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSeconds,format='16:9',fps=30,approvedAssets=[],layered=false,rig=false,config=null,preservedFingerprints=new Set(),identityDependencies=new Map(),attachments=new Map()}={}){
   const identities=new Map([...draft.characters,...draft.environments,...(draft.props??[])].map(x=>[(x.identity??x).id,x]));
-  const assets=new Map(), sequences=[];
+  const assets=new Map(), sequences=[],combinedRequirements=[];
   const approved=new Map(approvedAssets.filter(x=>x.approved&&x.assetId&&x.fingerprint).map(x=>[x.fingerprint,x.assetId]));
   for(const scene of draft.scenes){
     const sceneId=scene.production?.id;
@@ -19,12 +21,13 @@ export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSe
       for(const s of shot.sequences??[]){
         const subject=identities.get(s.subjectId), spec=subject?.identity??subject;
         const use={sceneId,shotId:shot.id,sequenceId:s.id};
-        const row={...use,method:s.method,assets:[],reason:''};
+        const row={...use,method:s.method,assets:[],actionRequirements:[],reason:''};
+        row.capabilityStatus=s.method==='unsupported'||s.method==='rig'?'unsupported':'available-but-unverified';
         sequences.push(row);
         if(s.method==='unsupported'||(s.method==='rig'&&!rig)||(s.method==='layered'&&!layered)){
-          row.method='unsupported';row.reason='Requires an unavailable '+s.method+' capability';continue;
+          row.method='unsupported';row.reason='Requires an unavailable '+s.method+' capability';
         }
-        if(!['frames','static'].includes(s.method))continue;
+        if(['frames','static'].includes(s.method)){
         const states=[...new Set(s.poses)];
         const count=plannedFrames(s,quality).count;
         let durations;try{durations=poseDurations(states,count,s.start,s.end);}catch(e){throw new CreativeError(409,s.name+': '+e.message);}
@@ -56,19 +59,119 @@ export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSe
           else assets.set(fingerprint,{fingerprint,baseFingerprint:adopted?.base??baseFingerprint,referenceOutdated:referenceRevision?.startsWith('stale:')??false,role:s.kind,alpha:s.alpha,prompt,negative,refs,identityRefs,styleRefs,subjectId:s.subjectId,subjectName:subject?.name??'',frame:i,change:compact(s.action,pose),sequenceId:s.id,duration:durations?.[i]??null,compiler:config?compiled.compiler:null,assetId:approved.get(fingerprint)??null,uses:[{...use,frame:i}]});
           row.assets.push(fingerprint);
         }
+        }
+        for(const action of s.actions??[]){
+          const declaredMethod=action.productionMethod??s.method;
+          const hasMovement=action.category==='character'&&[
+            action.initialState,action.finalState,action.direction,
+            ...(action.progression??[]).map(x=>x.state),...(action.keyStates??[]),
+          ].filter(Boolean).some((x,i,a)=>i>0&&x!==a[i-1]);
+          const unsupportedMovement=hasMovement&&declaredMethod==='static';
+          const method=unsupportedMovement?'unsupported':declaredMethod;
+          const transparency=action.guidance?.transparency||(['character','object'].includes(action.category)&&method==='frames'?'transparent':'opaque');
+          const capabilityStatus=unsupportedMovement||method==='unsupported'||method==='rig'||method==='layered'&&!layered?'unsupported':'available-but-unverified';
+          if(['procedural','audio','static'].includes(method)||capabilityStatus==='unsupported'){
+            row.actionRequirements.push({actionId:action.id,method,artworks:0,transparency,capabilityStatus,
+              ...(unsupportedMovement?{reason:'Articulated movement cannot be represented by static translation; choose a supported frame, rig or layered method.'}:capabilityStatus==='unsupported'?{reason:'The declared action production method is not available in this environment.'}:{})});
+            continue;
+          }
+          const states=[...new Set([action.initialState,...(action.progression??[]).map(x=>x.state),...(action.keyStates??[]),action.finalState].filter(Boolean))];
+          const requiredStates=states.length?states:[action.initialState,action.finalState].filter(Boolean);
+          const fingerprints=[],requirementIds=[];
+          for(let stateIndex=0;stateIndex<requiredStates.length;stateIndex++){
+            const state=requiredStates[stateIndex],isolated=Boolean(action.guidance?.generationBackground||transparency==='transparent');
+            const identityGuidance=Object.entries(spec?.fields??{}).sort().map(([k,v])=>k+': '+v).join('; ');
+            const environment=draft.environments?.find(x=>x.name===scene.environment);
+            const projectGuidance=compact(draft.title,draft.topic,draft.premise,draft.visualDirection);
+            const sceneGuidance=compact(scene.title,scene.description,environment?.description);
+            const shotGuidance=compact(shot.title,shot.description,shot.shot,shot.camera,shot.composition);
+            const actionGuidance=compact(action.objective,action.description,action.direction,
+              Object.entries(action.details??{}).sort().map(([k,v])=>k+': '+v).join('; '));
+            const prompt=compact(projectGuidance,identityGuidance,subject?.name,subject?.description,sceneGuidance,shotGuidance,
+              visualStyle,s.perspective,s.description,actionGuidance,action.initialState,state,action.finalState,
+              action.guidance?.framing,action.guidance?.perspective,action.guidance?.lighting,action.guidance?.positive,
+              isolated?'isolated complete required subject on a solid '+(action.guidance?.generationBackground||'white')+' background':'',
+              action.guidance?.alignment?'Alignment: '+action.guidance.alignment:'').slice(0,3900);
+            const negative=compact(style['Negative prompt'],s.negative,action.guidance?.negative,isolated?'scenery, gradients, unwanted objects, background shadows':'').slice(0,3900);
+            const identityRefs=[...new Set(spec?.referenceIds??[])],styleRefs=[...new Set(draft.artDirection?.referenceIds??[])].filter(x=>!identityRefs.includes(x));
+            const referenceRevision=subject?.name?identityDependencies.get((action.category==='character'?'character':action.category==='object'?'object':'background')+':'+subject.name.trim().toLowerCase()):null;
+            // Asset reuse follows the effective production specification. IDs, names, state indexes and frame numbers
+            // identify owners and uses; none of them make otherwise compatible artwork different.
+            const productionSpec={category:action.category,subjectId:action.subjectId||s.subjectId,channel:action.channel,method,
+              state,prompt,negative,transparency,generationBackground:action.guidance?.generationBackground??'',alignment:action.guidance?.alignment??'',
+              framing:action.guidance?.framing??'',perspective:action.guidance?.perspective??'',lighting:action.guidance?.lighting??'',
+              identityRefs,styleRefs,referenceRevision,format};
+            const fingerprint=id(['action-production-v2',productionSpec]);
+            const baseFingerprint=id(['action-lineage-v1',action.id,stateIndex]);
+            const requirementId=id(['action-requirement-v2',fingerprint]);
+            requirementIds.push(requirementId);
+            const shared=assets.get(fingerprint);
+            if(shared)shared.uses.push({...use,actionId:action.id,requirementId,actionFrame:stateIndex,frame:stateIndex});
+            else assets.set(fingerprint,{requirementId,fingerprint,baseFingerprint,identityRevision:referenceRevision,styleRevision:id(styleRefs.slice().sort()),referenceOutdated:!!referenceRevision?.startsWith('stale:'),role:action.category,alpha:isolated||['partial','native-alpha'].includes(transparency),prompt,negative,refs:[...identityRefs,...styleRefs],identityRefs,styleRefs,subjectId:action.subjectId||s.subjectId,subjectName:subject?.name??'',frame:stateIndex,actionFrame:stateIndex,change:state,sequenceId:s.id,actionId:action.id,duration:null,transparency,generationBackground:action.guidance?.generationBackground||(transparency==='transparent'?'white':''),preparation:{backgroundRemoval:isolated&&transparency==='transparent',alphaRefinement:isolated||['partial','native-alpha'].includes(transparency),edgeCleanup:isolated&&transparency==='transparent',alignment:action.guidance?.alignment??''},assetId:approved.get(fingerprint)??null,uses:[{...use,actionId:action.id,requirementId,actionFrame:stateIndex,frame:stateIndex}]});
+            fingerprints.push(fingerprint);
+          }
+          row.actionRequirements.push({actionId:action.id,method,artworks:fingerprints.length,transparency,fingerprints,requirementIds,capabilityStatus});
+        }
+      }
+      const combinedRows=[];
+      for(const seq of shot.sequences??[])for(const action of seq.actions??[]){
+        if(action.category!=='character'||(action.productionMethod??seq.method)!=='frames')continue;
+        const row=sequences.find(x=>x.sequenceId===seq.id),req=row?.actionRequirements.find(x=>x.actionId===action.id);
+        if(!req?.fingerprints?.length)continue;
+        for(const occurrence of actionOccurrences(seq))if(occurrence.actionId===action.id&&occurrence.type==='interval')
+          combinedRows.push({seq,action,req,schedule:scheduleActionOccurrence(action,occurrence,fps)});
+      }
+      const subjects=new Map();for(const item of combinedRows){const group=subjects.get(item.action.subjectId)??[];group.push(item);subjects.set(item.action.subjectId,group);}
+      for(const [subjectId,items] of subjects){
+        const found=new Map();
+        for(let frame=0;frame<Math.ceil(shot.seconds*fps);frame++){
+          const live=items.flatMap(item=>{const state=actionStateAtFrame(item.schedule,frame);return state?[{...item,state}]:[];});
+          if(live.length<2||new Set(live.map(x=>x.action.channel)).size!==live.length)continue;
+          live.sort((a,b)=>a.action.channel.localeCompare(b.action.channel)||a.action.id.localeCompare(b.action.id));
+          const states=live.map(x=>({channel:x.action.channel,state:x.state.state})),key=JSON.stringify([subjectId,states]);
+          let requirement=found.get(key);
+          if(!requirement){
+            const subject=identities.get(subjectId),spec=subject?.identity??subject,identityRefs=[...new Set(spec?.referenceIds??[])],styleRefs=[...new Set(draft.artDirection?.referenceIds??[])].filter(x=>!identityRefs.includes(x));
+            const guidance=live.map(x=>compact(x.action.objective,x.action.description,x.action.direction,x.state.state,Object.entries(x.action.details??{}).sort().map(([k,v])=>k+': '+v).join('; '))).join('. ');
+            const baseMotion=live.map(x=>compact(x.seq.action,x.seq.description,x.seq.poses?.[Math.floor(frame/Math.max(1,shot.seconds*fps)*(x.seq.poses?.length??1))]));
+            const attachmentNotes=live.flatMap(x=>shot.sequences.filter(child=>attachments.get(child.id)?.parent===x.seq.id).map(child=>{
+              const attachment=attachments.get(child.id);return compact('Preserve attached '+(attachment.track??'object')+' layer on '+x.action.subjectId,child.name,child.description,child.action);
+            }));
+            const prompt=compact(draft.title,draft.topic,draft.premise,draft.visualDirection,subject?.name,subject?.description,Object.entries(spec?.fields??{}).sort().map(([k,v])=>k+': '+v).join('; '),scene.title,scene.description,shot.title,shot.description,shot.camera,visualStyle,guidance,'Preserve active underlying movement: '+baseMotion.join('; '),...attachmentNotes).slice(0,3900);
+            const negative=compact(style['Negative prompt'],'duplicate limbs, incompatible pose, detached held objects').slice(0,3900);
+            const identityRevision=identityDependencies.get('character:'+(subject?.name??'').trim().toLowerCase())??null;
+            const fingerprint=id(['combined-pose-production-v1',{subjectId,states,prompt,negative,identityRefs,styleRefs,identityRevision,format}]);
+            const requirementId=id(['combined-pose-requirement-v1',fingerprint]);
+            const uses=live.flatMap(x=>x.req.fingerprints.map((_,i)=>({sceneId,shotId:shot.id,sequenceId:x.seq.id,actionId:x.action.id,requirementId,actionFrame:i,frame:i})));
+            const shared=assets.get(fingerprint);
+            if(shared)shared.uses.push(...uses);
+            else assets.set(fingerprint,{fingerprint,baseFingerprint:id(['combined-pose-lineage-v1',fingerprint]),requirementId,identityRevision,styleRevision:id(styleRefs.slice().sort()),role:'character',alpha:true,prompt,negative,refs:[...identityRefs,...styleRefs],identityRefs,styleRefs,subjectId,subjectName:subject?.name??'',frame:0,actionFrame:0,change:states.map(x=>x.channel+': '+x.state).join('; '),sequenceId:live[0].seq.id,actionId:live[0].action.id,combinedActionIds:live.map(x=>x.action.id),combinedStates:states,transparency:'transparent',generationBackground:'white',preparation:{backgroundRemoval:true,alphaRefinement:true,edgeCleanup:true,alignment:'preserve subject and attached objects'},assetId:approved.get(fingerprint)??null,uses});
+            requirement={fingerprint,requirementId,actions:live.map(x=>x.action.id),states,spans:[]};found.set(key,requirement);
+          }
+          const span=requirement.spans.at(-1);if(span&&span.endFrame===frame)span.endFrame++;else requirement.spans.push({startFrame:frame,endFrame:frame+1});
+        }
+        for(const requirement of found.values()){
+          const firstOwner=items.find(x=>x.action.id===requirement.actions[0]);
+          const item={...requirement,subjectId,sceneId,shotId:shot.id,sequenceId:firstOwner?.seq.id};combinedRequirements.push(item);
+          for(const action of requirement.actions){const owner=items.find(x=>x.action.id===action);const row=sequences.find(x=>x.sequenceId===owner?.seq.id);if(row)row.combinedRequirements=[...(row.combinedRequirements??[]),item];}
+        }
       }
     }
   }
   const unique=[...assets.values()];
   const missing=unique.filter(x=>!x.assetId).length;
   const secondsPerImage=Number.isFinite(measuredSeconds)&&measuredSeconds>0?measuredSeconds:180;
-  return {sequences,assets:unique,summary:{missing,reusable:unique.length-missing,unsupported:sequences.filter(x=>x.method==='unsupported').length,
+  return {sequences,assets:unique,combinedRequirements,summary:{missing,reusable:unique.length-missing,unsupported:sequences.filter(x=>x.method==='unsupported').length,
     estimatedSeconds:missing*secondsPerImage,estimatedBytes:missing*2*1024*1024,estimate:secondsPerImage===measuredSeconds?'measured generation average':'planning fallback',
     exceedsBudget:missing>budget}};
 }
 
-export function generationScope(plan,{sceneId,shotId,sequenceId,frame,missingOnly=true,failedFingerprints}={}){
+export function generationScope(plan,{sceneId,shotId,subjectId,sequenceId,actionId,requirementId,actionFrame,frame,missingOnly=true,failedFingerprints}={}){
   if(frame!==undefined&&(!sequenceId||!Number.isSafeInteger(frame)||frame<0))throw new Error('Select one sequence and a valid frame index.');
+  if(actionFrame!==undefined&&(!sequenceId||!actionId||!Number.isSafeInteger(actionFrame)||actionFrame<0))throw new Error('Select one action and a valid action frame index.');
   return plan.assets.filter(x=>(!missingOnly||!x.assetId)&&(!failedFingerprints||failedFingerprints.has(x.fingerprint))&&x.uses.some(u=>
-    (!sceneId||u.sceneId===sceneId)&&(!shotId||u.shotId===shotId)&&(!sequenceId||u.sequenceId===sequenceId)&&(frame===undefined||u.frame===frame)));
+    (!sceneId||u.sceneId===sceneId)&&(!shotId||u.shotId===shotId)&&(!sequenceId||u.sequenceId===sequenceId)&&
+    (!subjectId||x.subjectId===subjectId)&&
+    (!actionId||u.actionId===actionId)&&(!requirementId||u.requirementId===requirementId)&&
+    (actionFrame===undefined||u.actionFrame===actionFrame)&&(frame===undefined||u.frame===frame)));
 }

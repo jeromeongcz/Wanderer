@@ -33,7 +33,7 @@ export function assembleShots(draft,prepared,{fps=24}={}){
       }
       layers.push({...s,...entry,phase,z:entry.z??order[s.kind]??45});
     }
-    const result={id:shot.id,start,end:start+shot.seconds,seconds:shot.seconds,layers:layers.sort((a,b)=>a.z-b.z),effects};
+    const result={id:shot.id,start,end:start+shot.seconds,seconds:shot.seconds,fps,layers:layers.sort((a,b)=>a.z-b.z),effects,actionEvents:[],actionWarnings:[]};
     start=result.end;
     return result;
   }));

@@ -1,3 +1,4 @@
+import type {ActionCycle, StructuredAction} from './actions.ts';
 /** Sequence v1 extends V2 shots without changing stored legacy plans. All times are shot-relative seconds. */
 export const sequenceKinds=['background','midground','foreground','character','expression','face','mouth','object','environment','camera','lighting','narration','dialogue','music','ambience','sound'] as const;
 export const sequenceMethods=['static','frames','procedural','layered','rig','audio','unsupported'] as const;
@@ -9,6 +10,8 @@ export type Sequence={
   method:SequenceMethod; perspective:string; description:string; action:string;
   positive:string; negative:string; alpha:boolean; poses:string[]; frameHint:number;
   continuity:string; reuseKey:string;
+  /** Optional structured-action v1 extension. Omitted for legacy sequences. */
+  actionSchemaVersion?:number; actions?:StructuredAction[]; actionCycle?:ActionCycle;
 };
 export const wantsSequences=(fields?:Record<string,string>)=>fields?.['Production plan format']?.trim().toLowerCase()==='sequences';
 export const newSequence=(seconds:number):Sequence=>({id:crypto.randomUUID(),name:'Background',kind:'background',subjectId:'',track:'background',start:0,end:seconds,speed:1,loop:false,hold:false,method:'static',perspective:'',description:'',action:'',positive:'',negative:'',alpha:false,poses:[],frameHint:1,continuity:'',reuseKey:''});
@@ -16,6 +19,15 @@ const timedLine=/^\s*(\d+(?:\.\d+)?)\s*s?\s*[-:—]\s*(.+)$/;
 export function trimSequence(s:Sequence,from:number,to:number,offset=0):Sequence{
   const first=Math.max(s.start,from),last=Math.min(s.end,to);
   const clip={...s,start:first-offset,end:last-offset};
+  if(s.actionSchemaVersion===1&&s.actions){
+    const shift=(first-s.start)*s.speed,limit=(last-s.start)*s.speed;
+    if(s.actionCycle){const duration=s.actionCycle.duration;clip.actionCycle={...s.actionCycle,phase:((s.actionCycle.phase+shift)%duration+duration)%duration};}
+    else clip.actions=s.actions.flatMap(action=>{
+      if(action.timing.type==='event')return action.timing.at>=shift&&action.timing.at<limit?[action]:[];
+      const start=Math.max(action.timing.start,shift),end=Math.min(action.timing.end,limit);
+      return end>start?[{...action,timing:{...action.timing,start:start-shift,end:end-shift}}]:[];
+    });
+  }
   if(s.method!=='frames'||!s.poses.length)return clip;
   const keys=s.poses.map(p=>p.match(timedLine)).map(m=>m?{at:+m[1]!,pose:m[2]!}:null);
   if(!keys.every(k=>k!==null))return clip;
@@ -27,7 +39,19 @@ export function trimSequence(s:Sequence,from:number,to:number,offset=0):Sequence
   return {...clip,poses:retained.map(k=>`${k.at-offset}s - ${k.pose}`),frameHint:retained.length};
 }
 export function cutSequences(sequences:Sequence[]|undefined,start:number,end:number,copy=false){
-  return sequences?.filter(s=>s.start<end&&s.end>start).map(s=>({...trimSequence(s,start,end,start),...(copy?{id:crypto.randomUUID()}:{} )}));
+  return sequences?.filter(s=>s.start<end&&s.end>start).map(s=>{
+    const clipped=trimSequence(s,start,end,start);
+    if(!copy)return clipped;
+    const sequenceId=crypto.randomUUID();
+    if(clipped.actionSchemaVersion!==1||!clipped.actions)return {...clipped,id:sequenceId};
+    const actionIds=new Map(clipped.actions.map(action=>[action.id,crypto.randomUUID()]));
+    const actions=clipped.actions.map(action=>({...structuredClone(action),id:actionIds.get(action.id)!,dependencies:{
+      previous:action.dependencies.previous.map(id=>actionIds.get(id)??id),next:action.dependencies.next.map(id=>actionIds.get(id)??id),
+      concurrent:action.dependencies.concurrent.map(id=>actionIds.get(id)??id),requires:action.dependencies.requires.map(id=>actionIds.get(id)??id),
+      conflicts:action.dependencies.conflicts.map(id=>actionIds.get(id)??id),
+    }}));
+    return {...clipped,id:sequenceId,actions};
+  });
 }
 
 // How many still images one sequence asks for. The server plans with this same rule, so Shot Planning shows the real number.

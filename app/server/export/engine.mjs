@@ -109,7 +109,7 @@ export async function createExporter({store,dir,media,publish,motion,sound,creat
       manifest=parse(row.manifest);
       optionsInput(manifest?.options);
       if(!Array.isArray(manifest.scenes)||!manifest.scenes.length)throw err(409,'Saved export has no scenes.');
-      if(manifest.sequenceVersion)currentVersion=sequences?.exportVersion(row.project_id,manifest.options.sceneId);
+      if(manifest.sequenceVersion)currentVersion=sequences?.exportVersion(row.project_id,manifest.options.sceneId,manifest.options);
     }catch{
       const detail='This saved export or its production plan could not be read. Start a new export from the project. Other jobs are not affected.';
       tx(()=>{
@@ -213,7 +213,7 @@ export async function createExporter({store,dir,media,publish,motion,sound,creat
         if(result)try{
           const sequenceProject=sequences?.has(j.project_id);
           sequenceStale=!!((sequenceProject||result.sequenceVersion)&&
-            (!sequenceProject||!result.sequenceVersion||result.sequenceVersion!==sequences.exportVersion(j.project_id,options.sceneId)));
+            (!sequenceProject||!result.sequenceVersion||result.sequenceVersion!==sequences.exportVersion(j.project_id,options.sceneId,options)));
         }catch{sequenceStale=true;}
         return {...j,options,result,sequenceStale};
       });

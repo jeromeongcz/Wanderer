@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useEffect,useState } from 'react';
 import { Download, Film } from 'lucide-react';
 import { request } from './api.ts';
-import { Progress } from './progress.tsx';
+import { Progress,type Work } from './progress.tsx';
 import { defaultExport } from '../shared/export.ts';
 import type { ExportOptions,ExportRecord } from '../shared/export.ts';
 import type { Project, Scene } from '../shared/model.ts';
@@ -15,8 +15,8 @@ function ExportVideo({item}:{item:ExportRecord}){
     {state==='error'&&<p className="error" role="alert">This browser could not play the rendered video.</p>}
   </>;
 }
-export function ExportPanel({project,scenes,exports,globalBusy,refresh,timelineVersion=0,previewOnly=false}:{
-  project:Project;scenes:Scene[];exports:ExportRecord[];globalBusy:boolean;refresh:()=>void;timelineVersion?:number;previewOnly?:boolean;
+export function ExportPanel({project,scenes,exports,globalBusy,refresh,timelineVersion=0,previewOnly=false,sequenceProduction=false,onWorkChange}:{
+  project:Project;scenes:Scene[];exports:ExportRecord[];globalBusy:boolean;refresh:()=>void;timelineVersion?:number;previewOnly?:boolean;sequenceProduction?:boolean;onWorkChange?:(work:Work)=>void;
 }){
   const [options,setOptions]=useState(defaultExport);
   const [busy,setBusy]=useState('');
@@ -31,6 +31,14 @@ export function ExportPanel({project,scenes,exports,globalBusy,refresh,timelineV
   const eligible=previewOnly?done.filter(e=>!e.options.sceneId):done;
   const selected=eligible.find(e=>e.id===view)??eligible.find(e=>!isHistorical(e))??eligible[0];
   const patch=<K extends keyof ExportOptions>(key:K,value:ExportOptions[K])=>setOptions(old=>({...old,[key]:value}));
+  useEffect(()=>{if(!sequenceProduction)return;let live=true;request<{selectedFps?:24|30}>('/projects/'+project.id+'/sequences').then(x=>{if(live&&x.selectedFps)setOptions(old=>({...old,fps:x.selectedFps!}));}).catch(()=>{});return()=>{live=false;};},[sequenceProduction,project.id]);
+  async function changeFps(value:24|30){
+    const previous=options.fps;patch('fps',value);if(!sequenceProduction)return;
+    setError('');setStatus('');setBusy('Revalidating action visibility');onWorkChange?.({label:'Revalidating action visibility'});
+    try{await request('/projects/'+project.id+'/sequences/output-rate',{fps:value});window.dispatchEvent(new Event('wanderer-output-rate-change'));setStatus('Action timing and shot readiness revalidated at '+value+' fps.');}
+    catch(e){patch('fps',previous);setError(e instanceof Error?e.message:'Could not update the output frame rate.');}
+    finally{setBusy('');onWorkChange?.(null);refresh();}
+  }
   async function exportNow(){
     setBusy('Preparing native export');setStatus('');setError('');
     try{
@@ -63,7 +71,7 @@ export function ExportPanel({project,scenes,exports,globalBusy,refresh,timelineV
           <option value="">Whole project</option>{scenes.map(s=><option key={s.id} value={s.id}>{s.title}</option>)}</select></label>
         <label>Resolution<select aria-label="Export resolution" value={options.resolution} onChange={e=>patch('resolution',e.target.value as ExportOptions['resolution'])}>
           <option>720p</option><option>1080p</option></select></label>
-        <label>Frame rate<select aria-label="Export frame rate" value={options.fps} onChange={e=>patch('fps',Number(e.target.value) as ExportOptions['fps'])}>
+        <label>Frame rate<select aria-label="Export frame rate" value={options.fps} onChange={e=>void changeFps(Number(e.target.value) as 24|30)}>
           <option value={24}>24 fps</option><option value={30}>30 fps</option></select></label>
         <label>Quality<select value={options.quality} onChange={e=>patch('quality',e.target.value as ExportOptions['quality'])}>
           <option value="draft">Draft</option><option value="looks">Cinematic</option><option value="delivery">High quality</option></select></label>

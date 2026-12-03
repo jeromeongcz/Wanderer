@@ -1,6 +1,6 @@
 # Development progress
 Local image generation (branch `feature/local-image-generation`): Milestone 1 is implemented and verified live against the installed ComfyUI. See “Local image generation evidence” at the end of this file and [IMAGE-GENERATION.md](IMAGE-GENERATION.md).
-Four-step workflow (branch `feature/four-step-workflow`): the application now follows Creative Studio → Visuals & Animation → Compose and Refine → Export & Publish. See “Four-step workflow evidence” below for what is verified and what is still pending.
+Workflow integration: Creative Studio and Visuals & Animation now share one user-facing workspace with separate Plan and Visuals & Animation panes, followed by Compose and Refine → Export & Publish. The underlying four-step project values remain for compatibility. See “Four-step workflow evidence” below for the original workflow verification record.
 Status: local Phase 0–10 implementation and verification evidence is on feature branches. Individual phase reports record the remaining scope.
 - [ ] Phase 0 — Video engine and quality validation: four playable 1080p/30 native HyperFrames samples technically verified. Human approval of cinematic quality is pending.
 - [x] Phase 1 — Application foundation and UI (verified on feature branch; integration pending)
@@ -173,3 +173,59 @@ The first two passes stabilize model installs, pre-approval timing, sequential f
 
 - Aligned Sequence Production with the project header on desktop, tablet and mobile. Artwork approval, preparation and cutout work now use the existing bottom workflow bar.
 - Added non-destructive subject-aware cutout drafts (including a tighter pass on macOS) and a local manual eraser with Undo for remaining patches. Saving never changes approval. Artwork history loads previously unseen versions on the first request.
+
+
+## Creative Studio V3 structured-action audit — 2026-12-03
+
+- Audited `main` at `7d91074ff1e20f3aeca33b13454de26f19bb0d5d`; findings and architecture decisions are recorded in [ROADMAP-PROMPT-DRIVEN-PRODUCTION.md](ROADMAP-PROMPT-DRIVEN-PRODUCTION.md).
+- Confirmed baseline: plan schema v2; Sequence v1 with shot-relative seconds, speed, loop/hold, general action text and ordered poses; optional V3 sequence planning; deterministic fingerprint-based asset estimates/reuse; versioned plan and downstream shot/composition approvals; existing jobs/progress; 8-second native proof and 60-second app-path fixture proof.
+- Blocking compatibility gap: strict sequence schemas reject unknown properties, and sequence validation rebuilds a fixed field list. A supported/opaque action-extension preservation adapter must precede action persistence; unknown versions must round-trip without interpretation or loss.
+- Action-level timing, IDs, asset requirements, prompt compilation, dependencies and approval invalidation are not implemented. Existing capability/readiness checks do not constitute a general environment-specific verification registry.
+- The baseline branch `feature/production-v3-foundation` was fast-forwarded from its direct-ancestor commit to audited `main` before these doc changes. Integration branch `feature/prompt-driven-production` was 42 commits behind main at audit time and must be refreshed before later integration.
+- No tests, provider calls, image generation, or production rendering were run in this documentation-only milestone. Existing benchmark claims above are repository-recorded evidence, not rerun in this audit.
+- Milestone A audit documentation is complete. Structured-action implementation remains gated on review of the documented architecture and begins with extension preservation/round-trip compatibility.
+
+## Creative Studio V3 structured-action implementation — 2026-12-03
+
+- User authorized implementation through all Creative Studio milestones on `feature/comprehensive-creative-planning`; no main merge or downstream animation overhaul.
+- Retained plan schema v2 and Sequence v1. Added optional version 1 structured actions, opaque preservation for unsupported extension versions, locally assigned action identities, validated interval/event/cycle timing and cycle boundary event evaluation.
+- Connected structured actions to the V3 generation schema and movement decomposition prompt; added action-only refinement through the existing provider jobs and progress flow.
+- Added optional action inspector/editor within Scene & Shot Planning and action-aware local asset requirements, solid isolated backgrounds, transparency/preparation metadata and deterministic reuse fingerprints.
+- Added track-independent movement conflict analysis and action ID/cycle maintenance during sequence copy/cut.
+- Verification: focused action tests 6/6 passed; final full suite passed 181 tests with 2 environment-dependent skips and no failures; TypeScript check, production build and diff validation passed. Browser suite could not start because Playwright Chromium is not installed in the environment. Full tests required localhost network permission for existing integration tests. npm dependencies installed from the checked-in lockfile into ignored `node_modules`; no tracked lockfile change intended.
+- No live-provider or renderer call was made. Existing fixture/native benchmark evidence was not rerun; actual action artwork, transparency extraction and animation remain excluded and unverified.
+- Review boundary: commit `7fd924b` pushed to `feature/comprehensive-creative-planning`; PR [#31](https://github.com/jeromeongcz/Wanderer/pull/31) is open against `main`. It has not been merged. Browser interaction remains unverified because Chromium is absent. Fine-grained downstream approval invalidation and actual animation capability verification remain governed by existing version/fingerprint paths and downstream production gates; no parallel approval or capability registry was added.
+
+## Action-Driven Visual Production Enhancement — 2026-12-03
+
+- Continued from requested base `feature/comprehensive-creative-planning` at `f8d91f5e56f5699c3043a5d957fad400f276fd49`. Implemented all five visual-production phases on the existing V3 pipeline, stopping at the Visual Production review gate.
+- Phase 1: generation can scope project/scene/shot/subject/sequence/action/requirement/action-frame needs. Compatible effective production specifications deduplicate regardless of action names or frame indexes; lineage remains stable for version history. Unsupported articulated movement marked static is surfaced as unsupported.
+- Phase 2: deterministic prompts include project, identity, style, scene, shot, sequence, action and asset state. Existing identity/style conditioning is reused; compatible accepted action frames are recorded as continuity/composition sources separately from identity references. No flattened shot-composition image artifact was added; shot composition is inspected in the existing preview.
+- Phase 3: bounded multi-item preparation persists item results, supports targeted retries and restart recovery, preserves originals/approved versions, flags stale candidates and never auto-approves. Cutout editor now supports restore, redo, restore-all and original/edit comparison. Local fixture evidence does not establish live segmentation availability.
+- Phase 4: extended Scene Assets / Artwork & Assets for action navigation/filtering, multi-select, batch correction/preparation, contact sheets, movement preview, original/prepared comparison and shot composition inspection. Per-item work uses the existing job system and bottom floating progress bar.
+- Phase 5 evidence: `npm test` — 185 passed, 2 skipped, 0 failed. `npm run typecheck` passed. `npm run build` passed; Vite reports the existing large JavaScript chunk advisory (645.46 kB minified, 191.20 kB gzip).
+- Forest Journey (8-second) native HyperFrames fixture rendered and fully decoded: 1280×720, 24 fps, 192 frames, 8.0 seconds; 14 planned image requirements, including 3 action-state requirements; action-state frames composed: 0; action-frame inference: 0; provider calls: 0. This verifies render plumbing with prepared fixture artwork, not action animation or new artwork quality.
+- 60-second fixture app path passed with local test-only image protocol fixture: 6 scenes, 12 shots, 14 prepared image assets (11 legacy plus 3 action states), 1,440 frames, 17 captions, 180 references, no black samples/technical concerns, 0 provider requests. The action requirements were generated/prepared and explicitly approved in fixture flow; no animation composition occurred. Final rerun render took 120.3 seconds; this is not an M1 benchmark.
+- Evidence classes: unit/integration automation and fixture/mocked pipeline results above; no live provider inference, no actual artwork generation, no M1 performance test, and no human artistic acceptance. Full suite required localhost network permission for existing integration tests.
+- Browser evidence: `WANDERER_BROWSER=/usr/bin/chromium npm run test:browser` passed, including 13 sequence UI tests at desktop/mobile widths and Scene Assets/cutout controls. These are automated workflow checks, not human artistic review.
+- Remaining gates: human Visual Production review; live local image service and model conditioning; actual artwork/transparency quality and movement preservation; M1 timing/memory. Do not proceed to Animation & Effects until review. No downstream action animation/composition claim is made.
+
+## Animate Structured Actions in V3 — implementation — 2026-12-03
+
+- Implemented the approved action-animation plan on the existing sequence and HyperFrames path. The review boundary is now the action-animation review gate; no main merge or unrelated animation-engine work was done.
+- Reused `actionOccurrences` for authored timing, millisecond rounding, sequence speed, cycle phase and event boundaries. Action speed changes state cadence only inside an evaluated occurrence. Output-frame mapping never extends authored bounds; final-state display time is reserved inside each interval. Unpresentable states at 24/30 fps warn and block readiness.
+- Added a persisted 24/30 fps project output rate. Rate changes recompile action timing, invalidate matching shot/composition approvals, and revalidate readiness. Shot and composition approval defaults now follow the stored output rate.
+- Combined-pose requirements are built only for state combinations found in actual overlapping output frames and deduplicate by effective production specification. Their prompts carry active base movement and applicable attached-object direction. Composite states override only their spans and preserve attachment anchors; uncertain visual transitions cut. Crossfades require equal crop bounds/alpha and explicit alignment guidance.
+- Preview playback, seeking and native HyperFrames export use the same `sequenceFramesAt`/`drawSequence` evaluator. Existing timeline, Jobs and progress flows remain in use. Forest Journey and 60-second fixtures now cover action scheduling and rate switching.
+- Automated tests: `npm test` — 190 passed, 2 skipped, 0 failed. Typecheck and production build pass; current Vite bundle advisory reports 648.19 kB minified / 192.30 kB gzip.
+- 8-second Forest Journey HyperFrames fixture passed: 1280×720, 24 fps, 192 decoded frames, 8.0s; 14 planned asset requirements, 3 action-state requirements, 3 scheduled action states, 0 inference/provider requests. Render: 27.3s. Offline prepared fixture art only.
+- 60-second app fixture passed: 6 scenes, 12 shots, 14 prepared assets, 3 approved action-state requirements, 1,440 exported frames, 17 captions, 0 near-black samples, no technical quality concerns, 0 provider requests. It verified 24/30 fps revalidation and uses the local protocol fixture, not a live ComfyUI model. Render: 129.0s, not an M1 benchmark.
+- Browser suite: `WANDERER_BROWSER=/usr/bin/chromium npm run test:browser` passed. The browser workflow checks and all 13 sequence control tests passed, including 1280px and 390px reviews and the 320px sequence header.
+- Evidence classes remain separate: automated tests, browser automation and fixture/mocked inference passed; live inference, real generated artwork, human visual/artistic review and M1 performance were not performed. Stop at the action-animation review gate. Do not proceed to Animation & Effects.
+
+## Product workspace integration — 2026-12-03
+
+- Combined Creative Studio and Visuals & Animation into a single user-facing Creative Studio stage with internal Creative Plan and Visuals & Animation panes. The visual pane remains gated on creative plan approval.
+- Kept persisted four-step project values and server gate contracts intact for compatibility; Compose and Refine and Export & Publish remain separate stages. Existing projects retain their current pane when opened.
+- This workspace change does not waive or pass the Visual Production or action-animation review gates. No downstream production scope was added.
+- Verification for workspace integration: `npm test` passed (190 passed, 2 skipped); `npm run typecheck`, `npm run build`, and `git diff --check` passed. `WANDERER_BROWSER=/usr/bin/chromium npm run test:browser` passed the full browser workflow and all 13 sequence control checks, including mobile layouts. The first sandboxed attempts could not bind localhost; reruns with the test's required localhost access passed. The build still reports the existing large JavaScript chunk advisory.

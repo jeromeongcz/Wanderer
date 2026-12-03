@@ -1,0 +1,273 @@
+import {randomUUID} from 'node:crypto';
+import {actionCategories,actionChannels,actionEventKinds,actionSchemaVersion,roundHalfUpMilliseconds} from '../../shared/actions.ts';
+import {sequenceMethods} from '../../shared/sequences.ts';
+import {CreativeError} from './providers.mjs';
+
+const fail=message=>{throw new CreativeError(400,message,'validation');};
+const categoryChannels={
+  character:['root','body','legs','arms','hands','head','eyes','face','mouth','clothing','hair'],
+  object:['object'],
+  environment:['environment','background','midground','foreground','particles','atmosphere','lighting'],
+  camera:['camera'],
+  audio:['audio','narration','dialogue','music','ambience','sound'],
+};
+const detailKeys={
+  character:['bodyPosture','limbPositions','headOrientation','eyeDirection','facialExpression','handGesture','weightTransfer','balance','groundContact','clothingBehavior','hairBehavior','interaction'],
+  object:['position','orientation','rotation','scale','attachment','contact','manipulation','interactionState'],
+  environment:['targetLayer','direction','speed','parallax','atmosphere','particleBehavior','density','lightingChange'],
+  camera:['initialFraming','finalFraming','cameraPosition','trackingDirection','zoom','rotation','subjectFocus','transitionBehavior'],
+  audio:['sourceId','speakerId','emotionalDelivery','volumeChanges','synchronization','pauses'],
+};
+const asObject=(value,label)=>{if(!value||typeof value!=='object'||Array.isArray(value))fail('Invalid '+label+'.');return value;};
+const asText=(value,label,max=800,required=false)=>{
+  if(typeof value!=='string'||value.length>max||value.includes('\0')||(required&&!value.trim()))fail('Invalid '+label+'.');
+  return value.trim();
+};
+const asNumber=(value,label,min,max)=>{if(!Number.isFinite(value)||value<min||value>max)fail('Invalid '+label+'.');return value;};
+const asId=(value,label)=>{if(typeof value!=='string'||! /^[\w-]{1,100}$/.test(value))fail('Invalid '+label+' ID.');return value;};
+const textList=(value,label,maxItems=40,maxLength=180)=>{
+  if(!Array.isArray(value)||value.length>maxItems)fail('Invalid '+label+'.');
+  return value.map((x,i)=>asText(x,label+' '+(i+1),maxLength,true));
+};
+const clone=value=>structuredClone(value);
+const versionSupported=value=>value===actionSchemaVersion;
+const secMs=(seconds,label)=>{
+  try{return roundHalfUpMilliseconds(seconds);}catch{fail('Invalid '+label+'.');}
+};
+const msSeconds=ms=>ms/1000;
+const normalizeSeconds=(value,label)=>msSeconds(secMs(value,label));
+
+function validateTiming(raw,sequence,cycle){
+  const v=asObject(raw,'action timing'),durationMs=cycle?secMs(cycle.duration,'cycle duration'):secMs(sequence.end-sequence.start,'sequence duration');
+  const speed=sequence.speed;
+  if(v.type==='interval'){
+    const startMs=secMs(asNumber(v.start,'action start',0,600),'action start');
+    const endMs=secMs(asNumber(v.end,'action end',0,600),'action end');
+    if(endMs<=startMs)fail('Positive-duration action collapsed or has no duration after millisecond normalization.');
+    if(cycle){
+      if(endMs>durationMs)fail('Action interval exceeds its authored cycle.');
+    }else if(endMs/speed>durationMs+1e-7){
+      fail('Action playback exceeds its scheduled sequence.');
+    }
+    const effectiveStartMs=secMs((sequence.start??0)+(startMs/1000)/speed,'effective action start');
+    const effectiveEndMs=secMs((sequence.start??0)+(endMs/1000)/speed,'effective action end');
+    if(effectiveEndMs<=effectiveStartMs)fail('Positive-duration action collapsed to zero after playback-speed evaluation.');
+    return {type:'interval',start:msSeconds(startMs),end:msSeconds(endMs)};
+  }
+  if(v.type==='event'){
+    const atMs=secMs(asNumber(v.at,'action event time',0,600),'action event time');
+    if(!actionEventKinds.includes(v.eventKind))fail('Invalid action event kind.');
+    if(cycle){
+      if(atMs>durationMs)fail('Action event exceeds its authored cycle.');
+    }else if(atMs/speed>durationMs+1e-7){
+      fail('Action event exceeds its scheduled sequence.');
+    }
+    const wallMs=secMs((sequence.start??0)+(atMs/1000)/speed,'effective action event time');
+    const sequenceEndMs=secMs(sequence.end,'sequence end');
+    if(wallMs===sequenceEndMs&&!['exit','transition'].includes(v.eventKind))fail('An event at the sequence endpoint must be an explicit exit or transition.');
+    return {type:'event',at:msSeconds(atMs),eventKind:v.eventKind};
+  }
+  fail('Action timing type must be interval or event.');
+}
+
+function validateGuidance(raw){
+  const v=asObject(raw,'action visual guidance');
+  const transparency=v.transparency??'';
+  if(!['','opaque','transparent','partial','native-alpha','procedural'].includes(transparency))fail('Invalid action transparency requirement.');
+  return {
+    positive:asText(v.positive??'','positive action guidance'),negative:asText(v.negative??'','negative action guidance'),
+    framing:asText(v.framing??'','action framing',240),perspective:asText(v.perspective??'','action perspective',240),
+    lighting:asText(v.lighting??'','action lighting',240),transparency,
+    generationBackground:asText(v.generationBackground??'','action generation background',240),
+    alignment:asText(v.alignment??'','action alignment',240),
+  };
+}
+
+function validateDetails(raw,category){
+  const v=asObject(raw,'category-specific action details'),allowed=new Set(detailKeys[category]);
+  for(const key of Object.keys(v))if(!allowed.has(key))fail('Action detail '+key+' does not apply to '+category+' actions.');
+  return Object.fromEntries(Object.entries(v).filter(([,value])=>value!==null&&value!==undefined).map(([k,value])=>[k,asText(value,'action detail '+k,500)]));
+}
+
+function validateAction(raw,{sequence,cycle,ai,existingIdsByKey,actionsById}){
+  const v=asObject(raw,'structured action');
+  const category=v.category;
+  if(!actionCategories.includes(category))fail('Invalid action category.');
+  const channel=asId(v.channel,'movement channel');
+  if(!actionChannels.includes(channel)||!categoryChannels[category].includes(channel))fail('Movement channel does not apply to this action category.');
+  const temporaryKey=ai?asId(v.key,'temporary action key'):null;
+  if(ai&&Object.hasOwn(v,'id'))fail('AI output cannot assign persistent action IDs.');
+  if(!ai&&Object.hasOwn(v,'key'))fail('Temporary action keys cannot be persisted.');
+  const id=ai?(existingIdsByKey?.[temporaryKey]??randomUUID()):asId(v.id,'action');
+  if(actionsById.has(id))fail('Duplicate action ID.');
+  const timing=validateTiming(v.timing,sequence,cycle);
+  const progression=Array.isArray(v.progression)?v.progression.map((item,i)=>{
+    const p=asObject(item,'action progression');
+    const at=normalizeSeconds(asNumber(p.at,'progression time',0,600),'progression time');
+    const maximum=cycle?.duration??(timing.type==='interval'?timing.end-timing.start:Math.max(0,(sequence.end-sequence.start)*sequence.speed));
+    if(at>maximum+1e-7)fail('Action progression exceeds its timeline.');
+    return {at,state:asText(p.state,'progression state',500,true),note:asText(p.note??'','progression note',300)};
+  }):fail('Action progression must be an array.');
+  const transition=asObject(v.transition,'action transition');
+  const deps=asObject(v.dependencies,'action dependencies');
+  const dependencyKeys=['previous','next','concurrent','requires','conflicts'];
+  const references=Object.fromEntries(dependencyKeys.map(key=>[key,textList(deps[key]??[],'action '+key+' dependencies',32,100)]));
+  const details=validateDetails(v.details,category);
+  const subjectId=asText(v.subjectId??'','action subject',100);
+  const members=category==='character'?sequence.characters:category==='object'?sequence.objects:category==='environment'?sequence.environments:null;
+  if(members&&subjectId&&!members.includes(subjectId))fail('Unknown structured action subject.');
+  if(category==='character'&&!subjectId)fail('Character actions require a subject.');
+  if(category==='object'&&!subjectId)fail('Object actions require a subject.');
+  if(category==='audio'&&!subjectId&&!details.sourceId&&!details.speakerId)fail('Audio actions require a speaker or source.');
+  const method=v.productionMethod;
+  if(!sequenceMethods.includes(method))fail('Invalid structured action production method.');
+  const speed=asNumber(v.speed??1,'action speed',0.1,8),intensity=asNumber(v.intensity??50,'action intensity',0,100);
+  const finalState=asText(v.finalState??'','final action state',500);
+  const initialState=asText(v.initialState??'','initial action state',500);
+  if(timing.type==='interval'&&(!initialState||!finalState))fail('Duration-based actions need initial and final states.');
+  const common={id,name:asText(v.name,'action name',100,true),category,subjectId,channel,timing,
+    objective:asText(v.objective,'action objective',500,true),description:asText(v.description,'action description',800,true),
+    initialState,progression,finalState,direction:asText(v.direction??'','action direction',240),speed,intensity,
+    transition:{duration:normalizeSeconds(asNumber(transition.duration??0,'transition duration',0,60),'transition duration'),easing:asText(transition.easing??'linear','action easing',80,true)},
+    hold:v.hold===undefined?false:v.hold,productionMethod:method,keyStates:textList(v.keyStates??[],'action key states'),
+    guidance:validateGuidance(v.guidance),dependencies:references,details};
+  if(typeof common.hold!=='boolean')fail('Invalid action hold behavior.');
+  if(temporaryKey)common.key=temporaryKey;
+  return common;
+}
+
+export function validateActionCycle(raw,sequence){
+  if(raw===undefined||raw===null){
+    if(sequence.loop)fail('Structured actions on a repeating sequence require an explicit action cycle.');
+    return undefined;
+  }
+  if(!sequence.loop)fail('Action cycle metadata is only valid on a repeating sequence.');
+  const v=asObject(raw,'action cycle'),durationMs=secMs(asNumber(v.duration,'cycle duration',0.001,600),'cycle duration');
+  if(durationMs===0)fail('Action cycle duration collapsed to zero after millisecond normalization.');
+  const phaseMs=secMs(asNumber(v.phase??0,'cycle phase',0,600),'cycle phase');
+  if(phaseMs>=durationMs)fail('Initial cycle phase must be less than the cycle duration.');
+  const finalBehavior=v.finalBehavior??'truncate';
+  if(!['truncate','exit','continue'].includes(finalBehavior))fail('Invalid final-cycle behavior.');
+  return {duration:msSeconds(durationMs),phase:msSeconds(phaseMs),finalBehavior};
+}
+
+/** Local-only reconciliation: provider keys select existing local IDs or receive new UUIDs. */
+export function validateActionCollection(raw,{sequence,ai=false,existingIdsByKey={}}={}){
+  if(!Array.isArray(raw)||raw.length>128)fail('A structured action collection must contain 0–128 actions.');
+  const first=raw.map(item=>asObject(item,'structured action'));
+  if(ai){
+    const keys=first.map(x=>asId(x.key,'temporary action key'));
+    if(new Set(keys).size!==keys.length)fail('Temporary action keys must be unique.');
+  }
+  const ids=new Map();
+  const cycle=sequence.actionCycle;
+  const actions=first.map(v=>{
+    const action=validateAction(v,{sequence,cycle,ai,existingIdsByKey,actionsById:ids});
+    ids.set(action.id,action);
+    return action;
+  });
+  const refs=new Set(actions.map(x=>ai?x.key:x.id));
+  for(const action of actions){
+    const from=ai?new Map(actions.map(x=>[x.key,x.id])):null;
+    for(const key of ['previous','next','concurrent','requires','conflicts']){
+      const values=action.dependencies[key];
+      if(values.some(ref=>!refs.has(ref)))fail('Unknown '+key+' action dependency.');
+      action.dependencies[key]=[...new Set(values.map(ref=>from?.get(ref)??ref))];
+    }
+    if(action.dependencies.conflicts.includes(action.id))fail('An action cannot conflict with itself.');
+    if(action.dependencies.concurrent.includes(action.id))fail('An action cannot be concurrent with itself.');
+  }
+  return actions.map(({key,...action})=>action);
+}
+
+export function validateActionExtension(sequence,{ai=false,existingIdsByKey={}}={}){
+  const hasActions=Object.hasOwn(sequence,'actions'),hasVersion=Object.hasOwn(sequence,'actionSchemaVersion');
+  if(!hasActions&&!hasVersion){
+    if(Object.hasOwn(sequence,'actionCycle'))fail('Action cycle metadata requires a structured-action extension.');
+    return {};
+  }
+  if(hasActions!==hasVersion)fail('Structured actions and actionSchemaVersion must be present together.');
+  if(!Number.isSafeInteger(sequence.actionSchemaVersion)||sequence.actionSchemaVersion<1)fail('Invalid action schema version.');
+  if(!versionSupported(sequence.actionSchemaVersion)){
+    if(ai)fail('The provider returned an unsupported action schema version.');
+    return {actionSchemaVersion:sequence.actionSchemaVersion,actions:clone(sequence.actions),...(Object.hasOwn(sequence,'actionCycle')?{actionCycle:clone(sequence.actionCycle)}:{})};
+  }
+  if(!Array.isArray(sequence.actions))fail('Structured actions must be an array.');
+  const shell={...sequence,characters:sequence.characters??[],objects:sequence.objects??[],environments:sequence.environments??[]};
+  const actionCycle=sequence.actions.length||Object.hasOwn(sequence,'actionCycle')
+    ?validateActionCycle(sequence.actionCycle,shell):undefined;
+  const actions=validateActionCollection(sequence.actions,{sequence:shell,ai,existingIdsByKey});
+  return {actionSchemaVersion,actions,...(actionCycle?{actionCycle}:{})};
+}
+
+export function actionTimingStatus(sequence){
+  if(sequence.actions===undefined)return 'legacy-compatible';
+  if(sequence.actionSchemaVersion!==actionSchemaVersion)return 'unsupported-version';
+  return sequence.actions.length?'available':'enhancement-required';
+}
+
+/** Evaluates action occurrences using authored seconds, quantizing only final boundaries. */
+export function* actionOccurrences(sequence){
+  const actions=sequence.actions;
+  if(!Array.isArray(actions)||sequence.actionSchemaVersion!==actionSchemaVersion)return;
+  const sequenceStart=sequence.start,sequenceEnd=sequence.end,duration=sequenceEnd-sequenceStart,speed=sequence.speed;
+  const cycle=sequence.actionCycle;
+  if(!cycle){
+    for(const action of actions){
+      if(action.timing.type==='event'){
+        const at=roundHalfUpMilliseconds(sequenceStart+action.timing.at/speed);
+        const end=roundHalfUpMilliseconds(sequenceEnd);
+        if(at<end||(at===end&&['exit','transition'].includes(action.timing.eventKind)))yield {actionId:action.id,type:'event',eventKind:action.timing.eventKind,atMs:at};
+      }else{
+        const start=roundHalfUpMilliseconds(sequenceStart+action.timing.start/speed),end=roundHalfUpMilliseconds(sequenceStart+action.timing.end/speed);
+        if(end>start)yield {actionId:action.id,type:'interval',startMs:start,endMs:end};
+      }
+    }
+    return;
+  }
+  const cycleMs=roundHalfUpMilliseconds(cycle.duration),phaseMs=cycle.phase*1000;
+  const sequenceStartMs=roundHalfUpMilliseconds(sequenceStart),sequenceEndMs=roundHalfUpMilliseconds(sequenceEnd);
+  for(const action of actions){
+    for(let index=0;;index++){
+      if(action.timing.type==='event'){
+        const authoredAt=roundHalfUpMilliseconds(action.timing.at);
+        // Endpoint events are the next cycle's start. Their first occurrence is cycle 1, never the initial sequence boundary.
+        const cycleBoundary=(authoredAt===cycleMs?(index+1)*cycleMs:index*cycleMs);
+        const exact=sequenceStart+(cycleBoundary-phaseMs)/1000/speed;
+        if(exact<sequenceStart-1e-9)continue;
+        const at=roundHalfUpMilliseconds(exact);
+        if(at>sequenceEndMs)break;
+        if(at===sequenceEndMs&&!['exit','transition'].includes(action.timing.eventKind))break;
+        if(at>=sequenceStartMs)yield {actionId:action.id,type:'event',eventKind:action.timing.eventKind,atMs:at,cycle:index};
+      }else{
+        const exactStart=sequenceStart+(index*cycleMs+action.timing.start*1000-phaseMs)/1000/speed;
+        const exactEnd=sequenceStart+(index*cycleMs+action.timing.end*1000-phaseMs)/1000/speed;
+        if(exactEnd<=sequenceStart+1e-9)continue;
+        const start=exactStart<=sequenceStart?sequenceStartMs:roundHalfUpMilliseconds(exactStart);
+        const end=Math.min(sequenceEndMs,roundHalfUpMilliseconds(exactEnd));
+        if(start>=sequenceEndMs)break;
+        if(end>start)yield {actionId:action.id,type:'interval',startMs:start,endMs:end,cycle:index};
+      }
+    }
+  }
+}
+
+/** Track names are ignored; this reports the real composition requirement for overlapping actions. */
+export function analyzeActionCompatibility(sequences){
+  const rows=[],entries=sequences.flatMap(sequence=>(sequence.actions??[]).map(action=>({sequence,action})));
+  for(let i=0;i<entries.length;i++)for(let j=i+1;j<entries.length;j++){
+      const {sequence:a,action:aa}=entries[i],{sequence:b,action:bb}=entries[j];
+      if(aa.id===bb.id||!aa.subjectId||aa.subjectId!==bb.subjectId)continue;
+      if(aa.timing.type!=='interval'||bb.timing.type!=='interval')continue;
+      const aStart=a.start+aa.timing.start/a.speed,aEnd=a.start+aa.timing.end/a.speed;
+      const bStart=b.start+bb.timing.start/b.speed,bEnd=b.start+bb.timing.end/b.speed;
+      if(aStart>=bEnd||bStart>=aEnd)continue;
+      let status;
+      if(aa.channel===bb.channel)status='conflicting';
+      else if(a.method==='frames'&&b.method==='frames')status='requires-combined-pose';
+      else if(a.method==='layered'&&b.method==='layered')status='available-but-unverified';
+      else status='unverified-compatibility';
+      rows.push({firstSequenceId:a.id,firstActionId:aa.id,secondSequenceId:b.id,secondActionId:bb.id,status,tracksSeparated:a.track!==b.track});
+  }
+  return rows;
+}

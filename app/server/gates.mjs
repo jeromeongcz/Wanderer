@@ -34,7 +34,7 @@ export function createGates({store,publish,creative,motion,timeline,sequences=nu
     if(step>allowed)throw err(409,FIRST[allowed]);
   }
   function approveCompose(id,body){
-    if(sequences?.has(id)){sequences.approveComposition(id);return status(id);}
+    if(sequences?.has(id)){sequences.approveComposition(id,body?.fps);return status(id);}
     const s=status(id);
     if(!s.visuals)throw err(409,FIRST[1]);
     const version=timeline.read(id).version;

@@ -5,13 +5,14 @@ export function eraseCutout(buffer,strokes){
   if(!Array.isArray(strokes)||!strokes.length||strokes.length>40)throw new ImageError('Draw between 1 and 40 strokes per draft.');
   let points=0;
   for(const stroke of strokes){
-    if(!stroke||!Number.isFinite(stroke.radius)||stroke.radius<.005||stroke.radius>.08||!Array.isArray(stroke.points)||!stroke.points.length)
+    if(!stroke||!['erase','restore',undefined].includes(stroke.mode)||!Number.isFinite(stroke.radius)||stroke.radius<.005||stroke.radius>.08||!Array.isArray(stroke.points)||!stroke.points.length)
       throw new ImageError('Invalid eraser stroke.');
     points+=stroke.points.length;
     if(points>320||stroke.points.some(p=>!Array.isArray(p)||p.length!==2||p.some(v=>!Number.isFinite(v)||v<0||v>1)))throw new ImageError('Invalid or too many eraser points.');
   }
   validatePng(buffer);
-  const image=decodePng(buffer),{width:w,height:h,rgba}=image;
+  const image=decodePng(buffer),{width:w,height:h,rgba}=image,baseAlpha=new Uint8Array(w*h);
+  for(let i=3,p=0;i<rgba.length;i+=4,p++)baseAlpha[p]=rgba[i];
   let budget=24_000_000,changed=0;
   for(const stroke of strokes){
     const r=Math.max(1,stroke.radius*Math.min(w,h)),r2=r*r;
@@ -21,7 +22,10 @@ export function eraseCutout(buffer,strokes){
       if(budget<0)throw new ImageError('This edit covers too much at once. Save a smaller set of strokes first.');
       for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
         const at=(y*w+x)*4+3;
-        if(rgba[at]&&((x+.5-cx)**2+(y+.5-cy)**2)<=r2){rgba[at]=0;changed++;}
+        if(((x+.5-cx)**2+(y+.5-cy)**2)<=r2){
+          if(stroke.mode==='restore'){const alpha=baseAlpha[(at-3)/4];if(rgba[at]!==alpha){rgba[at]=alpha;changed++;}}
+          else if(rgba[at]){rgba[at]=0;changed++;}
+        }
       }
     };
     let previous=null;

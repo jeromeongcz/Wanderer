@@ -353,9 +353,11 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     try{await fd.writeFile(bytes);await fd.sync();}finally{await fd.close();}
     await rename(staged,file);
     const seed=(item.seed+index)>>>0,label=item.label??models[item.model]?.label??item.model;
-    const meta={identityRevision:item.identityRevision,effectiveSettings:item.effectiveSettings,checkpoint:item.checkpoint,renderingStyle:item.renderingStyle,method:item.method,routing:item.routing,denoise:item.denoise,reference:item.reference,source:item.source,pose:item.pose,inspectionPolicy:item.inspectionPolicy,compiler:item.compiler,inspection,version:2,model:item.model,label,kind:item.kind,quality:item.quality,seed,width:info.width,height:info.height,steps:item.steps,cfg:item.cfg,
+    const meta={identityRevision:item.identityRevision,styleRevision:item.styleRevision,effectiveSettings:item.effectiveSettings,checkpoint:item.checkpoint,renderingStyle:item.renderingStyle,method:item.method,routing:item.routing,denoise:item.denoise,reference:item.reference,source:item.source,compositionReference:item.compositionReference??null,pose:item.pose,inspectionPolicy:item.inspectionPolicy,compiler:item.compiler,inspection,version:2,model:item.model,label,kind:item.kind,quality:item.quality,seed,width:info.width,height:info.height,steps:item.steps,cfg:item.cfg,
       sampler:item.sampler,scheduler:item.scheduler,positive:item.positive,negative:item.negative,seconds,promptId,comfyVersion:version,alpha:info.alpha,
-      name:item.name,...(item.sequenceKey?{sequenceKey:item.sequenceKey,frameBaseKey:item.frameBaseKey,needsAlpha:item.transparent}:{}),flags:[...(item.kind==='character'&&!info.alpha?['Has a background (not transparent)']:[]),...(item.warnings??[]),...inspection.warnings],
+      name:item.name,...(item.sequenceKey?{sequenceKey:item.sequenceKey,frameBaseKey:item.frameBaseKey,needsAlpha:item.transparent}:{}),
+      ...(item.actionId?{actionId:item.actionId,actionFrame:item.actionFrame,actionRequirementId:item.actionRequirementId}:{}),
+      flags:[...(item.kind==='character'&&!info.alpha?['Has a background (not transparent)']:[]),...(item.warnings??[]),...inspection.warnings],
       rights:`Generated locally with ${label}. Check the model license before publishing.`};
     try{
       tx(()=>{
@@ -655,7 +657,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       const model=override??s.roleDefaults[kind],quality=preset.quality;
       const referenceEnabled=kind==='character'?prefs.characterConsistency:kind==='background'?prefs.environmentConsistency:true;
       const identityRefs=referenceEnabled?(row.identityRefs??row.refs??[]):[];
-      const styleRefs=referenceEnabled?(row.styleRefs??[]):[];
+      const styleRefs=row.styleRefs??[];
       if(identityRefs.length>1&&!options.referenceId||styleRefs.length>1&&!options.styleReferenceId)
         throw err(409,'This workflow needs one identity and at most one style reference. Select the compatible references explicitly.','multiple_references');
       const refId=options.referenceId||identityRefs[0];
@@ -682,10 +684,10 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       }
       const styleRef=options.styleReferenceId||styleRefs[0];
       if(styleRef){
-        if(!reference)throw err(400,'Select an identity reference before adding a separate style reference.');
         const a=get(`SELECT a.id,a.mime,a.bytes FROM library_entries l JOIN assets a ON a.id=l.asset_id WHERE l.id=? AND l.approved IS NOT NULL`,styleRef);
         if(!a||!['image/png','image/jpeg','image/webp'].includes(a.mime)||a.bytes>16*1024*1024)throw err(409,'Select an approved local style reference.','reference_missing');
-        reference.styleReference={asset:a.id,mime:a.mime,weight:.35,libraryId:styleRef};
+        if(reference)reference.styleReference={asset:a.id,mime:a.mime,weight:.35,libraryId:styleRef};
+        else reference={asset:a.id,mime:a.mime,weight:.35,styleOnly:true,libraryId:styleRef};
       }
       const [width,height]=dimensions(quality,project.format,kind);
       const positive=options.positive??row.prompt,negative=options.negative??row.negative;
@@ -701,6 +703,8 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       return {sceneId:row.sceneId,requirementId:null,sequenceKey:row.fingerprint,frameBaseKey:row.baseFingerprint,name:row.name,model,modelOverride:override??null,
         quality,kind,positive,negative,width,height,seed,warnings,recipeSampling:true,transparent:row.alpha,count:1,reference,source,sourceExplicit:!!options.sourceId,dependency:!source&&prefs.frameContinuity?row.dependency:null,change:row.change,
         pose:prefs.poseGuidance==='off'?null:row.pose??null,compiler:row.compiler,denoise:options.denoise===undefined?undefined:number(options.denoise,.01,1,'Denoise'),
+        actionId:row.actionId??null,actionFrame:row.actionFrame??null,actionRequirementId:row.requirementId??null,identityRevision:row.identityRevision??null,styleRevision:row.styleRevision??null,
+        compositionReference:source?{asset:source.asset,mime:source.mime,kind:options.sourceId?'selected source':row.actionId?'accepted action frame':'accepted sequence frame'}:null,
         maxRetries:Math.min(prefs.maxRetries,preset.retries),...checkSampling({...s.models[model]??s.models.sdxl,steps:preset.steps,cfg:preset.cfg},models[model]?.label??model)};
     }));
   }

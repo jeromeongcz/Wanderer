@@ -43,3 +43,9 @@ test('manual erasing preserves RGB and rejects no-op or out-of-bounds edits',()=
  assert.throws(()=>eraseCutout(image,[{radius:.01,points:[[.1,.01]]}]),/already transparent/);
  assert.throws(()=>eraseCutout(image,[{radius:.03,points:[[2,.3]]}]),/Invalid/);
 });
+
+test('manual eraser restores alpha removed by an earlier stroke',()=>{
+ const image=fixture(64,()=>[80,62,45,255]);
+ const out=decodePng(eraseCutout(image,[{mode:'erase',radius:.04,points:[[.5,.5]]},{mode:'restore',radius:.04,points:[[.5,.5]]}])).rgba;
+ assert.equal(out[4*(32*64+32)+3],255);
+});

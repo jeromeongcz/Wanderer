@@ -1,8 +1,9 @@
 import {frameAt} from './playback.mjs';
+import {sequenceFramesAt} from './sequence-frame.mjs';
 const {shots,cues}=JSON.parse(document.querySelector('#manifest').textContent);
 const canvas=document.querySelector('canvas'), c=canvas.getContext('2d',{alpha:false});
 const W=canvas.width,H=canvas.height;
-const uris=[...new Set(shots.flatMap(q=>q.layers.flatMap(l=>l.frames.map(f=>f.src))))];
+const uris=[...new Set(shots.flatMap(q=>q.layers.flatMap(l=>[...l.frames.map(f=>f.src),...(l.actionSchedule?.states??[]).map(s=>s.frame.src)])))];
 const images=new Map(await Promise.all(uris.map(async src=>{const im=new Image();im.src=src;await im.decode();return [src,im];})));
 function wrap(x,w){return ((x%w)+w)%w;}
 function tile(image,time,scroll,zoom,cameraX,cameraY){
@@ -31,7 +32,7 @@ function draw(t){
       const body=q.layers.find(x=>x.kind==='character'&&x.subjectId===l.subjectId);
       if(body&&time>=l.start&&time<l.end){active={...l,start:body.start,end:body.end,phase:body.phase,loop:body.loop,speed:body.speed};}
     }
-    const frame=frameAt(active,sampling);
+    const frame=l.kind==='character'?(sequenceFramesAt(active,sampling,q.fps??24)[0]?.frame??frameAt(active,sampling)):frameAt(active,sampling);
     if(!frame)continue;
     const image=images.get(frame.src);
     const scroll={background:16,midground:48,foreground:95}[l.kind];

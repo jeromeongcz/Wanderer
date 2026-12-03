@@ -31,7 +31,7 @@ test('60-second local sequence app path: prepared art via fixture, real local na
       join(assets,input),String(width),String(height),pose>=0?join(assets,'lantern-'+pose+'.png'):''],{maxBuffer:8*1024*1024});
     assert.equal(r.status,0,String(r.stderr));return r.stdout;
   };
-  const plan=forestPlan({minutes:true});
+  const plan=forestPlan({minutes:true,withActions:true});
   const titles=['The tree line','The old path','Through the fog','The distant glow','Wind among cedars','Beyond the forest'];
   const lines=[
     ['The forest grew quiet as the traveler followed the last light.','Then the trees seemed to lean closer.'],
@@ -82,8 +82,18 @@ test('60-second local sequence app path: prepared art via fixture, real local na
   await run('/sequences/audio',{});
   const sheet=(await f.get(base+'/sequences')).body;
   assert.equal(sheet.shots.length,12);assert.ok(sheet.approvals.shots.every(x=>x.ready),JSON.stringify(sheet.approvals));
+  const actionFrames=sheet.assets.filter(x=>x.actionId==='forest-walk-gait-v1');
+  assert.equal(actionFrames.length,3,'the first Forest Journey shot carries three structured action-state requirements');
+  assert.ok(actionFrames.every(x=>x.binding?.approved),'fixture-generated action-state artwork was prepared and explicitly approved through the existing review path');
+  assert.equal(sheet.sequences.find(x=>x.sequenceId==='shot-0-0-walk').actionRequirements[0].capabilityStatus,'available-but-unverified');
   const preview=await post('/sequences/preview',{sceneId:'scene-0'});assert.equal(preview.seconds,10);
   assert.equal(preview.shots.length,2);assert.ok(preview.shots[0].audio.some(x=>x.kind==='narration'));
+  const animated=preview.shots[0].layers.find(x=>x.kind==='character');
+  assert.ok(animated?.actionSchedule?.states.length>=3,'approved structured action states drive the shared preview schedule');
+  const at30=await post('/sequences/output-rate',{fps:30});assert.equal(at30.fps,30);
+  const preview30=await post('/sequences/preview',{sceneId:'scene-0'});assert.equal(preview30.fps,30);
+  assert.ok(preview30.shots[0].layers.find(x=>x.kind==='character')?.actionSchedule?.fps===30,'changing output rate recompiles action visibility and schedule');
+  await post('/sequences/output-rate',{fps:24});
   if(process.env.WANDERER_SEQUENCE_BROWSER){
     const {chromium}=await import('playwright-core');
     const browser=await chromium.launch({executablePath:process.env.WANDERER_SEQUENCE_BROWSER,args:['--no-sandbox','--disable-dev-shm-usage']});
@@ -103,6 +113,8 @@ test('60-second local sequence app path: prepared art via fixture, real local na
   const whole=await post('/sequences/preview',{all:true});
   assert.equal(whole.seconds,60);assert.equal(whole.shots[11].playEnd,60);
   await post('/sequences/approve-shots',{});
+  const postApproval=(await f.get(base+'/sequences')).body.approvals;
+  assert.ok(postApproval.visuals,'all fixture shots are ready after action visibility revalidation: '+JSON.stringify(postApproval.shots.filter(x=>!x.approved)));
   await post('/compose/approve',{version:0});
   if(edited){
     const timeline=(await f.get(base+'/sequences/composition')).body;
@@ -147,7 +159,7 @@ test('60-second local sequence app path: prepared art via fixture, real local na
   assert.equal(result.frames,expectedSeconds*24);assert.equal(result.seconds,expectedSeconds);assert.equal(result.audio,true);
   assert.ok(result.quality.captionCount>=12);
   assert.equal((await post('/export',opts,202)).reused,true);
-  const stats={edited,seconds:expectedSeconds,scenes:6,shots:12,assetImages:mock.state.submissions,imagerySeconds,renderSeconds,frames:result.frames,outputChecks:result.quality,providerRequests:0,source:'Prepared artwork via local protocol fixture; not a live ComfyUI run'};
+  const stats={edited,seconds:expectedSeconds,scenes:6,shots:12,assetImages:mock.state.submissions,actionStateRequirements:actionFrames.length,imagerySeconds,renderSeconds,frames:result.frames,outputChecks:result.quality,providerRequests:0,source:'Prepared artwork via local protocol fixture; not a live ComfyUI run'};
   console.log(JSON.stringify(stats));
   if(target){
     const dir=resolve(target);await mkdir(dir,{recursive:true});
