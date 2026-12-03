@@ -1,14 +1,18 @@
 import { Images, Layers } from 'lucide-react';
-import {useEffect,useState} from 'react';
+import {useState} from 'react';
 import { newSequence, plannedFrames, sequenceKinds, sequenceMethods } from '../shared/sequences.ts';
 import type { Sequence } from '../shared/sequences.ts';
 
 const poseLines=(value:string)=>value.split('\n').map(s=>s.trim()).filter(Boolean);
 function PoseList({poses,change}:{poses:string[];change:(poses:string[])=>void}){
-  const saved=poses.join('\n'),[draft,setDraft]=useState(saved);
-  useEffect(()=>{setDraft(current=>poseLines(current).join('\n')===saved?current:saved);},[saved]);
-  return <label>Ordered pose or state per line<textarea rows={4} value={draft} onChange={e=>{
-    const value=e.target.value;setDraft(value);change(poseLines(value));
+  const saved=poses.join('\n');
+  const [input,setInput]=useState({base:saved,value:saved});
+  // Preserve raw line breaks during typing without mirroring the parent into a delayed effect.
+  // Undo, redo and reloaded drafts select the parent value immediately.
+  const value=input.base===saved?input.value:saved;
+  return <label>Ordered pose or state per line<textarea rows={4} value={value} onChange={e=>{
+    const raw=e.target.value,parsed=poseLines(raw);
+    setInput({base:parsed.join('\n'),value:raw});change(parsed);
   }}/></label>;
 }
 
