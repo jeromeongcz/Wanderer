@@ -138,3 +138,9 @@ Follow-up modified files: `app/server/imagegen/engine.mjs`, `tests/imagegen.test
 ### Narrow-header CI correction — 2026-12-03
 
 Linux CI passed 131/131 tests, build and typecheck, then reported document width 323px at a 320px viewport (`tests/browser.mjs:77`). The gallery already uses shrinkable columns; the mobile header brand retained an intrinsic text minimum beside its controls. Applied a scoped structural correction in `app/client/studio.css`: let the brand and its text wrapper shrink, ellipsize the brand only when space runs out, and keep header actions at their natural width. Existing no-overflow and Local/Jobs alignment assertions are unchanged; no global overflow clipping. Exact Linux origin and acceptance remain pending parent CI. `git diff --check` passed. Local Chrome validation was blocked at browser launch (SIGABRT / sandbox EPERM); no suite/build rerun, provider calls, agents or commits.
+
+### Narrow Motion Editor CI correction — 2026-12-03
+
+`../ci-failed-second.log` confirms the header checks and all 131 unit tests passed; Linux then failed the 390px no-overflow assertion with Motion Editor open (previously `tests/browser.mjs:265`). Inspected the React structure and scoped the CSS correction to Visuals tabs and Motion Editor: shrinkable single-column grid tracks, a shrinkable canvas wrapper and timeline input, bounded form controls, and wrapping subject chips. No global overflow clipping. Existing width assertions retain their conditions and now report viewport/document widths plus overflowing element classes, actual bounds, client/scroll widths and parent classes for immediate CI triage.
+
+The updated Chrome suite passed on macOS, including the 320px header and 390px Motion Editor checks. JavaScript syntax and diff validation passed. Linux CI reran the suite on the updated branch.
