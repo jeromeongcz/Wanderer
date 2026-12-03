@@ -4,6 +4,13 @@ import {chromium} from 'playwright-core';
 import {app,mockComfy,until,job} from './helpers/imagegen-fixtures.mjs';
 import {sequenceControlFixture} from './helpers/sequence-control-fixture.mjs';
 
+async function generationDialog(page){
+  const dialog=page.getByRole('dialog');
+  await dialog.getByText(/Estimated time:/).waitFor();
+  await dialog.getByText(/Uses 0 LLM tokens and no paid API./).waitFor();
+  return dialog;
+}
+
 for(const viewport of [{width:1280,height:900},{width:390,height:844}]){
   test('sequence review rejects stale artwork and accepts a fresh preview at '+viewport.width+'px',async t=>{
     const f=await app(t),setup=await sequenceControlFixture(f);
@@ -43,8 +50,22 @@ test('prompt inspector requires fresh successful inspection after a targeted cor
     const panel=page.getByRole('region',{name:'Automatic sequence production'});
     await panel.getByRole('button',{name:'Generate Artwork',exact:true}).click();
     await panel.getByText('Frame details and versions',{exact:true}).click();
-    const summary=panel.getByText('Prompt inspector and targeted correction',{exact:true}).first();
-    await summary.locator('../..').locator(':scope > summary').click();
+    const gallery=panel.getByRole('group',{name:'Frame gallery status'});
+    await gallery.getByText('1 approved',{exact:true}).waitFor();
+    const card=panel.locator('.frame-card').first();
+    await card.getByRole('button',{name:/View .* full size/}).click();
+    const viewer=page.getByRole('dialog',{name:'Full size frame'});
+    await viewer.getByRole('img',{name:/frame 1/}).waitFor();
+    await viewer.getByRole('button',{name:'Close'}).click();
+    await card.getByText('Versions & tools',{exact:true}).click();
+    await card.getByRole('group',{name:'Saved frame versions'}).getByText('Currently used in the shot.').waitFor();
+    await card.getByRole('button',{name:/View saved image 1/}).click();
+    await viewer.getByRole('img',{name:/saved image 1/}).waitFor();
+    await viewer.getByRole('button',{name:'Close'}).click();
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),390);
+    if(process.env.WANDERER_FRAME_SCREENSHOT)await card.screenshot({path:process.env.WANDERER_FRAME_SCREENSHOT});
+    await card.getByText('Prompt, import & model',{exact:true}).click();
+    const summary=card.getByText('Prompt inspector and targeted correction',{exact:true});
     await summary.click();
     const body=summary.locator('..');
     const inspect=body.getByRole('button',{name:'Inspect final generation request'});
@@ -58,6 +79,11 @@ test('prompt inspector requires fresh successful inspection after a targeted cor
     await body.getByLabel('Checkpoint override').fill('');
     await inspect.click();await body.getByRole('alert').waitFor({state:'hidden'});
     await page.waitForFunction(()=>Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Generate corrected candidate'&&!b.disabled&&!b.closest('fieldset')?.disabled));
+    assert.equal(await generate.isEnabled(),true);
+    await generate.click();
+    const dialog=await generationDialog(page);
+    await dialog.getByText(/1 image for/).waitFor();
+    await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
     assert.equal(await generate.isEnabled(),true);
     assert.equal(mock.state.submissions,0);
   }finally{await browser.close();}
@@ -74,7 +100,13 @@ for(const viewport of [{width:1280,height:900},{width:390,height:844}]){
       await page.goto(f.url()+'/#project='+setup.id,{waitUntil:'domcontentloaded'});
       const panel=page.getByRole('region',{name:'Automatic sequence production'});
       const card=panel.getByRole('region',{name:'Generate artwork for selection'});
-      await card.getByRole('button',{name:'Generate all scenes',exact:true}).waitFor();
+      const generateAll=card.getByRole('button',{name:'Generate all scenes',exact:true});
+      await generateAll.click();
+      const allDialog=await generationDialog(page);
+      await allDialog.getByText(/2 missing artwork images/).waitFor();
+      assert.equal(mock.state.submissions,0);
+      await allDialog.getByRole('button',{name:'Cancel',exact:true}).click();
+      assert.equal(mock.state.submissions,0);
       assert.equal(await page.getByLabel('Scene strip').count(),0);
       await panel.getByLabel('Scene',{exact:true}).selectOption(setup.sceneId);
       await card.getByRole('button',{name:'Generate scene artwork',exact:true}).waitFor();
@@ -87,6 +119,10 @@ for(const viewport of [{width:1280,height:900},{width:390,height:844}]){
       const endpoint='/api'+setup.scope+'/production-assets';
       const shotResponse=page.waitForResponse(r=>r.url().endsWith(endpoint)&&r.request().method()==='POST');
       await card.getByRole('button',{name:'Generate shot artwork',exact:true}).click();
+      const shotDialog=await generationDialog(page);
+      await shotDialog.getByText(/1 missing artwork image/).waitFor();
+      assert.equal(mock.state.submissions,0);
+      await shotDialog.getByRole('button',{name:'Confirm generation'}).click();
       const shotRun=await shotResponse;
       assert.equal(shotRun.status(),202,await shotRun.text());
       assert.deepEqual(shotRun.request().postDataJSON(),{sceneId:setup.sceneId,shotId:setup.shot.id,confirm:true});
@@ -108,6 +144,7 @@ for(const viewport of [{width:1280,height:900},{width:390,height:844}]){
       await panel.getByLabel('Shot',{exact:true}).selectOption('');
       const sceneResponse=page.waitForResponse(r=>r.url().endsWith(endpoint)&&r.request().method()==='POST');
       await card.getByRole('button',{name:'Generate scene artwork',exact:true}).click();
+      await (await generationDialog(page)).getByRole('button',{name:'Confirm generation'}).click();
       const sceneRun=await sceneResponse;
       assert.equal(sceneRun.status(),202,await sceneRun.text());
       assert.deepEqual(sceneRun.request().postDataJSON(),{sceneId:setup.sceneId,confirm:true});
@@ -128,12 +165,125 @@ test('required references send the user directly to review without losing shot s
     await page.goto(f.url()+'/#project='+setup.id,{waitUntil:'domcontentloaded'});
     const panel=page.getByRole('region',{name:'Automatic sequence production'});
     await panel.getByLabel('Shot',{exact:true}).selectOption(setup.shot.id);
-    await panel.getByRole('button',{name:'Generate shot artwork',exact:true}).click();
+    const required=panel.getByRole('button',{name:'Review required references',exact:true});
+    await required.waitFor();
+    await panel.getByRole('list',{name:'Required references'}).getByText('Ancient forest').waitFor();
+    const counts=panel.getByRole('group',{name:'Artwork and reference progress'});
+    await counts.getByText('1 missing artwork image',{exact:true}).waitFor();
+    await counts.getByText('1 missing reference',{exact:true}).waitFor();
+    assert.equal(await panel.getByRole('button',{name:'Generate shot artwork',exact:true}).count(),0);
+    await required.click();
     await panel.getByText('References needed for '+setup.shot.title,{exact:true}).waitFor();
-    await panel.getByText(/Generate or choose the required references/).waitFor();
+    await panel.getByText(/Create or choose the required references/).waitFor();
     assert.equal(await panel.getByLabel('Shot',{exact:true}).inputValue(),setup.shot.id);
     assert.equal(await panel.getByRole('button',{name:'References',exact:true}).getAttribute('aria-pressed'),'true');
+    assert.equal(mock.state.submissions,0,'opening review must not start image generation');
+    const workspace=panel.getByRole('region',{name:'Reference review'});
+    const bulk=panel.getByRole('button',{name:'Generate missing references (1)',exact:true});
+    await workspace.getByRole('button',{name:'Generate reference candidate',exact:true}).click();
+    await (await generationDialog(page)).getByRole('button',{name:'Cancel',exact:true}).click();
     assert.equal(mock.state.submissions,0);
+    await bulk.click();
+    const dialog=await generationDialog(page);
+    await dialog.getByText(/1 missing reference image/).waitFor();
+    assert.equal(mock.state.submissions,0);
+    await dialog.getByRole('button',{name:'Confirm generation'}).click();
+    const approve=workspace.getByRole('button',{name:'Approve this reference',exact:true});
+    await approve.waitFor();
+    await workspace.getByText('Ready to review',{exact:true}).waitFor();
+    await counts.getByText('0 missing references',{exact:true}).waitFor();
+    const noMissing=panel.getByRole('button',{name:'Generate missing references',exact:true});
+    await noMissing.click();
+    await panel.getByRole('status').filter({hasText:'No missing references in this selection.'}).waitFor();
+    assert.equal(await panel.getByRole('button',{name:'References',exact:true}).getAttribute('aria-pressed'),'true');
+    assert.equal(mock.state.submissions,1);
+    assert.equal(await panel.getByRole('button',{name:'Generate shot artwork',exact:true}).count(),0);
+    await approve.click();
+    await panel.getByText('References ready for '+setup.shot.title,{exact:true}).waitFor();
+    await panel.getByRole('button',{name:'Generate shot artwork',exact:true}).waitFor();
+    assert.equal(await panel.getByLabel('Shot',{exact:true}).inputValue(),setup.shot.id);
+    const alreadyApproved=await f.post(setup.scope+'/production-assets',{shotId:setup.shot.id,referencesOnly:true,confirm:true});
+    assert.equal(alreadyApproved.status,202);
+    assert.equal('id' in alreadyApproved.body,false);
+    assert.match(alreadyApproved.body.message,/No missing references/);
+    assert.equal(mock.state.submissions,1,'even a stale reference-only click must not start scene artwork');
+  }finally{await browser.close();}
+});
+
+test('missing references stay available after scene artwork has been approved',async t=>{
+  const mock=await mockComfy();t.after(()=>mock.close());
+  const f=await app(t,{mock}),setup=await sequenceControlFixture(f,{prepare:true,reference:true});
+  const before=(await f.get(setup.scope)).body;
+  assert.ok(before.assets.every(a=>a.binding));
+  assert.deepEqual(before.referenceNeeds,[]);
+  assert.equal(before.missingReferences.length,1);
+  const response=await f.post(setup.scope+'/production-assets',{referencesOnly:true});
+  assert.equal(response.status,202,JSON.stringify(response.body));
+  assert.equal(response.body.references,true);
+  await until(async()=>(await job(f,response.body.id))?.state==='completed');
+  const after=(await f.get(setup.scope)).body;
+  assert.deepEqual(after.missingReferences,[]);
+  assert.deepEqual(after.assets.map(a=>a.binding),before.assets.map(a=>a.binding));
+  assert.equal(mock.state.submissions,1);
+});
+
+test('Scene Assets keeps scope and model filters across workspaces and reviews an exact draft',async t=>{
+  const mock=await mockComfy();t.after(()=>mock.close());
+  const f=await app(t,{mock}),setup=await sequenceControlFixture(f);
+  const first=(await f.get(setup.scope)).body.assets[0];
+  assert.ok(first.binding);
+  const sequenceId=setup.shot.sequences.find(s=>s.kind==='background').id;
+  const browser=await chromium.launch({executablePath:process.env.WANDERER_BROWSER,args:['--no-sandbox','--disable-dev-shm-usage']});
+  try{
+    const page=await browser.newPage({viewport:{width:390,height:844}});
+    await page.goto(f.url()+'/#project='+setup.id,{waitUntil:'domcontentloaded'});
+    const panel=page.getByRole('region',{name:'Automatic sequence production'});
+    await panel.getByRole('button',{name:'Scene Assets',exact:true}).click();
+    await panel.getByLabel('Scene',{exact:true}).selectOption(setup.sceneId);
+    await panel.getByLabel('Shot',{exact:true}).selectOption(setup.shot.id);
+    await panel.getByLabel('Sequence',{exact:true}).selectOption(sequenceId);
+    const gallery=panel.getByRole('region',{name:'Scene Assets gallery'});
+    const model=panel.getByLabel('Image model',{exact:true});
+    await model.selectOption('sdxl');
+    await gallery.getByText('No images match these filters.').waitFor();
+    await panel.getByRole('button',{name:'Animation',exact:true}).click();
+    assert.equal(await panel.getByRole('button',{name:'Scene Assets',exact:true}).getAttribute('aria-pressed'),'true');
+    assert.equal(await panel.getByLabel('Scene',{exact:true}).inputValue(),setup.sceneId);
+    assert.equal(await panel.getByLabel('Shot',{exact:true}).inputValue(),setup.shot.id);
+    assert.equal(await panel.getByLabel('Sequence',{exact:true}).inputValue(),sequenceId);
+    assert.equal(await model.inputValue(),'sdxl');
+    await model.selectOption('local-import');
+    const approved=gallery.getByRole('article',{name:/Approved/});
+    await approved.getByRole('button',{name:'Regenerate'}).click();
+    let dialog=await generationDialog(page);
+    assert.equal(mock.state.submissions,0);
+    await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
+    await approved.getByRole('button',{name:'Regenerate'}).click();
+    const queued=page.waitForResponse(r=>r.url().endsWith(setup.scope)&&r.request().method()==='POST');
+    dialog=await generationDialog(page);
+    await dialog.getByRole('button',{name:'Confirm generation'}).click();
+    const response=await queued;
+    assert.equal(response.status(),202,await response.text());
+    const {id}=await response.json();
+    await until(async()=>(await job(f,id))?.state==='completed');
+    await model.selectOption('sdxl');
+    await gallery.getByRole('button',{name:'Drafts',exact:true}).click();
+    const draft=gallery.getByRole('article',{name:/Draft/});
+    await draft.getByRole('button',{name:'Prepare for approval'}).click();
+    await draft.getByRole('button',{name:'Approve',exact:true}).click();
+    assert.equal((await f.get(setup.scope)).body.assets[0].binding.original_id,first.binding.original_id);
+    await page.getByRole('dialog').getByRole('button',{name:'Approve artwork',exact:true}).click();
+    await gallery.getByText('No images match these filters.').waitFor();
+    await gallery.getByRole('button',{name:'Approved',exact:true}).click();
+    await gallery.getByRole('article',{name:/Approved/}).waitFor();
+    const updated=(await f.get(setup.scope)).body.assets[0];
+    assert.notEqual(updated.binding.original_id,first.binding.original_id);
+    assert.ok(updated.candidates.some(c=>c.id===first.binding.original_id));
+    assert.equal(mock.state.submissions,1);
+    const width=await page.evaluate(()=>document.documentElement.scrollWidth);
+    assert.equal(width,390);
+    await panel.getByRole('button',{name:'Visuals',exact:true}).click();
+    await gallery.getByRole('article',{name:/Approved/}).waitFor();
   }finally{await browser.close();}
 });
 
@@ -146,9 +296,83 @@ test('budget blocker is visible before generation or reference preparation',asyn
     await page.goto(f.url()+'/#project='+setup.id,{waitUntil:'domcontentloaded'});
     const panel=page.getByRole('region',{name:'Automatic sequence production'});
     await panel.getByText(/selection exceeds the saved image budget/).waitFor();
-    assert.equal(await panel.getByRole('button',{name:'Generate all scenes',exact:true}).isEnabled(),false);
+    assert.equal(await panel.getByRole('button',{name:'Generate all scenes',exact:true}).count(),0);
+    assert.equal(await panel.getByRole('button',{name:'Review required references',exact:true}).isEnabled(),true);
     const result=await f.post(setup.scope+'/production-assets',{shotId:setup.shot.id,confirm:true});
     assert.equal(result.status,409,JSON.stringify(result.body));
     assert.equal(mock.state.submissions,0);
+  }finally{await browser.close();}
+});
+
+test('phone header gives Sequence Production copy its own row above the preview toggle',async t=>{
+  const f=await app(t),setup=await sequenceControlFixture(f,{prepare:false});
+  const browser=await chromium.launch({executablePath:process.env.WANDERER_BROWSER,args:['--no-sandbox','--disable-dev-shm-usage']});
+  try{
+    for(const width of [320,390]){
+      const page=await browser.newPage({viewport:{width,height:844},isMobile:true,hasTouch:true});
+      await page.goto(f.url()+'/#project='+setup.id,{waitUntil:'domcontentloaded'});
+      const panel=page.getByRole('region',{name:'Automatic sequence production'});
+      const header=panel.locator('.seq-head');
+      const toggle=header.getByRole('button',{name:'Show preview & scenes'});
+      await toggle.waitFor();
+      const copy=await header.locator('p').boundingBox();
+      const action=await toggle.boundingBox();
+      assert.ok(copy&&action&&copy.width>=width*.52&&copy.y+copy.height<=action.y+1,JSON.stringify({width,copy,action}));
+      await toggle.click();
+      assert.equal(await header.getByRole('button',{name:'Hide preview & scenes'}).getAttribute('aria-expanded'),'true');
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
+      await page.close();
+    }
+  }finally{await browser.close();}
+});
+
+test('model settings refresh, persist role defaults and require confirmation on phone and desktop',async t=>{
+  const checkpoint='sd_xl_base_1.0.safetensors', anime='animagine-xl-3.1.safetensors';
+  const checkpoints=[checkpoint];
+  const mock=await mockComfy({checkpoints});t.after(()=>mock.close());
+  const f=await app(t,{mock});
+  const browser=await chromium.launch({executablePath:process.env.WANDERER_BROWSER,args:['--no-sandbox','--disable-dev-shm-usage']});
+  try{
+    for(const width of [390,1280]){
+      checkpoints.splice(0,checkpoints.length,checkpoint);
+      const page=await browser.newPage({viewport:{width,height:880}});
+      page.setDefaultTimeout(8000);
+      const deletes=[];
+      await page.route('**/api/imagegen/checkpoints/delete',async route=>{
+        deletes.push(route.request().postDataJSON());
+        await route.fulfill({status:409,json:{error:'Fixture: checkpoint is in use.'}});
+      });
+      await page.goto(f.url(),{waitUntil:'domcontentloaded'});
+      await page.getByRole('button',{name:'Settings',exact:true}).click();
+      await page.getByRole('button',{name:'Image Generation',exact:true}).click();
+      const panel=page.locator('.imagegen-settings');
+      await panel.getByText('Connected',{exact:true}).waitFor();
+      const select=panel.getByLabel('Model for backgrounds', {exact:true});
+      await select.selectOption('sdxl');
+      await until(async()=>(await f.state()).imagegen.settings.explicitRoleDefaults.includes('background'));
+      await page.reload();
+      await panel.getByText('Connected',{exact:true}).waitFor();
+      assert.equal(await select.inputValue(),'sdxl');
+      await select.selectOption('');
+      await until(async()=>!(await f.state()).imagegen.settings.explicitRoleDefaults.includes('background'));
+      checkpoints.push(anime);
+      const refresh=panel.getByRole('button',{name:'Refresh Models',exact:true});
+      await refresh.click();
+      await panel.getByText('Animagine XL · Compatible SDXL',{exact:true}).waitFor();
+      await panel.getByText('Stable Diffusion XL · Compatible SDXL',{exact:true}).click();
+      const remove=panel.getByRole('button',{name:'Move checkpoint to Trash',exact:true}).first();
+      await remove.click();
+      const dialog=page.getByRole('dialog',{name:'Move checkpoint to Trash?'});
+      await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
+      assert.equal(deletes.length,0);
+      await remove.click();
+      await dialog.getByRole('button',{name:'Move to Trash',exact:true}).click();
+      await panel.getByRole('alert').filter({hasText:'Fixture: checkpoint is in use.'}).waitFor();
+      assert.deepEqual(deletes,[{filename:checkpoint,confirm:true}]);
+      assert.equal(mock.state.submissions,0);
+      const layout=await page.evaluate(()=>({width:document.documentElement.scrollWidth,overflow:[...document.querySelectorAll('.imagegen-settings *')].filter(x=>x.getBoundingClientRect().right>innerWidth+1).slice(0,16).map(x=>[x.tagName,x.className,x.textContent?.slice(0,60)])}));
+      assert.equal(layout.width,width,JSON.stringify(layout));
+      await page.close();
+    }
   }finally{await browser.close();}
 });

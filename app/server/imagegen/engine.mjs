@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { createComfyClient, ImageGenError, loopbackUrl } from './comfyui.mjs';
 import { validatePng, ImageError } from './png.mjs';
 import { removeBackground as matte } from './matte.mjs';
+import {macSubjectMask} from './subject-mask.mjs';
 import { setupFor } from './setup.mjs';
 import { createInstaller } from './installer.mjs';
 import { readFile } from 'node:fs/promises';
@@ -644,10 +645,12 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
   async function sequenceItems(project,rows,options={},inspectOnly=false){
     const s=settings(),{config,visual,preset}=projectPolicy(project.id),prefs=visual.generation;
     if(options.bypassConsistency!==undefined&&typeof options.bypassConsistency!=='boolean')throw err(400,'Choose whether to allow a frame without a reference.');
+    if(options.model!==undefined&&!modelIds.includes(options.model))throw err(400,'Choose a supported image model.');
     for(const key of ['checkpoint','referenceId','styleReferenceId','sourceId','maskId'])if(options[key]!==undefined&&(typeof options[key]!=='string'||options[key].length>240||/[\x00\r\n]/.test(options[key])))throw err(400,'Invalid '+key+'.');
     return Promise.all(rows.map(async row=>{
       const kind=['character','expression','face','mouth'].includes(row.role)?'character':row.role==='object'?'object':'background';
-      const model=options.checkpoint??row.checkpoint??s.roleDefaults[kind],quality=preset.quality;
+      const override=options.checkpoint??row.choice??options.model??row.checkpoint;
+      const model=override??s.roleDefaults[kind],quality=preset.quality;
       const referenceEnabled=kind==='character'?prefs.characterConsistency:kind==='background'?prefs.environmentConsistency:true;
       const identityRefs=referenceEnabled?(row.identityRefs??row.refs??[]):[];
       const styleRefs=referenceEnabled?(row.styleRefs??[]):[];
@@ -693,7 +696,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         if(!info.alpha)throw err(400,'The inpainting mask needs an alpha channel. Transparent pixels mark the correction region.');source.mask=mask.asset;
       }
       const seed=options.seed!==undefined?number(options.seed,0,2**32-1,'Seed',true):(options.replace===true&&row.seed!==undefined?randomInt(2**32):row.seed)??stableSeed(prefs.seedMode==='sequence'?project.id+row.sequenceId:row.fingerprint,prefs.seedMode==='manual'?prefs.seed:undefined);
-      return {sceneId:row.sceneId,requirementId:null,sequenceKey:row.fingerprint,frameBaseKey:row.baseFingerprint,name:row.name,model,modelOverride:options.checkpoint??row.checkpoint??null,
+      return {sceneId:row.sceneId,requirementId:null,sequenceKey:row.fingerprint,frameBaseKey:row.baseFingerprint,name:row.name,model,modelOverride:override??null,
         quality,kind,positive,negative,width,height,seed,warnings,recipeSampling:true,transparent:row.alpha,count:1,reference,source,sourceExplicit:!!options.sourceId,dependency:!source&&prefs.frameContinuity?row.dependency:null,change:row.change,
         pose:prefs.poseGuidance==='off'?null:row.pose??null,compiler:row.compiler,denoise:options.denoise===undefined?undefined:number(options.denoise,.01,1,'Denoise'),
         maxRetries:Math.min(prefs.maxRetries,preset.retries),...checkSampling({...s.models[model]??s.models.sdxl,steps:preset.steps,cfg:preset.cfg},models[model]?.label??model)};
@@ -733,7 +736,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
 
   /** Restart recovery: reattach to a job ComfyUI is still running (or already finished); otherwise mark it interrupted. */
   async function recover(){
-    lock.releaseKind('imagegen');
+    lock.releaseKind('imagegen');lock.releaseKind('image-matte');
     const rows=all("SELECT j.job_id,j.request,j.current_index,j.prompt_id FROM imagegen_jobs j JOIN jobs x ON x.id=j.job_id WHERE x.state='running'");
     for(const row of rows){
       const interrupt=detail=>tx(()=>{
@@ -786,32 +789,48 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     });
     publish();return {id:r.id};
   }
-  /** A transparent copy of a generated image. The original stays; the copy is a new draft on the same asset. */
-  async function removeBackground(resultId){
-    const r=get("SELECT * FROM imagegen_results WHERE id=? AND state!='discarded'",resultId);
-    if(!r)throw err(404,'Generated image not found.');
-    const meta=JSON.parse(r.meta);
-    if(meta.alpha)throw err(409,'This image already has a transparent background.');
-    const existing=all("SELECT id,meta FROM imagegen_results WHERE scene_id=? AND state!='discarded'",r.scene_id).find(x=>JSON.parse(x.meta).matteOf===r.id);
+  /** Save a separate candidate; never replace the source or its approved library entry. */
+  async function removeBackground(resultId,{refine=false}={}){
+    const selected=get("SELECT * FROM imagegen_results WHERE id=? AND state!='discarded'",resultId);
+    if(!selected)throw err(404,'Generated image not found.');
+    const chosen=JSON.parse(selected.meta);
+    if(chosen.alpha&&!refine)throw err(409,'This image already has a transparent background.');
+    if(refine&&chosen.kind==='background')throw err(409,'Use subject cutout on a character or object, not on scenery.');
+    const r=refine&&chosen.matteOf?get("SELECT * FROM imagegen_results WHERE id=? AND project_id=? AND state!='discarded'",chosen.matteOf,selected.project_id):selected;
+    if(!r)throw err(409,'The original image for this cutout is unavailable.');
+    const meta=JSON.parse(r.meta),method=refine?'mac-subject-v1':'plain-background';
+    const existing=all("SELECT id,meta,requirement_id FROM imagegen_results WHERE scene_id=? AND state!='discarded'",r.scene_id).find(x=>{
+      const prior=JSON.parse(x.meta);
+      return prior.matteOf===r.id&&(prior.matteMethod??'plain-background')===method&&(selected.requirement_id??r.requirement_id??null)===(x.requirement_id??null);
+    });
     if(existing)return {id:existing.id,reused:true};
-    let result;
-    try{result=matte(await readFile(join(media,r.id)));}
-    catch(e){if(e instanceof ImageError)throw err(422,e.message,'matte');throw e;}
-    const key=randomUUID(),file=join(media,key),staged=file+'.part';
-    const fd=await open(staged,'wx',0o600);
-    try{await fd.writeFile(result.png);await fd.sync();}finally{await fd.close();}
-    await rename(staged,file);
-    const inspection=inspectArtwork(result.png,{alpha:true});
-    const next={...meta,inspection,alpha:true,flags:[...inspection.warnings],matteOf:r.id,seconds:0,rights:meta.rights};
+    const owner=refine?randomUUID():null;
+    if(owner&&!lock.acquire('image-matte',owner))throw err(409,'Wait for the current image or render job to finish.');
+    const beat=owner?setInterval(()=>lock.beat(owner),10_000):null;
     try{
-      tx(()=>{
-        const now=Date.now(),asset=get('SELECT name FROM assets WHERE id=?',r.id);
-        run('INSERT INTO assets VALUES (?,?,?,?,?,?)',key,r.scene_id,`${(asset?.name??'image').replace(/\.png$/,'')} no background.png`,'image/png',result.png.length,now);
-        run("INSERT INTO imagegen_results (id,job_id,scene_id,project_id,state,meta,created,requirement_id) VALUES (?,?,?,?,'candidate',?,?,?)",
-          key,r.job_id,r.scene_id,r.project_id,JSON.stringify(next),now,r.requirement_id??null);
-      });
-    }catch(e){await rm(file,{force:true}).catch(()=>{});throw e;}
-    publish();return {id:key,removed:Math.round(result.removed*100)};
+      let result;
+      try{result=refine?await macSubjectMask(join(media,r.id)):matte(await readFile(join(media,r.id)));}
+      catch(e){if(e instanceof ImageError)throw err(422,e.message,'matte');throw e;}
+      const inspection=inspectArtwork(result.png,{alpha:true});
+      if(inspection.blocking.length)throw err(422,'Could not preserve a visible subject. The reference was not changed.','matte');
+      const key=randomUUID(),file=join(media,key),staged=file+'.part';
+      const next={...meta,inspection,alpha:true,flags:[...inspection.warnings],matteOf:r.id,matteMethod:method,seconds:0,rights:meta.rights};
+      try{
+        const fd=await open(staged,'wx',0o600);
+        try{await fd.writeFile(result.png);await fd.sync();}finally{await fd.close();}
+        await rename(staged,file);
+        tx(()=>{
+          const now=Date.now(),asset=get('SELECT name FROM assets WHERE id=?',r.id);
+          run('INSERT INTO assets VALUES (?,?,?,?,?,?)',key,r.scene_id,(asset?.name??'image').replace(/\.png$/,'')+(refine?' refined cutout.png':' no background.png'),'image/png',result.png.length,now);
+          run("INSERT INTO imagegen_results (id,job_id,scene_id,project_id,state,meta,created,requirement_id) VALUES (?,?,?,?,'candidate',?,?,?)",
+            key,r.job_id,r.scene_id,r.project_id,JSON.stringify(next),now,selected.requirement_id??r.requirement_id??null);
+        });
+      }catch(e){await Promise.all([rm(file,{force:true}),rm(staged,{force:true})]).catch(()=>{});throw e;}
+      publish();return {id:key,removed:Math.round(result.removed*100)};
+    }finally{
+      if(beat)clearInterval(beat);
+      if(owner){lock.release(owner);publish();exporter?.kick?.();}
+    }
   }
   function discard(resultId){
     const r=get("SELECT * FROM imagegen_results WHERE id=? AND state!='discarded'",resultId);

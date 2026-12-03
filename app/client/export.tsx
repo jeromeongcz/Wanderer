@@ -27,7 +27,9 @@ export function ExportPanel({project,scenes,exports,globalBusy,refresh,timelineV
   const wait=history.filter(e=>e.state==='queued'||e.state==='paused');
   const [view,setView]=useState('');
   const done=history.filter(e=>e.state==='completed'&&e.result);
-  const selected=done.find(e=>e.id===view)??(previewOnly?done.find(e=>!e.options.sceneId&&!e.sequenceStale):done.find(e=>!e.sequenceStale)??done[0]);
+  const isHistorical=(e:ExportRecord)=>!!e.sequenceStale||(e.result?.timelineVersion??0)!==timelineVersion;
+  const eligible=previewOnly?done.filter(e=>!e.options.sceneId):done;
+  const selected=eligible.find(e=>e.id===view)??eligible.find(e=>!isHistorical(e))??eligible[0];
   const patch=<K extends keyof ExportOptions>(key:K,value:ExportOptions[K])=>setOptions(old=>({...old,[key]:value}));
   async function exportNow(){
     setBusy('Preparing native export');setStatus('');setError('');
@@ -76,7 +78,7 @@ export function ExportPanel({project,scenes,exports,globalBusy,refresh,timelineV
     {selected?.result?<section className="form">
       <h3>{selected.options.sceneId?'Rendered scene':'Rendered project'}</h3>
       {!previewOnly&&done.length>1&&<select aria-label="Saved export" value={selected.id} onChange={e=>setView(e.target.value)}>
-        {done.map(e=><option key={e.id} value={e.id}>{new Date(e.updated).toLocaleString()} · {e.options.sceneId?'Scene':'Project'}</option>)}</select>}
+        {done.map(e=><option key={e.id} value={e.id}>{new Date(e.updated).toLocaleString()} · {e.options.sceneId?'Scene':'Project'}{isHistorical(e)?' · Historical':''}</option>)}</select>}
       {selected.sequenceStale&&<p className="message">Historical render. Sequence approvals or inputs changed; render again for the current production.</p>}
       {(selected.result.timelineVersion??0)!==timelineVersion&&<p className="message">Timeline changed since this render. It is still playable, but export again for the current timeline.</p>}
       <ExportVideo key={selected.id} item={selected}/>

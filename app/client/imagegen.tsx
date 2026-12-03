@@ -2,7 +2,7 @@ import {workload,renderingStyles} from '../shared/image-generation-v2.ts';
 import { useEffect, useState } from 'react';
 import { Check, Dices, Download, ImageIcon, Mountain, Package, RefreshCw, Trash2, User } from 'lucide-react';
 import { request } from './api.ts';
-import { ComputeConfirmDialog } from './ai-confirm.tsx';
+import { ComputeConfirmDialog, localImageEstimate, localImageUsage, localImageWork } from './ai-confirm.tsx';
 import { ImageViewer } from './image-viewer.tsx';
 import { Elapsed, Progress } from './progress.tsx';
 import type { ModelFile, SetupGuide, ImageGenResult, ImageGenSettings, ImageGenStatus, ImageModel, Job, LibraryEntry, Scene } from '../shared/model.ts';
@@ -145,7 +145,7 @@ export function ImageGenSettingsPanel({settings,refresh}:{settings:ImageGenSetti
       <label>Quality<select value={settings.quality} onChange={e=>void save({quality:e.target.value})}>
         <option value="draft">Draft (smaller, faster)</option><option value="standard">Cinematic (648×1152 portrait)</option><option value="high">High (larger, slower)</option></select></label>
       {(['background','character','object'] as const).map(kind=><label key={kind}>Model for {kind==='background'?'backgrounds':kind==='character'?'characters':'objects'}
-        <select value={settings.explicitRoleDefaults?.includes(kind)?settings.roleDefaults[kind]:''} onChange={e=>void save({roleDefaults:{[kind]:e.target.value||null}})}>
+        <select aria-label={'Model for '+(kind==='background'?'backgrounds':kind==='character'?'characters':'objects')} value={settings.explicitRoleDefaults?.includes(kind)?settings.roleDefaults[kind]:''} onChange={e=>void save({roleDefaults:{[kind]:e.target.value||null}})}>
           <option value="">Automatic by rendering style</option>
           {[...new Map<string,string>([['sdxl','Stable Diffusion XL'],['animagine','Animagine XL'],...(status?.registry?.filter(r=>r.compatible).map(r=>[r.filename,r.label+' · '+r.filename] as [string,string])??[])])].map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>)}
       <small className="muted">Creative Plan artwork uses these preferences only when they match the rendering style. Project and frame choices take precedence.</small>
@@ -223,11 +223,17 @@ export function LocalImagePanel({scene,format,settings,results,jobs,library,refr
     request<{positive:string;negative:string}>(`/scenes/${scene.id}/imagegen/prompt`,{kind,model}).then(p=>{if(live){setPositive(p.positive);setNegative(p.negative);}}).catch(()=>{});
     return()=>{live=false;};
   },[scene.id,kind,model,edited]);
-  const generate=(over:Partial<{seed:number|null;positive:string;negative:string;model:ImageModel;kind:string;quality:string;sampling:unknown;shape:string}>={})=>run('Starting local generation',async()=>{
+  const [confirmImage,setConfirmImage]=useState<{lines:string[];run:()=>void}|null>(null);
+  const generate=(over:Partial<{seed:number|null;positive:string;negative:string;model:ImageModel;kind:string;quality:string;sampling:unknown;shape:string}>={})=>{
     const body={kind,model,positive,negative,quality,shape,transparent,count,sampling,seed:seed.trim()===''?null:Number(seed),...over};
-    await request(`/scenes/${scene.id}/imagegen/generate`,body);
-    setFeedback('Generating locally. Progress is shown below and in Jobs.');
-  });
+    const measured=status?.averages[`${body.model}:${body.quality}`];
+    setConfirmImage({lines:[`${body.count} ${body.count===1?'image':'images'} for ${scene.title} using ${body.model==='sdxl'?'Stable Diffusion XL':'Animagine XL'}. Existing artwork is kept.`,
+      localImageEstimate(body.count,measured?measured*body.count:null),localImageUsage,localImageWork],
+      run:()=>void run('Starting local generation',async()=>{
+        await request(`/scenes/${scene.id}/imagegen/generate`,body);
+        setFeedback('Generating locally. Progress is shown below and in Jobs.');
+      })});
+  };
   const regenerate=(r:ImageGenResult)=>generate({seed:null,positive:r.meta.positive,negative:r.meta.negative,model:r.meta.model,kind:r.meta.kind,quality:r.meta.quality,shape:r.meta.width>r.meta.height?'landscape':r.meta.width<r.meta.height?'portrait':'square',
     sampling:{steps:r.meta.steps,cfg:r.meta.cfg,sampler:r.meta.sampler,scheduler:r.meta.scheduler}});
   const libraryOf=(r:ImageGenResult)=>library.find(l=>l.asset_id===r.id);
@@ -308,6 +314,8 @@ export function LocalImagePanel({scene,format,settings,results,jobs,library,refr
           <small className="muted">{r.meta.rights}</small>
           <div className="inline"><button className="primary" onClick={()=>void saveToLibrary()}>Save</button><button onClick={()=>setSaving(null)}>Cancel</button></div></div>}
       </article>;})}</div></div>}
+    {confirmImage&&<ComputeConfirmDialog title="Generate local artwork?" confirm="Confirm generation" lines={confirmImage.lines}
+      onCancel={()=>setConfirmImage(null)} onConfirm={()=>{const start=confirmImage.run;setConfirmImage(null);start();}}/>}
     {big&&<ImageViewer image={big} onClose={()=>setBig(null)}/>}
   </div>;
 }

@@ -1,5 +1,12 @@
 import {SequenceComposition} from './sequence-composition.tsx';
 import {ImagePromptInspector,ReferenceWorkspace} from './imagegen-inspector.tsx';
+import {createPortal} from 'react-dom';
+import type {ReactNode} from 'react';
+import {oneOf,useRemembered} from './remember.ts';
+import {FrameViewer} from './frame-viewer.tsx';
+import {ComputeConfirmDialog,localImageEstimate,localImageUsage,localImageWork} from './ai-confirm.tsx';
+import type {FrameShot} from './frame-viewer.tsx';
+import {ChevronDown,CircleCheck,Clapperboard,Eye,EyeOff,Film,Image as ImageIcon,Images,Maximize2,Wand2,RefreshCw} from 'lucide-react';
 import {useEffect,useRef,useState} from 'react';
 import {request,uploadSound,uploadSequenceFrame} from './api.ts';
 import {Progress} from './progress.tsx';
@@ -13,11 +20,16 @@ type Candidate={id:string;outdated?:boolean;alpha:boolean;model:string;meta?:Ima
 type Frame={fingerprint:string;baseFingerprint:string;referenceOutdated:boolean;role:string;alpha:boolean;prompt:string;negative:string;uses:Use[];candidateCount:number;candidates:Candidate[];binding:{asset_id:string;original_id:string}|null};
 type Shot={id:string;sceneId:string;localSceneId:string|null;sceneTitle:string;title:string;seconds:number;sequences:Sequence[]};
 type Decision={id:string;sceneId:string;approved:boolean;ready:boolean;reason?:string;fingerprint?:string};
-type Sheet={references:ImageGenRequirement[];referenceCandidates:ImageGenResult[];shots:Shot[];assets:Frame[];summary:{unsupported:number;missing:number;estimatedSeconds:number;estimate:string;exceedsBudget:boolean};budget:number|null;
+type ReferenceNeed={key:string;id:string|null;name:string;kind:string;stage:'review'|'missing'|'outdated';frames:string[]};
+type Sheet={voiceOptions?:{id:string;label:string}[];recoveredShots?:string[];referenceNeeds?:ReferenceNeed[];missingReferences?:ReferenceNeed[];references:ImageGenRequirement[];referenceCandidates:ImageGenResult[];shots:Shot[];assets:Frame[];summary:{unsupported:number;missing:number;estimatedSeconds:number;estimate:string;exceedsBudget:boolean};budget:number|null;
   landmarks:Record<string,{stale:boolean;autoMouth:boolean;frames?:number;faces?:number;hands?:number;poses?:number;comparisons?:number;observations?:{frame:number|null;message:string}[]}>;attachments:Record<string,Attachment>;adjustments:Record<string,{speed:number;intensity:number;start?:number;end?:number}>;audio:{id:string;title:string;shotId:string;hasAudio:boolean;kind:string;voice:string;language:string;engine:string|null;assetId:string|null;versions:{id:string|null;assetId:string;duration:number;created:number;compatible:boolean;source:string}[]}[];approvals:{visuals:boolean;compose:boolean;shots:Decision[]}};
 type Preview={seconds:number;reviewVersions?:Record<string,string>|null;shots:(SequenceShot&{playStart:number;playEnd:number;title:string;cues:{start:number;end:number;text:string}[];audio:{src:string;start:number;duration:number;offset:number;gain:number}[]})[]};
 type Scope={sceneId?:string;shotId?:string;sequenceId?:string;frame?:number};
 const media=(id:string)=>'/api/assets/'+encodeURIComponent(id);
+const modelLabel=(id:string)=>id==='sdxl'?'Stable Diffusion XL':id==='animagine'?'Animagine XL':id==='local-import'?'Imported artwork':id;
+const frameVersions=(row:Frame,earlier:Candidate[]=[])=>[...new Map([...row.candidates,...earlier].map(c=>[c.id,c])).values()]
+  .sort((a,b)=>Number(b.id===row.binding?.original_id)-Number(a.id===row.binding?.original_id));
+const versionStatus=(row:Frame,c:Candidate)=>c.id===row.binding?.original_id?'Approved':c.outdated?'Earlier reference':c.prepared?'Ready to review':'Needs preparation';
 
 function SequencePlayer({data,format}:{data:Preview;format:string}){
   const canvas=useRef<HTMLCanvasElement>(null);
@@ -113,14 +125,26 @@ function SequencePlayer({data,format}:{data:Preview;format:string}){
   </section>;
 }
 
-export function SequenceProduction({project,scenes,assets,jobs,refresh,online,openImageSettings,openJobs,reviewOnly=false}:{project:Project;scenes:Scene[];assets:Asset[];jobs:Job[];refresh:()=>void;online:boolean;openImageSettings?:()=>void;openJobs?:()=>void;reviewOnly?:boolean}){
+export function SequenceProduction({project,scenes,assets,jobs,refresh,online,openImageSettings,reviewOnly=false,statsSlot,peek}:{project:Project;scenes:Scene[];assets:Asset[];jobs:Job[];refresh:()=>void;online:boolean;openImageSettings?:()=>void;reviewOnly?:boolean;statsSlot?:HTMLElement|null;peek?:ReactNode}){
   const base='/projects/'+project.id+'/sequences';
   const [timelineDirty,setTimelineDirty]=useState(false);
   const operation=useRef(false);
   const [referenceFocus,setReferenceFocus]=useState<string[]>([]);
   const [sheet,setSheet]=useState<Sheet|null>(null),[error,setError]=useState(''),[status,setStatus]=useState(''),[work,setWork]=useState('');
   const [view,setView]=useState('Visuals'),[tab,setTab]=useState('Asset Requirements');
+  const [assetModel,setAssetModel]=useState('');
+  const [assetStatus,setAssetStatus]=useState<'all'|'draft'|'approved'>('all');
+  const isSceneAssets=!reviewOnly&&tab==='Scene Assets';
   const [history,setHistory]=useState<Record<string,{items:Candidate[];next:number|null}>>({});
+  const [viewing,setViewing]=useState('');
+  const [asking,setAsking]=useState<{title:string;lines:string[];confirm:string;run:()=>void}|null>(null);
+  // Frames given their own model keep it for single and batch generation.
+  const [frameModels,setFrameModels]=useRemembered<Record<string,'sdxl'|'animagine'>>(project.id+'.frameModels',{},
+    v=>!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.values(v as object).every(x=>x==='sdxl'||x==='animagine'));
+  const setFrameModel=(key:string,value:string)=>setFrameModels(old=>{const next={...old};if(value==='sdxl'||value==='animagine')next[key]=value;else delete next[key];return next;});
+  // '' lets each frame use the Settings default for its kind: places and objects one model, characters another.
+  const [model,setModel]=useRemembered<''|'sdxl'|'animagine'>('sequenceModel','',oneOf('','sdxl','animagine'));
+  const [showPeek,setShowPeek]=useRemembered<boolean>('sequencePeek',false,value=>typeof value==='boolean');
   const [scene,setScene]=useState(''),[shot,setShot]=useState(''),[sequence,setSequence]=useState('');
   const [preview,setPreview]=useState<Preview|null>(null),[upload,setUpload]=useState<{done:number;total:number}|null>(null);
   const sceneIds=new Set(scenes.map(s=>s.id));
@@ -162,6 +186,32 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
   const scopeKind=sequence?'sequence':shot?'shot':scene?'scene':'project';
   const scopeTitle=sequence?(scopedShots.flatMap(q=>q.sequences).find(x=>x.id===sequence)?.name??'Selected sequence'):
     shot?(scopedShots[0]?.title??'Selected shot'):scene?(scopedShots[0]?.sceneTitle??'Selected scene'):'All scenes';
+  const assetEntries=isSceneAssets?rows.flatMap(row=>{
+    const use=row.uses.find(u=>(!scene||u.sceneId===scene)&&(!shot||u.shotId===shot)&&(!sequence||u.sequenceId===sequence))!;
+    const parent=scopedShots.find(q=>q.id===use.shotId);
+    const name=parent?.sequences.find(s=>s.id===use.sequenceId)?.name??row.role;
+    return frameVersions(row,history[row.fingerprint]?.items).map(candidate=>({
+      row,use,parent,name,candidate,key:'gallery:'+row.fingerprint+':'+candidate.id,approved:candidate.id===row.binding?.original_id,
+    }));
+  }):[];
+  const assetModels=[...new Set(['sdxl','animagine',...assetEntries.map(e=>e.candidate.model).filter(Boolean),...(assetModel?[assetModel]:[])])];
+  const shownAssets=assetEntries.filter(e=>(!assetModel||assetModel===e.candidate.model)&&
+    (assetStatus==='all'||(assetStatus==='approved'?e.approved:!e.approved&&!e.candidate.outdated)));
+  const scopeFrames=new Set(rows.map(r=>r.fingerprint));
+  const refNeeds=(sheet?.referenceNeeds??[]).filter(r=>r.frames.some(key=>scopeFrames.has(key)));
+  const missingReferences=(sheet?.missingReferences??[]).filter(r=>r.frames.some(key=>scopeFrames.has(key)));
+  const refLabel={'review':'Needs approval','missing':'Needs an image','outdated':'Needs an updated image'};
+  function generateMissingReferences(){
+    const count=missingReferences.length;
+    if(busy)return;
+    if(!count){setError('');setStatus('No missing references in this selection. Existing drafts and approved references were kept.');return;}
+    const run=()=>void act('Generating missing references','/production-assets',{...scope,referencesOnly:true,confirm:true});
+    const references=sheet?.referenceCandidates.map(c=>c.meta.seconds).filter(n=>Number.isFinite(n)&&n>1)??[];
+    const estimate=references.length?count*references.reduce((sum,n)=>sum+n,0)/references.length:null;
+    setAsking({title:'Generate missing references?',confirm:'Confirm generation',run,
+      lines:[`${scopeTitle}: ${count} missing reference ${count===1?'image':'images'}. Existing drafts and approved references are kept. No scene artwork is generated.`,
+        localImageEstimate(count,estimate,'recent reference images'),localImageUsage,localImageWork]});
+  }
   const overBudget=sheet?.budget!=null&&missing>0&&sheet.assets.length-sheet.summary.missing+missing>sheet.budget;
   const scopeHelp=!online?'Reconnect to Wanderer to generate artwork.':active?'A local production job is running.':overBudget?'This selection exceeds the saved image budget. Select a smaller scope or update the budget in Creative Studio.':
     !rows.length?'No images are required for this selection. Motion and audio sequences do not generate still artwork.':
@@ -169,6 +219,20 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
     unprepared||prepared?'No missing images. Prepare or review your existing artwork.':'All artwork in this selection is approved.';
   function resetScopeFeedback(){setPreview(null);setError('');setStatus('');setReferenceFocus([]);}
 
+  // The estimate follows the Scene, Shot and Sequence filters: the server's time per image times what is still missing here.
+  const perImage=sheet?.summary.missing?sheet.summary.estimatedSeconds/sheet.summary.missing:180;
+  const measuredTime=sheet?.summary.estimate==='recent mean for this project';
+  const artEstimate=(count:number)=>localImageEstimate(count,measuredTime?count*perImage:null);
+  const hereMinutes=Math.ceil(missing*perImage/60);
+  const where=sequence?'this sequence':shot?'this shot':scene?'this scene':'the whole project';
+  const timeText=missing?`About ${hereMinutes} min for ${where}`:rows.length?`Nothing left to generate in ${where}`:`No frames in ${where}`;
+  const pictures:FrameShot[]=rows.flatMap(row=>{
+    const shown=row.candidates.find(c=>c.id===row.binding?.original_id)??row.candidates[0];
+    const use=row.uses.find(u=>(!scene||u.sceneId===scene)&&(!shot||u.shotId===shot)&&(!sequence||u.sequenceId===sequence));
+    if(!shown||!use)return [];
+    const name=scopedShots.find(q=>q.id===use.shotId)?.sequences.find(s=>s.id===use.sequenceId)?.name??row.role;
+    return [{key:row.fingerprint,src:media(shown.prepared?.asset_id??shown.id),title:`${name} · frame ${use.frame+1}`,note:row.binding?'Approved':'Candidate',alpha:row.alpha}];
+  });
   async function act(name:string,path:string,params:unknown,previewMode=false){
     if(operation.current)return;
     operation.current=true;setError('');setStatus('');setWork(name);
@@ -180,7 +244,8 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
         setPreview(null);
         if(path==='/production-assets'){
           setReferenceFocus(result.referenceIds??[]);
-          setTab(result.referenceIds?.length?'References':'Generate Artwork');
+          if(result.referenceIds?.length)setTab('References');
+          else if(!(params as {referencesOnly?:boolean}).referencesOnly)setTab('Generate Artwork');
         }
         refresh();await reload();
         setStatus(result.message??(result.id&&path==='/production-assets'?'Artwork generation queued for this selection. Track it in Jobs.':name+' submitted. See Jobs for any background work.'));
@@ -192,25 +257,48 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
     finally{operation.current=false;setWork('');}
   }
   function generate(params:Scope&Record<string,unknown>,n:number,replace=false){
-    if((replace||n>3)&&!window.confirm(replace?'Generate a new candidate for this frame? The approved version will be kept.':'Generate '+n+' local images? ComfyUI runs one at a time.'))return;
-    void act('Generating sequence visuals','',{...params,replace,confirm:replace||n>3});
+    const start=()=>{
+      // Only the choices for frames in this project's plan are sent.
+      const known=new Set(sheet?.assets.map(a=>a.fingerprint));
+      const models=Object.fromEntries(Object.entries(frameModels).filter(([key])=>known.has(key)));
+      void act('Generating sequence visuals','',{...params,...(model?{model}:{}),models,replace,confirm:replace||n>3});
+    };
+    const own=rows.filter(a=>frameModels[a.fingerprint]).length;
+    const one=replace&&n===1;
+    setAsking({title:one?'Generate a new version of this frame?':`${replace?'Regenerate':'Generate'} ${n} ${n===1?'image':'images'}?`,confirm:'Confirm generation',run:start,
+      lines:[`${n} ${n===1?'image':'images'} for ${where}. Existing drafts and approved artwork are kept.`,artEstimate(n),
+        `Image model: ${typeof params.checkpoint==='string'?params.checkpoint:model?modelLabel(model):'automatic by picture type'}${own?'; frame overrides are applied where set':''}.`,
+        localImageUsage,localImageWork]});
   }
   function show(which:string){
-    setView(which);setTab(which==='Visuals'?'Asset Requirements':'Generate Motion');setPreview(null);
+    setView(which);if(!isSceneAssets)setTab(which==='Visuals'?'Asset Requirements':'Generate Motion');setPreview(null);
   }
-  const actions=view==='Visuals'?['Asset Requirements','References','Generate Artwork','Prepare Assets','Review Artwork']:['Generate Motion','Scene Preview','Review & Approval'];
+  const actions=view==='Visuals'?['Asset Requirements','References','Generate Artwork','Prepare Assets','Review Artwork','Scene Assets']:['Generate Motion','Scene Preview','Review & Approval','Scene Assets'];
   const scopeReady=sheet?.approvals.shots.filter(q=>scopedShots.some(s=>s.id===q.id))??[];
-  return <section className="panel form sequence-production-panel" aria-label={reviewOnly?'Automatic composition':'Automatic sequence production'}>
-    {reviewOnly?<><h2>Automatic composition</h2><p>Start with the automatic cut, or refine the timeline below.</p></>:<>
-      <div className="sequence-workspace-heading">
-        <div><h2>Sequence Production</h2><p className="muted">Choose what to produce, generate missing artwork, then preview and approve the motion.</p></div>
-        <div className="inline" aria-label="Production workspaces">{['Visuals','Animation'].map(name=><button type="button" key={name} aria-pressed={view===name} disabled={!!work} onClick={()=>show(name)}>{name}</button>)}</div>
+  const approvedFrames=rows.filter(a=>a.binding).length,withImage=rows.filter(a=>a.binding||a.candidates.length).length;
+
+
+  const readyShots=scopeReady.filter(q=>q.approved).length;
+  const stats=sheet&&!reviewOnly?<div className={'seq-stats'+(statsSlot?' panel compact':'')} aria-label="Progress in this selection">
+      {([[Images,'planned frames',rows.length,''],[Wand2,'still to generate',missing,missing?'warn':'good'],[CircleCheck,'frames approved',`${approvedFrames} of ${rows.length}`,rows.length&&approvedFrames===rows.length?'good':''],[Clapperboard,'shots approved',`${readyShots} of ${scopeReady.length}`,scopeReady.length&&readyShots===scopeReady.length?'good':'']] as const).map(([Icon,label,value,tone])=>
+        <div key={label} className={'seq-stat '+tone}><Icon size={18}/><strong>{value}</strong><small>{label}</small></div>)}
+      <div className="seq-meter" role="progressbar" aria-label="Frames with an image" aria-valuemin={0} aria-valuemax={rows.length} aria-valuenow={withImage}><span style={{width:rows.length?`${100*withImage/rows.length}%`:'0%'}}/></div></div>:null;
+  return <section className="panel form seq sequence-production-panel" aria-label={reviewOnly?'Automatic composition':'Automatic sequence production'}>
+    <header className="seq-head"><span className="shots-head-icon" aria-hidden="true">{reviewOnly?<Clapperboard size={20}/>:<Film size={20}/>}</span>
+      <div><h2>{reviewOnly?'Automatic composition':'Sequence Production'}</h2><p className="muted">{reviewOnly?'All approved shots are placed in Creative Studio order with their planned motion and sound.':'Make the frames your shots need, then animate them. Everything runs on this computer.'}</p></div>
+      {!!peek&&<button type="button" className="seq-peek-toggle" aria-expanded={showPeek} onClick={()=>setShowPeek(v=>!v)}>{showPeek?<EyeOff size={15}/>:<Eye size={15}/>} {showPeek?'Hide preview & scenes':'Show preview & scenes'}</button>}</header>
+    {!!peek&&showPeek&&peek}
+    {statsSlot?createPortal(stats,statsSlot):stats}
+    {!reviewOnly&&<>
+      <div className="seq-tabs">
+        <div className="seq-views" aria-label="Production workspaces">{([['Visuals','Make and approve the frames',Images],['Animation','Move them and add sound',Clapperboard]] as const).map(([name,hint,Icon])=>
+          <button type="button" key={name} aria-label={name} aria-pressed={view===name} disabled={!!work} onClick={()=>show(name)}><span className="asset-group-icon"><Icon size={17}/></span><span><strong>{name}</strong><small>{hint}</small></span></button>)}</div>
       </div>
     </>}
     {!sheet&&!error&&<Progress label="Reading approved sequence plan"/>}
     {sheet&&<>
       {reviewOnly&&sheet.approvals.visuals&&<SequenceComposition base={base} disabled={busy} onDirty={setTimelineDirty} onSaved={()=>{setPreview(null);void reload().catch(e=>setError(e.message));refresh();}}/>}
-      <div className={reviewOnly?'direction-grid':'direction-grid sequence-scope-filters'} aria-label="Production selection">
+      <div className={reviewOnly?'direction-grid':'seq-filters sequence-scope-filters'} aria-label="Production selection">
         <label>Scene<select aria-label="Scene" disabled={!!work} value={scene} onChange={e=>{setScene(e.target.value);setShot('');setSequence('');resetScopeFeedback();}}>
           <option value="">All scenes</option>{[...new Map(sheet.shots.map(q=>[q.sceneId,q.sceneTitle]))].map(([id,title])=><option key={id} value={id}>{title}</option>)}
         </select></label>
@@ -218,24 +306,44 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
           {sheet.shots.filter(q=>!scene||q.sceneId===scene).map(q=><option key={q.id} value={q.id}>{q.title} ({q.seconds}s)</option>)}</select></label>
         {!reviewOnly&&<label>Sequence<select aria-label="Sequence" disabled={!!work} value={sequence} onChange={e=>{setSequence(e.target.value);resetScopeFeedback();}}><option value="">All sequences</option>
           {scopedShots.flatMap(q=>q.sequences).map(s=><option key={s.id} value={s.id}>{s.name} · {s.kind}</option>)}</select></label>}
+        {!reviewOnly&&(isSceneAssets?<label>Image model<select aria-label="Image model" value={assetModel} disabled={!!work} onChange={e=>{setAssetModel(e.target.value);setViewing('');}}>
+          <option value="">All image models</option>{assetModels.map(id=><option key={id} value={id}>{modelLabel(id)}</option>)}</select></label>:
+          <label>Image model<select aria-label="Image model" value={model} disabled={!!work} onChange={e=>setModel(e.target.value as typeof model)}>
+            <option value="">Automatic (by picture type)</option><option value="sdxl">Stable Diffusion XL</option><option value="animagine">Animagine XL</option></select></label>)}
       </div>
-      {!reviewOnly&&view==='Visuals'&&<section className="sequence-scope-card" aria-label="Generate artwork for selection">
+      {!reviewOnly&&view==='Visuals'&&!isSceneAssets&&<section className="sequence-scope-card" aria-label="Generate artwork for selection">
         <div className="sequence-scope-copy">
           <small>{scopeKind.toUpperCase()} SELECTION</small>
           <h3>{scopeTitle}</h3>
-          <p id="sequence-generation-help">{scopeHelp}</p>
-          {!!rows.length&&<div className="sequence-counts" aria-label="Artwork progress">
-            <span><strong>{missing}</strong> missing</span><span><strong>{unprepared}</strong> to prepare</span>
-            <span><strong>{prepared}</strong> to review</span><span><strong>{approved}</strong> approved</span>
-          </div>}
+          <p id="sequence-generation-help">{refNeeds.length?'Artwork waits for '+refNeeds.length+' required '+(refNeeds.length===1?'reference.':'references.')+' Approve each identity once, then reuse it across shots.':scopeHelp}</p>
+          {!!refNeeds.length&&<ul className="sequence-reference-blockers" aria-label="Required references">
+            {refNeeds.map(r=><li key={r.key}><strong>{r.name}</strong><span>{refLabel[r.stage]}</span></li>)}
+          </ul>}
+          {!!refNeeds.length&&overBudget&&<small>{scopeHelp}</small>}
+          {scopedShots.some(q=>sheet.recoveredShots?.includes(q.id))&&<small>Older shot directions didn’t include image layers. Wanderer derived still artwork from the approved plan. The original plan is unchanged.</small>}{missing>0&&<small>{timeText} ({sheet.summary.estimate}).</small>}
+          <div className="sequence-counts" role="group" aria-label="Artwork and reference progress">
+            <span><strong>{missing}</strong> missing artwork {missing===1?'image':'images'}</span>
+            <span><strong>{missingReferences.length}</strong> missing {missingReferences.length===1?'reference':'references'}</span>
+            {!!rows.length&&<><span><strong>{unprepared}</strong> to prepare</span>
+              <span><strong>{prepared}</strong> to review</span><span><strong>{approved}</strong> approved</span></>}
+          </div>
         </div>
         <div className="sequence-scope-actions">
-          <button type="button" className="primary" aria-describedby="sequence-generation-help" disabled={busy||!missing||overBudget} onClick={()=>{
-            if(missing>3&&!window.confirm('Generate artwork for '+scopeTitle+'? Up to '+missing+' missing images. Required references may need approval first.'))return;
-            void act('Checking references and starting artwork','/production-assets',{...scope,confirm:true});
-          }}>Generate {scopeKind==='project'?'all scenes':scopeKind+' artwork'}</button>
+          {!!refNeeds.length?<button type="button" className="primary" aria-describedby="sequence-generation-help" disabled={busy} onClick={()=>{
+            if(refNeeds.every(r=>r.id)){setReferenceFocus(refNeeds.flatMap(r=>r.id?[r.id]:[]));setTab('References');setError('');setStatus('');}
+            else void act('Finding required references','/production-assets',{...scope,reviewFirst:true});
+          }}>Review required references</button>:<button type="button" className="primary" aria-describedby="sequence-generation-help" disabled={busy||!missing||overBudget} onClick={()=>{
+            const models=Object.fromEntries(rows.flatMap(a=>frameModels[a.fingerprint]?[[a.fingerprint,frameModels[a.fingerprint]]]:[]));
+            const run=()=>void act('Checking references and starting artwork','/production-assets',{...scope,...(model?{model}:{}),...(Object.keys(models).length?{models}:{}),confirm:true});
+            setAsking({title:'Generate artwork for '+scopeTitle+'?',confirm:'Confirm generation',run,
+              lines:[`${missing} missing artwork ${missing===1?'image':'images'}. Existing drafts and approved artwork are kept.`,
+                artEstimate(missing),`Image model: ${model?modelLabel(model):'automatic by picture type'}; frame overrides are applied where set.`,
+                localImageUsage,localImageWork]});
+          }}>Generate {scopeKind==='project'?'all scenes':scopeKind+' artwork'}</button>}
+          <button type="button" disabled={busy} onClick={generateMissingReferences}>
+            Generate missing references{missingReferences.length?' ('+missingReferences.length+')':''}
+          </button>
           {!missing&&!!(unprepared||prepared)&&<button type="button" onClick={()=>setTab(unprepared?'Prepare Assets':'Review Artwork')}>{unprepared?'Prepare existing artwork':'Review existing artwork'}</button>}
-          {openJobs&&<button type="button" onClick={openJobs}>View jobs</button>}
         </div>
       </section>}
       {work&&<Progress label={work} done={upload?.done} total={upload?.total}/>}
@@ -245,7 +353,55 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
       {view==='Visuals'&&openImageSettings&&((error&&/comfy|checkpoint|model|adapter|controlnet|clip vision/i.test(error))||current?.state==='failed'&&!!current.detail)&&
         <div className="inline">{current?.state==='failed'&&current.detail&&<p className="muted">{current.detail}</p>}<button type="button" onClick={openImageSettings}>Open Image Generation settings</button></div>}
       {!reviewOnly&&<nav className="sequence-sections" aria-label="Workspace sections">{actions.map(name=><button type="button" key={name} aria-pressed={tab===name} disabled={!!work} onClick={()=>{setTab(name);setPreview(null);}}>{name}</button>)}</nav>}
-      {!reviewOnly&&view==='Visuals'&&<>
+      {isSceneAssets&&<section className="scene-assets-gallery" aria-label="Scene Assets gallery">
+        <header className="scene-assets-head">
+          <span className="frame-shelf-icon"><Images size={20} aria-hidden="true"/></span>
+          <div><h3>Scene Assets</h3><p className="muted">{scopeTitle} · {shownAssets.length} {shownAssets.length===1?'image':'images'}</p></div>
+        </header>
+        <div className="scene-assets-toolbar">
+          <div className="segments" role="group" aria-label="Asset status">
+            {(['all','approved','draft'] as const).map(state=><button type="button" key={state} aria-pressed={assetStatus===state} onClick={()=>{setAssetStatus(state);setViewing('');}}>
+              {state==='all'?'All':state==='approved'?'Approved':'Drafts'}
+            </button>)}
+          </div>
+          <small className="muted">Image model filters saved images. It doesn’t change generation settings.</small>
+        </div>
+        {!shownAssets.length&&<p className="frame-shelf-empty"><ImageIcon size={21} aria-hidden="true"/> {assetEntries.length?'No images match these filters.':'No saved artwork in this selection yet.'}</p>}
+        <div className="sequence-gallery frame-grid scene-assets-grid">{shownAssets.map(({row,candidate:c,key,use,parent,name,approved:isApproved})=><article key={key} className={'frame-card'+(isApproved?' is-approved':'')} aria-label={`${name} frame ${use.frame+1} · ${isApproved?'Approved':c.outdated?'Earlier reference':'Draft'}`}>
+          <div className={'frame-thumb'+(c.alpha?' checker':'')}>
+            <button type="button" className="frame-open" aria-label={`View ${name} frame ${use.frame+1} full size`} onClick={()=>setViewing(key)}>
+              <img loading="lazy" src={media(c.prepared?.asset_id??c.id)} alt=""/><span className="frame-zoom"><Maximize2 size={14} aria-hidden="true"/></span>
+            </button>
+            <span className="frame-n">Frame {use.frame+1}</span>
+          </div>
+          <div className="frame-info"><strong>{name}</strong><small className="muted">{parent?.title}{row.uses.length>1?' · Shared artwork':''}</small>
+            <div className="frame-tags">
+              <span className={'vi-pill '+(isApproved?'approved':c.outdated?'':'locked')}>{isApproved?'Approved':c.outdated?'Earlier reference':'Draft'}</span>
+              <small>{modelLabel(c.model)}{!isApproved&&!c.outdated?' · '+versionStatus(row,c):''}</small>
+            </div>
+          </div>
+          <div className="scene-asset-actions">
+            {!isApproved&&!c.outdated&&(c.prepared?<button type="button" className="primary" disabled={busy} onClick={()=>{
+              const run=()=>void act('Approving scene asset','/approve-frames',{fingerprint:row.fingerprint,candidateId:c.id});
+              if(!row.binding&&row.uses.length===1)run();
+              else setAsking({title:'Approve this artwork version?',confirm:'Approve artwork',run,lines:[
+                row.binding?'This version replaces the artwork currently in use. The previous version stays saved.':'This version becomes the approved artwork.',
+                ...(row.uses.length>1?['This artwork is shared. Approval applies to all linked uses.']:[]),
+                'Affected shot approvals and previews may need to be reviewed again.',
+              ]});
+            }}>Approve</button>:<button type="button" disabled={busy} onClick={()=>void act('Preparing scene asset','/prepare',{fingerprint:row.fingerprint,candidateId:c.id})}>Prepare for approval</button>)}
+            <button type="button" disabled={busy} onClick={()=>generate(use,1,true)}><RefreshCw size={14} aria-hidden="true"/> Regenerate</button>
+          </div>
+        </article>)}</div>
+        {rows.some(row=>row.candidateCount>frameVersions(row,history[row.fingerprint]?.items).length&&history[row.fingerprint]?.next!==null)&&
+          <details className="soft-details"><summary>Load more saved versions</summary>
+            <div className="inline">{rows.filter(row=>row.candidateCount>frameVersions(row,history[row.fingerprint]?.items).length&&history[row.fingerprint]?.next!==null).map(row=>{
+              const entry=assetEntries.find(e=>e.row===row);
+              return <button key={row.fingerprint} type="button" disabled={busy} onClick={()=>void moreVersions(row)}>{entry?.name??row.role} · frame {(entry?.use.frame??0)+1}</button>;
+            })}</div>
+          </details>}
+      </section>}
+      {!reviewOnly&&view==='Visuals'&&!isSceneAssets&&<>
         {tab==='Asset Requirements'&&<>
           <p className="muted">These are image assets, not rendered video frames. Estimated project generation: {Math.ceil(sheet.summary.estimatedSeconds/60)} min ({sheet.summary.estimate}).{sheet.budget!==null?' Project image budget: '+sheet.budget+'.':''}</p>
           <details><summary>Inspect shot readiness</summary>
@@ -253,9 +409,17 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
           </details>
         </>}
         {tab==='References'&&<>
-          {!!referenceFocus.length&&<div className="inline"><strong>References needed for {scopeTitle}</strong><button type="button" onClick={()=>setReferenceFocus([])}>Show all references</button></div>}
-          <ReferenceWorkspace projectId={project.id} rows={sheet.references} focusIds={referenceFocus} results={sheet.referenceCandidates} busy={busy} onChange={async()=>{await reload();refresh();}}/>
+          <div className="reference-workflow-banner">
+            <div><strong>{refNeeds.length?'References needed for '+scopeTitle:'References ready for '+scopeTitle}</strong>
+              <p>{refNeeds.length?'Create a missing reference or approve an existing candidate below. This won’t start artwork generation.':'Use the Generate button above when you’re ready to make artwork.'}</p></div>
+            {!!referenceFocus.length&&<button type="button" onClick={()=>setReferenceFocus([])}>Show all references</button>}
+            {!referenceFocus.length&&refNeeds.some(r=>r.id)&&<button type="button" onClick={()=>setReferenceFocus(refNeeds.flatMap(r=>r.id?[r.id]:[]))}>Show only required</button>}
+          </div>
+          <ReferenceWorkspace projectId={project.id} rows={sheet.references} focusIds={referenceFocus} results={sheet.referenceCandidates} busy={busy} onChange={async()=>{setStatus('');await reload();refresh();}}/>
         </>}
+        {rows.some(a=>frameModels[a.fingerprint])&&<p className="seq-own">{rows.filter(a=>frameModels[a.fingerprint]).length} frame(s) in this selection have their own model.
+          <button type="button" disabled={busy} onClick={()=>setFrameModels(old=>Object.fromEntries(Object.entries(old).filter(([key])=>!rows.some(a=>a.fingerprint===key))) as typeof old)}>Reset frame model choices</button></p>}
+        {tab==='Generate Artwork'&&!!withImage&&<button type="button" disabled={busy} onClick={()=>generate(scope,withImage,true)}><RefreshCw size={15}/> Regenerate {withImage} existing {withImage===1?'frame':'frames'}</button>}
         {tab==='Prepare Assets'&&<button type="button" className="primary" disabled={busy||!rows.some(a=>a.candidates.length&&!a.candidates[0]?.prepared)} onClick={()=>void act('Preparing frames','/prepare',scope)}>Prepare generated frames</button>}
         {tab==='Review Artwork'&&character&&<div className="form">
           <button type="button" disabled={busy} onClick={()=>void act('Analyzing character continuity','/landmarks',{sequenceId:sequence})}>Analyze approved frames locally</button>
@@ -266,7 +430,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
             <small>These are continuity hints, not proof of identity consistency.</small>
           </>}
         </div>}
-        {tab==='Review Artwork'&&sequence&&<details><summary>Frame consistency check</summary>
+        {sequence&&<details><summary>Frame consistency check</summary>
           {(()=>{
             const compared=rows.map(row=>row.candidates.find(c=>c.id===row.binding?.original_id&&c.prepared)?.prepared??row.candidates.find(c=>c.prepared)?.prepared).filter(x=>x!==null&&x!==undefined);
             const sizes=compared.map(p=>p.geometry.height/p.geometry.h);
@@ -277,27 +441,62 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
               <small>Technical checks cannot judge artistic or character consistency.</small></>;
           })()}
         </details>}
-        {tab==='Review Artwork'&&<button type="button" className="primary" disabled={busy||!rows.some(a=>!a.binding&&a.candidates.some(c=>c.prepared))} onClick={()=>void act('Approving prepared artwork','/approve-frames',scope)}>Approve prepared frames in scope</button>}
-        {tab!=='Asset Requirements'&&<details open={!!sequence}><summary>Frame details and versions</summary>
-          <div className="sequence-gallery">{rows.map(row=>{
+        <details className="seq-frames" open={!!sequence}>
+          <summary className="frame-shelf-heading">
+            <span className="frame-shelf-icon"><Images size={20} aria-hidden="true"/></span>
+            <span className="frame-shelf-title"><strong>Frame details and versions</strong><small>Preview artwork, review saved versions, and refine individual frames.</small></span>
+            <span className="chip">{rows.length} {rows.length===1?'frame':'frames'}</span><ChevronDown className="frame-chevron" size={18} aria-hidden="true"/>
+          </summary>
+          <div className="frame-shelf-content">
+            {rows.length?<div className="frame-shelf-status" role="group" aria-label="Frame gallery status">
+              <span>{approved} approved</span><span>{prepared} to review</span><span>{unprepared} to prepare</span><span>{missing} missing</span>
+            </div>:<p className="frame-shelf-empty"><ImageIcon size={20} aria-hidden="true"/> No artwork frames in this selection. Choose a different scene, shot, or sequence.</p>}
+          <div className="sequence-gallery frame-grid">{rows.map(row=>{
             const use=row.uses.find(u=>(!scene||u.sceneId===scene)&&(!shot||u.shotId===shot)&&(!sequence||u.sequenceId===sequence))!;
             const name=scopedShots.find(q=>q.id===use.shotId)?.sequences.find(s=>s.id===use.sequenceId)?.name??row.role;
             const older=history[row.fingerprint];
-            const candidates=[...new Map([...(older?.items??[]),...row.candidates].map(c=>[c.id,c])).values()];
-            return <details key={row.fingerprint}><summary>{name} · frame {use.frame+1} · {row.binding?'Approved':row.candidates.length?'Candidate':'Missing'}</summary>
-              {row.referenceOutdated&&<p className="warn-text">This frame needs a current identity reference. Earlier approved artwork is kept in history.</p>}<p>{row.prompt}</p><small>{row.negative}</small>
-              <ImagePromptInspector base={base} scope={use} assets={assets.filter(a=>!!a.scene_id&&sceneIds.has(a.scene_id)&&['image/png','image/jpeg','image/webp'].includes(a.mime))} references={sheet.references} busy={busy} onGenerate={options=>generate({...use,...options},1,!!row.candidates.length)}/>
-
-              {candidates.map(c=><div key={c.id} className="form">
-                {c.id===row.binding?.original_id&&<strong>Currently approved</strong>}
-                <img loading="lazy" src={media(c.prepared?.asset_id??c.id)} alt={name+' frame '+(use.frame+1)}/>
-                {c.meta&&<><small>{c.meta.checkpoint??c.model} · {c.meta.method??'import'} · seed {c.meta.seed} · reference {c.meta.reference?.asset??'none'}</small>{c.meta.flags?.map((f,i)=><small className="warn-text" key={i}>{f}</small>)}</>}
-
-                {c.outdated?<small className="warn-text">Earlier reference version. Kept for comparison only.</small>:c.prepared?<button type="button" disabled={busy||row.binding?.original_id===c.id} onClick={()=>void act('Approving frame version','/approve-frames',{fingerprint:row.fingerprint,candidateId:c.id})}>Use this version</button>:
-                  <div className="inline"><button type="button" disabled={busy} onClick={()=>void act('Preparing selected frame','/prepare',{fingerprint:row.fingerprint,candidateId:c.id})}>Prepare this candidate</button>
-                    {row.alpha&&<button type="button" disabled={busy} onClick={()=>void act('Segmenting selected frame','/prepare',{fingerprint:row.fingerprint,candidateId:c.id,segment:true})}>Remove complex background (local model)</button>}</div>}
-              </div>)}
-              {(candidates.length<row.candidateCount||row.fingerprint!==row.baseFingerprint)&&(!older||older.next!==null)&&<button type="button" disabled={busy} onClick={()=>void moreVersions(row)}>Load earlier artwork versions</button>}
+            const candidates=frameVersions(row,older?.items);
+            const shown=row.candidates.find(c=>c.id===row.binding?.original_id)??row.candidates[0],state=row.binding?'approved':row.candidates.length?'candidate':'missing';
+            return <article key={row.fingerprint} className={'frame-card is-'+state}>
+              <div className={'frame-thumb'+(row.alpha?' checker':'')}>
+                {shown?<button type="button" className="frame-open" aria-label={`View ${name} frame ${use.frame+1} full size`} onClick={()=>setViewing(row.fingerprint)}>
+                  <img loading="lazy" src={media(shown.prepared?.asset_id??shown.id)} alt=""/><span className="frame-zoom"><Maximize2 size={14} aria-hidden="true"/></span>
+                </button>:<span className="frame-placeholder"><ImageIcon size={28} aria-hidden="true"/><small>No artwork yet</small></span>}
+                <span className="frame-n">Frame {use.frame+1}</span>
+              </div>
+              <div className="frame-info">
+                <strong>{name}</strong>
+                <div className="frame-tags">
+                  <span className={'vi-pill '+(state==='approved'?'approved':state==='candidate'?'locked':'')}>{state==='approved'?'Approved':state==='missing'?'Missing':row.candidates.some(c=>c.prepared)?'Ready to review':'Needs preparation'}</span>
+                  {shown&&<small>{modelLabel(shown.model)}</small>}
+                </div>
+              </div>
+              <div className="frame-actions">
+                <button type="button" className={!shown?'primary':undefined} disabled={busy} onClick={()=>generate({...use,frame:use.frame},1,!!row.candidates.length)}><Wand2 size={15}/> Generate {row.candidates.length?'new candidate':'this frame'}</button>
+              </div>
+              <details className="soft-details frame-drawer">
+                <summary><span>Versions &amp; tools</span><span className="chip">{Math.max(row.candidateCount,candidates.length)} saved</span></summary>
+                {row.referenceOutdated&&<p className="warn-text">Approve a current identity reference. Older artwork remains in history.</p>}
+                {candidates.length?<div className="frame-version-grid" role="group" aria-label="Saved frame versions">
+                  {candidates.map((c,i)=><div key={c.id} className={'frame-version-card'+(c.id===row.binding?.original_id?' is-current':'')}>
+                    <button type="button" className={'frame-version'+(row.alpha?' checker':'')} aria-label={`View saved image ${i+1} of ${name} frame ${use.frame+1}`} onClick={()=>setViewing(row.fingerprint+':'+c.id)}>
+                      <img loading="lazy" src={media(c.prepared?.asset_id??c.id)} alt=""/><span className="frame-zoom"><Maximize2 size={13} aria-hidden="true"/></span>
+                    </button>
+                    <div className="frame-version-copy">
+                      <strong>{versionStatus(row,c)}</strong>
+                      {c.meta&&<><small>{c.meta.checkpoint??modelLabel(c.model)}{c.meta.method?' · '+c.meta.method:''}</small>{Number.isInteger(c.meta.seed)&&<small>Seed {c.meta.seed}</small>}{c.meta.reference?.asset&&<small>Reference: {c.meta.reference.asset}</small>}{c.meta.flags?.map((f,i)=><small className="warn-text" key={i}>{f}</small>)}</>}
+                      {c.outdated?<small className="warn-text">Kept for comparison only.</small>:c.prepared?
+                        c.id===row.binding?.original_id?<small>Currently used in the shot.</small>:<button type="button" disabled={busy} onClick={()=>void act('Approving frame version','/approve-frames',{fingerprint:row.fingerprint,candidateId:c.id})}>Use this version</button>:
+                        <><button type="button" disabled={busy} onClick={()=>void act('Preparing selected frame','/prepare',{fingerprint:row.fingerprint,candidateId:c.id})}>Prepare this candidate</button>
+                          {row.alpha&&<button type="button" disabled={busy} onClick={()=>void act('Segmenting selected frame','/prepare',{fingerprint:row.fingerprint,candidateId:c.id,segment:true})}>Remove complex background (local model)</button>}</>}
+                    </div>
+                  </div>)}
+                </div>:<p className="muted">No versions loaded. New artwork will appear here.</p>}
+                {(candidates.length<row.candidateCount||row.fingerprint!==row.baseFingerprint)&&(!older||older.next!==null)&&<button type="button" disabled={busy} onClick={()=>void moreVersions(row)}>Load earlier artwork versions</button>}
+                <details className="frame-advanced">
+                  <summary>Prompt, import &amp; model</summary>
+                  <div className="frame-prompt"><strong>Positive prompt</strong><p>{row.prompt}</p><strong>Negative prompt</strong><p>{row.negative||'None'}</p></div>
+                  <ImagePromptInspector base={base} scope={{...use,...(model?{model}:{}),...(frameModels[row.fingerprint]?{models:{[row.fingerprint]:frameModels[row.fingerprint]}}:{})}} assets={assets.filter(a=>!!a.scene_id&&sceneIds.has(a.scene_id)&&['image/png','image/jpeg','image/webp'].includes(a.mime))} references={sheet.references} busy={busy} onGenerate={options=>generate({...use,...options},1,!!row.candidates.length)}/>
               <label>Import prepared PNG<input type="file" accept="image/png,.png" disabled={busy||!!upload} onChange={async e=>{
                 const file=e.target.files?.[0];if(!file)return;
                 setWork('Importing prepared frame');setError('');
@@ -305,7 +504,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
                 catch(e){setError((e as Error).message);}
                 finally{setUpload(null);setWork('');}
               }}/></label>
-              {tab==='Generate Artwork'&&row.role==='character'&&<details><summary>Generate with a pose guide</summary>
+              {row.role==='character'&&<details><summary>Generate with a pose guide</summary>
                 <form className="form" onSubmit={e=>{
                   e.preventDefault();const data=new FormData(e.currentTarget);
                   generate({...use,poseAssetId:String(data.get('pose')),poseDetect:data.get('detect')==='on',poseStrength:Number(data.get('strength'))},1,!!row.candidates.length);
@@ -319,11 +518,14 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
                   <button disabled={busy}>Generate pose-guided candidate</button>
                 </form>
               </details>}
-              <button type="button" disabled={busy} onClick={()=>generate({...use,frame:use.frame},1,!!row.candidates.length)}>Generate {row.candidates.length?'new candidate':'this frame'}</button>
+              <label className="frame-pick">Model for this frame<select aria-label={`Model for ${name} frame ${use.frame+1}`} value={frameModels[row.fingerprint]??''} onChange={e=>setFrameModel(row.fingerprint,e.target.value)}>
+                <option value="">Same as above</option><option value="sdxl">Stable Diffusion XL</option><option value="animagine">Animagine XL</option></select></label>
               {Number.isInteger(row.candidates[0]?.meta?.seed)&&<button type="button" disabled={busy} onClick={()=>generate({...use,frame:use.frame,seed:row.candidates[0]?.meta?.seed},1,true)}>Reuse previous seed</button>}
-            </details>;
-          })}</div>
-        </details>}
+                </details>
+              </details>
+            </article>;
+          })}</div></div>
+        </details>
       </>}
       {!reviewOnly&&view==='Animation'&&tab==='Generate Motion'&&<>
         <p>Motion is assembled from approved frames and the saved timing. Prepare local speech and other timed audio before previewing.</p>
@@ -375,6 +577,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
             {attachment&&<button type="button" disabled={busy} onClick={()=>void act('Removing layer attachment','/attach-layer',{sequenceId:sequence,parent:''})}>Detach</button>}
           </form>
         </details>}
+        <p className="muted">Frame timing follows your shot plan. Frame interpolation is not available.</p>
         <button type="button" disabled={busy||!displayAudio.some(a=>!a.hasAudio)} onClick={()=>void act('Preparing timed audio','/audio',scope)}>Prepare timed audio</button>
         {!!displayAudio.length&&<details><summary>Audio sources</summary>{displayAudio.map(a=>{
           const planShot=sheet.shots.find(q=>q.id===a.shotId);
@@ -386,14 +589,16 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
               <audio controls preload="none" src={media(v.assetId)} aria-label={a.title+' earlier recording'}/>
               {v.compatible&&v.id&&<button type="button" disabled={busy} onClick={()=>void act('Restoring previous recording','/audio-restore',{sequenceId:a.id,versionId:v.id})}>Restore recording</button>}
             </div>)}</details>}
-            {a.kind==='dialogue'&&a.language==='English'&&<label>Local voice for this character<select disabled={busy} value={a.voice} onChange={e=>void act('Saving character voice','/voice',{sequenceId:a.id,voice:e.target.value})}>
-              {['slt','kal','awb','rms'].map(name=><option key={name} value={'cmu_us_'+name}>Flite {name.toUpperCase()} (English, must be installed)</option>)}
+            {['dialogue','narration'].includes(a.kind)&&a.language==='English'&&<label>{a.kind==='narration'?'Project narration voice':'Voice for this character'}<select disabled={busy} value={a.voice} onChange={e=>void act('Saving local voice','/voice',{sequenceId:a.id,voice:e.target.value})}>
+              {!sheet.voiceOptions?.some(v=>v.id===a.voice)&&<option value={a.voice}>Saved voice (not currently available)</option>}
+              {sheet.voiceOptions?.map(v=><option key={v.id} value={v.id}>{v.label}</option>)}
             </select></label>}
             {['dialogue','narration'].includes(a.kind)&&<div className="inline">
               <small>{a.engine? a.language+' · '+a.engine+' local speech': 'No local '+a.language+' voice configured. Import a recording.'}</small>
+              {a.engine==='macOS system voice'&&<small>Local speech without phoneme timing. Captions use the measured audio duration.</small>}
               {a.engine&&a.hasAudio&&<button type="button" disabled={busy} onClick={()=>{
-                if(window.confirm('Replace this cue with locally synthesized speech? The original recording is kept.'))
-                  void act('Regenerating local speech','/audio',{sequenceId:a.id,replaceSpeech:true});
+                setAsking({title:'Replace this cue with new local speech?',confirm:'Replace speech',lines:['The speech is made on this computer. No AI tokens are used.','The original recording is kept.'],
+                  run:()=>void act('Regenerating local speech','/audio',{sequenceId:a.id,replaceSpeech:true})});
               }}>Regenerate this cue</button>}
             </div>}
             <form className="form" onSubmit={e=>{
@@ -430,9 +635,22 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
           sceneId:scene||undefined,shotId:shot||undefined,expectedVersions:preview?.reviewVersions??
             Object.fromEntries(scopeReady.flatMap(s=>s.ready&&s.fingerprint?[[s.id,s.fingerprint]]:[])),
         })}>{shot?'Approve selected shot':scene?'Approve selected scene':'Approve all ready shots'}</button>}
-        <ol className="art-links">{scopeReady.map(q=><li key={q.id}>{scopedShots.find(s=>s.id===q.id)?.title} · {q.approved?'Approved':q.ready?'Ready to review':q.reason}</li>)}</ol>
+        <ol className="seq-shots">{scopeReady.map(q=><li key={q.id}><strong>{scopedShots.find(s=>s.id===q.id)?.title}</strong> · <span className={'vi-pill '+(q.approved?'approved':q.ready?'locked':'')}>{q.approved?'Approved':q.ready?'Ready to review':q.reason}</span></li>)}</ol>
       </>}
     </>}
     {!sheet&&error&&<div className="form"><p role="alert" className="error">{error}</p><button type="button" disabled={!!work||!online} onClick={async()=>{setWork('Refreshing production plan');try{await reload();setError('');}catch(e){setError((e as Error).message);}finally{setWork('');}}}>Reload production plan</button>{work&&<Progress label={work}/>}</div>}
+    {viewing&&(()=>{
+      if(viewing.startsWith('gallery:')){
+        const frames=shownAssets.map(({candidate:c,key,name,use,row})=>({key,src:media(c.prepared?.asset_id??c.id),title:`${name} · frame ${use.frame+1}`,note:versionStatus(row,c),alpha:c.alpha}));
+        return <FrameViewer frames={frames} at={viewing} change={setViewing}/>;
+      }
+      const [fingerprint,version]=viewing.split(':');
+      const row=rows.find(r=>r.fingerprint===fingerprint),picture=pictures.find(p=>p.key===fingerprint);
+      const versions=version&&row?frameVersions(row,history[row.fingerprint]?.items).map((c,i)=>({
+        key:fingerprint+':'+c.id,src:media(c.prepared?.asset_id??c.id),title:(picture?.title??'Frame')+' · saved image '+(i+1),note:versionStatus(row,c),alpha:row.alpha,
+      })):pictures;
+      return <FrameViewer frames={versions} at={viewing} change={setViewing}/>;
+    })()}
+    {asking&&<ComputeConfirmDialog title={asking.title} lines={asking.lines} confirm={asking.confirm} onCancel={()=>setAsking(null)} onConfirm={()=>{const run=asking.run;setAsking(null);run();}}/>}
   </section>;
 }

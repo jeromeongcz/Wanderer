@@ -1,7 +1,8 @@
 import {useState} from 'react';
 import {request} from './api.ts';
+import {ComputeConfirmDialog,localImageEstimate,localImageUsage,localImageWork} from './ai-confirm.tsx';
 import {Progress} from './progress.tsx';
-import type {Asset,ImageGenRequirement} from '../shared/model.ts';
+import type {Asset,BatchPlan,ImageGenRequirement} from '../shared/model.ts';
 export type CompiledImage={positive:string;negative:string;seed:number;width:number;height:number;checkpoint:string;method:string;denoise:number;reference:{asset:string;libraryId?:string;weight?:number;styleReference?:{asset:string;libraryId?:string;weight:number}}|null;source:{asset:string;mask?:string}|null;warnings:string[];routing:string;effectiveSettings?:{style:string;quality:string;poseGuidance:string;seedMode:string;frameContinuity:boolean;identityConsistency:boolean|null;inspection:string;retries:number};steps:number;cfg:number;sampler:string;scheduler:string};
 type InspectorProps={base:string;scope:Record<string,unknown>;assets:Asset[];references:ImageGenRequirement[];busy:boolean;onGenerate:(options:Record<string,unknown>)=>void};
 export function ImagePromptInspector(props:InspectorProps){
@@ -36,27 +37,72 @@ function ScopedImageInspector({base,scope,assets,references,busy,onGenerate}:Ins
     <label>Source image for small changes or inpainting<select value={String(options.sourceId??'')} onChange={e=>field('sourceId',e.target.value)}><option value="">Automatic accepted preceding frame</option>{assets.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
     <label>Correction mask (PNG, transparent pixels mark region)<select value={String(options.maskId??'')} onChange={e=>field('maskId',e.target.value)}><option value="">No regional correction</option>{assets.filter(a=>a.mime==='image/png').map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
     <label>Denoise<input type="number" min={.01} max={1} step={.01} value={Number(options.denoise??item.denoise)} onChange={e=>field('denoise',Number(e.target.value))}/></label>
-    <button type="button" disabled={!current} onClick={()=>{setCurrent(false);onGenerate({...options,seed:item.seed});}}>Generate corrected candidate</button>
+    <button type="button" disabled={!current} onClick={()=>onGenerate({...options,seed:item.seed})}>Generate corrected candidate</button>
     <small>Re-inspect after changing settings to check the final method and capabilities. Approved artwork and older versions are retained.</small>
   </fieldset>}
   {error&&<p role="alert" className="error">{error}</p>}
  </details>;
 }
-export function ReferenceWorkspace({projectId,rows,focusIds=[],results,onChange,busy}:{projectId:string;rows:ImageGenRequirement[];focusIds?:string[];results:{id:string;requirement_id?:string|null;meta:{seed:number;label:string;flags:string[]}}[];onChange:()=>Promise<void>;busy:boolean}){
- const [work,setWork]=useState(''),[error,setError]=useState('');
- async function act(name:string,path:string,body:unknown){setWork(name);setError('');try{await request(path,body);await onChange();}catch(e){setError((e as Error).message);}finally{setWork('');}}
- return <div className="form"><p>Approved identity references guide artwork. Generate missing references before scene frames, then review and approve each candidate.</p>
-  <button type="button" disabled={busy||!!work} onClick={()=>void act('Finding required references','/projects/'+projectId+'/asset-list/sync',{})}>Find required references</button>
-  <div className="sequence-gallery">{rows.filter(r=>!focusIds.length||focusIds.includes(r.id)).map(r=>{const owner=rows.find(x=>x.id===r.identity_source);const current=owner??r;return <details key={r.id}><summary>{r.name} · {r.referenceStale?'Outdated reference':r.identity_source?'Shared identity':r.chosen_asset_id?'Approved':'Needs reference'}</summary>
-    <p>{r.description}</p>{r.referenceStale&&<p className="warn-text">The approved image may no longer match this identity. Generate a new reference or explicitly reapprove a compatible version.</p>}{owner&&<p>Uses {owner.name}’s reference. Approve or restore the reference on {owner.name}.</p>}
-    {current.chosen_asset_id&&<img loading="lazy" src={'/api/assets/'+current.chosen_asset_id} alt={current.name+' approved reference'}/>}
-
-    <label>Share physical identity with<select disabled={busy||!!work} value={r.identity_source??''} onChange={e=>void act('Saving shared identity','/asset-list/'+r.id+'/update',{identitySource:e.target.value||null})}><option value="">Own identity</option>{rows.filter(x=>x.id!==r.id&&x.kind===r.kind&&!x.identity_source).map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
-    <button type="button" disabled={busy||!!work} onClick={()=>void act('Generating reference','/projects/'+projectId+'/imagegen/batch',{scope:'selected',requirementIds:[r.identity_source??r.id]})}>Generate reference candidate</button>
-    {results.filter(c=>c.requirement_id===r.id).map(c=><div key={c.id} className="form"><img loading="lazy" src={'/api/assets/'+c.id} alt={r.name+' reference'}/><small>{c.meta.label} · seed {c.meta.seed}</small>
-      {c.meta.flags?.map((f,i)=><small key={i}>{f}</small>)}<button type="button" disabled={busy||!!work||!!r.identity_source||r.chosen_asset_id===c.id&&!r.referenceStale} onClick={()=>void act('Approving reference','/asset-list/'+r.id+'/approve',{resultId:c.id})}>Approve this reference</button></div>)}
-    {!!r.versions?.length&&<details><summary>Reference version history</summary>{r.versions.map(v=><div key={v.version}><small>v{v.version} · seed {v.metadata.seed}</small><button type="button" disabled={busy||!!work||!!r.identity_source||r.chosen_asset_id===v.asset_id&&!r.referenceStale} onClick={()=>void act('Restoring approved reference','/asset-list/'+r.id+'/approve',{resultId:v.asset_id,confirmCurrentIdentity:r.referenceStale===true})}>{r.referenceStale?'Confirm this version matches the current identity':'Restore this reference'}</button></div>)}</details>}
-  </details>;})}</div>
+export function ReferenceWorkspace({projectId,rows,focusIds=[],results,onChange,busy}:{projectId:string;rows:ImageGenRequirement[];focusIds?:string[];results:{id:string;requirement_id?:string|null;meta:{seed:number;label:string;flags:string[];alpha?:boolean;matteMethod?:string;identityRevision?:string;inspection?:{blocking?:string[]}}}[];onChange:()=>Promise<void>;busy:boolean}){
+ const [work,setWork]=useState(''),[error,setError]=useState(''),[savedCutout,setSavedCutout]=useState('');
+ async function act(name:string,path:string,body:unknown){setWork(name);setError('');setSavedCutout('');try{const result=await request<{id?:string}>(path,body);await onChange();if(path.endsWith('/refine-cutout')&&result.id)setSavedCutout(result.id);}catch(e){setError((e as Error).message);}finally{setWork('');}}
+ const [asking,setAsking]=useState<{name:string;body:{scope:string;requirementIds:string[]};plan:BatchPlan}|null>(null);
+ async function planReference(r:ImageGenRequirement){
+   const body={scope:'selected',requirementIds:[r.id]};
+   setWork('Estimating reference generation');setError('');
+   try{const plan=await request<BatchPlan>('/projects/'+projectId+'/imagegen/plan',body);setAsking({name:r.name,body,plan});}
+   catch(e){setError((e as Error).message);}finally{setWork('');}
+ }
+ const visible=rows.filter(r=>!focusIds.length||focusIds.includes(r.id));
+ const media=(id:string)=>'/api/assets/'+encodeURIComponent(id);
+ const labels={background:'Environment',character:'Character',object:'Object'};
+ return <section className="reference-workspace form" aria-label="Reference review">
+  <div className="reference-workspace-intro">
+    <div><h3>Identity references</h3><p>1. Create or choose an image. 2. Approve it. 3. Generate scene artwork.</p></div>
+    <button type="button" disabled={busy||!!work} onClick={()=>void act('Finding required references','/projects/'+projectId+'/asset-list/sync',{})}>Refresh reference list</button>
+  </div>
   {work&&<Progress label={work}/>} {error&&<p className="error" role="alert">{error}</p>}
- </div>;
+  {!visible.length&&<p className="muted">No references are listed yet. Refresh the list to find the identities in your plan.</p>}
+  <div className="reference-review-grid">{visible.map(r=>{
+    const owner=rows.find(x=>x.id===r.identity_source),current=owner??r;
+    const variants=results.filter(c=>c.requirement_id===current.id);
+    const pending=variants.filter(c=>c.id!==current.chosen_asset_id&&!c.meta.inspection?.blocking?.length&&
+      (c.meta.identityRevision?c.meta.identityRevision===current.identityRevision:!current.referenceStale));
+    const earlier=variants.filter(c=>c.id!==current.chosen_asset_id&&!pending.some(p=>p.id===c.id));
+    const ready=!!current.chosen_asset_id&&!r.referenceStale;
+    const stage=ready?'Approved and reusable':pending.length?'Ready to review':r.referenceStale?'Outdated reference':'Needs an image';
+    const candidateCard=(c:(typeof results)[number],canApprove:boolean)=><div className="reference-candidate" key={c.id}>
+      <img loading="lazy" src={media(c.id)} alt={r.name+' reference candidate'} className={c.meta.alpha?'reference-alpha-preview':undefined}/>
+      <small>{c.meta.matteMethod==='mac-subject-v1'?'Refined cutout':'Candidate'} · seed {c.meta.seed}</small>
+      {savedCutout===c.id&&<p role="status">Refined cutout ready. Approval has not changed.</p>}
+      {c.meta.flags?.map((flag,i)=><small key={i}>{flag}</small>)}
+      <div className="inline">
+        {canApprove&&!owner&&<button className="primary" type="button" disabled={busy||!!work} onClick={()=>void act('Approving reference','/asset-list/'+r.id+'/approve',{resultId:c.id})}>Approve this reference</button>}
+        {r.kind!=='background'&&!owner&&c.meta.matteMethod!=='mac-subject-v1'&&<button type="button" disabled={busy||!!work} onClick={()=>void act('Refining cutout on your Mac','/imagegen/results/'+c.id+'/refine-cutout',{})}>Refine cutout</button>}
+      </div>
+    </div>;
+    return <article className="reference-review-card" key={r.id}>
+      <header><div><small>{labels[r.kind]}</small><h4>{r.name}</h4></div><span className={'pill '+(ready?'good':'neutral')}>{stage}</span></header>
+      <p>{owner?'Shares '+owner.name+'’s reference. Changes are approved on '+owner.name+'’s card.':ready?'This approved image can be reused wherever this identity appears.':pending.length?'Review the candidate below, then approve the version you want to use.':r.referenceStale?'The plan’s appearance changed. Keep the old image in history and choose a current reference.':'Create a reference candidate before generating artwork that uses this identity.'}</p>
+      {current.chosen_asset_id&&<details open={ready&&!pending.length}><summary>{ready?'Approved reference':'Earlier approved reference'}</summary>
+        <img loading="lazy" className="reference-alpha-preview" src={media(current.chosen_asset_id)} alt={current.name+' approved reference'}/>
+        {r.chosen_asset_id&&!owner&&r.kind!=='background'&&<button type="button" disabled={busy||!!work} onClick={()=>void act('Refining cutout on your Mac','/imagegen/results/'+r.chosen_asset_id+'/refine-cutout',{})}>Refine approved image’s cutout</button>}
+      </details>}
+      {!owner&&<div className="inline"><button type="button" className={!ready&&!pending.length?'primary':undefined} disabled={busy||!!work} onClick={()=>void planReference(r)}>{pending.length||ready?'Generate another reference':'Generate reference candidate'}</button></div>}
+      {!!pending.length&&<div className="reference-candidate-list">
+        {pending.slice(0,1).map(c=>candidateCard(c,true))}
+        {pending.length>1&&<details><summary>More candidates ({pending.length-1})</summary>{pending.slice(1).map(c=>candidateCard(c,true))}</details>}
+      </div>}
+      <details className="soft-details"><summary>Identity settings and history</summary>
+        {r.description&&<p>{r.description}</p>}
+        <label>Share physical identity with<select disabled={busy||!!work} value={r.identity_source??''} onChange={e=>void act('Saving shared identity','/asset-list/'+r.id+'/update',{identitySource:e.target.value||null})}><option value="">Own identity</option>{rows.filter(x=>x.id!==r.id&&x.kind===r.kind&&!x.identity_source).map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
+        {!!earlier.length&&<details><summary>Older or invalid candidates ({earlier.length})</summary>{earlier.map(c=>candidateCard(c,false))}</details>}
+        {!!r.versions?.length&&<details><summary>Reference version history</summary>{r.versions.map(v=><div key={v.version}><small>v{v.version} · seed {v.metadata.seed}</small><button type="button" disabled={busy||!!work||!!owner||r.chosen_asset_id===v.asset_id&&!r.referenceStale} onClick={()=>void act('Restoring approved reference','/asset-list/'+r.id+'/approve',{resultId:v.asset_id,confirmCurrentIdentity:r.referenceStale===true})}>{r.referenceStale?'Confirm this version matches the current identity':'Restore this reference'}</button></div>)}</details>}
+      </details>
+    </article>;
+  })}</div>
+  {asking&&<ComputeConfirmDialog title={`Generate a reference for ${asking.name}?`} confirm="Confirm generation"
+    lines={['One reference image. Existing drafts and approved references are kept.',localImageEstimate(asking.plan.images,asking.plan.estimateSeconds),localImageUsage,localImageWork]}
+    onCancel={()=>setAsking(null)} onConfirm={()=>{const body=asking.body;setAsking(null);void act('Generating reference','/projects/'+projectId+'/imagegen/batch',{...body,confirm:true});}}/>}
+ </section>;
 }

@@ -460,8 +460,8 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       const body=await jsonBody(req,16_000);
       return reply(res,200,match[2]==='update'?requirements.update(match[1],body):match[2]==='delete'?requirements.remove(match[1]):match[2]==='adopt'?requirements.adopt(match[1],body):await requirements.approve(match[1],body));
     }
-    match=idRoute('imagegen/results','/(use|unuse|discard|remove-background)').exec(p);
-    if(method==='POST'&&match)return reply(res,200,match[2]==='use'?imagegen.use(match[1]):match[2]==='unuse'?imagegen.unuse(match[1]):match[2]==='discard'?imagegen.discard(match[1]):await imagegen.removeBackground(match[1]));
+    match=idRoute('imagegen/results','/(use|unuse|discard|remove-background|refine-cutout)').exec(p);
+    if(method==='POST'&&match)return reply(res,200,match[2]==='use'?imagegen.use(match[1]):match[2]==='unuse'?imagegen.unuse(match[1]):match[2]==='discard'?imagegen.discard(match[1]):await imagegen.removeBackground(match[1],{refine:match[2]==='refine-cutout'}));
     match=idRoute('jobs','/image-retry').exec(p);
     if(method==='POST'&&match)return reply(res,202,await imagegen.retryJob(match[1]));
     match=idRoute('jobs','/sequence-retry').exec(p);

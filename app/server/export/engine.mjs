@@ -2,6 +2,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { mkdir,mkdtemp,readdir,rename,rm,stat,writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { CreativeError } from '../creative/providers.mjs';
+import {defaultExport} from '../../shared/export.ts';
 import { motionDefault } from '../../shared/motion.ts';
 import { renderNative } from './native.mjs';
 
@@ -102,8 +103,22 @@ export async function createExporter({store,dir,media,publish,motion,sound,creat
     const row=get(`SELECT j.id,j.project_id,p.manifest,p.timeline_version FROM export_jobs j JOIN export_plans p ON p.job_id=j.id
       WHERE j.state='queued' ORDER BY p.priority DESC,j.created,j.rowid LIMIT 1`);
     if(!row)return;
-    const job=row.id,manifest=parse(row.manifest),timelineVersion=row.timeline_version;
-    if(manifest.sequenceVersion&&manifest.sequenceVersion!==sequences?.exportVersion(row.project_id,manifest.options.sceneId)){
+    const job=row.id,timelineVersion=row.timeline_version;
+    let manifest,currentVersion;
+    try{
+      manifest=parse(row.manifest);
+      optionsInput(manifest?.options);
+      if(!Array.isArray(manifest.scenes)||!manifest.scenes.length)throw err(409,'Saved export has no scenes.');
+      if(manifest.sequenceVersion)currentVersion=sequences?.exportVersion(row.project_id,manifest.options.sceneId);
+    }catch{
+      const detail='This saved export or its production plan could not be read. Start a new export from the project. Other jobs are not affected.';
+      tx(()=>{
+        run("UPDATE export_jobs SET state='failed',stage='Unreadable saved export',detail=?,updated=? WHERE id=?",detail,Date.now(),job);
+        note(job,'Unreadable saved export',detail);
+      });
+      publish();queueMicrotask(kick);return;
+    }
+    if(manifest.sequenceVersion&&manifest.sequenceVersion!==currentVersion){
       const detail='Sequence approvals changed before this render started. Review the affected shots and start a new export.';
       tx(()=>{
         run("UPDATE export_jobs SET state='failed',stage='Outdated sequence export',detail=?,updated=? WHERE id=?",detail,Date.now(),job);
@@ -165,7 +180,9 @@ export async function createExporter({store,dir,media,publish,motion,sound,creat
     if(!row||!plan)throw err(404,'Saved native job not found.');
     if(action==='retry'){
       if(!['failed','interrupted','cancelled'].includes(row.state))throw err(409,'Only unsuccessful exports can be retried.');
-      const saved=parse(plan.manifest);
+      let saved;
+      try{saved=parse(plan.manifest);optionsInput(saved?.options);if(!Array.isArray(saved.scenes)||!saved.scenes.length)throw Error();}
+      catch{throw err(409,'The saved export cannot be retried. Start a new export from the project.');}
       if(saved.scenes.some(s=>s.sequence)){
         const now=snapshot(row.project_id,parse(row.options));
         if(JSON.stringify(now)!==JSON.stringify(saved))throw err(409,'The approved sequence versions changed. Start a new export.');
@@ -187,10 +204,17 @@ export async function createExporter({store,dir,media,publish,motion,sound,creat
     const items=all(`SELECT j.*,p.priority,p.parent_id,(p.job_id IS NOT NULL) AS saved_plan
       FROM export_jobs j LEFT JOIN export_plans p ON p.job_id=j.id ORDER BY j.created DESC,j.rowid DESC LIMIT 150`)
       .map(j=>{
-        const options=parse(j.options),result=parse(j.result);
-        const sequenceProject=sequences?.has(j.project_id);
-        const sequenceStale=!!(result&&(sequenceProject||result.sequenceVersion)&&
-          (!sequenceProject||!result.sequenceVersion||result.sequenceVersion!==sequences.exportVersion(j.project_id,options.sceneId)));
+        let options=defaultExport,result=null,metadataReadable=true;
+        try{options=optionsInput(parse(j.options));result=parse(j.result);}
+        catch{metadataReadable=false;}
+        if(!metadataReadable)return {...j,options,result:null,sequenceStale:true,
+          detail:'Saved export settings are unreadable. Start a new export from the project.'};
+        let sequenceStale=false;
+        if(result)try{
+          const sequenceProject=sequences?.has(j.project_id);
+          sequenceStale=!!((sequenceProject||result.sequenceVersion)&&
+            (!sequenceProject||!result.sequenceVersion||result.sequenceVersion!==sequences.exportVersion(j.project_id,options.sceneId)));
+        }catch{sequenceStale=true;}
         return {...j,options,result,sequenceStale};
       });
     return {
