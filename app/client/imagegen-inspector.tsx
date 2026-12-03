@@ -2,34 +2,43 @@ import {useState} from 'react';
 import {request} from './api.ts';
 import {Progress} from './progress.tsx';
 import type {Asset,ImageGenRequirement} from '../shared/model.ts';
-export type CompiledImage={positive:string;negative:string;seed:number;width:number;height:number;checkpoint:string;method:string;denoise:number;reference:{asset:string;libraryId?:string}|null;source:{asset:string;mask?:string}|null;warnings:string[];routing:string;effectiveSettings?:{style:string;quality:string;poseGuidance:string;seedMode:string;frameContinuity:boolean;identityConsistency:boolean|null;inspection:string;retries:number};steps:number;cfg:number;sampler:string;scheduler:string};
-export function ImagePromptInspector({base,scope,assets,references,busy,onGenerate}:{base:string;scope:Record<string,unknown>;assets:Asset[];references:ImageGenRequirement[];busy:boolean;onGenerate:(options:Record<string,unknown>)=>void}){
- const [item,setItem]=useState<CompiledImage|null>(null),[options,setOptions]=useState<Record<string,unknown>>({}),[work,setWork]=useState(false),[error,setError]=useState('');
- async function inspect(){setWork(true);setError('');try{const result=await request<{items:CompiledImage[]}>(base+'/inspect-generation',{...scope,...options});setItem(result.items[0]??null);}catch(e){setError((e as Error).message);}finally{setWork(false);}}
- const field=(key:string,value:unknown)=>setOptions(v=>{
-   const next={...v,[key]:value};if(value==='')delete next[key];return next;
- });
+export type CompiledImage={positive:string;negative:string;seed:number;width:number;height:number;checkpoint:string;method:string;denoise:number;reference:{asset:string;libraryId?:string;weight?:number;styleReference?:{asset:string;libraryId?:string;weight:number}}|null;source:{asset:string;mask?:string}|null;warnings:string[];routing:string;effectiveSettings?:{style:string;quality:string;poseGuidance:string;seedMode:string;frameContinuity:boolean;identityConsistency:boolean|null;inspection:string;retries:number};steps:number;cfg:number;sampler:string;scheduler:string};
+type InspectorProps={base:string;scope:Record<string,unknown>;assets:Asset[];references:ImageGenRequirement[];busy:boolean;onGenerate:(options:Record<string,unknown>)=>void};
+export function ImagePromptInspector(props:InspectorProps){
+ return <ScopedImageInspector key={props.base+':'+JSON.stringify(props.scope)} {...props}/>;
+}
+function ScopedImageInspector({base,scope,assets,references,busy,onGenerate}:InspectorProps){
+ const [item,setItem]=useState<CompiledImage|null>(null),[options,setOptions]=useState<Record<string,unknown>>({}),[work,setWork]=useState(false),[error,setError]=useState(''),[current,setCurrent]=useState(false);
+ async function inspect(){setWork(true);setCurrent(false);setError('');try{const result=await request<{items:CompiledImage[]}>(base+'/inspect-generation',{...scope,...options});const candidate=result.items[0];if(!candidate||result.items.length!==1)throw new Error('Select exactly one frame to inspect.');setItem(candidate);setCurrent(true);}catch(e){setError((e as Error).message);}finally{setWork(false);}}
+ const field=(key:string,value:unknown)=>{
+   setCurrent(false);
+   setOptions(v=>{const next={...v,[key]:value};if(value==='')delete next[key];return next;});
+ };
+ const assetName=(id:string)=>assets.find(a=>a.id===id)?.name??id;
+ const refName=(ref:{asset:string;libraryId?:string;weight?:number}|null|undefined)=>ref?
+   (references.find(r=>r.library_id===ref.libraryId)?.name??assetName(ref.asset))+(ref.weight===undefined?'':' (weight '+ref.weight+')'):'none';
  return <details className="form"><summary>Prompt inspector and targeted correction</summary>
   <button type="button" disabled={busy||work} onClick={()=>void inspect()}>Inspect final generation request</button>
   {work&&<Progress label="Compiling and checking installed capabilities"/>}
-  {item&&<div className="form">
+  {item&&<fieldset className="form" disabled={busy||work}>
     <p>{item.checkpoint} · {item.method} · {item.width}×{item.height} · {item.steps} steps · CFG {item.cfg} · {item.sampler} / {item.scheduler}</p>
-    <small>{item.routing}. Reference: {item.reference?.asset??'none'}. Source: {item.source?.asset??'none'}. Compiler uses no AI calls.</small>
-    {item.effectiveSettings&&<small>{item.effectiveSettings.style} · {item.effectiveSettings.quality} quality · {item.effectiveSettings.seedMode} seed · pose guidance {item.effectiveSettings.poseGuidance} · frame continuity {item.effectiveSettings.frameContinuity?'on':'off'} · {item.effectiveSettings.inspection} inspection · {item.effectiveSettings.retries} allowed retries</small>}
+    <small>{item.routing}. Seed: {item.seed}. Denoise: {item.denoise}. Identity reference: {refName(item.reference)}. Style reference: {refName(item.reference?.styleReference)}. Source: {item.source?assetName(item.source.asset):'none'}. Compiler uses no AI calls.</small>
+    {!current&&<p role="status">Settings changed or inspection failed. Inspect again before generating.</p>}
+    {item.effectiveSettings&&<small>{item.effectiveSettings.style} · {item.effectiveSettings.quality} quality · {item.effectiveSettings.seedMode} seed · pose guidance {item.effectiveSettings.poseGuidance} · frame continuity {item.effectiveSettings.frameContinuity?'on':'off'} · identity consistency {item.effectiveSettings.identityConsistency===null?'not applicable':item.effectiveSettings.identityConsistency?'on':'off'} · {item.effectiveSettings.inspection} inspection · {item.effectiveSettings.retries} allowed retries</small>}
     {item.warnings.map((w,i)=><small className="warn-text" key={i}>{w}</small>)}
     <label>Positive prompt<textarea rows={4} maxLength={4000} value={String(options.positive??item.positive)} onChange={e=>field('positive',e.target.value)}/></label>
     <label>Negative prompt<textarea rows={3} maxLength={4000} value={String(options.negative??item.negative)} onChange={e=>field('negative',e.target.value)}/></label>
-    <label>Checkpoint override<input value={String(options.checkpoint??item.checkpoint)} onChange={e=>field('checkpoint',e.target.value)}/></label>
+    <label>Checkpoint override<input placeholder={item.checkpoint+' (automatic)'} value={String(options.checkpoint??'')} onChange={e=>field('checkpoint',e.target.value)}/></label>
     <label>Seed<input type="number" min={0} max={4294967295} value={Number(options.seed??item.seed)} onChange={e=>field('seed',Number(e.target.value))}/></label>
-    <label>Approved reference<select value={String(options.referenceId??item.reference?.libraryId??'')} onChange={e=>field('referenceId',e.target.value)}><option value="">Automatic</option>{references.filter(r=>r.library_id&&!r.referenceStale).map(r=><option key={r.id} value={r.library_id!}>{r.name}</option>)}</select></label>
+    <label>Approved reference<select value={String(options.referenceId??'')} onChange={e=>field('referenceId',e.target.value)}><option value="">Automatic</option>{references.filter(r=>r.library_id&&!r.referenceStale).map(r=><option key={r.id} value={r.library_id!}>{r.name}</option>)}</select></label>
     <label><input type="checkbox" checked={options.bypassConsistency===true} onChange={e=>field('bypassConsistency',e.target.checked)}/> Allow this frame only without its required identity reference</label>
-    <label>Separate approved style reference<select value={String(options.styleReferenceId??'')} onChange={e=>field('styleReferenceId',e.target.value)}><option value="">None</option>{references.filter(r=>r.library_id).map(r=><option key={r.id} value={r.library_id!}>{r.name}</option>)}</select></label>
+    <label>Separate approved style reference<select value={String(options.styleReferenceId??'')} onChange={e=>field('styleReferenceId',e.target.value)}><option value="">None</option>{references.filter(r=>r.library_id&&!r.referenceStale).map(r=><option key={r.id} value={r.library_id!}>{r.name}</option>)}</select></label>
     <label>Source image for small changes or inpainting<select value={String(options.sourceId??'')} onChange={e=>field('sourceId',e.target.value)}><option value="">Automatic accepted preceding frame</option>{assets.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
     <label>Correction mask (PNG, transparent pixels mark region)<select value={String(options.maskId??'')} onChange={e=>field('maskId',e.target.value)}><option value="">No regional correction</option>{assets.filter(a=>a.mime==='image/png').map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
     <label>Denoise<input type="number" min={.01} max={1} step={.01} value={Number(options.denoise??item.denoise)} onChange={e=>field('denoise',Number(e.target.value))}/></label>
-    <button type="button" disabled={busy||work} onClick={()=>onGenerate({...options,positive:options.positive??item.positive,negative:options.negative??item.negative,checkpoint:options.checkpoint??item.checkpoint,seed:options.seed??item.seed})}>Generate corrected candidate</button>
+    <button type="button" disabled={!current} onClick={()=>{setCurrent(false);onGenerate({...options,seed:item.seed});}}>Generate corrected candidate</button>
     <small>Re-inspect after changing settings to check the final method and capabilities. Approved artwork and older versions are retained.</small>
-  </div>}
+  </fieldset>}
   {error&&<p role="alert" className="error">{error}</p>}
  </details>;
 }

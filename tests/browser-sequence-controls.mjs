@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {chromium} from 'playwright-core';
-import {app} from './helpers/imagegen-fixtures.mjs';
+import {app,mockComfy} from './helpers/imagegen-fixtures.mjs';
 import {sequenceControlFixture} from './helpers/sequence-control-fixture.mjs';
 
 for(const viewport of [{width:1280,height:900},{width:390,height:844}]){
@@ -32,3 +32,33 @@ for(const viewport of [{width:1280,height:900},{width:390,height:844}]){
     }finally{await browser.close();}
   });
 }
+
+test('prompt inspector requires fresh successful inspection after a targeted correction',async t=>{
+  const mock=await mockComfy();t.after(()=>mock.close());
+  const f=await app(t,{mock}),setup=await sequenceControlFixture(f);
+  const browser=await chromium.launch({executablePath:process.env.WANDERER_BROWSER,args:['--no-sandbox','--disable-dev-shm-usage']});
+  try{
+    const page=await browser.newPage({viewport:{width:390,height:844}});
+    await page.goto(f.url()+'/#project='+setup.id,{waitUntil:'domcontentloaded'});
+    const panel=page.getByRole('region',{name:'Automatic sequence production'});
+    await panel.getByRole('button',{name:'Generate Artwork',exact:true}).click();
+    await panel.getByText('Frame details and versions',{exact:true}).click();
+    const summary=panel.getByText('Prompt inspector and targeted correction',{exact:true}).first();
+    await summary.locator('../..').locator(':scope > summary').click();
+    await summary.click();
+    const body=summary.locator('..');
+    const inspect=body.getByRole('button',{name:'Inspect final generation request'});
+    const generate=body.getByRole('button',{name:'Generate corrected candidate'});
+    await inspect.click();await generate.waitFor();
+    assert.equal(await generate.isEnabled(),true);
+    await body.getByLabel('Checkpoint override').fill('missing-checkpoint');
+    assert.equal(await generate.isEnabled(),false);
+    await inspect.click();await body.getByRole('alert').filter({hasText:/not installed/}).waitFor();
+    assert.equal(await generate.isEnabled(),false);
+    await body.getByLabel('Checkpoint override').fill('');
+    await inspect.click();await body.getByRole('alert').waitFor({state:'hidden'});
+    await page.waitForFunction(()=>Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Generate corrected candidate'&&!b.disabled&&!b.closest('fieldset')?.disabled));
+    assert.equal(await generate.isEnabled(),true);
+    assert.equal(mock.state.submissions,0);
+  }finally{await browser.close();}
+});
