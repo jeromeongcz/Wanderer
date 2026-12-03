@@ -107,8 +107,8 @@ function EpisodeEditor({episode,refresh,open}:{episode:Episode;refresh:()=>void;
   </section>;
 }
 
-export function SeriesStudio({shows,projects,library,refresh,openProject,createProject}:{
-  shows:Series[];projects:Project[];library:LibraryEntry[];refresh:()=>void;openProject:(p:Project)=>void;createProject:()=>void;
+export function SeriesStudio({shows,projects,library,refresh,openProject,createProject,canCreateProject}:{
+  shows:Series[];projects:Project[];library:LibraryEntry[];refresh:()=>void;openProject:(p:Project)=>void;createProject:()=>void;canCreateProject:boolean;
 }){
   const [show,setShow]=useState(''),[episode,setEpisode]=useState(''),[tab,setTab]=useState<'bible'|'episodes'>('bible');
   const [title,setTitle]=useState(''),[project,setProject]=useState(''),[season,setSeason]=useState(1),[number,setNumber]=useState(1);
@@ -145,7 +145,7 @@ export function SeriesStudio({shows,projects,library,refresh,openProject,createP
           <label>Original series project<select aria-label="Original series project" required value={project} onChange={e=>setProject(e.target.value)}>
             <option value="">Select project</option>{available.map(p=><option key={p.id} value={p.id}>{p.title}</option>)}
           </select></label>
-          {!available.length&&<button type="button" onClick={createProject}>Create an Original series project</button>}
+          {!available.length&&<button type="button" disabled={!canCreateProject} onClick={createProject}>Create an Original series project</button>}
           <label>Season number<input type="number" min={1} max={99} value={season} required onChange={e=>setSeason(Number(e.target.value))}/></label>
           <label>Episode number<input type="number" min={1} max={999} value={number} required onChange={e=>setNumber(Number(e.target.value))}/></label>
           <button disabled={!!busy||!project}>Link episode</button>

@@ -2,7 +2,7 @@ import {wantsSequences} from '../shared/sequences.ts';
 import {SequenceProduction} from './sequence-production.tsx';
 import { AiConfirmDialog } from './ai-confirm.tsx';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { FormEvent, ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, Bell, Check, ChevronRight, CircleAlert, Clapperboard, Film, Folder, House,
   Cpu, Image, Layers, Menu, Palette, Plus, Settings as Gear, Sparkles, Upload, X } from 'lucide-react';
 import { accepted, request, upload } from './api.ts';
@@ -23,9 +23,10 @@ import { imageEngine } from './job-engine.ts';
 import { PublishKitPanel } from './publish.tsx';
 import { CharacterAnimation, SceneApproval, vtabs } from './visuals.tsx';
 import type { VTab } from './visuals.tsx';
+import { configDefault } from '../shared/creative.ts';
+import type { CreativeConfig } from '../shared/creative.ts';
 import { CreativePlanner } from './creative.tsx';
 import { Settings, useSettings } from './settings.tsx';
-import { ContentTypeGallery } from './content-type-gallery.tsx';
 import { formats, gateMessages, kinds, steps } from '../shared/model.ts';
 import type { Asset, Job, Project, Scene, State } from '../shared/model.ts';
 
@@ -33,6 +34,8 @@ const initial:State={projects:[],scenes:[],assets:[],jobs:[],notices:[],unread:0
 const nav=[['Home',House],['Create Video',Sparkles],['Projects',Folder],['Assets',Image],['Series',Layers],['Settings',Gear]] as const;
 type Page=typeof nav[number][0]|'Workspace';
 type DialogType='jobs'|'notices'|'scene'|'rename'|null;
+const unsavedId='new-video';
+const newVideo:Project={id:unsavedId,title:'',title_custom:0,kind:kinds[0],format:formats[0],premise:'',step:0,updated:0};
 const mediaPath=(asset:Asset)=>'/api/assets/'+asset.id;
 const date=(ms:number)=>new Date(ms).toLocaleString([], {dateStyle:'medium',timeStyle:'short'});
 const pageNames:readonly string[]=nav.map(n=>n[0]);
@@ -40,6 +43,9 @@ const savedView=():{page?:string;setting?:string;scene?:{project:string;id:strin
   try{const v=JSON.parse(localStorage.getItem('wanderer.view')||'null');return v&&typeof v==='object'?v:{};}catch{return {};}
 };
 const projectFromHash=()=>location.hash.startsWith('#project=')?location.hash.slice(9):'';
+const isCreateVideoRoute=()=>location.hash==='#create-video';
+const loadNewVideo=():Project=>{try{const saved=JSON.parse(localStorage.getItem('wanderer.newVideo')||'null');return saved&&typeof saved==='object'?{...newVideo,...saved}:newVideo;}catch{return newVideo;}};
+const loadNewVideoConfig=():CreativeConfig=>{try{const saved=JSON.parse(localStorage.getItem('wanderer.newVideo.config')||'null');return saved&&typeof saved==='object'?{...configDefault,...saved}:configDefault;}catch{return configDefault;}}
 const errorMessage=(e:unknown)=>e instanceof Error?e.message:'Something went wrong.';
 
 function Dropdown({title,close,children,kind}:{title:string;close:()=>void;children:ReactNode;kind?:'jobs'|'notices'}) {
@@ -65,36 +71,25 @@ function Dialog({title,close,children}:{title:string;close:()=>void;children:Rea
   </dialog>;
 }
 
-function ProjectForm({submit,busy,project,planTitle='',usePlanTitle}:{submit:(v:unknown)=>void;busy:boolean;project?:Project;planTitle?:string;usePlanTitle?:()=>void}) {
-  const [title,setTitle]=useState(project?.title??'');
-  useEffect(()=>{if(project)setTitle(project.title);},[project?.title,project?.id]);
-  const following=project?.title_custom===0;
-  const go=(e:FormEvent<HTMLFormElement>)=>{
-    e.preventDefault();
-    const f=new FormData(e.currentTarget);
-    if(!project){submit({title:f.get('title'),format:f.get('format'),kind:f.get('kind'),premise:''});return;}
-    // Only send the title when it was changed, so an untouched plan-named title keeps following the plan.
-    submit({...(title.trim()!==project.title?{title:title.trim()}:{}),format:f.get('format'),kind:f.get('kind')});
+function ProjectTitle({project,busy,save,followPlan}:{project:Project;busy:boolean;save:(title:string)=>void;followPlan:()=>void}) {
+  const following=project.title_custom===0;
+  const [title,setTitle]=useState(following?'':project.title);
+  const changed=title.trim()!==(following?'':project.title);
+  const saveTitle=()=>{
+    if(busy||!changed)return;
+    if(title.trim())save(title.trim());
+    else followPlan();
   };
-  return <form key={project?project.id+':'+project.updated:'new'} className="panel form project-form" onSubmit={go}>
-    <div className="project-form-intro">
-      <span className="eyebrow"><Clapperboard size={16}/> {project?'PROJECT SETUP':'NEW PROJECT'}</span>
-      <h1>{project?'Your video':'Start a new video'}</h1>
-      <p>{project?'Change the title, aspect ratio or content type at any time.':'Name it, choose the shape, then pick what you’re making. Creative Studio opens next.'}</p>
+  return <div className="project-title-field">
+    <label><span>Project title <small>(optional)</small></span>
+      <input maxLength={100} value={title} placeholder={following&&project.title!=='Untitled video'?project.title:'Named from your creative plan'}
+        onChange={e=>setTitle(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing){e.preventDefault();saveTitle();}}}/>
+    </label>
+    <div className="inline">
+      <button type="button" disabled={busy||!changed} onClick={saveTitle}>Save title</button>
+      {!following&&<button type="button" className="text-button" disabled={busy} onClick={followPlan}>Use plan title</button>}
     </div>
-    <div className="project-form-details">
-      <label><span>Project title{!project&&<small> (optional)</small>}</span>
-        {project?<input name="title" maxLength={100} value={title} onChange={e=>setTitle(e.target.value)} required/>
-          :<input name="title" maxLength={100} placeholder="Leave blank to name it from your creative plan"/>}
-        {project&&<small className="title-hint">{following?'Named from your creative plan. Edit it to use your own title.':'Custom title.'}
-          {!following&&planTitle&&<> Plan title: “{planTitle}” <button type="button" className="text-button" disabled={busy} onClick={usePlanTitle}>Use plan title</button></>}</small>}</label>
-      <label>Aspect ratio<select name="format" defaultValue={project?.format}>{formats.map(f=><option key={f}>{f}</option>)}</select></label>
-      <button className="primary" disabled={busy}>{project?<><Check size={17}/> Save changes</>:<><Plus size={17}/> Create project</>}</button>
-    </div>
-    {busy&&<Progress label="Saving project"/>}
-    {project?<ContentTypeGallery value={project.kind}/>
-      :<ContentTypeGallery/>}
-  </form>;
+  </div>;
 }
 
 function Preview({asset,format,trim=0,length}:{asset:Asset|undefined;format:string;trim?:number;length?:number|null}){
@@ -152,10 +147,12 @@ function JobRow({job,scene,project,open,full,cancel,retry,manage}:{job:Job;scene
 
 export function Studio() {
   const [state,setState]=useState(initial);
+  const [newProject,setNewProject]=useState(loadNewVideo);
+  const draftConfig=useState(loadNewVideoConfig);
   const [connected,setConnected]=useState(false);
   const [fetching,setFetching]=useState(true);
-  const [page,setPage]=useState<Page>(()=>{const v=savedView().page;return projectFromHash()?'Workspace':v&&pageNames.includes(v)?v as Page:'Home';});
-  const [selected,setSelected]=useState(projectFromHash);
+  const [page,setPage]=useState<Page>(()=>{const v=savedView().page;const id=projectFromHash();return id&&id!==unsavedId?'Workspace':id===unsavedId||isCreateVideoRoute()?'Workspace':v&&pageNames.includes(v)?v as Page:'Home';});
+  const [selected,setSelected]=useState(()=>{const id=projectFromHash();return id===unsavedId||isCreateVideoRoute()?unsavedId:id;});
   const [selectedScene,setSelectedScene]=useState(()=>{const s=savedView().scene;return s&&s.project===projectFromHash()?s.id:'';});
   const [notes,setNotes]=useState<{project:string;value:string}|null>(null);
   const [creativeRetry,setCreativeRetry]=useState<Job|null>(null);
@@ -199,21 +196,26 @@ export function Studio() {
     return()=>{alive=false;events.close();refresh.current=()=>{};};
   },[]);
   useEffect(()=>{
-    const changed=()=>{const id=projectFromHash();setSelected(id);setSelectedScene('');setPage(id?'Workspace':'Home');};
+    const changed=()=>{const id=projectFromHash();const creating=id===unsavedId||isCreateVideoRoute();setSelected(creating?unsavedId:id);setSelectedScene('');setPage(id&&id!==unsavedId&&!creating?'Workspace':creating?'Workspace':'Home');};
     addEventListener('hashchange',changed);
     return()=>removeEventListener('hashchange',changed);
   },[]);
 
   useEffect(()=>{
-    try{localStorage.setItem('wanderer.view',JSON.stringify({page:page==='Workspace'?savedView().page:page,setting,scene:selected&&selectedScene?{project:selected,id:selectedScene}:undefined}));}catch{ /* storage unavailable */ }
+    try{if(selected===unsavedId){localStorage.setItem('wanderer.newVideo',JSON.stringify(newProject));localStorage.setItem('wanderer.newVideo.config',JSON.stringify(draftConfig[0]));}}catch{ /* storage unavailable */ }
+  },[selected,newProject,draftConfig[0]]);
+
+  useEffect(()=>{
+    try{localStorage.setItem('wanderer.view',JSON.stringify({page:page==='Workspace'?(selected===unsavedId?'Create Video':savedView().page):page,setting,scene:selected&&selectedScene?{project:selected,id:selectedScene}:undefined}));}catch{ /* storage unavailable */ }
   },[page,setting,selected,selectedScene]);
 
-  const savedProject=state.projects.find(p=>p.id===selected);
+  const isNew=selected===unsavedId;
+  const savedProject=isNew?newProject:state.projects.find(p=>p.id===selected);
   const gate=(savedProject&&state.gates[savedProject.id])||{plan:false,visuals:false,compose:false,max:0};
   const stageOutdated=!!savedProject&&savedProject.step>gate.max;
   const project=stageOutdated&&savedProject?{...savedProject,step:gate.max}:savedProject;
-  const draft=notes?.project===project?.id?notes?.value??'':project?.premise??'';
-  const dirty=!!project&&draft!==project.premise;
+  const draft=isNew?newProject.premise:notes?.project===project?.id?notes?.value??'':project?.premise??'';
+  const dirty=!!project&&!isNew&&draft!==project.premise;
   const scenes=state.scenes.filter(s=>s.project_id===project?.id);
   const scene=scenes.find(s=>s.id===selectedScene)??scenes[0];
   const asset=state.assets.find(a=>a.id===scene?.asset_id);
@@ -270,11 +272,40 @@ export function Studio() {
     catch(e){setError(errorMessage(e));}
     finally{pendingRef.current=false;setPending('');refresh.current();}
   }
-  const create=(value:unknown)=>void action('Saving project',async()=>{const made=await request<{id:string}>('/projects',value);return made;},({id})=>{
-    history.replaceState(null,'','#project='+id);setSelected(id);setSelectedScene('');setPage('Workspace');
-  },'Project created.');
+  const create=(kind?:Project['kind'])=>{
+    if(pendingRef.current)return;
+    if(kind)setNewProject(p=>({...p,kind}));
+    history.replaceState(null,'',location.pathname+location.search+'#create-video');setPage('Workspace');setSelected(unsavedId);setSelectedScene('');setDialog(null);setError('');setFeedback('');
+  };
+  const saveNewPlan=()=>{
+    if(!online||pendingRef.current)return;
+    void action('Saving project',async()=>{
+      const {id}=await request<{id:string}>('/projects',{
+        title:newProject.title,format:newProject.format,kind:newProject.kind,premise:draft,config:draftConfig[0]
+      });
+      history.replaceState(null,'','#project='+id);
+      setSelected(id);setSelectedScene('');setPage('Workspace');setDialog(null);
+      setNewProject(newVideo);draftConfig[1](configDefault);
+      localStorage.removeItem('wanderer.newVideo');localStorage.removeItem('wanderer.newVideo.config');
+    },undefined,'Project saved.');
+  };
+  const generateNewProject=(config:CreativeConfig)=>{
+    if(!online||pendingRef.current)return;
+    void action('Starting creative job',async()=>{
+      const {id,version}=await request<{id:string;version:number}>('/projects',{
+        title:newProject.title,format:newProject.format,kind:newProject.kind,premise:draft,config
+      });
+      try {
+        await request('/projects/'+id+'/creative/generate',{version});
+      } finally {
+        history.replaceState(null,'','#project='+id);
+        setSelected(id);setSelectedScene('');setPage('Workspace');setDialog(null);
+        setNewProject(newVideo);draftConfig[1](configDefault);localStorage.removeItem('wanderer.newVideo');localStorage.removeItem('wanderer.newVideo.config');
+      }
+    },undefined,'Creative job started. See progress and Jobs.');
+  };
   const update=(data:unknown,label='Saving project',onSaved?:()=>void)=> {
-    if(project)void action(label,()=>request('/projects/'+project.id,data),()=>onSaved?.(),label==='Saving project'?'Project saved.':undefined);
+    if(project&&!isNew)void action(label,()=>request('/projects/'+project.id,data),()=>onSaved?.(),label==='Saving project'?'Project saved.':undefined);
   };
   const jump=(n:number)=>{if(project&&!canOpen(n)){setError(gateMessages[Math.min(n,3)-1]??'');return;}if(savedProject?.step!==n)update({step:n,...(dirty?{premise:draft}:{})},'Opening '+steps[n]);};
   const jumpWorkspace=(n:number)=>{
@@ -371,41 +402,43 @@ export function Studio() {
       </div>
     </header>
     <aside className="sidebar" aria-label="Main navigation">
-      <nav aria-label="Main navigation">{nav.map(([label,Icon])=><button key={label} aria-label={label} title={label} aria-current={page===label?'page':undefined}
+      <nav aria-label="Main navigation">{nav.map(([label,Icon])=><button key={label} aria-label={label} title={label} aria-current={page===label||(label==='Create Video'&&page==='Workspace')?'page':undefined}
         className={page===label||(label==='Create Video'&&page==='Workspace')?'selected':''}
-        onClick={()=>{goto(label);if(label==='Settings')setSetting('appearance');}}><Icon size={19}/><span>{label}</span></button>)}</nav>
+        disabled={label==='Create Video'&&!!pending}
+        onClick={()=>{if(label==='Create Video')create();else{goto(label);if(label==='Settings')setSetting('appearance');}}}><Icon size={19}/><span>{label}</span></button>)}</nav>
       <div className="sidebar-art" aria-hidden="true"><div/><div/><div/></div>
     </aside>
     <main>
       {!online&&<div className="message" role="status"><Progress label={fetching?'Connecting to local workspace…':'Local server unavailable. Reconnecting…'}/></div>}
       {error&&<div className="message error" role="alert"><CircleAlert size={18}/>{error}<button className="icon" aria-label="Dismiss error" onClick={()=>setError('')}><X size={16}/></button></div>}
+      {pending==='Starting creative job'&&<Progress label={pending}/>}
       {feedback&&<p className="status-message" role="status"><Check size={15}/>{feedback}</p>}
       <input type="file" hidden ref={file} accept={accepted} aria-label="Choose preview file" onChange={e=>void fileChanged(e.target.files?.[0])}/>
       {page==='Home'&&<section>
         <div className="hero"><div className="eyebrow"><Sparkles size={16}/> YOUR LOCAL VIDEO STUDIO</div>
           <h1>From first idea<br/> to final frame.</h1><p>Plan your story, add scene previews and keep your production together in one workspace.</p>
-          <div className="inline"><button className="primary" onClick={()=>goto('Create Video')}><Plus size={19}/> Create Video</button>
+          <div className="inline"><button className="primary" disabled={!!pending} onClick={()=>create()}><Plus size={19}/> Create Video</button>
           {state.projects[0]&&<button onClick={()=>open(state.projects[0]!)}>Continue latest project <ArrowRight size={17}/></button>}</div></div>
         <h2 className="section-title">Recent projects</h2>
         {state.projects.length? <div className="cards">{state.projects.slice(0,6).map(p=><button className="panel project-card" key={p.id} onClick={()=>open(p)}><Clapperboard size={21}/><strong>{p.title}</strong><small>{p.kind} · {p.format}</small></button>)}</div>:<p className="muted">No projects yet. Start with a story or bring your own video.</p>}
       </section>}
-      {page==='Create Video'&&<section className="work">
-        <div className="create-layout">
-          <ProjectForm submit={create} busy={!!pending||!online}/>
-          <aside className="panel create-projects" aria-label="Projects">
-            <h2>Projects</h2>
-            {state.projects.length?<ul>{state.projects.map(p=><li key={p.id}><button onClick={()=>open(p)}><Clapperboard size={18}/><span><strong>{p.title}</strong><small>{p.kind} · {p.format}</small><small>Saved {date(p.updated)}</small></span></button></li>)}</ul>
-              :<p className="muted">Your saved projects will appear here.</p>}
-          </aside>
-        </div></section>}
-      {page==='Projects'&&<section><div className="line"><h1>Projects</h1><button className="primary" onClick={()=>goto('Create Video')}><Plus size={17}/> Create Video</button></div>
-        <div className="cards">{state.projects.map(p=><button className="panel project-card" key={p.id} onClick={()=>open(p)}><Clapperboard size={21}/><strong>{p.title}</strong><small>{p.kind} · {p.format}</small><small>Saved {date(p.updated)}</small></button>)}</div>
-        {!state.projects.length&&<p className="muted">Your saved projects will appear here.</p>}</section>}
+      {page==='Projects'&&<section className="projects-page"><div className="line"><div><span className="eyebrow">YOUR LIBRARY</span><h1>Projects</h1></div><button className="primary" disabled={!!pending} onClick={()=>create()}><Plus size={17}/> Create Video</button></div>
+        {state.projects.length?<div className="project-gallery">{state.projects.map(p=>{
+          const projectScenes=state.scenes.filter(scene=>scene.project_id===p.id);
+          const completed=projectScenes.filter(scene=>!!scene.asset_id).length;
+          const current=p.step<=0?'Creative Studio':p.step===1?'Visuals & Animation':p.step===2?'Compose & Refine':'Export & Publish';
+          return <button className="project-tile" key={p.id} onClick={()=>open(p)}>
+            <span className="project-tile-art"><Clapperboard size={25}/><span>{p.format}</span></span>
+            <span className="project-tile-body"><span className="project-tile-status">{current}</span><strong>{p.title}</strong><span className="project-tile-meta">{p.kind}</span>
+              <span className="project-tile-footer"><small>{projectScenes.length?`${completed} of ${projectScenes.length} scenes with visuals`:'No scenes yet'}</small><small>Updated {date(p.updated)}</small></span>
+            </span><span className="project-tile-open"><ArrowRight size={18}/></span>
+          </button>;
+        })}</div>:<div className="projects-empty"><span><Clapperboard size={24}/></span><h2>No projects yet</h2><p>Create a video project to start planning your story.</p><button className="primary" disabled={!!pending} onClick={()=>create()}><Plus size={17}/> Create Video</button></div>}</section>}
       {page==='Assets'&&<section><h1>Assets</h1><ArtworkLibrary entries={state.library} refresh={()=>refresh.current()}/><p className="muted">Local preview files you’ve imported into scenes.</p>
         <div className="cards">{state.assets.map(a=><button className="panel project-card" key={a.id} onClick={()=>openScene(state.scenes.find(s=>s.id===a.scene_id))}><Image size={21}/><strong>{a.name}</strong><small>{Math.ceil(a.bytes/1024)} KB</small></button>)}</div>
         {!state.assets.length&&<p className="muted">Import a preview under Visuals &amp; Animation to add your first asset.</p>}</section>}
       {page==='Series'&&<SeriesStudio shows={state.series} projects={state.projects} library={state.library}
-        refresh={()=>refresh.current()} openProject={open} createProject={()=>goto('Create Video')}/>}
+        refresh={()=>refresh.current()} openProject={open} createProject={()=>create('Original series')} canCreateProject={!pending}/>}
       {page==='Settings'&&<section><h1>Settings</h1><div className="segments settings-tabs"><button aria-pressed={setting==='appearance'} onClick={()=>setSetting('appearance')}>Appearance</button><button aria-pressed={setting==='ai'} onClick={()=>setSetting('ai')}>AI providers</button><button aria-pressed={setting==='images'} onClick={()=>setSetting('images')}>Image Generation</button></div>
         {setting==='appearance'?<Settings look={look} change={setLook}/>:setting==='images'?<ImageGenSettingsPanel settings={state.imagegen.settings} refresh={()=>refresh.current()}/>:<AiSettings routes={state.aiRoutes} limited={state.aiLimits} refresh={()=>refresh.current()}/>}</section>}
 
@@ -413,8 +446,8 @@ export function Studio() {
       {page==='Workspace'&&project&&<section className="work">
         <div className="project-title">
           <button className="icon" title="All projects" aria-label="All projects" onClick={()=>goto('Projects')}><ArrowLeft size={18}/></button>
-          <div className="project-info"><button className="title-button" title="Rename project" onClick={()=>setDialog('rename')}><h1>{project.title}</h1></button><small>{project.kind} · {project.format}</small></div>
-          <span className={'saved'+(dirty?' unsaved':'')}>{!dirty&&<Check size={14}/>} {pending?'Saving…':dirty?'Unsaved notes':'Saved locally'}</span>
+          <div className="project-info">{isNew?<h1>New video</h1>:<button className="title-button" title="Rename project" onClick={()=>setDialog('rename')}><h1>{project.title}</h1></button>}<small>{project.kind} · {project.format}</small></div>
+          <span className={'saved'+(dirty?' unsaved':'')}>{!dirty&&!isNew&&<Check size={14}/>} {pending?'Saving…':isNew?'Unsaved video':dirty?'Unsaved notes':'Saved locally'}</span>
         </div>
         <nav className="stepper" aria-label="Production steps">{workspaceSteps.map((name,i)=><button key={name} aria-current={i===workspaceIndex?'step':undefined} data-done={workspaceDone[i]||undefined}
           disabled={!!pending||!online||!canOpen(i===0?(project.step<2?project.step:1):i+1)} title={canOpen(i===0?(project.step<2?project.step:1):i+1)?undefined:gateMessages[i]} onClick={()=>jumpWorkspace(i)}><b>{workspaceDone[i]?<Check size={14}/>:i+1}</b><span>{name}</span>{workspaceDone[i]&&<span className="visually-hidden"> completed</span>}</button>)}</nav>
@@ -427,13 +460,17 @@ export function Studio() {
           <div className="studio-col">
           <CreativePlanner key={project.id} project={project} document={state.creative[project.id]} routes={state.aiRoutes}
             limits={state.aiLimits} active={activeAI?.project_id===project.id?activeAI:undefined}
-            online={online} dirtyNotes={dirty} refresh={()=>refresh.current()} openAI={()=>{goto('Settings');setSetting('ai');}}
-            work={work} library={state.library} requirements={state.imagegen.requirements.filter(x=>x.project_id===project.id)} images={state.imagegen.results} onApproved={()=>{refresh.current();}} setKind={kind=>update({kind},'Saving content type')} setFormat={f=>update({format:f},'Saving aspect ratio')} onContinue={()=>{if(!pending)jump(1);}}
-            notes={<div className="form story-notes">
-              <h3>Story and production notes</h3><p>Describe the idea. Your notes feed the plan.</p>
+            newVideo={isNew?{config:draftConfig,generate:generateNewProject,save:saveNewPlan}:undefined}
+            online={online&&(!isNew||!pending)} dirtyNotes={dirty} refresh={()=>refresh.current()} openAI={()=>{goto('Settings');setSetting('ai');}}
+            work={work} library={state.library} requirements={state.imagegen.requirements.filter(x=>x.project_id===project.id)} images={state.imagegen.results} onApproved={()=>{refresh.current();}} setKind={kind=>isNew?setNewProject(p=>({...p,kind})):update({kind},'Saving content type')} setFormat={format=>isNew?setNewProject(p=>({...p,format})):update({format},'Saving aspect ratio')} onContinue={()=>{if(!pending)jump(1);}}
+            titleField={isNew?<div className="project-title-field"><label><span>Project title <small>(optional)</small></span>
+              <input maxLength={100} value={project.title} placeholder="Named from your creative plan" disabled={!!pending}
+                onChange={e=>setNewProject(p=>({...p,title:e.target.value}))}/></label></div>:<ProjectTitle key={JSON.stringify([project.title,project.title_custom])} project={project} busy={!online||!!pending}
+              save={title=>update({title},'Saving title')} followPlan={()=>update({followPlan:true},'Saving title')}/>}
+            notes={<div className="project-title-field story-notes">
               {state.series.some(s=>s.episodes.some(e=>e.project_id===project.id))&&<small>Series-linked: an explicit AI draft request includes selected Bible details and approved earlier episodes, never media files.</small>}
-              <label>Story idea<textarea name="premise" maxLength={8000} rows={1} value={draft} onChange={e=>setNotes({project:project.id,value:e.target.value})} placeholder="A young witch hears her name whispered by an ancient tree…"/></label>
-              <div className="inline"><button type="button" className="primary" disabled={!online||!!pending||!dirty} onClick={()=>update({premise:draft})}>Save notes</button>{!dirty&&!!project.premise&&<small>Saved</small>}</div>
+              <label>Describe the idea. Your notes feed the plan.<textarea aria-label="Story idea" name="premise" maxLength={8000} rows={1} value={draft} disabled={isNew&&!!pending} onChange={e=>{const value=e.target.value;if(isNew)setNewProject(p=>({...p,premise:value}));else setNotes({project:project.id,value});}} placeholder="A young witch hears her name whispered by an ancient tree…"/></label>
+              {!isNew&&<div className="inline"><button type="button" className="primary" disabled={!online||!!pending||!dirty} onClick={()=>update({premise:draft})}>Save notes</button>{!dirty&&!!project.premise&&<small>Saved</small>}</div>}
               {pending==='Saving project'&&<Progress label={pending}/>}
             </div>}/>
           </div>

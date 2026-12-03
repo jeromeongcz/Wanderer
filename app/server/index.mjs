@@ -384,10 +384,16 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       const typed=typeof b.title==='string'&&b.title.trim()!=='';
       if (b.premise!==undefined&&(typeof b.premise!=='string'||b.premise.length>8000))
         throw new Fault(400,'The production notes may not exceed 8,000 characters.');
-      run('INSERT INTO projects (id,title,format,kind,premise,step,updated,title_custom) VALUES (?,?,?,?,?,?,?,?)',id,
+      const insert=()=>run('INSERT INTO projects (id,title,format,kind,premise,step,updated,title_custom) VALUES (?,?,?,?,?,?,?,?)',id,
         typed?required(b.title,100,'title'):'Untitled video',
         member(b.format,formats,'aspect ratio'),member(b.kind,kinds,'content type'),b.premise??'',0,Date.now(),typed?1:0);
-      publish(); return reply(res,201,{id});
+      // Initialize the project and its brief together so invalid briefs leave no empty project.
+      if(b.config!==undefined){
+        const version=tx(()=>{insert();return creative.saveConfig(id,{version:0,config:b.config}).version;});
+        publish();return reply(res,201,{id,version});
+      }
+      insert();
+      publish();return reply(res,201,{id});
     }
     let match=idRoute('projects').exec(p);
     if (method==='POST'&&match) {

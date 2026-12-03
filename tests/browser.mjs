@@ -40,12 +40,14 @@ async function overflowDiagnostics(page,context){
     return `${context}: horizontal overflow\n${JSON.stringify({viewport,documentWidth,overflowing},null,2)}`;
   },context);
 }
-async function assertProjectControlsAboveGallery(page){
-  const gallery=await page.getByRole('group',{name:'Content type'}).boundingBox();
-  for(const control of [page.getByLabel('Project title'),page.getByLabel('Aspect ratio'),page.getByRole('button',{name:'Create project'})]){
-    const box=await control.boundingBox();
-    assert.ok(box&&gallery&&box.y+box.height<gallery.y,'Project controls must be above the content gallery');
-  }
+async function assertCreativeLayout(page, stacked=false){
+  const title=await page.getByLabel('Project title').boundingBox();
+  const concept=await page.getByText('Concept',{exact:true}).boundingBox();
+  const notes=await page.getByText('Describe the idea. Your notes feed the plan.',{exact:true}).boundingBox();
+  assert.ok(title&&concept&&notes);
+  assert.ok(title.y+title.height<concept.y);
+  assert.ok(stacked?notes.y>title.y+title.height:notes.x>title.x+title.width);
+  assert.ok(Math.abs(title.y-notes.y)<8);
 }
 const name='The Witch’s Awakening';
 const sceneName='The Balete Watcher';
@@ -59,21 +61,10 @@ try {
   page.on('pageerror',err=>crashes.push(err.message));
   await page.goto(url);
   await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Create Video'}).click();
-  await assertProjectControlsAboveGallery(page);
-  const gallery=page.getByRole('group',{name:'Content type'});
-  const images=gallery.locator('img');
-  assert.equal(await gallery.getByRole('radio').count(),8);
-  assert.equal(await images.count(),8);
-  await page.waitForFunction(()=>[...document.querySelectorAll('.content-type-cover img')]
-    .every(img=>img.complete&&img.naturalWidth>0));
-  assert.equal(new Set(await images.evaluateAll(imgs=>imgs.map(img=>img.src))).size,8);
-  const first=gallery.getByRole('radio',{name:'Original short story',exact:true});
-  assert.equal(await first.isChecked(),true);
-  await first.focus();
-  await page.keyboard.press('ArrowRight');
-  assert.equal(await gallery.getByRole('radio',{name:'Original series',exact:true}).isChecked(),true);
-  await gallery.getByText('Folklore',{exact:true}).click();
-  assert.equal(await gallery.getByRole('radio',{name:'Folklore',exact:true}).isChecked(),true);
+  await page.getByRole('heading',{name:'New video',exact:true}).waitFor();
+  await assertCreativeLayout(page);
+  assert.equal(await page.getByLabel('Content type').inputValue(),'Original short story');
+  assert.equal(await page.getByLabel('Aspect ratio').inputValue(),'16:9');
   assert.equal(await page.locator('.header-local-jobs .local + .header-jobs').count(),1);
   await page.getByRole('button',{name:'Jobs (0 active)'}).click();
   await page.getByRole('dialog',{name:'Job Queue'}).waitFor();
@@ -84,9 +75,10 @@ try {
   phone.on('pageerror',err=>crashes.push(err.message));
   await phone.goto(url);
   await phone.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Create Video'}).tap();
-  await assertProjectControlsAboveGallery(phone);
-  await phone.getByText('Science & education',{exact:true}).tap();
-  assert.equal(await phone.getByRole('radio',{name:'Science & education',exact:true}).isChecked(),true);
+  await phone.getByRole('heading',{name:'New video',exact:true}).waitFor();
+  await phone.reload();
+  await phone.getByRole('heading',{name:'New video',exact:true}).waitFor();
+  await assertCreativeLayout(phone,true);
   for(const width of [320,390]){
     await phone.setViewportSize({width,height:844});
     assert.equal(await phone.evaluate(()=>document.documentElement.scrollWidth),width,await overflowDiagnostics(phone,'Create Video'));
@@ -97,13 +89,43 @@ try {
   }
   await phone.evaluate(()=>window.scrollTo(0,0));
   if(process.env.WANDERER_GALLERY_MOBILE_SCREENSHOT)await phone.screenshot({path:process.env.WANDERER_GALLERY_MOBILE_SCREENSHOT,fullPage:true});
+  await phone.getByLabel('Project title').fill('Discard on reload');
+  await phone.reload();
+  await phone.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Create Video'}).tap();
+  assert.equal(await phone.getByLabel('Project title').inputValue(),'');
   await phone.close();
 
+  const createVideo=page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Create Video'});
   await page.getByLabel('Project title').fill(name);
-  await page.getByRole('button',{name:'Create project'}).click();
+  await page.getByLabel('Content type').selectOption('Folklore');
+  await page.getByLabel('Story idea').fill('A watcher stands beside the lantern.');
+  await page.locator('label').filter({hasText:'Language'}).locator('select').selectOption('Filipino');
+  await createVideo.click();
+  assert.equal(await page.getByLabel('Project title').inputValue(),name);
+  const projectCount=()=>page.evaluate(async ()=>(await (await fetch('/api/state')).json()).projects.length);
+  assert.equal(await projectCount(),0);
+  await page.evaluate(async()=>{
+    const response=await fetch('/api/ai/routes',{method:'POST',headers:{'content-type':'application/json','x-wanderer':'1'},
+      body:JSON.stringify({default:{provider:'Codex',model:'fixture-model',reasoning:'low'},overrides:{}})});
+    if(!response.ok)throw new Error(await response.text());
+  });
+  const generate=page.getByRole('button',{name:'Generate Creative Plan'});
+  await generate.click();
+  const confirmation=page.getByRole('dialog',{name:/with AI/});
+  await confirmation.getByRole('button',{name:'Cancel'}).click();
+  assert.equal(await projectCount(),0);
+  await generate.click();
+  await confirmation.getByRole('button',{name:'Yes, use AI'}).click();
   await page.getByRole('heading',{name}).waitFor();
-  assert.equal(await page.evaluate(async title=>(await (await fetch('/api/state')).json()).projects
-    .find(project=>project.title===title)?.kind,name),'Folklore');
+  assert.equal(await projectCount(),1);
+  assert.equal(await page.getByLabel('Story idea').inputValue(),'A watcher stands beside the lantern.');
+  assert.equal(await page.locator('label').filter({hasText:'Language'}).locator('select').inputValue(),'Filipino');
+  const firstPlan=page.locator('.job-toast.ok').filter({hasText:'Creative plan ready'});
+  await firstPlan.getByRole('button',{name:'Dismiss notification'}).click();
+  await page.getByRole('button',{name:/Notifications \(1 unread/}).click();
+  await page.getByRole('button',{name:'Mark all read'}).click();
+  await page.getByRole('button',{name:/Notifications \(0 unread/}).waitFor();
+  await page.keyboard.press('Escape');
   // V2 atmosphere and rendering style are independent; generation preferences persist without inference.
   await page.getByLabel('Visual atmosphere',{exact:true}).fill('Dark folklore, warm lantern light');
   const renderingStyle=page.locator('label').filter({hasText:'Rendering style'}).locator('select');
@@ -123,16 +145,21 @@ try {
   assert.equal(briefSaved.ok(),true);
   await page.reload();
   await renderingStyle.waitFor();
+  assert.equal(await page.getByLabel('Project title').inputValue(),name);
+  assert.equal(await page.getByLabel('Content type').inputValue(),'Folklore');
   assert.equal(await renderingStyle.inputValue(),'Photorealistic');
   assert.equal(await page.getByLabel('Visual atmosphere',{exact:true}).inputValue(),'Dark folklore, warm lantern light');
   await imagePreferences.locator('summary').click();
   assert.equal(await seedManagement.inputValue(),'manual');
   assert.equal(await imagePreferences.getByLabel('Manual seed',{exact:true}).inputValue(),'170031');
   assert.equal(await imagePreferences.getByLabel('Maximum retries',{exact:true}).inputValue(),'0');
-  assert.equal(providerRequests,0,'V2 preferences must not invoke a provider');
-  await page.getByLabel('Story idea').fill('A watcher stands beside the lantern.');
+  assert.equal(providerRequests,1,'V2 preferences must not invoke a provider');
+  await page.getByLabel('Story idea').fill('A watcher waits beside the lantern.');
   await page.getByRole('button',{name:'Save notes'}).click();
   await page.getByText('Project saved.').waitFor();
+  await page.reload();
+  await page.getByLabel('Story idea').waitFor();
+  assert.equal(await page.getByLabel('Story idea').inputValue(),'A watcher waits beside the lantern.');
   const visualsStep=page.getByRole('tablist',{name:'Creative Studio workspaces'}).getByRole('tab',{name:'Visuals & Animation'});
   assert.equal(await visualsStep.isDisabled(),true,'Visuals & Animation pane stays locked until the plan is approved');
   // Approve a one-scene plan through the API (no provider call) so the later steps can open.
@@ -168,7 +195,7 @@ try {
   assert.equal(await notifications.locator('details[open]').count(),1);
   const noticeSize=await notifications.boundingBox();
   assert.ok(noticeSize&&noticeSize.x>=0&&noticeSize.x+noticeSize.width<=390);
-  await notifications.getByRole('button',{name:'View job'}).click();
+  await notifications.locator('li').filter({has:page.getByText('Preview imported',{exact:true})}).getByRole('button',{name:'View job'}).click();
   const jobs=page.getByRole('dialog',{name:'Job Queue'});
   await jobs.getByText('Saved',{exact:true}).waitFor();
   const jobsSize=await jobs.boundingBox();
@@ -192,7 +219,7 @@ try {
   await codex.getByRole('button',{name:'Refresh models'}).click();
   await codex.getByLabel('Codex model').selectOption('fixture-model');
   await codex.getByLabel('Codex reasoning').selectOption('low');
-  await codex.getByRole('button',{name:'Use this Provider'}).click();
+  await codex.getByRole('button',{name:'Update model'}).click();
   await page.getByText('Global default saved.',{exact:true}).waitFor();
   await page.goto(savedUrl);
   await page.getByRole('heading',{name}).waitFor();
@@ -248,7 +275,7 @@ try {
   await page.setViewportSize({width:1440,height:900});
   await page.getByRole('button',{name:'Approve plan',exact:true}).click();
   await page.getByText('Plan approved. Scenes are available in Visuals & Animation.').waitFor();
-  assert.equal(providerRequests,1);
+  assert.equal(providerRequests,2);
   await page.getByRole('button',{name:'Continue to Visuals'}).click();
   await page.getByText('1 of 2 scenes have a preview').waitFor();
   await page.locator('.scene-card').getByText('The roots stir').waitFor();
@@ -343,7 +370,7 @@ try {
   await page.getByRole('button',{name:'Episodes',exact:true}).click();
   await page.getByRole('button',{name:'Create an Original series project'}).waitFor();
   assert.deepEqual(crashes,[]);
-  console.log(`Browser checks passed: content gallery selection and mobile header, combined Creative Studio plan/visuals workspace, three user-facing stages with legacy four-step persistence, persisted ${sample?'MP4 playback/seek':'image preview'}, V2 independent atmosphere/rendering style and persisted image preferences without inference, notifications, queue, theme, simulated AI route and active job, edited/approved storyboard, local raster and asset approval, playable motion preview, local soundtrack and effects, non-destructive timeline history, native queue controls, Series Bible, mobile layout`);
+  console.log(`Browser checks passed: deferred project creation and mobile header, combined Creative Studio plan/visuals workspace, three user-facing stages with legacy four-step persistence, persisted ${sample?'MP4 playback/seek':'image preview'}, V2 independent atmosphere/rendering style and persisted image preferences without inference, notifications, queue, theme, simulated AI route and active job, edited/approved storyboard, local raster and asset approval, playable motion preview, local soundtrack and effects, non-destructive timeline history, native queue controls, Series Bible, mobile layout`);
 }finally{
   await browser?.close();
   await server.close();

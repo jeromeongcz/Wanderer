@@ -1,8 +1,8 @@
 # Four-step production workflow
 Creative Studio → Visuals & Animation → Compose and Refine → Export & Publish. The stepper shows exactly these four steps. Internal tabs are separate from the stepper and keep their unsaved state while you switch between them.
 
-## Create Video (outside the stepper)
-A separate project initialization screen: **Project title** (optional), **Aspect ratio** and **Create project**, then the illustrated content-type cards (original short story, original series, facts/discoveries, mysteries, folklore, history/documentary, science/education, custom). A blank title becomes “Untitled video” and is named from the creative plan once a plan exists; typing a title keeps it (“Use plan title” switches back). Creating a project opens Creative Studio.
+## Create Video
+Create Video opens Creative Studio with an unsaved draft, using the default **16:9** aspect ratio and **Original short story** content type. Confirm **Generate Creative Plan** to save the project and start generation. Edit those choices in the brief. The optional **Project title** is above Concept. A blank title follows the creative plan until you save a custom title. **Use plan title** restores automatic naming. **Story and production notes** sit in the second column on wider screens.
 Modes (Workflow mode in the brief): Automatic, Guided (approval gates), Manual. Genres, styles, language (English/Filipino/Cebuano/Taglish), quality, length and dialogue/caption toggles live in the Creative Studio brief.
 
 ## 1 Creative Studio

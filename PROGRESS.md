@@ -239,3 +239,7 @@ The first two passes stabilize model installs, pre-approval timing, sequential f
 
 - Moved Generation quality and the character, environment and frame consistency controls into the Workflow section. Moved the Image generation preferences disclosure to the bottom of Workflow; advanced generation settings and Quality inspection remain inside it.
 - `npm run typecheck`, `npm run build`, browser workflow and 13 sequence-control checks passed. The build retains the existing large JavaScript chunk advisory.
+
+## Direct entry to Creative Studio
+
+- Create Video opens an unsaved draft in the Creative Plan workspace. Confirming generation creates the project with its brief and notes. Project title and story notes are editable in the two-column brief, which stacks on narrow screens. The Series shortcut presets the draft to Original series.
