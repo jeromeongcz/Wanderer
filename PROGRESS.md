@@ -184,3 +184,14 @@ The first two passes stabilize model installs, pre-approval timing, sequential f
 - The baseline branch `feature/production-v3-foundation` was fast-forwarded from its direct-ancestor commit to audited `main` before these doc changes. Integration branch `feature/prompt-driven-production` was 42 commits behind main at audit time and must be refreshed before later integration.
 - No tests, provider calls, image generation, or production rendering were run in this documentation-only milestone. Existing benchmark claims above are repository-recorded evidence, not rerun in this audit.
 - Milestone A audit documentation is complete. Structured-action implementation remains gated on review of the documented architecture and begins with extension preservation/round-trip compatibility.
+
+## Creative Studio V3 structured-action implementation — 2026-12-03
+
+- User authorized implementation through all Creative Studio milestones on `feature/comprehensive-creative-planning`; no main merge or downstream animation overhaul.
+- Retained plan schema v2 and Sequence v1. Added optional version 1 structured actions, opaque preservation for unsupported extension versions, locally assigned action identities, validated interval/event/cycle timing and cycle boundary event evaluation.
+- Connected structured actions to the V3 generation schema and movement decomposition prompt; added action-only refinement through the existing provider jobs and progress flow.
+- Added optional action inspector/editor within Scene & Shot Planning and action-aware local asset requirements, solid isolated backgrounds, transparency/preparation metadata and deterministic reuse fingerprints.
+- Added track-independent movement conflict analysis and action ID/cycle maintenance during sequence copy/cut.
+- Verification: focused action tests 6/6 passed; final full suite passed 181 tests with 2 environment-dependent skips and no failures; TypeScript check, production build and diff validation passed. Browser suite could not start because Playwright Chromium is not installed in the environment. Full tests required localhost network permission for existing integration tests. npm dependencies installed from the checked-in lockfile into ignored `node_modules`; no tracked lockfile change intended.
+- No live-provider or renderer call was made. Existing fixture/native benchmark evidence was not rerun; actual action artwork, transparency extraction and animation remain excluded and unverified.
+- Review boundary: commit `7fd924b` pushed to `feature/comprehensive-creative-planning`; PR [#31](https://github.com/jeromeongcz/Wanderer/pull/31) is open against `main`. It has not been merged. Browser interaction remains unverified because Chromium is absent. Fine-grained downstream approval invalidation and actual animation capability verification remain governed by existing version/fingerprint paths and downstream production gates; no parallel approval or capability registry was added.

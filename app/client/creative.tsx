@@ -121,7 +121,7 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
   const routeLimited=route&&limits.includes(route.provider);
   const suggestOff=(config.details!==undefined&&config.details.research!=='automatic')||disabled||locked||stale||configDirty||dirtyNotes||!researchRoute||limits.includes(researchRoute.provider)||!project.premise.trim()||persisted.config.mode==='Manual'||config.sources.length>=8;
   function refineTarget(target:RefineTarget){
-    const process=target.type==='text'?'script':target.type==='shot'?'shot':target.kind==='style'?'direction':'identity';
+    const process=target.type==='text'?'script':target.type==='shot'||target.type==='action'?'shot':target.kind==='style'?'direction':'identity';
     const model=routes.overrides[process]??routes.default;
     if(genDisabled||!model||limits.includes(model.provider)){setError('Save the plan and choose an available AI route first.');return;}
     confirmAi(model,'Refine only this section with AI?',['Only the selected text, shot, or visual identity and its necessary context are sent.','The rest of the draft and all existing media are kept.'],'Refine section',

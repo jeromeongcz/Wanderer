@@ -1,0 +1,53 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {validateActionCollection,validateActionExtension,actionOccurrences,analyzeActionCompatibility} from '../app/server/creative/actions.mjs';
+import {roundHalfUpMilliseconds} from '../app/shared/actions.ts';
+import {planAssets} from '../app/server/sequence/assets.mjs';
+import {forestPlan} from '../benchmarks/sequence-v3/plan.mjs';
+import {configDefault,validatePlan} from '../app/server/creative/schema.mjs';
+
+const action=(key='walk',timing={type:'interval',start:0,end:1},extra={})=>({key,name:'Walk phase',category:'character',subjectId:'traveler',channel:'legs',timing,objective:'Advance through the forest',description:'Transfer weight and move the leading foot forward',initialState:'right foot planted',progression:[{at:.25,state:'weight over right foot',note:''}],finalState:'left foot planted',direction:'forward',speed:1,intensity:50,transition:{duration:.05,easing:'ease-in-out'},hold:false,productionMethod:'frames',keyStates:['right foot contact','passing position','left foot contact'],guidance:{positive:'preserve full-body identity',negative:'no scenery',framing:'full body',perspective:'side',lighting:'moonlit',transparency:'transparent',generationBackground:'white',alignment:'ground contact'},dependencies:{previous:[],next:[],concurrent:[],requires:[],conflicts:[]},details:{weightTransfer:'right to left',groundContact:'alternating'},...extra});
+const sequence=(actions,{loop=false,speed=1,start=0,end=2,actionCycle}={})=>({id:'seq',name:'Walk',kind:'character',subjectId:'traveler',track:'a',start,end,speed,loop,hold:false,method:'frames',perspective:'side',description:'A traveler walks',action:'walking',positive:'',negative:'',alpha:true,poses:['contact','pass'],frameHint:2,continuity:'',reuseKey:'',characters:['traveler'],objects:[],environments:['forest'],actions,actionSchemaVersion:1,...(actionCycle?{actionCycle}:{})});
+
+test('round-half-up timing and action ID assignment are deterministic at millisecond boundaries',()=>{
+  assert.equal(roundHalfUpMilliseconds(.1254),125);assert.equal(roundHalfUpMilliseconds(.1255),126);assert.equal(roundHalfUpMilliseconds(.1256),126);
+  const input=sequence([action()]);const out=validateActionCollection(input.actions,{sequence:input,ai:true});
+  assert.match(out[0].id,/^[\w-]+$/);assert.notEqual(out[0].id,'walk');
+  assert.throws(()=>validateActionCollection([action('x',{type:'interval',start:0,end:.0004})],{sequence:input,ai:true}),/collapsed/);
+});
+
+test('unknown action versions remain opaque and are not rewritten',()=>{
+  const future={actions:{opaque:'payload'},actionSchemaVersion:7,actionCycle:{future:true}};
+  assert.deepEqual(validateActionExtension(future),future);
+  assert.throws(()=>validateActionExtension({...future}, {ai:true}),/unsupported/);
+});
+
+test('repeating cycle endpoint events normalize to the next boundary once',()=>{
+  const input=sequence([action('boundary',{type:'event',at:1,eventKind:'trigger'},{category:'environment',subjectId:'forest',channel:'environment',initialState:'',finalState:'',progression:[],productionMethod:'procedural',details:{targetLayer:'mist'}})],{loop:true,end:2.5,actionCycle:{duration:1,phase:0,finalBehavior:'truncate'}});
+  const actions=validateActionCollection(input.actions,{sequence:input,ai:true});input.actions=actions;
+  assert.deepEqual([...actionOccurrences(input)].map(x=>x.atMs),[1000,2000]);
+});
+
+test('cycle timing respects speed, initial phase and partial final cycles',()=>{
+  const input=sequence([action('cycle',{type:'interval',start:0,end:.5})],{loop:true,speed:2,end:1.25,actionCycle:{duration:1,phase:.25,finalBehavior:'truncate'}});
+  input.actions=validateActionCollection(input.actions,{sequence:input,ai:true});
+  const out=[...actionOccurrences(input)];assert.deepEqual(out.map(x=>[x.startMs,x.endMs]),[[0,125],[375,625],[875,1125]]);
+});
+
+test('track separation does not resolve conflicting movement channels',()=>{
+  const a=sequence([{...action('one',{type:'interval',start:0,end:2}),id:'one'}],{start:0,end:2});a.actions[0].id='one';
+  const b=sequence([{...action('two'),id:'two'}],{start:1,end:2});b.id='second';b.track='other';b.start=1;b.actions[0].id='two';
+  assert.equal(analyzeActionCompatibility([a,b])[0].status,'conflicting');
+});
+
+test('action assets receive local requirements and isolated transparency guidance; procedural actions add no artwork',()=>{
+  const plan=validatePlan(forestPlan(),{...configDefault,duration:8},'Folklore',true,{production:true,requireV2:true,requireSequences:true});
+  const walk=plan.scenes[0].production.shots[0].sequences.find(s=>s.id==='shot-0-0-walk');
+  walk.actionSchemaVersion=1;walk.actions=validateActionCollection([action('gait',{type:'interval',start:0,end:.8})],{sequence:walk,ai:true});
+  const estimates=planAssets(plan),row=estimates.sequences.find(x=>x.sequenceId===walk.id),req=row.actionRequirements[0];
+  assert.equal(req.artworks,4);assert.equal(req.transparency,'transparent');assert.equal(req.capabilityStatus,'available-but-unverified');assert.ok(req.requirementIds.every(x=>typeof x==='string'));
+  const assets=estimates.assets.filter(x=>x.actionId===walk.actions[0].id);
+  assert.equal(assets.length,4);assert.ok(assets.every(x=>x.preparation.backgroundRemoval&&x.generationBackground==='white'));
+  walk.actions[0].productionMethod='procedural';
+  assert.equal(planAssets(plan).sequences.find(x=>x.sequenceId===walk.id).actionRequirements[0].artworks,0);
+});

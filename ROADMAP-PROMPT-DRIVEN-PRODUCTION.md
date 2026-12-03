@@ -105,6 +105,23 @@ Audit date: 2026-12-03. Audited repository `main` at `7d91074ff1e20f3aeca33b1345
 
 The audit is complete for the inspected latest-main contracts; the persistence blocker above is the first implementation dependency. Milestone B must implement and test extension preservation before structured actions can be saved. No action schema, generation, or UI implementation is included in this audit update.
 
+### Creative Studio structured-action implementation — 2026-12-03
+
+Milestone A decisions were confirmed against the audited source before implementation. Plan schema v2 and Sequence v1 remain in place. Structured actions are an optional `actionSchemaVersion: 1` extension. The existing whitelist validator is the compatibility adapter: supported v1 data is normalized and validated; unknown positive versions are preserved opaquely, shown as unsupported, and are not interpreted. Legacy action strings and ordered poses remain unchanged. Stable action IDs are assigned locally; AI receives temporary keys only.
+
+Implementation completed on `feature/comprehensive-creative-planning`:
+
+- Added category/channel-aware structured action types and server validation, interval/event semantics, cycle metadata, millisecond round-half-up normalization, cycle endpoint event normalization and occurrence evaluation.
+- Extended V3 structured provider output and planning instructions for meaningful action phases, movement state, repeat cycles, production guidance, compatibility, isolation, transparency and local IDs. Existing V2 plan and Sequence v1 fields remain intact.
+- Added targeted single-action refinement using the existing provider/job flow; the selected persistent ID and dependencies survive refinement, and unrelated sequences/assets remain untouched.
+- Added optional action inspection/editing inside the existing Scene & Shot Planning sequence panel. No workspace or workflow stage was added.
+- Extended local asset planning to derive action-state requirements, local stable requirement keys, reuse fingerprints, transparent subject defaults, solid-background prompts, and preparation/alignment metadata. Procedural, static and audio actions can add no new artwork.
+- Added action conflict checks independent of track assignment. Same-channel overlaps are rejected; full-character frame overlaps are surfaced as combined-pose requirements; composition capabilities remain unverified unless supported by existing evidence.
+- Updated sequence copy/cut handling to remap action IDs/dependencies and preserve cycle phase or clip non-repeating action timing.
+- Added focused timing, unknown-version, local-ID, cycle-event and track-conflict tests.
+
+Verification on 2026-12-03: final `npm test` passed 181 tests with 2 environment-dependent skips and no failures; `npm run typecheck`, `npm run build` and `git diff --check` passed. `npm run test:browser` could not start because this environment has no installed Playwright Chromium executable. No live text provider, image generation, transparency processing or new animation/render execution was run. Existing 8-second and 60-second proofs remain planning/production evidence as described in the benchmark section; this implementation does not upgrade their evidence status. Human creative review and actual action rendering remain downstream gates. The existing creative plan approval is version-specific at plan scope; this change reuses existing asset specification fingerprints for selective artwork reuse but does not introduce a new fine-grained approval graph. Action execution capability remains unverified unless existing downstream evidence establishes it.
+
 The existing `feature/production-v3-foundation` branch was a direct ancestor of audited `main` with no unique commits and was fast-forwarded to the audited main commit before this documentation update. The existing integration branch `feature/prompt-driven-production` is 42 commits behind main; refresh it from the current baseline before integrating later milestone branches. Main remains unchanged. No test suite or provider call was run for this documentation-only audit.
 
 

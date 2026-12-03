@@ -52,10 +52,11 @@ export function repairShot(raw,{cast=[],props=[],environment='',complete=false}=
     return {id:/^[\w-]{1,80}$/.test(s.id)?s.id:`seq-${raw.id??'shot'}-${i+1}`.replace(/[^\w-]/g,'').slice(0,80),name,kind,subjectId,
       track:clip(s.track,60).trim()||kind,start,end,speed:fit(s.speed,.1,8,1),loop:!!s.loop,hold:!!s.hold,method,
       perspective:clip(s.perspective,160),description:clip(s.description,500).trim()||name,action:clip(s.action,160),positive:clip(s.positive,650),
-      negative:clip(s.negative,400),alpha:!!s.alpha,poses,frameHint:Math.round(fit(s.frameHint,0,24)),continuity:clip(s.continuity,400),reuseKey:clip(s.reuseKey,80)};
+      negative:clip(s.negative,400),alpha:!!s.alpha,poses,frameHint:Math.round(fit(s.frameHint,0,24)),continuity:clip(s.continuity,400),reuseKey:clip(s.reuseKey,80),
+      ...(Object.hasOwn(s,'actions')?{actions:s.actions}:{}),...(Object.hasOwn(s,'actionSchemaVersion')?{actionSchemaVersion:s.actionSchemaVersion}:{}),...(Object.hasOwn(s,'actionCycle')?{actionCycle:s.actionCycle}:{})};
   });
   if(complete&&Array.isArray(sequences)&&!sequences.length)sequences.push({id:`seq-${raw.id??'shot'}-bg`.replace(/[^\w-]/g,'').slice(0,80),name:'Background',kind:'background',subjectId:environment,track:'background',
-    start:0,end:seconds,speed:1,loop:false,hold:false,method:'static',perspective:'',description:'The setting of this shot',action:'',positive:'',negative:'',alpha:false,poses:[],frameHint:1,continuity:'',reuseKey:''});
+    start:0,end:seconds,speed:1,loop:false,hold:false,method:'static',perspective:'',description:'The setting of this shot',action:'',positive:'',negative:'',alpha:false,poses:[],frameHint:1,continuity:'',reuseKey:'',actionSchemaVersion:1,actions:[],actionCycle:null});
   return {...raw,seconds,characterIds:[...characterIds],objectIds:[...objectIds],dialogue,motions,sequences,
     camera:cameraMoves.includes(raw.camera)?raw.camera:'Static',
     assets:rows(raw.assets,24).filter(a=>clip(a.name,100).trim()).map(a=>({kind:assetKinds.includes(a.kind)?a.kind:'other',name:clip(a.name,100)}))};

@@ -19,7 +19,8 @@ export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSe
       for(const s of shot.sequences??[]){
         const subject=identities.get(s.subjectId), spec=subject?.identity??subject;
         const use={sceneId,shotId:shot.id,sequenceId:s.id};
-        const row={...use,method:s.method,assets:[],reason:''};
+        const row={...use,method:s.method,assets:[],actionRequirements:[],reason:''};
+        row.capabilityStatus=s.method==='unsupported'||s.method==='rig'?'unsupported':'available-but-unverified';
         sequences.push(row);
         if(s.method==='unsupported'||(s.method==='rig'&&!rig)||(s.method==='layered'&&!layered)){
           row.method='unsupported';row.reason='Requires an unavailable '+s.method+' capability';continue;
@@ -55,6 +56,32 @@ export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSe
           if(existing)existing.uses.push({...use,frame:i});
           else assets.set(fingerprint,{fingerprint,baseFingerprint:adopted?.base??baseFingerprint,referenceOutdated:referenceRevision?.startsWith('stale:')??false,role:s.kind,alpha:s.alpha,prompt,negative,refs,identityRefs,styleRefs,subjectId:s.subjectId,subjectName:subject?.name??'',frame:i,change:compact(s.action,pose),sequenceId:s.id,duration:durations?.[i]??null,compiler:config?compiled.compiler:null,assetId:approved.get(fingerprint)??null,uses:[{...use,frame:i}]});
           row.assets.push(fingerprint);
+        }
+        for(const action of s.actions??[]){
+          const method=action.productionMethod??s.method;
+          const transparency=action.guidance?.transparency||(['character','object'].includes(action.category)&&method==='frames'?'transparent':'opaque');
+          const capabilityStatus=method==='unsupported'||method==='rig'?'unsupported':'available-but-unverified';
+          if(['procedural','audio','static'].includes(method)||method==='unsupported'){
+            row.actionRequirements.push({actionId:action.id,method,artworks:0,transparency,capabilityStatus});
+            continue;
+          }
+          const states=[...new Set([...(action.keyStates??[]),...(action.progression??[]).map(x=>x.state)].filter(Boolean))];
+          const requiredStates=states.length?states:[action.initialState,action.finalState].filter(Boolean);
+          const fingerprints=[],requirementIds=[];
+          for(let stateIndex=0;stateIndex<requiredStates.length;stateIndex++){
+            const state=requiredStates[stateIndex],isolated=Boolean(action.guidance?.generationBackground||transparency==='transparent');
+            const identityGuidance=Object.entries(spec?.fields??{}).sort().map(([k,v])=>k+': '+v).join('; ');
+            const prompt=compact(subject?.name,subject?.description,identityGuidance,visualStyle,action.guidance?.framing,s.perspective,action.guidance?.perspective,action.guidance?.lighting,action.description,state,action.guidance?.positive,isolated?'isolated complete required subject on a solid '+(action.guidance?.generationBackground||'white')+' background':'');
+            const negative=compact(style['Negative prompt'],s.negative,action.guidance?.negative,isolated?'scenery, gradients, unwanted objects, background shadows':'');
+            const requirementId=id(['action-requirement-v1',action.id,stateIndex,state]);
+            requirementIds.push(requirementId);
+            const fingerprint=id(['action-v1',action.id,action.category,action.subjectId,action.channel,action.productionMethod,s.perspective,state,prompt,negative,transparency,action.guidance?.alignment,format]);
+            const shared=assets.get(fingerprint);
+            if(shared)shared.uses.push({...use,actionId:action.id,frame:stateIndex});
+            else assets.set(fingerprint,{requirementId,fingerprint,baseFingerprint:fingerprint,role:action.category,alpha:isolated||['partial','native-alpha'].includes(transparency),prompt,negative,refs:[],identityRefs:[],styleRefs:[],subjectId:action.subjectId||s.subjectId,subjectName:subject?.name??'',frame:stateIndex,change:state,sequenceId:s.id,actionId:action.id,duration:null,transparency,generationBackground:action.guidance?.generationBackground||(transparency==='transparent'?'white':''),preparation:{backgroundRemoval:isolated&&transparency==='transparent',alphaRefinement:isolated||['partial','native-alpha'].includes(transparency),edgeCleanup:isolated&&transparency==='transparent',alignment:action.guidance?.alignment??''},assetId:approved.get(fingerprint)??null,uses:[{...use,actionId:action.id,frame:stateIndex}]});
+            fingerprints.push(fingerprint);
+          }
+          row.actionRequirements.push({actionId:action.id,method,artworks:fingerprints.length,transparency,fingerprints,requirementIds,capabilityStatus});
         }
       }
     }

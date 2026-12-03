@@ -11,7 +11,7 @@ import { brokenLink } from '../shared/creative-review.ts';
 import type { Issue } from '../shared/creative-review.ts';
 
 type Edit=(next:Draft)=>void;
-export type RefineTarget={type:'text';sceneId:string;start:number;end:number;instruction:string}|{type:'shot';sceneId:string;shotId:string;instruction:string}|{type:'identity';kind:'character'|'environment'|'object'|'style';id:string;instruction:string};
+export type RefineTarget={type:'text';sceneId:string;start:number;end:number;instruction:string}|{type:'shot';sceneId:string;shotId:string;instruction:string}|{type:'action';sceneId:string;shotId:string;sequenceId:string;actionId:string;instruction:string}|{type:'identity';kind:'character'|'environment'|'object'|'style';id:string;instruction:string};
 export function Fields({keys,value,onChange}:{keys:readonly string[];value:DirectionFields;onChange:(next:DirectionFields)=>void}){
   return <div className="direction-grid">{keys.map(k=><label key={k}>{k}<textarea rows={2} maxLength={800} value={value[k]??''}
     onChange={e=>{const next={...value};if(e.target.value)next[k]=e.target.value;else delete next[k];onChange(next);}}/></label>)}</div>;
@@ -166,7 +166,7 @@ export function ShotEditor({quality,scene,draft,library,change,disabled,refine,d
             <button type="button" onClick={()=>edit(q.id,{dialogue:q.dialogue.filter((_,k)=>k!==j)})}>Remove shot line</button></div>)}
           {dialogueOn&&q.characterIds.length>0&&<button type="button" disabled={q.dialogue.length>=12} onClick={()=>edit(q.id,{dialogue:[...q.dialogue,{speakerId:q.characterIds[0]!,line:'New dialogue'}]})}>Add shot dialogue</button>}
         </details>
-        <SequencePlan quality={quality} seconds={q.seconds} items={q.sequences??[]} subjects={[...subjects,...draft.environments.flatMap(x=>x.name===scene.environment&&x.identity?[{id:x.identity.id,name:x.name}]:[])]} change={sequences=>edit(q.id,{sequences})}/>
+        <SequencePlan quality={quality} seconds={q.seconds} items={q.sequences??[]} subjects={[...subjects,...draft.environments.flatMap(x=>x.name===scene.environment&&x.identity?[{id:x.identity.id,name:x.name}]:[])]} change={sequences=>edit(q.id,{sequences})} refine={refine} sceneId={p.id} shotId={q.id} compatibility={q.actionCompatibility}/>
         <MotionForm shot={q} subjects={subjects} change={part=>edit(q.id,part)}/>
         <StyleOverrides label="Shot style" base={resolvedStyle(base,p.style,{})} value={q.style} onChange={style=>edit(q.id,{style})}/>
         <details className={'soft-details'+(missing.length?' blocked':'')}><summary><Box size={15}/> Shot-specific assets · {q.assets.length}{missing.length>0&&<span className="block-badge">{missing.length} unavailable</span>}</summary>

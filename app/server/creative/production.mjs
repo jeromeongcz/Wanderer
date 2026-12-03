@@ -1,5 +1,7 @@
 import { repairLengths, repairShot, uniqueIds } from './repair.mjs';
-import { sequencesSchema, validateSequences } from './sequences.mjs';
+import { sequencesSchema, structuredActionSchema, validateSequences } from './sequences.mjs';
+import { analyzeActionCompatibility } from './actions.mjs';
+import { validateActionCollection } from './actions.mjs';
 import { createHash } from 'node:crypto';
 import { CreativeError } from './providers.mjs';
 import { artFields, assetKinds, briefGroups, cameraMoves, capabilities, identityFields, motionFields, referenceUses, scriptFields, shotFields, subjectActions } from '../../shared/creative-v2.ts';
@@ -66,13 +68,15 @@ export function validateShot(raw,cast,props,options={}){
   if(!Number.isInteger(seconds))bad('Shot duration must be a whole number of seconds.');
   const characterIds=ids(v.characterIds??[],'shot character',cast),objectIds=ids(v.objectIds??[],'shot prop',props);
   const sequences=validateSequences(v.sequences,{seconds,characters:characterIds,objects:objectIds,...options});
+  const actionCompatibility=sequences?analyzeActionCompatibility(sequences):[];
+  if(actionCompatibility.some(x=>x.status==='conflicting'))bad('Overlapping actions conflict on the same movement channel.');
   return {...(sequences===undefined?{}:{sequences}),id:ident(v.id,'shot'),title:text(v.title,100,'shot title',true),seconds,fields:asFields(v.fields,shotFields,'shot'),
     characterIds,objectIds,camera:pick(v.camera??'Static',cameraMoves,'camera movement'),
     dialogue:list(v.dialogue??[],12,'shot dialogue',x=>({speakerId:ids([obj(x,'dialogue').speakerId],'dialogue speaker',characterIds)[0],line:text(x.line,500,'shot dialogue',true)})),
     motions:list(v.motions??[],16,'motions',x=>motion(x,seconds,[...characterIds,...objectIds])),
     assets:list(v.assets??[],24,'required assets',x=>({kind:pick(obj(x,'asset').kind,assetKinds,'asset kind'),name:text(x.name,100,'asset name',true)})),
     // The AI is never given library IDs, so anything it writes here is invented. Only the user links library images.
-    reuseIds:options.ai?[]:ids(v.reuseIds??[],'reusable asset'),style:asFields(v.style,artFields,'shot override')};
+    reuseIds:options.ai?[]:ids(v.reuseIds??[],'reusable asset'),style:asFields(v.style,artFields,'shot override'),actionCompatibility};
 }
 const distinct=(values,label)=>{if(new Set(values).size!==values.length)bad('Duplicate '+label+' IDs.');};
 export function validateProduction(raw,plan,{namespace='legacy',sceneLinks=[],baseline=null,ai=false,requireV2=false,allowTimingMismatch=false,requireSequences=false}={}){
@@ -101,6 +105,7 @@ export function validateProduction(raw,plan,{namespace='legacy',sceneLinks=[],ba
   distinct(scenes.map(s=>s.production.id),'scene');
   distinct(scenes.flatMap(s=>s.production.shots.map(x=>x.id)),'shot');
   distinct(scenes.flatMap(s=>s.production.shots.flatMap(x=>x.sequences?.map(q=>q.id)??[])),'sequence');
+  distinct(scenes.flatMap(s=>s.production.shots.flatMap(x=>x.sequences?.flatMap(q=>q.actions?.map(a=>a.id)??[])??[])),'action');
   return {...plan,characters,environments,schemaVersion:2,script:asFields(raw.script,scriptFields,'script structure'),props,
     artDirection:raw.artDirection?spec(raw.artDirection,artFields,ai):blank(),continuity:text(raw.continuity??'',1800,'continuity'),scenes};
 }
@@ -158,6 +163,22 @@ export function targetedRefinement(request, draft, config){
         if(shot.sequences!==undefined)q.sequences=shot.sequences;
         q.fields.Narration=shot.fields.Narration??'';
         return {...draft,scenes:draft.scenes.map(s=>s===scene?{...s,production:{...s.production,shots:s.production.shots.map(x=>x===shot?q:x)}}:s)};}};
+  }
+  if(r.type==='action'){
+    const shot=scene?.production.shots.find(x=>x.id===r.shotId),sequence=shot?.sequences?.find(x=>x.id===r.sequenceId),action=sequence?.actions?.find(x=>x.id===r.actionId);
+    if(!shot||!sequence||!action||sequence.actionSchemaVersion!==1)bad('Choose a supported structured action to refine.');
+    const identity=[...draft.characters,...draft.props,...draft.environments].map(x=>({id:(x.identity??x).id,name:x.name,description:x.description}));
+    return {process:'shot',schema:shape({action:structuredActionSchema}),prompt:intro+'Refine exactly one movement action. Return the same logical action as a temporary key "refined" and never provide a persistent id. Preserve its target, sequence, timing scale, continuity dependencies and production feasibility unless the instruction requires a change. Do not change unrelated actions or invent generated assets. '+JSON.stringify({instruction,action,sequence:{id:sequence.id,kind:sequence.kind,start:sequence.start,end:sequence.end,speed:sequence.speed,loop:sequence.loop,actionCycle:sequence.actionCycle,method:sequence.method},shot:{id:shot.id,seconds:shot.seconds,camera:shot.camera,fields:shot.fields},identities:identity}),
+      payload:r,apply(raw){
+        const incoming=obj(raw,'action result').action;
+        if(!incoming||incoming.key!=='refined')bad('The provider did not return the requested action.');
+        const replacement=validateActionCollection([{...incoming,dependencies:{previous:[],next:[],concurrent:[],requires:[],conflicts:[]}}],{sequence,ai:true,existingIdsByKey:{refined:action.id}})[0];
+        replacement.dependencies=action.dependencies;
+        const updated={...sequence,actions:sequence.actions.map(x=>x.id===action.id?replacement:x)};
+        const env=draft.environments.find(x=>x.name===scene.environment)?.identity?.id??'';
+        validateSequences([updated],{seconds:shot.seconds,characters:shot.characterIds,objects:shot.objectIds,environment:env,editing:true});
+        return {...draft,scenes:draft.scenes.map(s=>s===scene?{...s,production:{...s.production,shots:s.production.shots.map(q=>q===shot?{...q,sequences:q.sequences.map(x=>x.id===sequence.id?updated:x)}:q)}}:s)};
+      }};
   }
   if(r.type==='identity'){
     const kind=pick(r.kind,['character','environment','object','style'],'identity type');

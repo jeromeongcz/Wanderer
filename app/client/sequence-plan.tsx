@@ -3,8 +3,16 @@ import { Images, Layers } from 'lucide-react';
 import {useState} from 'react';
 import { newSequence, plannedFrames, trimSequence, sequenceKinds, sequenceMethods } from '../shared/sequences.ts';
 import type { Sequence } from '../shared/sequences.ts';
+import type { ActionCompatibility, StructuredAction } from '../shared/actions.ts';
+import { actionPlanningStatus } from '../shared/actions.ts';
+import type { RefineTarget } from './creative-story-v2.tsx';
 
 const poseLines=(value:string)=>value.split('\n').map(s=>s.trim()).filter(Boolean);
+const actionFor=(s:Sequence):StructuredAction=>{
+  const category:StructuredAction['category']=['character','expression','face','mouth'].includes(s.kind)?'character':['object'].includes(s.kind)?'object':['narration','dialogue','music','ambience','sound'].includes(s.kind)?'audio':s.kind==='camera'?'camera':'environment';
+  const channel:StructuredAction['channel']=category==='character'?'body':category==='object'?'object':category==='camera'?'camera':category==='audio'?(s.kind==='dialogue'?'dialogue':s.kind==='narration'?'narration':'audio'):'environment';
+  return {id:crypto.randomUUID(),name:'New action',category,subjectId:s.subjectId,channel,timing:{type:'interval',start:0,end:Math.min(1,Math.max(.001,(s.end-s.start)*s.speed))},objective:'',description:'',initialState:'',progression:[],finalState:'',direction:'',speed:1,intensity:50,transition:{duration:0,easing:'linear'},hold:false,productionMethod:s.method,keyStates:[],guidance:{positive:'',negative:'',framing:'',perspective:s.perspective,lighting:'',transparency:'',generationBackground:'',alignment:''},dependencies:{previous:[],next:[],concurrent:[],requires:[],conflicts:[]},details:{} as StructuredAction['details']};
+};
 function PoseList({poses,change}:{poses:string[];change:(poses:string[])=>void}){
   const saved=poses.join('\n');
   const [input,setInput]=useState({base:saved,value:saved});
@@ -17,9 +25,10 @@ function PoseList({poses,change}:{poses:string[];change:(poses:string[])=>void})
   }}/></label>;
 }
 
-export function SequencePlan({seconds,items,subjects,change,quality}:{quality:string;seconds:number;items:Sequence[];subjects:{id:string;name:string}[];change:(items:Sequence[])=>void}){
+export function SequencePlan({seconds,items,subjects,change,quality,refine,sceneId,shotId,compatibility=[]}:{quality:string;seconds:number;items:Sequence[];subjects:{id:string;name:string}[];change:(items:Sequence[])=>void;refine?:(t:RefineTarget)=>void;sceneId:string;shotId:string;compatibility?:ActionCompatibility[]}){
   const [selected,setSelected]=useState('');
   const [removing,setRemoving]=useState('');
+  const [actionInstruction,setActionInstruction]=useState('');
   const patch=(id:string,p:Partial<Sequence>)=>change(items.map(s=>s.id===id?{...s,...p}:s));
   const images=(n:number)=>`${n} image${n===1?'':'s'}`;
   const total=items.reduce((sum,s)=>sum+plannedFrames(s,quality).count,0);
@@ -32,13 +41,19 @@ export function SequencePlan({seconds,items,subjects,change,quality}:{quality:st
           {items.filter(s=>s.track===track).map(s=><button key={s.id} type="button" aria-pressed={selected===s.id}
             title={s.name+' · '+s.start+'s to '+s.end+'s'} aria-label={s.name+' from '+s.start+' to '+s.end+' seconds'}
             style={{position:'absolute',left:Math.max(0,Math.min(98,100*s.start/seconds))+'%',width:Math.max(2,100*(s.end-s.start)/seconds)+'%',overflow:'hidden',whiteSpace:'nowrap'}}
-            onClick={()=>setSelected(s.id)}>{s.name||'Untitled sequence'}</button>)}
+            onClick={()=>setSelected(s.id)}>{s.name||'Untitled sequence'}{s.actions?.map(action=>{
+              const duration=Math.max(.001,(s.end-s.start)*s.speed),timing=action.timing;
+              const left=timing.type==='interval'?Math.max(0,Math.min(100,100*timing.start/duration)):Math.max(0,Math.min(98,100*timing.at/duration));
+              const width=timing.type==='interval'?Math.max(1,Math.min(100-left,100*(timing.end-timing.start)/duration)):1;
+              return <span key={action.id} title={action.name} aria-hidden="true" style={{position:'absolute',bottom:0,left:left+'%',width:width+'%',height:3,background:'currentColor',opacity:.65}}/>;
+            })}</button>)}
         </div>
       </div>)}
       <small>0s to {seconds}s. Select a clip, then adjust its start and end below.</small>
     </div>
-    {items.map(s=>{const plan=plannedFrames(s,quality);return <details className="soft-details" key={s.id} open={selected===s.id}><summary><span>{s.name||'Untitled sequence'} · {s.kind}</span><span className={'image-count'+(plan.count?'':' none')}><Images size={12}/> {plan.count?images(plan.count):'No images'}</span></summary>
+    {items.map(s=>{const plan=plannedFrames(s,quality),actionStatus=actionPlanningStatus(s);return <details className="soft-details" key={s.id} open={selected===s.id}><summary><span>{s.name||'Untitled sequence'} · {s.kind}</span><span className={'image-count'+(plan.count?'':' none')}><Images size={12}/> {plan.count?images(plan.count):'No images'} · {s.actions?.length??0} actions · {actionStatus}</span></summary>
       <p className="frame-note" role="status"><strong>{plan.count?images(plan.count)+' will be planned.':'No new images.'}</strong> {plan.why}</p>
+      {compatibility.filter(x=>x.firstSequenceId===s.id||x.secondSequenceId===s.id).map(x=><p className="frame-note" role="status" key={x.firstActionId+x.secondActionId}>Movement compatibility: {x.status.replaceAll('-',' ')}. Tracks do not establish composition compatibility.</p>)}
       <div className="direction-grid">
         <label>Name<input value={s.name} maxLength={100} onChange={e=>patch(s.id,{name:e.target.value})}/></label>
         <label>Category<select value={s.kind} onChange={e=>patch(s.id,{kind:e.target.value as Sequence['kind'],subjectId:''})}>{sequenceKinds.map(x=><option key={x}>{x}</option>)}</select></label>
@@ -50,8 +65,29 @@ export function SequencePlan({seconds,items,subjects,change,quality}:{quality:st
         {([['description','Description',500],['action','Action',160],['perspective','Perspective',160],['positive','Visual guidance',650],['negative','Avoid',400],['continuity','Continuity',400],['reuseKey','Reuse key',80]] as const).map(([k,label,max])=>
           <label key={k}>{label}<textarea rows={2} maxLength={max} value={s[k]} onChange={e=>patch(s.id,{[k]:e.target.value})}/></label>)}
         <PoseList poses={s.poses} change={poses=>patch(s.id,{poses})}/>
-        {([['loop','Loop'],['hold','Hold last state'],['alpha','Transparent artwork']] as const).map(([k,label])=><label key={k}><input type="checkbox" checked={s[k]} onChange={e=>patch(s.id,{[k]:e.target.checked})}/>{label}</label>)}
+      {!!s.actions?.length&&<details className="soft-details"><summary>Structured action phases · {s.actions.length}</summary><label>Action refinement instruction<input maxLength={500} value={actionInstruction} onChange={e=>setActionInstruction(e.target.value)} placeholder="Optional focused change"/></label>{s.actions.map((a:StructuredAction,i:number)=><fieldset className="form" key={a.id}><legend>{i+1}. {a.name} · {a.channel}</legend>
+        <div className="direction-grid"><label>Action name<input value={a.name} onChange={e=>patch(s.id,{actions:s.actions!.map((x,j)=>j===i?{...x,name:e.target.value}:x)})}/></label>
+          <label>Movement description<textarea value={a.description} onChange={e=>patch(s.id,{actions:s.actions!.map((x,j)=>j===i?{...x,description:e.target.value}:x)})}/></label>
+          <label>Initial state<input value={a.initialState} onChange={e=>patch(s.id,{actions:s.actions!.map((x,j)=>j===i?{...x,initialState:e.target.value}:x)})}/></label>
+          <label>Final state<input value={a.finalState} onChange={e=>patch(s.id,{actions:s.actions!.map((x,j)=>j===i?{...x,finalState:e.target.value}:x)})}/></label>
+          {a.timing.type==='interval'&&<><label>Start in sequence (s)<input type="number" step=".001" value={a.timing.start} onChange={e=>patch(s.id,{actions:s.actions!.map((x,j)=>j===i&&x.timing.type==='interval'?{...x,timing:{...x.timing,start:Number(e.target.value)}}:x)})}/></label>
+            <label>End in sequence (s)<input type="number" step=".001" value={a.timing.end} onChange={e=>patch(s.id,{actions:s.actions!.map((x,j)=>j===i&&x.timing.type==='interval'?{...x,timing:{...x.timing,end:Number(e.target.value)}}:x)})}/></label></>}
+          <label>Production method<select value={a.productionMethod} onChange={e=>patch(s.id,{actions:s.actions!.map((x,j)=>j===i?{...x,productionMethod:e.target.value as StructuredAction['productionMethod']}:x)})}>{['static','frames','procedural','layered','rig','audio','unsupported'].map(x=><option key={x}>{x}</option>)}</select></label>
+          <label>Positive visual guidance<textarea value={a.guidance.positive} onChange={e=>patch(s.id,{actions:s.actions!.map((x,j)=>j===i?{...x,guidance:{...x.guidance,positive:e.target.value}}:x)})}/></label>
+          <label>Negative visual guidance<textarea value={a.guidance.negative} onChange={e=>patch(s.id,{actions:s.actions!.map((x,j)=>j===i?{...x,guidance:{...x.guidance,negative:e.target.value}}:x)})}/></label>
+          <label>Transparency<select value={a.guidance.transparency} onChange={e=>patch(s.id,{actions:s.actions!.map((x,j)=>j===i?{...x,guidance:{...x.guidance,transparency:e.target.value as StructuredAction['guidance']['transparency']}}:x)})}>{['','opaque','transparent','partial','native-alpha','procedural'].map(x=><option key={x} value={x}>{x||'Automatic'}</option>)}</select></label>
+          <label>Generation background<input value={a.guidance.generationBackground} onChange={e=>patch(s.id,{actions:s.actions!.map((x,j)=>j===i?{...x,guidance:{...x.guidance,generationBackground:e.target.value}}:x)})}/></label>
+          <label>Alignment / anchor<input value={a.guidance.alignment} onChange={e=>patch(s.id,{actions:s.actions!.map((x,j)=>j===i?{...x,guidance:{...x.guidance,alignment:e.target.value}}:x)})}/></label>
+        </div>{a.progression.length>0&&<ul>{a.progression.map((p,j)=><li key={j}>{p.at}s · {p.state}{p.note?` — ${p.note}`:''}</li>)}</ul>}<small>Depends on: {[...a.dependencies.requires,...a.dependencies.previous].join(', ')||'none'} · concurrent: {a.dependencies.concurrent.join(', ')||'none'}</small><button type="button" onClick={()=>patch(s.id,{actions:s.actions!.filter((_,j)=>j!==i)})}>Remove action</button>{refine&&<button type="button" onClick={()=>refine({type:'action',sceneId,shotId,sequenceId:s.id,actionId:a.id,instruction:actionInstruction})}>Refine this action with AI</button>}</fieldset>)}</details>}
+      {actionStatus==='unsupported-version'&&<p role="status">These actions use an unsupported schema version and are preserved without interpretation.</p>}
+      <button type="button" disabled={actionStatus==='unsupported-version'} onClick={()=>patch(s.id,{actionSchemaVersion:1,actions:[...(s.actions??[]),actionFor(s)],...(s.loop?{actionCycle:s.actionCycle??{duration:Math.min(1,s.end-s.start),phase:0,finalBehavior:'truncate' as const}}:{})})}>Add structured action</button>
+        {([['loop','Loop'],['hold','Hold last state'],['alpha','Transparent artwork']] as const).map(([k,label])=><label key={k}><input type="checkbox" checked={s[k]} onChange={e=>{
+          const value=e.target.checked,next={...s,[k]:value};if(k==='loop'){if(value&&s.actions?.length)next.actionCycle=s.actionCycle??{duration:Math.min(1,s.end-s.start),phase:0,finalBehavior:'truncate'};else if(!value)delete next.actionCycle;}change(items.map(x=>x.id===s.id?next:x));
+        }}/>{label}</label>)}
       </div>
+      {s.loop&&Boolean(s.actions?.length)&&<div className="direction-grid"><label>Authored cycle duration (s)<input type="number" min=".001" step=".001" value={s.actionCycle?.duration??1} onChange={e=>patch(s.id,{actionCycle:{duration:Number(e.target.value),phase:s.actionCycle?.phase??0,finalBehavior:s.actionCycle?.finalBehavior??'truncate'}})}/></label>
+        <label>Initial cycle phase (s)<input type="number" min="0" step=".001" value={s.actionCycle?.phase??0} onChange={e=>patch(s.id,{actionCycle:{duration:s.actionCycle?.duration??1,phase:Number(e.target.value),finalBehavior:s.actionCycle?.finalBehavior??'truncate'}})}/></label>
+        <label>Final-cycle behavior<select value={s.actionCycle?.finalBehavior??'truncate'} onChange={e=>patch(s.id,{actionCycle:{duration:s.actionCycle?.duration??1,phase:s.actionCycle?.phase??0,finalBehavior:e.target.value as NonNullable<Sequence['actionCycle']>['finalBehavior']}})}>{['truncate','exit','continue'].map(x=><option key={x}>{x}</option>)}</select></label></div>}
       <button type="button" disabled={items.length>=32||s.end<=s.start} onClick={()=>{const a=(s.start+s.end)/2;change(items.flatMap(x=>x===s?[trimSequence(s,s.start,a),{...trimSequence(s,a,s.end),id:crypto.randomUUID()}]:[x]));}}>Split timing</button>
       <button type="button" disabled={items.length>=32||!s.track.trim()} onClick={()=>change([...items,{...s,id:crypto.randomUUID(),track:(s.track.slice(0,49)+'-'+crypto.randomUUID().slice(0,8))}])}>Duplicate on another track</button>
       <button type="button" onClick={()=>setRemoving(s.id)}>Remove sequence</button>
