@@ -106,6 +106,12 @@ Implemented after Visual Production work on the existing V3 sequence path. The r
 
 - Required checks: targeted action scheduler and sequence V3 tests; full repository tests; `npm run typecheck`; production build; Forest Journey 8-second render; 60-second application fixture; desktop/mobile browser regressions.
 - The Visual Production implementation is present, but human review was intentionally deferred until after this work per the latest user direction. Visual Production acceptance and action-animation acceptance remain open; this implementation stops before those reviews.
+
+## Product workspace integration — 2026-12-03
+
+Creative Studio and Visuals & Animation are presented as two panes within one Creative Studio workspace. The project stepper now shows three user-facing stages: Creative Studio, Compose and Refine, and Export & Publish. The combined workspace provides an internal Creative Plan / Visuals & Animation switch, gated by the existing plan approval.
+
+This is a presentation integration on the existing V3 workflow. Persisted `Project.step` values, server gate behavior, sequence production, approval fingerprints, jobs, progress reporting and export remain unchanged. Existing projects resume in their prior plan or visual pane. Compose and export remain separate downstream stages; this does not cross the Visual Production or action-animation review gates.
 - Remaining acceptance is human review of action pose visibility, combined poses, attachment continuity and cross-shot motion. Live model inference/artwork, artistic acceptance and M1 measurement remain deferred. Automated fixtures cannot establish those qualities.
 - No Blender, skeletal rig, new animation engine or unrelated Animation & Effects work was introduced. No merge to `main` is authorized.
 

@@ -133,8 +133,8 @@ try {
   await page.getByLabel('Story idea').fill('A watcher stands beside the lantern.');
   await page.getByRole('button',{name:'Save notes'}).click();
   await page.getByText('Project saved.').waitFor();
-  const visualsStep=page.getByRole('navigation',{name:'Production steps'}).getByRole('button',{name:'Visuals & Animation'});
-  assert.equal(await visualsStep.isDisabled(),true,'Visuals & Animation stays locked until the plan is approved');
+  const visualsStep=page.getByRole('tablist',{name:'Creative Studio workspaces'}).getByRole('tab',{name:'Visuals & Animation'});
+  assert.equal(await visualsStep.isDisabled(),true,'Visuals & Animation pane stays locked until the plan is approved');
   // Approve a one-scene plan through the API (no provider call) so the later steps can open.
   await page.evaluate(async scene=>{
     const id=location.hash.slice(9),h={'content-type':'application/json','x-wanderer':'1'};
@@ -201,6 +201,7 @@ try {
   assert.equal(await page.locator('html').evaluate(el=>el.style.getPropertyValue('--accent')),'#28ad83');
   await page.locator('.ai-chip[aria-label*="Idle · fixture-model · low"]').waitFor();
   await page.getByRole('navigation',{name:'Production steps'}).getByRole('button',{name:'Creative Studio'}).click();
+  await page.getByRole('tablist',{name:'Creative Studio workspaces'}).getByRole('tab',{name:'Creative Plan'}).click();
   await page.getByRole('tab',{name:'Review & Approval'}).click();
   await page.getByRole('button',{name:'Unlock draft for editing'}).click();
   await page.getByRole('tab',{name:'Research & Ideas'}).click();
@@ -342,7 +343,7 @@ try {
   await page.getByRole('button',{name:'Episodes',exact:true}).click();
   await page.getByRole('button',{name:'Create an Original series project'}).waitFor();
   assert.deepEqual(crashes,[]);
-  console.log(`Browser checks passed: content gallery selection and mobile header, four steps, persisted ${sample?'MP4 playback/seek':'image preview'}, V2 independent atmosphere/rendering style and persisted image preferences without inference, notifications, queue, theme, simulated AI route and active job, edited/approved storyboard, local raster and asset approval, playable motion preview, local soundtrack and effects, non-destructive timeline history, native queue controls, Series Bible, mobile layout`);
+  console.log(`Browser checks passed: content gallery selection and mobile header, combined Creative Studio plan/visuals workspace, three user-facing stages with legacy four-step persistence, persisted ${sample?'MP4 playback/seek':'image preview'}, V2 independent atmosphere/rendering style and persisted image preferences without inference, notifications, queue, theme, simulated AI route and active job, edited/approved storyboard, local raster and asset approval, playable motion preview, local soundtrack and effects, non-destructive timeline history, native queue controls, Series Bible, mobile layout`);
 }finally{
   await browser?.close();
   await server.close();

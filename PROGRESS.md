@@ -1,6 +1,6 @@
 # Development progress
 Local image generation (branch `feature/local-image-generation`): Milestone 1 is implemented and verified live against the installed ComfyUI. See “Local image generation evidence” at the end of this file and [IMAGE-GENERATION.md](IMAGE-GENERATION.md).
-Four-step workflow (branch `feature/four-step-workflow`): the application now follows Creative Studio → Visuals & Animation → Compose and Refine → Export & Publish. See “Four-step workflow evidence” below for what is verified and what is still pending.
+Workflow integration: Creative Studio and Visuals & Animation now share one user-facing workspace with separate Plan and Visuals & Animation panes, followed by Compose and Refine → Export & Publish. The underlying four-step project values remain for compatibility. See “Four-step workflow evidence” below for the original workflow verification record.
 Status: local Phase 0–10 implementation and verification evidence is on feature branches. Individual phase reports record the remaining scope.
 - [ ] Phase 0 — Video engine and quality validation: four playable 1080p/30 native HyperFrames samples technically verified. Human approval of cinematic quality is pending.
 - [x] Phase 1 — Application foundation and UI (verified on feature branch; integration pending)
@@ -222,3 +222,10 @@ The first two passes stabilize model installs, pre-approval timing, sequential f
 - 60-second app fixture passed: 6 scenes, 12 shots, 14 prepared assets, 3 approved action-state requirements, 1,440 exported frames, 17 captions, 0 near-black samples, no technical quality concerns, 0 provider requests. It verified 24/30 fps revalidation and uses the local protocol fixture, not a live ComfyUI model. Render: 129.0s, not an M1 benchmark.
 - Browser suite: `WANDERER_BROWSER=/usr/bin/chromium npm run test:browser` passed. The browser workflow checks and all 13 sequence control tests passed, including 1280px and 390px reviews and the 320px sequence header.
 - Evidence classes remain separate: automated tests, browser automation and fixture/mocked inference passed; live inference, real generated artwork, human visual/artistic review and M1 performance were not performed. Stop at the action-animation review gate. Do not proceed to Animation & Effects.
+
+## Product workspace integration — 2026-12-03
+
+- Combined Creative Studio and Visuals & Animation into a single user-facing Creative Studio stage with internal Creative Plan and Visuals & Animation panes. The visual pane remains gated on creative plan approval.
+- Kept persisted four-step project values and server gate contracts intact for compatibility; Compose and Refine and Export & Publish remain separate stages. Existing projects retain their current pane when opened.
+- This workspace change does not waive or pass the Visual Production or action-animation review gates. No downstream production scope was added.
+- Verification for workspace integration: `npm test` passed (190 passed, 2 skipped); `npm run typecheck`, `npm run build`, and `git diff --check` passed. `WANDERER_BROWSER=/usr/bin/chromium npm run test:browser` passed the full browser workflow and all 13 sequence control checks, including mobile layouts. The first sandboxed attempts could not bind localhost; reruns with the test's required localhost access passed. The build still reports the existing large JavaScript chunk advisory.
