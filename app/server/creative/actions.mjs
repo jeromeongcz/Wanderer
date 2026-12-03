@@ -104,7 +104,7 @@ function validateAction(raw,{sequence,cycle,ai,existingIdsByKey,actionsById}){
   const progression=Array.isArray(v.progression)?v.progression.map((item,i)=>{
     const p=asObject(item,'action progression');
     const at=normalizeSeconds(asNumber(p.at,'progression time',0,600),'progression time');
-    const maximum=cycle?.duration??Math.max(0,(sequence.end-sequence.start)*sequence.speed);
+    const maximum=cycle?.duration??(timing.type==='interval'?timing.end-timing.start:Math.max(0,(sequence.end-sequence.start)*sequence.speed));
     if(at>maximum+1e-7)fail('Action progression exceeds its timeline.');
     return {at,state:asText(p.state,'progression state',500,true),note:asText(p.note??'','progression note',300)};
   }):fail('Action progression must be an array.');

@@ -105,7 +105,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
   const timeline=createTimeline({store,publish});
   const publishKits=createPublish({store,publish});
   let sequences;
-  const sequenceProvider={has:id=>sequences.has(id),approvalStatus:id=>sequences.approvalStatus(id),exportSnapshot:(id,opts)=>sequences.exportSnapshot(id,opts),exportVersion:(id,scene)=>sequences.exportVersion(id,scene),approveComposition:id=>sequences.approveComposition(id),revokeComposition:id=>sequences.revokeComposition(id)};
+  const sequenceProvider={has:id=>sequences.has(id),approvalStatus:id=>sequences.approvalStatus(id),exportSnapshot:(id,opts)=>sequences.exportSnapshot(id,opts),exportVersion:(id,scene,opts)=>sequences.exportVersion(id,scene,null,opts?.fps),approveComposition:(id,fps)=>sequences.approveComposition(id,fps),revokeComposition:id=>sequences.revokeComposition(id)};
   const gates=createGates({store,publish,creative,motion,timeline,sequences:sequenceProvider});
   const heavyLock=createHeavyLock({store});
   const exporter=await createExporter({store,dir,media,publish,motion,sound,creative,timeline,renderer,lock:heavyLock,sequences:sequenceProvider});
@@ -350,17 +350,18 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     const seqHistory=idRoute('projects','/sequences/history/([0-9a-f]{32})').exec(p);
     if(method==='GET'&&seqHistory)return reply(res,200,sequences.candidateHistory(seqHistory[1],seqHistory[2],url.searchParams.get('before'),url.searchParams.getAll('skip')));
     const seqCompose=idRoute('projects','/sequences/composition').exec(p);
-    if(method==='GET'&&seqCompose)return reply(res,200,sequences.composition(seqCompose[1]));
+    if(method==='GET'&&seqCompose)return reply(res,200,sequences.composition(seqCompose[1],{fps:url.searchParams.has('fps')?Number(url.searchParams.get('fps')):undefined}));
     if(method==='POST'&&seqCompose)return reply(res,200,sequences.saveComposition(seqCompose[1],await jsonBody(req,160_000)));
     const seqRoute=idRoute('projects','/sequences').exec(p);
-    if(method==='GET'&&seqRoute)return reply(res,200,sequences.inspect(seqRoute[1]));
+    if(method==='GET'&&seqRoute)return reply(res,200,sequences.inspect(seqRoute[1],{fps:url.searchParams.has('fps')?Number(url.searchParams.get('fps')):undefined}));
     if(method==='POST'&&seqRoute)return reply(res,202,await sequences.generate(seqRoute[1],await jsonBody(req)));
-    const seqAction=idRoute('projects','/sequences/(prepare|approve-frames|audio|audio-restore|voice|preview|approve-shots|adjust-motion|attach-layer|landmarks|disable-mouth|inspect-generation|production-assets)').exec(p);
+    const seqAction=idRoute('projects','/sequences/(prepare|approve-frames|audio|audio-restore|voice|preview|approve-shots|adjust-motion|attach-layer|landmarks|disable-mouth|inspect-generation|production-assets|output-rate)').exec(p);
     if(method==='POST'&&seqAction){
       const body=await jsonBody(req,seqAction[2]==='approve-shots'?104_000:16_384);
       if(seqAction[2]==='inspect-generation')return reply(res,200,await sequences.inspectGeneration(seqAction[1],body));
       if(seqAction[2]==='production-assets')return reply(res,202,await sequences.productionAssets(seqAction[1],body));
       if(seqAction[2]==='approve-shots')return reply(res,200,sequences.approveShots(seqAction[1],body));
+      if(seqAction[2]==='output-rate')return reply(res,200,sequences.setOutputRate(seqAction[1],body));
       if(seqAction[2]==='adjust-motion')return reply(res,200,sequences.adjustMotion(seqAction[1],body));
       if(seqAction[2]==='landmarks')return reply(res,202,sequences.analyzeLandmarks(seqAction[1],body));
       if(seqAction[2]==='disable-mouth')return reply(res,200,sequences.disableMouth(seqAction[1],body));

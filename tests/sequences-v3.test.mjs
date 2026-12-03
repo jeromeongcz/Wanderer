@@ -76,7 +76,7 @@ test('assembly preserves gait phase across adjacent compatible shots with frame-
 });
 
 import {compileShots} from '../app/server/sequence/assemble.mjs';
-import {sequenceFrame} from '../app/shared/sequence-frame.ts';
+import {sequenceFrame,sequenceFramesAt} from '../app/shared/sequence-frame.ts';
 test('generic compilation rejects missing frames, keeps a selected shot independent, and shares deterministic seeking',()=>{
   const p=verify(forestPlan({withActions:true}));
   for(const q of p.scenes[0].production.shots)q.sequences=q.sequences.filter(s=>s.method!=='layered');
@@ -88,8 +88,39 @@ test('generic compilation rejects missing frames, keeps a selected shot independ
   assert.equal(wide.layers.find(x=>x.kind==='character').zoom,.69);
   assert.equal(close.layers.find(x=>x.kind==='character').phase,5);
   assert.ok(sequenceFrame(close.layers.find(x=>x.kind==='character'),1).src.startsWith('picture-'));
+  const gait=wide.layers.find(x=>x.kind==='character');
+  assert.equal(gait.actionSchedule?.fps,30);
+  assert.ok(gait.actionSchedule?.states.length>=3);
+  assert.ok(sequenceFramesAt(gait,.2,30)[0]?.frame.src.startsWith('picture-'));
   assert.equal(wide.effects[0].kind,'fog');
   assert.equal(compileShots(p,plan,frames,{shotId:close.id,allowAudio:true}).length,1);
+});
+
+test('combined pose requirements cover only observed overlapping frame states and retain attachment guidance',()=>{
+  const raw=forestPlan({withActions:true}),walk=raw.scenes[0].production.shots[0].sequences.find(s=>s.kind==='character');
+  const hands=structuredClone(walk.actions[0]);
+  hands.id='forest-walk-hand-action';hands.name='Raise lantern';hands.channel='arms';hands.timing={type:'interval',start:.2,end:.8};
+  hands.initialState='lantern low';hands.progression=[{at:.3,state:'hand lifts'}];hands.finalState='lantern raised';hands.keyStates=[];
+  hands.objective='Raise the lantern while walking.';hands.details={handGesture:'right hand grips the lantern'};
+  walk.actions.push(hands);
+  const object=raw.scenes[0].production.shots[0].sequences.find(s=>s.kind==='object');
+  const p=verify(raw),plan=planAssets(p,{fps:24,layered:true,attachments:new Map([[object.id,{parent:walk.id,track:'right-hand'}]])});
+  assert.ok(plan.combinedRequirements.length>0);
+  assert.ok(plan.combinedRequirements.every(x=>x.actions.length===2&&x.spans.length>0));
+  const requirements=plan.combinedRequirements;
+  assert.ok(requirements.every(x=>x.states.length===2));
+  const asset=plan.assets.find(x=>x.combinedActionIds?.includes(hands.id));
+  assert.ok(asset);
+  assert.match(asset.prompt,/attached right-hand layer/);
+  assert.match(asset.prompt,/Preserve active underlying movement/);
+});
+
+test('unsupported articulated action blocks shot readiness instead of falling through to static sequence playback',()=>{
+  const p=forestPlan({withActions:true}),walk=p.scenes[0].production.shots[0].sequences.find(s=>s.kind==='character');
+  walk.actions[0].productionMethod='static';
+  const checked=verify(p),plan=planAssets(checked,{layered:true});
+  const frames=new Map(plan.assets.map((x,i)=>[x.fingerprint,{assetId:'picture-'+i,digest:x.fingerprint,geometry:{x:0,y:0,width:16,height:32,w:16,h:32}}]));
+  assert.throws(()=>compileShots(checked,plan,frames),/Articulated movement cannot be represented by static translation/);
 });
 
 import {audioKey,mixTracks,bindMouth} from '../app/server/sequence/audio.mjs';

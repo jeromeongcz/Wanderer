@@ -467,7 +467,7 @@ export function Studio() {
           {project.step===2&&!sequenceWorkspace&&<TimelineEditor key={project.id} project={project} scenes={scenes} scene={scene} assets={state.assets}
             data={state.timelines[project.id]} select={setSelectedScene} refresh={()=>refresh.current()} editVisual={()=>jump(1)} openCreative={()=>jump(0)}/>}
           {project.step>=2&&<ExportPanel key={project.id+':'+project.step} project={project} scenes={scenes} exports={state.exports}
-            globalBusy={!online} refresh={()=>refresh.current()} timelineVersion={state.timelines[project.id]?.version} previewOnly={project.step===2}/>}
+            globalBusy={!online} refresh={()=>refresh.current()} timelineVersion={state.timelines[project.id]?.version} previewOnly={project.step===2} sequenceProduction={sequenceWorkspace} onWorkChange={setSequenceWork}/>}
           {project.step===3&&<PublishKitPanel key={project.id} project={project} scenes={scenes} assets={state.assets} saved={state.publish[project.id]}
             plan={state.creative[project.id]} exports={state.exports} refresh={()=>refresh.current()}/>}
           {project.step===1&&<StepBar icon={Film} step={2} title="Visuals & Animation" work={sequenceWork??work}

@@ -7,16 +7,16 @@ type Shot={id:string;title:string;seconds:number;layers:{id:string;kind:string;s
 type Timeline={version:number;stale:boolean;edits:Edit[]|null;shots:Shot[]};
 const defaults=(shots:Shot[]):Edit[]=>shots.map(q=>({id:q.id,start:0,end:q.seconds,hidden:[],audio:{}}));
 
-export function SequenceComposition({base,disabled,onSaved,onDirty}:{base:string;disabled:boolean;onSaved:()=>void;onDirty:(dirty:boolean)=>void}){
+export function SequenceComposition({base,fps,disabled,onSaved,onDirty}:{base:string;fps:24|30;disabled:boolean;onSaved:()=>void;onDirty:(dirty:boolean)=>void}){
   const [loaded,setLoaded]=useState<Timeline|null>(null),[rows,setRows]=useState<Edit[]>([]),[undo,setUndo]=useState<Edit[][]>([]),[redo,setRedo]=useState<Edit[][]>([]);
   const [work,setWork]=useState('Loading composition'),[error,setError]=useState(''),[message,setMessage]=useState(''),[drag,setDrag]=useState<string|null>(null);
   const path=base+'/composition';
   useEffect(()=>{
     let live=true;
-    request<Timeline>(path).then(x=>{if(!live)return;setLoaded(x);setRows(x.edits??defaults(x.shots));}).catch(e=>{if(live)setError(e.message);})
+    request<Timeline>(path+'?fps='+fps).then(x=>{if(!live)return;setLoaded(x);setRows(x.edits??defaults(x.shots));}).catch(e=>{if(live)setError(e.message);})
       .finally(()=>{if(live)setWork('');});
     return ()=>{live=false;};
-  },[path]);
+  },[path,fps]);
   const dirty=!!loaded&&JSON.stringify(rows)!==JSON.stringify(loaded.edits??defaults(loaded.shots));
   useEffect(()=>{onDirty(dirty);},[dirty,onDirty]);
   function edit(next:Edit[]){setUndo(v=>[...v.slice(-29),rows]);setRedo([]);setRows(next);setMessage('');}
@@ -26,8 +26,8 @@ export function SequenceComposition({base,disabled,onSaved,onDirty}:{base:string
     if(!loaded)return;
     setWork(reset?'Resetting composition':'Saving composition');setError('');setMessage('');
     try{
-      await request(path,{version:loaded.version,edits:reset?null:rows});
-      const updated=await request<Timeline>(path);setLoaded(updated);setRows(updated.edits??defaults(updated.shots));
+      await request(path,{version:loaded.version,edits:reset?null:rows,fps});
+      const updated=await request<Timeline>(path+'?fps='+fps);setLoaded(updated);setRows(updated.edits??defaults(updated.shots));
       setMessage(reset?'Automatic composition restored.':'Timeline saved. Preview and approve this cut before export.');
       onSaved();
     }catch(e){setError((e as Error).message);}finally{setWork('');}

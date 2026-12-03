@@ -2,6 +2,8 @@ import {effectKind} from '../../shared/sequence-readiness.ts';
 import {poseDurations} from '../../shared/image-generation-v2.ts';
 import {assembleShots} from './playback.mjs';
 import {CreativeError} from '../creative/providers.mjs';
+import {actionOccurrences} from '../creative/actions.mjs';
+import {actionStateLabels,scheduleActionOccurrence} from '../../shared/action-playback.ts';
 const fail=text=>{throw new CreativeError(409,text);};
 const entity=s=>['character','expression','face','mouth','object'].includes(s.kind);
 const effect=(s,intensity)=>{
@@ -10,7 +12,7 @@ const effect=(s,intensity)=>{
   return {kind,start:s.start,end:s.end,intensity:.7*intensity};
 };
 const mainMove=(t,m)=>t.toLowerCase().includes(m);
-export function compileShots(draft,plan,frames,{sceneId,shotId,allowAudio=false,adjustments=new Map(),attachments=new Map()}={}){
+export function compileShots(draft,plan,frames,{sceneId,shotId,allowAudio=false,adjustments=new Map(),attachments=new Map(),fps=30}={}){
   const source=structuredClone(draft);
   // Retain preceding scenes for continuity of loop phase. Validate only the chosen shots as blockers for scene-by-scene work.
   const selected=new Set(source.scenes.flatMap(s=>(s.production?.shots??[]).filter(q=>(!sceneId||s.production.id===sceneId)&&(!shotId||q.id===shotId)).map(q=>q.id)));
@@ -33,6 +35,7 @@ export function compileShots(draft,plan,frames,{sceneId,shotId,allowAudio=false,
       const cam={pan:/track|pan|dolly|parallax/i.test(camText)?(/left/i.test(camText)?-.19:.19)*amount:0,tilt:/tilt/i.test(camText)?.11*amount:0,
         zoom:/pull.out/i.test(camText)?-.08*amount:/zoom|push.in|dolly/i.test(camText)?.20*amount:0,shake:mainMove(camText,'shake')?.012*amount:0,focus:/focus/i.test(camText)?2.4*amount:0,start:camera?.start??0,end:camera?.end??shot.seconds};
       const effects=[];
+      const actionEvents=[],actionWarnings=[];
       shot.sequences=layers.flatMap(s=>{
         const r=perSeq.get(s.id), adjustment=adjustments.get(s.id), intensity=adjustment?.intensity??1;
         if(s.method==='audio'){
@@ -67,15 +70,64 @@ export function compileShots(draft,plan,frames,{sceneId,shotId,allowAudio=false,
           index,count:Math.max(1,ids.length),fit,zoom:isCharacter?(close?1.36:.69):.31,
           scroll:fit==='cover'&&/scroll|parallax|track/i.test(s.action)?(s.kind==='foreground'?.15:s.kind==='midground'?.085:.038)*(/right/i.test(s.action)?-1:1):0,
           travel:walk?(right?1:-1)*.12*intensity:0};
+        const actionStateFrames=[],actionTransitions=[];
+        for(const action of s.actions??[]){
+          const requirement=r?.actionRequirements?.find(x=>x.actionId===action.id);
+          if(requirement?.capabilityStatus==='unsupported'&&ready)fail(requirement.reason||'This action requires an unsupported movement capability.');
+          if(!['character','object'].includes(action.category)||(action.productionMethod??s.method)!=='frames')continue;
+          if(!requirement?.fingerprints?.length)continue;
+          const labels=actionStateLabels(action),stateAssets=requirement.fingerprints.map(key=>frames.get(key));
+          if(stateAssets.length!==labels.length||stateAssets.some(x=>!x)){
+            if(ready)fail('Approve every action state for '+action.name+' before approving this shot.');
+            continue;
+          }
+          for(const occurrence of actionOccurrences(s)){
+            if(occurrence.actionId!==action.id)continue;
+            if(occurrence.type==='event'){
+              actionEvents.push({actionId:action.id,eventKind:occurrence.eventKind,atMs:occurrence.atMs,cycle:occurrence.cycle,name:action.name});
+              continue;
+            }
+            const scheduled=scheduleActionOccurrence(action,occurrence,fps);
+            actionWarnings.push(...scheduled.warnings.map(x=>({actionId:x.actionId,state:x.state,fps:x.fps,detail:x.detail})));
+            for(const state of scheduled.states){
+              const f=stateAssets[state.assetIndex];
+              if(!f)continue;
+              const preparedFrame={src:f.assetId,crop:f.geometry,digest:f.digest,duration:Math.max(1/fps,(state.endFrame-state.startFrame)/fps)};
+              // The base character frame index supplies a stable manual/landmark anchor for attached props.
+              const anchorIndex=Math.min(ordered.length-1,Math.max(0,Math.floor((state.startFrame-scheduled.startFrame)/Math.max(1,scheduled.endFrame-scheduled.startFrame)*ordered.length)));
+              actionStateFrames.push({startFrame:state.startFrame,endFrame:state.endFrame,frame:preparedFrame,anchorIndex,state:state.state,actionId:action.id});
+            }
+            for(const t of scheduled.transitions){
+              const from=stateAssets[t.fromIndex],to=stateAssets[t.toIndex];
+              if(!from||!to)continue;
+              const sameCrop=(a,b)=>['x','y','width','height','w','h'].every(k=>Math.abs((a?.[k]??0)-(b?.[k]??0))<1e-6);
+              // Missing alignment or changing crop bounds are ambiguous; use a cut to avoid ghosting.
+              const compatible=from.alpha===to.alpha&&!!action.guidance?.alignment&&sameCrop(from.geometry,to.geometry);
+              if(compatible)actionTransitions.push({startFrame:t.startFrame,frames:t.frames,from:{src:from.assetId,crop:from.geometry,digest:from.digest,duration:t.frames/fps},to:{src:to.assetId,crop:to.geometry,digest:to.digest,duration:t.frames/fps},easing:t.easing,fromAnchorIndex:0,toAnchorIndex:0,actionId:action.id});
+            }
+          }
+        }
+        for(const combined of plan.combinedRequirements??[]){
+          if(combined.shotId!==shot.id||combined.sequenceId!==s.id)continue;
+          const frame=frames.get(combined.fingerprint);
+          if(!frame){if(ready)fail('Approve the combined pose artwork for overlapping actions before approving this shot.');continue;}
+          for(const span of combined.spans??[]){
+            const anchorIndex=Math.min(ordered.length-1,Math.max(0,Math.floor((span.startFrame+span.endFrame)/2/Math.max(1,shot.seconds*fps)*ordered.length)));
+            actionStateFrames.push({startFrame:span.startFrame,endFrame:span.endFrame,frame:{src:frame.assetId,crop:frame.geometry,digest:frame.digest,duration:(span.endFrame-span.startFrame)/fps},anchorIndex,state:combined.states.map(x=>x.channel+': '+x.state).join(' + '),priority:1});
+          }
+        }
+        if(actionStateFrames.length)e.actionSchedule={fps,states:actionStateFrames,transitions:actionTransitions};
         prepared[s.id]=e;
         return [{...s,speed:s.method==='static'?s.speed:s.speed*(adjustment?.speed??1),hold:s.method==='static'||s.hold}];
       });
-      config.set(shot.id,{cam,effects,sceneId:scene.production.id,title:shot.title,transition:shot.fields.Transition||scene.transition});
+      config.set(shot.id,{cam,effects,actionEvents,actionWarnings,sceneId:scene.production.id,title:shot.title,transition:shot.fields.Transition||scene.transition});
     }
   }
-  const timeline=assembleShots(source,prepared);
+  const timeline=assembleShots(source,prepared,{fps});
   return timeline.filter(q=>selected.has(q.id)).map(q=>{
     const spec=config.get(q.id);
-    return {...q,title:spec.title,sceneId:spec.sceneId,transition:spec.transition,camera:spec.cam,effects:spec.effects};
+    const actionEvents=spec.actionEvents??[];
+    return {...q,title:spec.title,sceneId:spec.sceneId,transition:spec.transition,camera:spec.cam,effects:spec.effects,
+      actionEvents:actionEvents.sort((a,b)=>a.atMs-b.atMs),actionWarnings:spec.actionWarnings??[]};
   });
 }

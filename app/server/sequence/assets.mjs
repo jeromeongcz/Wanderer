@@ -3,13 +3,15 @@ import { plannedFrames } from '../../shared/sequences.ts';
 import {CreativeError} from '../creative/providers.mjs';
 import {createHash} from 'node:crypto';
 import {resolvedStyle} from '../../shared/creative-v2.ts';
+import {actionOccurrences} from '../creative/actions.mjs';
+import {scheduleActionOccurrence,actionStateAtFrame} from '../../shared/action-playback.ts';
 
 const id=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0,32);
 const compact=(...parts)=>parts.filter(Boolean).join('. ');
 
-export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSeconds,format='16:9',approvedAssets=[],layered=false,rig=false,config=null,preservedFingerprints=new Set(),identityDependencies=new Map()}={}){
+export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSeconds,format='16:9',fps=30,approvedAssets=[],layered=false,rig=false,config=null,preservedFingerprints=new Set(),identityDependencies=new Map(),attachments=new Map()}={}){
   const identities=new Map([...draft.characters,...draft.environments,...(draft.props??[])].map(x=>[(x.identity??x).id,x]));
-  const assets=new Map(), sequences=[];
+  const assets=new Map(), sequences=[],combinedRequirements=[];
   const approved=new Map(approvedAssets.filter(x=>x.approved&&x.assetId&&x.fingerprint).map(x=>[x.fingerprint,x.assetId]));
   for(const scene of draft.scenes){
     const sceneId=scene.production?.id;
@@ -111,12 +113,55 @@ export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSe
           row.actionRequirements.push({actionId:action.id,method,artworks:fingerprints.length,transparency,fingerprints,requirementIds,capabilityStatus});
         }
       }
+      const combinedRows=[];
+      for(const seq of shot.sequences??[])for(const action of seq.actions??[]){
+        if(action.category!=='character'||(action.productionMethod??seq.method)!=='frames')continue;
+        const row=sequences.find(x=>x.sequenceId===seq.id),req=row?.actionRequirements.find(x=>x.actionId===action.id);
+        if(!req?.fingerprints?.length)continue;
+        for(const occurrence of actionOccurrences(seq))if(occurrence.actionId===action.id&&occurrence.type==='interval')
+          combinedRows.push({seq,action,req,schedule:scheduleActionOccurrence(action,occurrence,fps)});
+      }
+      const subjects=new Map();for(const item of combinedRows){const group=subjects.get(item.action.subjectId)??[];group.push(item);subjects.set(item.action.subjectId,group);}
+      for(const [subjectId,items] of subjects){
+        const found=new Map();
+        for(let frame=0;frame<Math.ceil(shot.seconds*fps);frame++){
+          const live=items.flatMap(item=>{const state=actionStateAtFrame(item.schedule,frame);return state?[{...item,state}]:[];});
+          if(live.length<2||new Set(live.map(x=>x.action.channel)).size!==live.length)continue;
+          live.sort((a,b)=>a.action.channel.localeCompare(b.action.channel)||a.action.id.localeCompare(b.action.id));
+          const states=live.map(x=>({channel:x.action.channel,state:x.state.state})),key=JSON.stringify([subjectId,states]);
+          let requirement=found.get(key);
+          if(!requirement){
+            const subject=identities.get(subjectId),spec=subject?.identity??subject,identityRefs=[...new Set(spec?.referenceIds??[])],styleRefs=[...new Set(draft.artDirection?.referenceIds??[])].filter(x=>!identityRefs.includes(x));
+            const guidance=live.map(x=>compact(x.action.objective,x.action.description,x.action.direction,x.state.state,Object.entries(x.action.details??{}).sort().map(([k,v])=>k+': '+v).join('; '))).join('. ');
+            const baseMotion=live.map(x=>compact(x.seq.action,x.seq.description,x.seq.poses?.[Math.floor(frame/Math.max(1,shot.seconds*fps)*(x.seq.poses?.length??1))]));
+            const attachmentNotes=live.flatMap(x=>shot.sequences.filter(child=>attachments.get(child.id)?.parent===x.seq.id).map(child=>{
+              const attachment=attachments.get(child.id);return compact('Preserve attached '+(attachment.track??'object')+' layer on '+x.action.subjectId,child.name,child.description,child.action);
+            }));
+            const prompt=compact(draft.title,draft.topic,draft.premise,draft.visualDirection,subject?.name,subject?.description,Object.entries(spec?.fields??{}).sort().map(([k,v])=>k+': '+v).join('; '),scene.title,scene.description,shot.title,shot.description,shot.camera,visualStyle,guidance,'Preserve active underlying movement: '+baseMotion.join('; '),...attachmentNotes).slice(0,3900);
+            const negative=compact(style['Negative prompt'],'duplicate limbs, incompatible pose, detached held objects').slice(0,3900);
+            const identityRevision=identityDependencies.get('character:'+(subject?.name??'').trim().toLowerCase())??null;
+            const fingerprint=id(['combined-pose-production-v1',{subjectId,states,prompt,negative,identityRefs,styleRefs,identityRevision,format}]);
+            const requirementId=id(['combined-pose-requirement-v1',fingerprint]);
+            const uses=live.flatMap(x=>x.req.fingerprints.map((_,i)=>({sceneId,shotId:shot.id,sequenceId:x.seq.id,actionId:x.action.id,requirementId,actionFrame:i,frame:i})));
+            const shared=assets.get(fingerprint);
+            if(shared)shared.uses.push(...uses);
+            else assets.set(fingerprint,{fingerprint,baseFingerprint:id(['combined-pose-lineage-v1',fingerprint]),requirementId,identityRevision,styleRevision:id(styleRefs.slice().sort()),role:'character',alpha:true,prompt,negative,refs:[...identityRefs,...styleRefs],identityRefs,styleRefs,subjectId,subjectName:subject?.name??'',frame:0,actionFrame:0,change:states.map(x=>x.channel+': '+x.state).join('; '),sequenceId:live[0].seq.id,actionId:live[0].action.id,combinedActionIds:live.map(x=>x.action.id),combinedStates:states,transparency:'transparent',generationBackground:'white',preparation:{backgroundRemoval:true,alphaRefinement:true,edgeCleanup:true,alignment:'preserve subject and attached objects'},assetId:approved.get(fingerprint)??null,uses});
+            requirement={fingerprint,requirementId,actions:live.map(x=>x.action.id),states,spans:[]};found.set(key,requirement);
+          }
+          const span=requirement.spans.at(-1);if(span&&span.endFrame===frame)span.endFrame++;else requirement.spans.push({startFrame:frame,endFrame:frame+1});
+        }
+        for(const requirement of found.values()){
+          const firstOwner=items.find(x=>x.action.id===requirement.actions[0]);
+          const item={...requirement,subjectId,sceneId,shotId:shot.id,sequenceId:firstOwner?.seq.id};combinedRequirements.push(item);
+          for(const action of requirement.actions){const owner=items.find(x=>x.action.id===action);const row=sequences.find(x=>x.sequenceId===owner?.seq.id);if(row)row.combinedRequirements=[...(row.combinedRequirements??[]),item];}
+        }
+      }
     }
   }
   const unique=[...assets.values()];
   const missing=unique.filter(x=>!x.assetId).length;
   const secondsPerImage=Number.isFinite(measuredSeconds)&&measuredSeconds>0?measuredSeconds:180;
-  return {sequences,assets:unique,summary:{missing,reusable:unique.length-missing,unsupported:sequences.filter(x=>x.method==='unsupported').length,
+  return {sequences,assets:unique,combinedRequirements,summary:{missing,reusable:unique.length-missing,unsupported:sequences.filter(x=>x.method==='unsupported').length,
     estimatedSeconds:missing*secondsPerImage,estimatedBytes:missing*2*1024*1024,estimate:secondsPerImage===measuredSeconds?'measured generation average':'planning fallback',
     exceedsBudget:missing>budget}};
 }

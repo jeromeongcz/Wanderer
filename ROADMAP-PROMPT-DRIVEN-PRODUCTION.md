@@ -82,14 +82,32 @@ Implementation starts from requested base `feature/comprehensive-creative-planni
 | 2. Artwork references and prompts | Deterministic action requirements inherit project, identity, style, scene, shot, sequence, action and asset guidance. Approved identity and style conditioning use existing local model paths. Accepted compatible preceding action frames are recorded separately from identity references as continuity sources. | Prompt and graph tests are local/mocked. No live model inference or artistic acceptance. There is no separate flattened shot-composition artifact; the existing shot preview is used for composition inspection. |
 | 3. Transparency preparation | Action artwork uses existing preparation and approval/version services. Added bounded multi-item preparation results, persisted per-item outcomes and targeted retries; restart recovery reuses saved jobs. Original/prepared versions remain, requirement changes surface outdated candidates, and approval stays manual. Cutout editor audit found erase and undo; added restore brush, redo, restore-all and original/edit inspection. | Existing local preparation service and API tests; fixture path only. No live segmentation/model availability claim. Restoration uses the selected edit source as the baseline for that editing session. |
 | 4. Gallery and workspace | Extended Scene Assets / Artwork & Assets with action navigation and filtering, multi-selection, batch correction/preparation, contact sheets, movement preview, original/prepared comparison and shot-composition inspection. Per-item progress and retry use existing jobs and the universal bottom progress bar. Automatic preparation remains default; corrections are optional. | Automated API and regression tests; live hands-on artistic review remains open. |
-| 5. Fixture verification | Extended Forest Journey with three structured walking-state requirements and extended the 60-second six-scene/12-shot app-path benchmark. Action-state artwork requirements pass the generation/preparation/review path; the benchmark does not animate them. | Full suite: 185 passed, 2 skipped. Typecheck and production build pass. 8-second render and 60-second app-path fixture evidence are recorded in `PROGRESS.md`. |
+| 5. Fixture verification | Extended Forest Journey with three structured walking-state requirements and extended the 60-second six-scene/12-shot app-path benchmark. Both now exercise the deterministic action-state schedule; the application fixture uses approved local-protocol artwork. | Full suite: 185 passed, 2 skipped. Typecheck and production build pass. 8-second render and 60-second app-path fixture evidence are recorded in `PROGRESS.md`. |
 
 ### Evidence classes and open review gates
 
 - Automated tests, local mocked-provider/image-job integration, and fixture benchmark output are separate evidence classes. No live inference, actual artwork generation, M1 performance benchmark, or artistic acceptance was performed.
-- The eight-second render verifies technical native MP4 output with fixture imagery; action-state frame composition and action animation are explicitly zero. The 60-second app path uses the test-only local image protocol fixture and verifies persistence, preparation, approval and export plumbing, not live diffusion.
+- The eight-second render verifies technical native MP4 output with prepared fixture imagery and the shared 24 fps action-state scheduler. The 60-second app path uses the test-only local image protocol fixture and verifies persistence, preparation, approval, frame-rate revalidation, action-state preview and HyperFrames export, not live diffusion.
 - Existing desktop/mobile browser regression suite passed using the installed `/usr/bin/chromium`, including Scene Assets filtering, exact draft review, cutout editor, and 390px/1280px sequence controls. This is automated UI evidence, not human artistic review.
-- Stop here for Visual Production review. Animation & Effects execution, downstream action-frame composition, live providers, M1 measurement and artistic acceptance remain deferred.
+- Stop here for Visual Production review. At this milestone, Animation & Effects execution, downstream action-frame composition, live providers, M1 measurement and artistic acceptance remained deferred.
+
+## Animate Structured Actions in V3 — implementation pass
+
+Implemented after Visual Production work on the existing V3 sequence path. The requested review is after implementation; the current stopping point is the action-animation review gate. No merge to `main` is authorized.
+
+- Reused `actionOccurrences` as the only timing evaluator for authored timing, sequence speed, cycle phase and event boundaries. Millisecond rounding remains in the evaluator; output-frame mapping is half-open and never lengthens authored intervals. Action speed changes state cadence only within the evaluator's occurrence, avoiding double application.
+- Final state holds are reserved inside each interval. States with no output frame at 24 or 30 fps produce warnings and block shot readiness. Output-rate changes persist, recompile timing, invalidate the matching shot fingerprints and revalidate readiness.
+- Combined-pose requirements are sampled from actually overlapping scheduled states, then deterministically deduplicated by effective visual production specification. Combined prompts include the active underlying movement and attached object direction. Composite output overrides only its observed spans and retains parent movement phase/attachment anchors.
+- Crossfades require matching crop bounds, alpha behavior and explicit alignment guidance; uncertain transitions cut. Preview, seek and native HyperFrames rendering share `sequenceFramesAt`/`drawSequence`.
+- Shot fingerprints include output rate and the compiled action schedule, which references the selected approved action and combined-pose asset versions. Existing review tokens, approval rows, jobs and progress reporting remain the workflow.
+- Fixture benchmarks now exercise scheduled action states. No live visual inference or artistic acceptance was performed. Automated results and the action-animation review gate are recorded in `PROGRESS.md`.
+
+### Verification and stop point
+
+- Required checks: targeted action scheduler and sequence V3 tests; full repository tests; `npm run typecheck`; production build; Forest Journey 8-second render; 60-second application fixture; desktop/mobile browser regressions.
+- The Visual Production acceptance work was completed before this implementation, per the revised user direction to perform review after implementation. This implementation ends at the action-animation review gate.
+- Remaining acceptance is human review of action pose visibility, combined poses, attachment continuity and cross-shot motion. Live model inference/artwork, artistic acceptance and M1 measurement remain deferred. Automated fixtures cannot establish those qualities.
+- No Blender, skeletal rig, new animation engine or unrelated Animation & Effects work was introduced. No merge to `main` is authorized.
 
 
 ## Creative Studio structured-action extension — audit and architecture gate

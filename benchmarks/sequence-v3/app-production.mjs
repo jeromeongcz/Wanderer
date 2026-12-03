@@ -88,6 +88,12 @@ test('60-second local sequence app path: prepared art via fixture, real local na
   assert.equal(sheet.sequences.find(x=>x.sequenceId==='shot-0-0-walk').actionRequirements[0].capabilityStatus,'available-but-unverified');
   const preview=await post('/sequences/preview',{sceneId:'scene-0'});assert.equal(preview.seconds,10);
   assert.equal(preview.shots.length,2);assert.ok(preview.shots[0].audio.some(x=>x.kind==='narration'));
+  const animated=preview.shots[0].layers.find(x=>x.kind==='character');
+  assert.ok(animated?.actionSchedule?.states.length>=3,'approved structured action states drive the shared preview schedule');
+  const at30=await post('/sequences/output-rate',{fps:30});assert.equal(at30.fps,30);
+  const preview30=await post('/sequences/preview',{sceneId:'scene-0'});assert.equal(preview30.fps,30);
+  assert.ok(preview30.shots[0].layers.find(x=>x.kind==='character')?.actionSchedule?.fps===30,'changing output rate recompiles action visibility and schedule');
+  await post('/sequences/output-rate',{fps:24});
   if(process.env.WANDERER_SEQUENCE_BROWSER){
     const {chromium}=await import('playwright-core');
     const browser=await chromium.launch({executablePath:process.env.WANDERER_SEQUENCE_BROWSER,args:['--no-sandbox','--disable-dev-shm-usage']});
@@ -107,6 +113,8 @@ test('60-second local sequence app path: prepared art via fixture, real local na
   const whole=await post('/sequences/preview',{all:true});
   assert.equal(whole.seconds,60);assert.equal(whole.shots[11].playEnd,60);
   await post('/sequences/approve-shots',{});
+  const postApproval=(await f.get(base+'/sequences')).body.approvals;
+  assert.ok(postApproval.visuals,'all fixture shots are ready after action visibility revalidation: '+JSON.stringify(postApproval.shots.filter(x=>!x.approved)));
   await post('/compose/approve',{version:0});
   if(edited){
     const timeline=(await f.get(base+'/sequences/composition')).body;

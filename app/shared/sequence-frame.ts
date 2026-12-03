@@ -1,12 +1,18 @@
 export type Crop={x:number;y:number;width:number;height:number;w:number;h:number};
 export type PreparedFrame={src:string;duration:number;crop:Crop;digest:string};
+export type ActionFrameState={startFrame:number;endFrame:number;frame:PreparedFrame;anchorIndex:number;state:string;priority?:number};
+export type ActionFrameTransition={startFrame:number;frames:number;from:PreparedFrame;to:PreparedFrame;easing:string;fromAnchorIndex:number;toAnchorIndex:number};
+export type ActionFrameSchedule={fps:number;states:ActionFrameState[];transitions:ActionFrameTransition[]};
+export type ActionEventCue={actionId:string;eventKind:string;atMs:number;cycle?:number;name:string};
 type Cue={start:number;end:number;frame:number};
 type MouthPatch={mouth:[number,number];width:number;opening:number;angle:number;skin:[number,number,number];lip:[number,number,number]};
 export type Attachment={parent:string;track?:'face'|'mouth'|'left-hand'|'right-hand';x:number;y:number;scale:number;poses:({x:number;y:number}|null)[]};
-export type Layer={id:string;kind:string;subjectId:string;start:number;end:number;speed:number;phase:number;loop:boolean;hold:boolean;frames:PreparedFrame[];z:number;index:number;count:number;zoom:number;scroll:number;travel:number;fit:'cover'|'subject'|'close-up'|'overlay';attach?:Attachment;mouthCues?:Cue[];autoMouthFrames?:(MouthPatch|null)[];autoMouthExcluded?:[number,number][];autoMouthCues?:Cue[]};
+export type Layer={id:string;kind:string;subjectId:string;start:number;end:number;speed:number;phase:number;loop:boolean;hold:boolean;frames:PreparedFrame[];z:number;index:number;count:number;zoom:number;scroll:number;travel:number;fit:'cover'|'subject'|'close-up'|'overlay';attach?:Attachment;actionSchedule?:ActionFrameSchedule;mouthCues?:Cue[];autoMouthFrames?:(MouthPatch|null)[];autoMouthExcluded?:[number,number][];autoMouthCues?:Cue[]};
 export type Effect={start:number;end:number;kind:'fog'|'rain'|'snow'|'embers'|'wind'|'water'|'fire'|'shadow'|'light';intensity:number};
-export type SequenceShot={id:string;seconds:number;start:number;end:number;sourceOffset?:number;layers:Layer[];camera:{pan:number;tilt:number;zoom:number;shake:number;focus?:number;start:number;end:number};effects:Effect[]};
-export function sequenceFrame(layer:Layer,time:number):PreparedFrame|null{
+export type SequenceShot={id:string;seconds:number;start:number;end:number;fps?:number;sourceOffset?:number;layers:Layer[];camera:{pan:number;tilt:number;zoom:number;shake:number;focus?:number;start:number;end:number};effects:Effect[];actionEvents?:ActionEventCue[];actionWarnings?:{actionId:string;state:string;fps:number;detail:string}[]};
+export type DisplayFrame={frame:PreparedFrame;alpha:number;index:number};
+const easing=(name:string,p:number)=>{const x=Math.max(0,Math.min(1,p));if(name==='ease-in')return x*x;if(name==='ease-out')return 1-(1-x)*(1-x);if(name==='ease-in-out')return x<.5?2*x*x:1-((-2*x+2)**2)/2;return x;};
+function baseFrameAt(layer:Layer,time:number):PreparedFrame|null{
   if(time<layer.start||time>=layer.end)return null;
   if(layer.mouthCues){const cue=layer.mouthCues.find(c=>time>=c.start&&time<c.end);return layer.frames[cue?.frame??0]??null;}
   let elapsed=(time-layer.start)*layer.speed+layer.phase;
@@ -17,6 +23,22 @@ export function sequenceFrame(layer:Layer,time:number):PreparedFrame|null{
   for(const f of layer.frames){if(elapsed<f.duration)return f;elapsed-=f.duration;}
   return layer.frames.at(-1)??null;
 }
+export function sequenceFramesAt(layer:Layer,time:number,fps=layer.actionSchedule?.fps??30):DisplayFrame[]{
+  if(!Number.isInteger(fps)||fps<=0)throw new Error('Invalid output frame rate.');
+  const frameIndex=Math.floor(time*fps+1e-8),sampleTime=frameIndex/fps,schedule=layer.actionSchedule;
+  const state=schedule?.states.filter(x=>frameIndex>=x.startFrame&&frameIndex<x.endFrame).sort((a,b)=>(b.priority??0)-(a.priority??0))[0];
+  if(state){
+    const transition=schedule?.transitions.find(x=>x.startFrame<=frameIndex&&frameIndex<x.startFrame+x.frames&&x.to.src===state.frame.src);
+    if(transition){
+      const amount=easing(transition.easing,(frameIndex-transition.startFrame+1)/transition.frames);
+      if(amount<1)return [{frame:transition.from,alpha:1-amount,index:transition.fromAnchorIndex},{frame:transition.to,alpha:amount,index:transition.toAnchorIndex}].filter(x=>x.alpha>0);
+    }
+    return [{frame:state.frame,alpha:1,index:state.anchorIndex}];
+  }
+  const frame=baseFrameAt(layer,sampleTime);
+  return frame?[{frame,alpha:1,index:layer.frames.indexOf(frame)}]:[];
+}
+export function sequenceFrame(layer:Layer,time:number):PreparedFrame|null{return sequenceFramesAt(layer,time)[0]?.frame??null;}
 const limit=(x:number,min:number,max:number)=>Math.min(max,Math.max(min,x));
 const wrap=(x:number,w:number)=>((x%w)+w)%w;
 /** Rasterize a tracked three-pose mouth patch directly into the shared preview and export canvas. */
@@ -48,14 +70,17 @@ export function drawSequence(ctx:CanvasRenderingContext2D,w:number,h:number,shot
   const pan=(cam.pan*(p-.5)+jitter)*w, tilt=cam.tilt*(p-.5)*h;
   const placements=new Map<string,{x:number;y:number;width:number;height:number;index:number}>();
   for(const l of shot.layers){
-    const f=sequenceFrame(l,time), image=f&&images.get(f.src);
-    if(!image||!f)continue;
+    const displays=sequenceFramesAt(l,time,shot.fps??30);
+    for(const display of displays){
+    const f=display.frame,image=images.get(f.src);
+    if(!image)continue;
     const g=f.crop;
+    ctx.save();ctx.globalAlpha*=display.alpha;
     if(l.attach){
       const parent=placements.get(l.attach.parent);
-      if(!parent)continue;
+      if(!parent){ctx.restore();continue;}
       const tracked=l.attach.poses[parent.index];
-      if(l.attach.track&&!tracked)continue;
+      if(l.attach.track&&!tracked){ctx.restore();continue;}
       const anchor=tracked??l.attach;
       const height=parent.height*l.attach.scale,width=height*g.width/g.height;
       ctx.drawImage(image,g.x,g.y,g.width,g.height,parent.x+parent.width*anchor.x-width/2,parent.y+parent.height*anchor.y-height/2,width,height);
@@ -78,11 +103,14 @@ export function drawSequence(ctx:CanvasRenderingContext2D,w:number,h:number,shot
       const x=w*slot-width/2+(progress-.5)*w*l.travel-limit(pan,-w*.12,w*.12);
       const anchor=l.fit==='close-up'?h*.07:(l.fit==='overlay'?h*.70:h*.88)-height;
       const y=anchor-limit(tilt,-h*.07,h*.07);
-      const index=l.frames.indexOf(f);
+      const index=display.index;
       placements.set(l.id,{x,y,width,height,index});
       ctx.drawImage(image,g.x,g.y,g.width,g.height,x,y,width,height);
-      const patch=l.autoMouthFrames?.[index],cue=l.autoMouthCues?.find(c=>c.start<=time&&time<c.end);
+      const actionFrame=!l.frames.includes(f);
+      const patch=actionFrame?null:l.autoMouthFrames?.[index],cue=l.autoMouthCues?.find(c=>c.start<=time&&time<c.end);
       if(patch&&cue&&!l.autoMouthExcluded?.some(([a,b])=>time>=a&&time<b))drawMouthPatch(ctx,patch,cue.frame,x,y,width,height);
+    }
+    ctx.restore();
     }
   }
   for(const e of shot.effects){

@@ -1179,7 +1179,8 @@ section.panel.form.seq{max-width:none;margin-inline:0;width:100%}
 .seq-peek .scene-heading{margin:0;padding:0}.seq-peek .scenes{margin:0;padding:0 0 4px;min-width:0}
 @media(max-width:700px){
   .seq-head{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;gap:8px 10px}
-  .seq-head>div{overflow-wrap:anywhere}
+  .seq-head>div{grid-column:1/-1;overflow-wrap:anywhere}
+  .seq-head>label{grid-column:1/-1}
   .seq-head>.seq-peek-toggle{grid-column:1/-1;justify-self:stretch;margin:0;min-height:44px;white-space:normal}
 }
 .seq-peek .viewer .preview{height:340px;max-height:340px;aspect-ratio:auto!important;width:100%}
