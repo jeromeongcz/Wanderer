@@ -221,3 +221,41 @@ test('safe checkpoint deletion moves only a discovered regular file inside model
  await assert.rejects(installer.removeCheckpoint('linked.safetensors',{checkpoints:[root]}),/not found/);
  const result=await installer.removeCheckpoint('custom.safetensors',{checkpoints:[root]});assert.equal(await readFile(result.trashed,'utf8'),'fixture');assert.equal(await readFile(join(dir,'outside.safetensors'),'utf8'),'private fixture');
 });
+
+test('photo prompts retain explicit style exclusions without imposing them on anime projects',()=>{
+ const photoreal=compileImagePrompt({style:'Photorealistic',negative:'anime, heavy painterly shading, faded colors'});
+ assert.match(photoreal.negative,/anime, manga, cartoon rendering/);
+ assert.match(photoreal.negative,/heavy painterly shading/);
+ assert.doesNotMatch(compileImagePrompt({style:'Anime'}).negative,/\banime\b|manga/i);
+});
+
+test('batch conditions small changes on fresh candidates without automatically approving them',async t=>{
+ const h=await harness(t,{modify:d=>{d.scenes[0].production.shots[0].sequences.find(s=>s.kind==='character').action='subtle expression change';}});
+ const sequenceId=h.draft.scenes[0].production.shots[0].sequences.find(s=>s.kind==='character').id;
+ const started=await h.sequences.generate(h.id,{sequenceId,confirm:true});
+ await wait(()=>h.job(started.id).state!=='running');
+ assert.equal(h.job(started.id).state,'completed',h.job(started.id).detail);
+ assert.equal(h.submissions.length,4);
+ assert.equal(Object.values(h.submissions[0].prompt).some(n=>n.class_type==='VAEEncode'),false);
+ assert.ok(h.submissions.slice(1).every(b=>Object.values(b.prompt).some(n=>n.class_type==='VAEEncode')));
+ const candidates=h.sequences.inspect(h.id).assets.filter(a=>a.uses.some(u=>u.sequenceId===sequenceId));
+ assert.ok(candidates.every(a=>a.candidates.length===1&&!a.binding));
+ assert.ok(candidates[1].candidates[0].meta.source.provisional);
+});
+
+test('failed frame pauses its dependent frames without burning more image generations',async t=>{
+ const h=await harness(t,{modify:d=>{d.scenes[0].production.shots[0].sequences.find(s=>s.kind==='character').action='subtle expression change';}});
+ const sequenceId=h.draft.scenes[0].production.shots[0].sequences.find(s=>s.kind==='character').id;
+ h.fail(1);
+ const started=await h.sequences.generate(h.id,{sequenceId,confirm:true});
+ await wait(()=>h.job(started.id).state!=='running');
+ assert.equal(h.job(started.id).state,'failed');
+ assert.equal(h.submissions.length,1);
+ const rows=h.store.all('SELECT state FROM imagegen_image_tasks WHERE job_id=? ORDER BY task_index',started.id);
+ assert.deepEqual(rows.map(x=>x.state),['failed','blocked','blocked','blocked']);
+ const retry=await h.sequences.generate(h.id,{sequenceId,frame:0});
+ await wait(()=>h.job(retry.id).state!=='running');assert.equal(h.job(retry.id).state,'completed');
+ const recovered=await h.sequences.generate(h.id,{sequenceId,confirm:true});
+ await wait(()=>h.job(recovered.id).state!=='running');assert.equal(h.job(recovered.id).state,'completed');
+ assert.equal(h.submissions.length,5);
+});

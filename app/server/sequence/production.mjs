@@ -240,6 +240,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     const rows=selectable.filter(x=>redo||(!byKey.has(x.fingerprint)&&!bindings.has(x.fingerprint)));
     if(rows.length+plan.assets.filter(x=>byKey.has(x.fingerprint)||bindings.has(x.fingerprint)).length>budget&&!redo)
       throw err(409,'This generation would exceed the saved image budget. Use a smaller scope or increase the budget in Creative Studio.');
+    const queuedKeys=new Set(rows.map(x=>x.fingerprint));
     const generationRows=rows.map(x=>{
       const chosen=x.uses.find(u=>(!sceneId||sceneId===u.sceneId)&&(!shotId||shotId===u.shotId)&&(!sequenceId||sequenceId===u.sequenceId)&&(frame===undefined||frame===u.frame));
       const planned=shots.find(q=>q.id===chosen.shotId), seq=planned.sequences.find(s=>s.id===chosen.sequenceId);
@@ -249,7 +250,10 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       const sequence=plan.sequences.find(s=>s.sequenceId===chosen.sequenceId);
       const previousKey=sequence?.assets[chosen.frame-1],previous=bindings.get(previousKey);
       const history=byKey.get(x.fingerprint)?.[0]?.meta;
-      return {...x,pose,previous:previous?.approved?previous.original_id:null,seed:history?.seed,checkpoint:body?.checkpoint??null,sceneId:link.scene_id,name:seq.name+' · frame '+(chosen.frame+1)};
+      const provisional=!previous?.approved&&previousKey
+        ?byKey.get(previousKey)?.find(c=>c.meta.inspection&&c.meta.checkpoint):null;
+      return {...x,pose,previous:previous?.approved?previous.original_id:provisional?.id??null,
+        dependency:previousKey!==x.fingerprint&&queuedKeys.has(previousKey)?previousKey:null,seed:history?.seed,checkpoint:body?.checkpoint??null,sceneId:link.scene_id,name:seq.name+' · frame '+(chosen.frame+1)};
     });
     return inspectOnly?{items:await imagegen.inspectSequences(project,generationRows,body??{})}:imagegen.generateSequences(project,generationRows,{...body,confirm:confirm===true});
   }
@@ -357,7 +361,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       const voice=seq.kind==='dialogue'?(get('SELECT voice FROM sequence_voices WHERE project_id=? AND identity=?',id,seq.subjectId)?.voice??localVoices[0]):localVoices[0];
       const key=audioKey(seq,config.language,voice);
       const saved=get('SELECT * FROM sequence_audio WHERE project_id=? AND sequence_id=? AND key=?',id,seq.id,key);
-      return {seq,shot:q,key,saved};
+      return {seq,shot:q,key,saved,voice};
     }));
   }
   function setVoice(id,body){
@@ -541,8 +545,6 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     if(!body?.shotId&&!body?.sceneId&&body?.all!==true)throw err(400,'Select a shot, scene or the whole project for preview.');
     const {shotId,sceneId}=body;
     const shots=compile(id,{shotId,sceneId});
-    const unique=new Set(shots.flatMap(q=>q.layers.flatMap(l=>l.frames.map(f=>f.src))));
-    if(unique.size>64)throw err(409,'This preview has more than 64 distinct images. Choose one scene or shot for a reduced-memory preview.');
     let seconds=0;
     const timeline=shots.map(s=>{const playStart=seconds;seconds+=s.seconds;return {...s,playStart,playEnd:seconds};});
     return {seconds,shots:timeline};

@@ -27,10 +27,8 @@ export function createGates({store,publish,creative,motion,timeline,sequences=nu
     return {plan,visuals,compose};
   }
   // Highest step the project may open right now.
-  function maxStep(id){
-    const s=status(id);
-    return !s.plan?0:!s.visuals?1:!s.compose?2:3;
-  }
+  const maxFor=s=>!s.plan?0:!s.visuals?1:!s.compose?2:3;
+  const maxStep=id=>maxFor(status(id));
   function requireStep(id,step){
     const allowed=maxStep(id);
     if(step>allowed)throw err(409,FIRST[allowed]);
@@ -45,6 +43,9 @@ export function createGates({store,publish,creative,motion,timeline,sequences=nu
     publish();return status(id);
   }
   function revokeCompose(id){if(sequences?.has(id)){sequences.revokeComposition(id);return status(id);}run('DELETE FROM compose_approvals WHERE project_id=?',id);publish();return status(id);}
-  const list=()=>Object.fromEntries(all('SELECT id FROM projects').map(p=>[p.id,{...status(p.id),max:maxStep(p.id)}]));
+  const list=()=>Object.fromEntries(all('SELECT id FROM projects').map(({id})=>{
+    try{const s=status(id);return [id,{...s,max:maxFor(s)}];}
+    catch{return [id,{plan:false,visuals:false,compose:false,max:0,issue:'This project’s production state could not be checked. Review its Creative Plan.'}];}
+  }));
   return {status,maxStep,requireStep,approveCompose,revokeCompose,list};
 }

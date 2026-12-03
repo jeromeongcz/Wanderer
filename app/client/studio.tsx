@@ -198,7 +198,10 @@ export function Studio() {
     try{localStorage.setItem('wanderer.view',JSON.stringify({page:page==='Workspace'?savedView().page:page,setting,scene:selected&&selectedScene?{project:selected,id:selectedScene}:undefined}));}catch{ /* storage unavailable */ }
   },[page,setting,selected,selectedScene]);
 
-  const project=state.projects.find(p=>p.id===selected);
+  const savedProject=state.projects.find(p=>p.id===selected);
+  const gate=(savedProject&&state.gates[savedProject.id])||{plan:false,visuals:false,compose:false,max:0};
+  const stageOutdated=!!savedProject&&savedProject.step>gate.max;
+  const project=stageOutdated&&savedProject?{...savedProject,step:gate.max}:savedProject;
   const draft=notes?.project===project?.id?notes?.value??'':project?.premise??'';
   const dirty=!!project&&draft!==project.premise;
   const scenes=state.scenes.filter(s=>s.project_id===project?.id);
@@ -220,11 +223,10 @@ export function Studio() {
   const shownJobs=focusedJob?[...currentJobs].sort((a,b)=>Number(b.id===focusedJob)-Number(a.id===focusedJob)):currentJobs;
   const ready=scenes.filter(s=>!!s.asset_id).length;
   // Actual completion comes from the server's gate rules: approved plan; every scene has media and approved motion; approved composition; a finished full render.
-  const gate=(project&&state.gates[project.id])||{plan:false,visuals:false,compose:false,max:0};
   const stepDone=project?[gate.plan,gate.visuals,gate.compose,
     state.exports.some(e=>e.project_id===project.id&&e.state==='completed'&&!e.options.sceneId&&!e.sequenceStale)]:[false,false,false,false];
   // A step opens only when every earlier step is approved; going back is always allowed.
-  const canOpen=(i:number)=>!!project&&(i<=project.step||i<=gate.max);
+  const canOpen=(i:number)=>!!project&&i<=gate.max;
   const sequenceWorkspace=wantsSequences(state.creative[project?.id??'']?.config.details?.fields);
   const readyScenes=scenes.filter(s=>{const m=state.motion[s.id];return !!byScene(s)&&!!m&&m.approved!=null&&!m.stale;}).length;
   const composeApprove=(on:boolean)=>{if(project)void action(on?'Approving composition':'Withdrawing approval',()=>request('/projects/'+project.id+'/compose/'+(on?'approve':'revoke'),{version:state.timelines[project.id]?.version??0}));};
@@ -255,7 +257,7 @@ export function Studio() {
   const update=(data:unknown,label='Saving project',onSaved?:()=>void)=> {
     if(project)void action(label,()=>request('/projects/'+project.id,data),()=>onSaved?.(),label==='Saving project'?'Project saved.':undefined);
   };
-  const jump=(n:number)=>{if(project&&n>project.step&&!canOpen(n)){setError(gateMessages[Math.min(n,3)-1]??'');return;}if(project?.step!==n)update({step:n,...(dirty?{premise:draft}:{})},'Opening '+steps[n]);};
+  const jump=(n:number)=>{if(project&&!canOpen(n)){setError(gateMessages[Math.min(n,3)-1]??'');return;}if(savedProject?.step!==n)update({step:n,...(dirty?{premise:draft}:{})},'Opening '+steps[n]);};
   function choose(s:Scene|undefined,retry?:string) {
     if(!s||!online||transfer||running.some(j=>j.scene_id===s.id)) return;
     target.current={scene:s.id,retry};
@@ -359,6 +361,7 @@ export function Studio() {
         </div>
         <nav className="stepper" aria-label="Production steps">{steps.map((name,i)=><button key={name} aria-current={i===project.step?'step':undefined} data-done={stepDone[i]||undefined}
           disabled={!!pending||!online||!canOpen(i)} title={canOpen(i)?undefined:gateMessages[i-1]} onClick={()=>jump(i)}><b>{stepDone[i]?<Check size={14}/>:i+1}</b><span>{name}</span>{stepDone[i]&&<span className="visually-hidden"> completed</span>}</button>)}</nav>
+        {(gate.issue||stageOutdated)&&<p role="status" className="muted">{gate.issue??gateMessages[gate.max]} Saved assets and earlier renders are kept.</p>}
         {project.step===0&&<div className="creative-studio">
           <div className="studio-col">
           <CreativePlanner key={project.id} project={project} document={state.creative[project.id]} routes={state.aiRoutes}

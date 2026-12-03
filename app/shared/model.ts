@@ -18,7 +18,7 @@ export type Notice = { id:string; job_id:string; title:string; detail:string; cr
 export type LibraryEntry = {id:string;asset_id:string;digest:string;role:string;title:string;license:string;tags:string[]; approved:number|null;parent_id:string|null;created:number; mime:string;bytes:number};
 export type ArtLayer = {scene_id:string;item_id:string};
 import type { PublishKit } from './publish.ts';
-export type Gate = { plan:boolean; visuals:boolean; compose:boolean; max:number };
+export type Gate = { plan:boolean; visuals:boolean; compose:boolean; max:number; issue?:string };
 export const gateMessages = ['Approve the creative plan in Creative Studio first.','Every scene needs artwork and approved motion in Visuals & Animation first.','Approve the composition in Compose and Refine first.'] as const;
 export type ImageModel = string;
 export type ImageSampling={steps:number;cfg:number;sampler:string;scheduler:string};

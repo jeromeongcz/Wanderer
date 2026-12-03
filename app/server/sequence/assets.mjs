@@ -35,13 +35,16 @@ export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSe
           const refs=[...new Set([...(spec?.referenceIds??[]),...(draft.artDirection?.referenceIds??[])])];
           // Never let an arbitrary reuse label override changed content, framing/perspective or identity.
           const legacyFingerprint=id([s.reuseKey||s.id,s.kind,s.subjectId,s.perspective,s.alpha,s.method,format,legacyPrompt,legacyNegative,refs,i,count]);
-          const visual=migrateVisualConfig(config??{style:'Illustrated'}), kind=['character','expression','face','mouth'].includes(s.kind)?'character':s.kind==='object'?'object':'background';
+          const visual=migrateVisualConfig(config??{style:'Illustrated'},draft.artDirection?.fields), kind=['character','expression','face','mouth'].includes(s.kind)?'character':s.kind==='object'?'object':'background';
           const compiled=compileImagePrompt({subject:subject?.description||subject?.name||s.name,fields:{...spec?.fields,...style},environment:subject?.description||s.description,
             pose:timedPose(pose,i,count,s.start,s.end).pose,perspective:s.perspective,positive:compact(s.description,s.positive,spec?.fields?.['Positive prompt'],style['Positive prompt'],s.alpha?'isolated complete subject on plain background':''),
             negative:compact(spec?.fields?.['Negative prompt'],style['Negative prompt'],s.negative),theme:visual.visualTheme,style:visual.renderingStyle,kind,tags:visual.renderingStyle==='Anime'});
           const prompt=config?compiled.positive:legacyPrompt,negative=config?compiled.negative:legacyNegative;
           // Preserve stored artwork fingerprints across compiler migration. Changed creative specifications still invalidate them.
-          const fingerprint=preservedFingerprints.has(legacyFingerprint)?legacyFingerprint:config?id([s.reuseKey||s.id,s.kind,s.subjectId,s.perspective,s.alpha,s.method,format,prompt,negative,refs,i,count]):legacyFingerprint;
+          const currentFingerprint=id([s.reuseKey||s.id,s.kind,s.subjectId,s.perspective,s.alpha,s.method,format,prompt,negative,refs,i,count]);
+          const previousFingerprint=id([s.reuseKey||s.id,s.kind,s.subjectId,s.perspective,s.alpha,s.method,format,prompt,compiled.previousNegative,refs,i,count]);
+          const fingerprint=preservedFingerprints.has(currentFingerprint)?currentFingerprint:
+            preservedFingerprints.has(previousFingerprint)?previousFingerprint:preservedFingerprints.has(legacyFingerprint)?legacyFingerprint:config?currentFingerprint:legacyFingerprint;
           const existing=assets.get(fingerprint);
           if(existing)existing.uses.push({...use,frame:i});
           else assets.set(fingerprint,{fingerprint,role:s.kind,alpha:s.alpha,prompt,negative,refs,subjectId:s.subjectId,subjectName:subject?.name??'',frame:i,change:compact(s.action,pose),sequenceId:s.id,duration:durations?.[i]??null,compiler:config?compiled.compiler:null,assetId:approved.get(fingerprint)??null,uses:[{...use,frame:i}]});

@@ -3,11 +3,22 @@ export const renderingStyles=['Photorealistic','Anime','Stylized 3D','Painterly'
 export type RenderingStyle=typeof renderingStyles[number];
 export type GenerationPreferences={checkpoint:string|null;characterConsistency:boolean;environmentConsistency:boolean;frameContinuity:boolean;poseGuidance:'auto'|'off';referenceGeneration:'auto'|'manual';quality:'project'|'Draft'|'Cinematic'|'Premium';inspection:boolean;maxRetries:number;seedMode:'auto'|'sequence'|'manual';seed:number};
 export const generationDefaults:GenerationPreferences={checkpoint:null,characterConsistency:true,environmentConsistency:true,frameContinuity:true,poseGuidance:'auto',referenceGeneration:'auto',quality:'project',inspection:true,maxRetries:1,seedMode:'auto',seed:1};
-export function migrateVisualConfig(c:{style?:string;visualTheme?:string;renderingStyle?:string;generation?:Partial<GenerationPreferences>}){
+type VisualConfig={style?:string;visualTheme?:string;renderingStyle?:string;generation?:Partial<GenerationPreferences>};
+export function migrateVisualConfig(c:VisualConfig,approvedArtDirection?:Record<string,string>){
   const legacy=c.style??'AI decides';
-  const renderingStyle=renderingStyles.includes(c.renderingStyle as RenderingStyle)?c.renderingStyle as RenderingStyle:
-    legacy==='Anime'?'Anime':legacy==='Realistic'?'Photorealistic':legacy==='Stylized 3D'?'Stylized 3D':legacy==='Painterly'?'Painterly':legacy==='Documentary'?'Documentary':'Illustrated';
-  return {visualTheme:c.visualTheme??(renderingStyles.includes(legacy as RenderingStyle)||legacy==='Realistic'?'':legacy==='AI decides'?'':legacy),renderingStyle,generation:{...generationDefaults,...c.generation}};
+  const recognized=(value:string|undefined)=>renderingStyles.includes(value as RenderingStyle)?value as RenderingStyle:undefined;
+  const explicit=recognized(c.renderingStyle)??recognized(legacy)??(legacy==='Realistic'?'Photorealistic':undefined);
+  // Only explicitly named techniques in approved, positive art-direction fields are reliable.
+  const guidance=['Art style','Illustration technique','Rendering style'].map(k=>approvedArtDirection?.[k]??'').join(' ');
+  const matches:RenderingStyle[]=(Object.entries({
+    Photorealistic:/\b(?:photorealis(?:m|tic)|live[- ]action|photographic)\b/i,Anime:/\banime\b/i,
+    'Stylized 3D':/\bstylized 3d\b/i,Painterly:/\bpainterly\b/i,
+    Illustrated:/\b(?:illustrated|illustration)\b/i,Documentary:/\bdocumentary photography\b/i,
+  }) as [RenderingStyle,RegExp][]).filter(([,re])=>re.test(guidance)).map(([style])=>style);
+  const inferred=!/\b(?:no|not|avoid|without)\b/i.test(guidance)&&matches.length===1?matches[0]:undefined;
+  const requiresStyleConfirmation=!explicit&&!inferred&&legacy!=='AI decides';
+  return {visualTheme:c.visualTheme??(recognized(legacy)||legacy==='Realistic'||legacy==='AI decides'?'':legacy),
+    renderingStyle:explicit??inferred??'Illustrated',requiresStyleConfirmation,generation:{...generationDefaults,...c.generation}};
 }
 export const qualityPresets={Draft:{quality:'draft',steps:20,cfg:5,retries:0,referenceWeight:.55},Cinematic:{quality:'standard',steps:28,cfg:6,retries:1,referenceWeight:.65},Premium:{quality:'high',steps:35,cfg:6,retries:2,referenceWeight:.75}} as const;
 export function generationPreset(projectQuality:string,prefs:GenerationPreferences){return qualityPresets[(prefs.quality==='project'?projectQuality:prefs.quality) as keyof typeof qualityPresets]??qualityPresets.Cinematic;}
@@ -21,8 +32,14 @@ export function compileImagePrompt({subject='',fields={},environment='',pose='',
   const relevant=Object.entries(fields).filter(([k])=>!banned.test(k)&&!/(narrative|personality|body language|expressions?|poses?|variations?|requirements?|prompt|Art style|Illustration technique|design rules)/i.test(k)).map(([,v])=>v);
   const base=kind==='background'?['environment only','no people',environment,...relevant]:[kind==='character'?'single person':'single object',subject,pose,...relevant];
   const pos=compact([tags?'masterpiece, best quality':'',style,format==='single'?'single cinematic image':'',...base.map(clean),clean(perspective),clean(theme),clean(positive),'consistent lighting, detailed texture, no text'],Math.max(24,Math.min(120,budget)));
-  const neg=compact([clean(negative),'lowres, blurry, watermark, text, deformed anatomy',format==='single'?'comic panels, storyboard grid, character sheet, expression sheet, collage, duplicate subjects, split screen, multiple views':''],100);
-  return {positive:pos,negative:neg,compiler:{version:2,wordBudget:budget,conditioning:'Word budget is conservative; exact checkpoint tokenizer usage is unavailable.'}};
+  const common='lowres, blurry, watermark, text, deformed anatomy';
+  const single=format==='single'?'comic panels, storyboard grid, character sheet, expression sheet, collage, duplicate subjects, split screen, multiple views':'';
+  const photo=['Photorealistic','Documentary'].includes(style)?'anime, manga, cartoon rendering':'';
+  const neg=compact([photo,single,common,negative],100);
+  // The old key remains a lookup alias for already generated V2 artwork. Prompts sent to
+  // the backend always use the current negative conditioning, not the alias text.
+  const previousNegative=compact([clean(negative),common,single],100);
+  return {positive:pos,negative:neg,previousNegative,compiler:{version:3,wordBudget:budget,conditioning:'Word budget is conservative; exact checkpoint tokenizer usage is unavailable.'}};
 }
 export function chooseGenerationMethod({previous=false,reference=false,pose=false,change='',continuity=true,mask=false}:{previous?:boolean;reference?:boolean;pose?:boolean;change?:string;continuity?:boolean;mask?:boolean}){
   if(mask)return {method:'inpainting',denoise:.45};

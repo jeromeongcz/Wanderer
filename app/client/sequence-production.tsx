@@ -2,7 +2,7 @@ import {ImagePromptInspector,ReferenceWorkspace} from './imagegen-inspector.tsx'
 import {useEffect,useRef,useState} from 'react';
 import {request,uploadSound,uploadSequenceFrame} from './api.ts';
 import {Progress} from './progress.tsx';
-import {drawSequence} from '../shared/sequence-frame.ts';
+import {drawSequence,sequenceFrame} from '../shared/sequence-frame.ts';
 import type {Attachment,SequenceShot} from '../shared/sequence-frame.ts';
 import type {Asset,Job,Project,Scene,ImageGenRequirement,ImageGenResult} from '../shared/model.ts';
 import type {Sequence} from '../shared/sequences.ts';
@@ -20,63 +20,93 @@ const media=(id:string)=>'/api/assets/'+encodeURIComponent(id);
 
 function SequencePlayer({data,format}:{data:Preview;format:string}){
   const canvas=useRef<HTMLCanvasElement>(null);
-  const time=useRef(0), pool=useRef(new Map<string,HTMLImageElement>()), audio=useRef(new Map<string,HTMLAudioElement>());
-  const [status,setStatus]=useState<'loading'|'ready'|'failed'>('loading'),[playing,setPlaying]=useState(false);
-  const [at,setAt]=useState(0),[caption,setCaption]=useState('');
+  const time=useRef(0), playing=useRef(false);
+  const audio=useRef(new Map<string,HTMLAudioElement>());
+  const [isPlaying,setPlaying]=useState(false),[buffering,setBuffering]=useState(true),[failure,setFailure]=useState('');
+  const [at,setAt]=useState(0),[caption,setCaption]=useState(''),[retry,setRetry]=useState(0);
   const [w,h]=format==='9:16'?[360,640]:format==='1:1'?[540,540]:[768,432];
   useEffect(()=>{
-    time.current=0;setAt(0);setPlaying(false);setStatus('loading');setCaption('');audio.current.clear();pool.current.clear();
-    let gone=false;
-    const refs=[...new Set(data.shots.flatMap(q=>q.layers.flatMap(l=>l.frames.map(f=>f.src))))];
-    const load=async()=>{
-      for(let i=0;i<refs.length;i+=6)await Promise.all(refs.slice(i,i+6).map(async id=>{
-        const image=new Image();image.src=media(id);await image.decode();if(!gone)pool.current.set(id,image);
-      }));
-      if(!gone)setStatus('ready');
-    };
-    void load().catch(()=>{if(!gone)setStatus('failed');});
-    return ()=>{gone=true;for(const a of audio.current.values())a.pause();};
+    time.current=0;playing.current=false;setAt(0);setPlaying(false);setCaption('');
   },[data]);
   useEffect(()=>{
-    if(status!=='ready')return;
     const ctx=canvas.current?.getContext('2d');if(!ctx)return;
-    let raf=0,last=0,lastText=0;
+    const pool=new Map<string,HTMLImageElement>(),pending=new Map<string,HTMLImageElement>(),failed=new Set<string>();
+    const activeAudio=audio.current,startingAudio=new Set<HTMLAudioElement>();
+    let raf=0,last=0,lastText=0,drawn=-1,gone=false,waiting=true;
+    setFailure('');setBuffering(true);
+    const shotAt=(t:number)=>data.shots.find(q=>t>=q.playStart&&t<q.playEnd)??data.shots[0];
+    const framesAt=(t:number)=>{
+      const shot=shotAt(t);
+      return new Set(shot?.layers.flatMap(l=>{const f=sequenceFrame(l,t-shot.playStart);return f?[f.src]:[];})??[]);
+    };
+    const load=(id:string)=>{
+      if(pool.has(id)||pending.has(id)||failed.has(id)||pending.size>=6)return;
+      const image=new Image();pending.set(id,image);image.src=media(id);
+      void image.decode().then(()=>{if(!gone)pool.set(id,image);},()=>{if(!gone)failed.add(id);}).finally(()=>pending.delete(id));
+    };
+    const pauseAudio=()=>{for(const node of activeAudio.values())node.pause();};
+    const stop=(message:string)=>{playing.current=false;setPlaying(false);setFailure(message);pauseAudio();};
     const render=(now:number)=>{
-      if(playing&&last)time.current=Math.min(data.seconds,time.current+(now-last)/1000);
-      last=now;
-      const t=Math.min(time.current,data.seconds-1e-6);
-      const shot=data.shots.find(q=>t>=q.playStart&&t<q.playEnd)??data.shots[0];
-      if(!shot)return;
-      const local=t-shot.playStart;
-      drawSequence(ctx,w,h,shot,pool.current,local);
-      const used=new Set<string>();
-      for(const [i,track] of shot.audio.entries()){
-        if(!playing||time.current>=data.seconds||local<track.start||local>=track.start+track.duration)continue;
-        const key=shot.id+':'+i;used.add(key);
-        let node=audio.current.get(key);
-        if(!node){node=new Audio(media(track.src));audio.current.set(key,node);}
-        node.volume=track.gain;const offset=track.offset+local-track.start;
-        if(Math.abs(node.currentTime-offset)>.18&&node.readyState>=1)node.currentTime=offset;
-        if(node.paused)void node.play().catch(()=>{});
+      const advancing=playing.current&&last&&!waiting;
+      const next=Math.min(data.seconds,time.current+(advancing?Math.min(0.1,(now-last)/1000):0));
+      const t=Math.max(0,Math.min(next,data.seconds-1e-6));
+      if(!playing.current&&!waiting&&t===drawn){pauseAudio();last=now;raf=requestAnimationFrame(render);return;}
+      const required=framesAt(t),lookahead=framesAt(Math.min(t+.18,data.seconds-1e-6));
+      const retained=new Set([...required,...lookahead,...framesAt(Math.max(0,t-.10))]);
+      for(const id of [...required,...lookahead])load(id);
+      // Keep currently visible and nearby frames plus a small LRU of decoded images.
+      for(const id of retained){const image=pool.get(id);if(image){pool.delete(id);pool.set(id,image);}}
+      for(const id of pool.keys()){if(pool.size<=32)break;if(!retained.has(id))pool.delete(id);}
+      const missing=[...required].filter(id=>!pool.has(id));
+      if(missing.some(id=>failed.has(id))){
+        stop('A saved preview frame could not load. Retry preview or replace the missing artwork.');
+        setBuffering(false);return;
       }
-      for(const [key,a] of audio.current)if(!used.has(key))a.pause();
-      if(!lastText||now-lastText>70||time.current>=data.seconds){
-        setAt(time.current);setCaption(shot.cues.filter(c=>local>=c.start&&local<c.end).map(c=>c.text).join(' · '));lastText=now;
+      if(waiting!==!!missing.length){waiting=!!missing.length;setBuffering(waiting);}
+      if(waiting){pauseAudio();last=now;
+        // Retain the exact next playback position while buffering instead of skipping it.
+        time.current=next;raf=requestAnimationFrame(render);return;
       }
-      if(playing&&time.current<data.seconds)raf=requestAnimationFrame(render);
-      else if(playing)setPlaying(false);
+      last=now;time.current=next;
+      const shot=shotAt(t);
+      if(shot){
+        const local=t-shot.playStart;
+        drawSequence(ctx,w,h,shot,pool,local);drawn=t;
+        const used=new Set<string>();
+        for(const [i,track] of shot.audio.entries()){
+          if(next>=data.seconds||local<track.start||local>=track.start+track.duration)continue;
+          const key=shot.id+':'+i;used.add(key);
+          let node=activeAudio.get(key);
+          if(!node){node=new Audio(media(track.src));activeAudio.set(key,node);}
+          node.volume=track.gain;const offset=track.offset+local-track.start;
+          if(Math.abs(node.currentTime-offset)>.18&&node.readyState>=1)node.currentTime=offset;
+          if(!playing.current){node.pause();continue;}
+          if(node.paused&&!startingAudio.has(node)){
+            const target=node;startingAudio.add(target);
+            void target.play().catch(e=>{
+              if(!gone&&playing.current&&e?.name!=='AbortError')stop('Preview audio could not play. Check browser audio permissions or retry playback.');
+            }).finally(()=>startingAudio.delete(target));
+          }
+        }
+        for(const [key,node] of activeAudio)if(!used.has(key)){node.pause();activeAudio.delete(key);node.removeAttribute('src');node.load();}
+        if(!lastText||now-lastText>70||next>=data.seconds){
+          setAt(next);setCaption(shot.cues.filter(c=>local>=c.start&&local<c.end).map(c=>c.text).join(' · '));lastText=now;
+        }
+      }
+      if(playing.current&&next>=data.seconds){playing.current=false;setPlaying(false);}
+      raf=requestAnimationFrame(render);
     };
     raf=requestAnimationFrame(render);
-    return ()=>{cancelAnimationFrame(raf);for(const a of audio.current.values())a.pause();};
-  },[data,h,w,playing,status,playing?null:at]);
+    return ()=>{gone=true;cancelAnimationFrame(raf);pauseAudio();activeAudio.clear();for(const image of pending.values())image.removeAttribute('src');};
+  },[data,h,w,retry]);
   return <section className="form" aria-label="Sequence preview">
     <canvas ref={canvas} width={w} height={h} className="sequence-preview" aria-label="Animated sequence"/>
-    {status==='loading'&&<Progress label="Loading and decoding sequence frames"/>}
-    {status==='failed'&&<p role="alert" className="error">Could not load every required preview frame. Check the saved assets.</p>}
+    {buffering&&<Progress label="Buffering preview frames"/>}
+    {failure&&<div className="inline"><p role="alert" className="error">{failure}</p><button type="button" onClick={()=>setRetry(x=>x+1)}>Retry preview</button></div>}
     <p className="muted sequence-caption">{caption||' '}</p>
-    <div className="inline"><button type="button" disabled={status!=='ready'} onClick={()=>{
-      if(!playing&&time.current>=data.seconds){time.current=0;setAt(0);}setPlaying(!playing);
-    }}>{playing?'Pause preview':'Play preview'}</button>
+    <div className="inline"><button type="button" disabled={!!failure||buffering&&!isPlaying} onClick={()=>{
+      if(!playing.current&&time.current>=data.seconds){time.current=0;setAt(0);}playing.current=!playing.current;setPlaying(playing.current);
+    }}>{isPlaying?'Pause preview':'Play preview'}</button>
       <label>Position <input type="range" aria-label="Preview position" min={0} max={data.seconds} step={.01} value={at} onChange={e=>{time.current=+e.target.value;setAt(time.current);}}/></label>
       <small>{at.toFixed(2)} / {data.seconds.toFixed(2)}s</small></div>
   </section>;
@@ -320,7 +350,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
             {t.label} · {(q.playStart+t.start).toFixed(2)}s–{(q.playStart+t.end).toFixed(2)}s
           </li>)}</ul></li>)}</ol></details>}
         {preview&&<SequencePlayer key={preview.shots.map(q=>q.id).join('-')} data={preview} format={project.format}/>}
-        {(!reviewOnly&&tab==='Review & Approval')&&<button type="button" disabled={busy||!scopeReady.some(q=>q.ready&&!q.approved)} onClick={()=>void act('Approving shot versions','/approve-shots',{sceneId:scene||undefined,shotId:shot||undefined})}>{scene||shot?'Approve selected shots':'Approve all ready shots'}</button>}
+        {(!reviewOnly&&tab==='Review & Approval')&&<button type="button" disabled={busy||!scopeReady.some(q=>q.ready&&!q.approved)||!!(scene||shot)&&scopeReady.some(q=>!q.ready)} onClick={()=>void act('Approving shot versions','/approve-shots',{sceneId:scene||undefined,shotId:shot||undefined})}>{shot?'Approve selected shot':scene?'Approve selected scene':'Approve all ready shots'}</button>}
         <ol className="art-links">{scopeReady.map(q=><li key={q.id}>{scopedShots.find(s=>s.id===q.id)?.title} · {q.approved?'Approved':q.ready?'Ready to review':q.reason}</li>)}</ol>
       </>}
     </>}

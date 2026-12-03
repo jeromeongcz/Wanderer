@@ -51,6 +51,7 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
     });
   }
   const report=useProductionReview(draft,persisted.previousApproved,config,project,library,requirements,images,persisted.existingSceneAssets??{});
+  const visual=migrateVisualConfig(config,(persisted.approved||draft?.artDirection?.approved?draft?.artDirection:persisted.previousApproved?.artDirection)?.fields);
   const blocked=report?.issues.some(x=>x.severity==='Blocking');
   const sceneBlocks=report?.issues.filter(x=>x.severity==='Blocking'&&x.area==='scenes')??[];
   const [seenVersion,setSeenVersion]=useState(persisted.version);
@@ -171,7 +172,8 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
           <div className="concept-block"><div className="line"><strong>Visual theme</strong><small className="muted">The look of the artwork.</small></div>
             <SampleGrid label="Visual theme" items={['AI decides','Cinematic fantasy','Dark folklore','Minimalist']} art={styleArt} selected={[migrateVisualConfig(config).visualTheme||'AI decides']} onPick={name=>patch('visualTheme',name==='AI decides'?'':name)}/></div>
           <label>Visual atmosphere<input value={migrateVisualConfig(config).visualTheme} maxLength={300} onChange={e=>patch('visualTheme',e.target.value)}/></label>
-          <label>Rendering style<select value={migrateVisualConfig(config).renderingStyle} onChange={e=>patch('renderingStyle',e.target.value as typeof renderingStyles[number])}>{select([...renderingStyles])}</select></label>
+          <label>Rendering style<select value={visual.requiresStyleConfirmation?'':visual.renderingStyle} onChange={e=>patch('renderingStyle',e.target.value as typeof renderingStyles[number])}>{visual.requiresStyleConfirmation&&<option value="" disabled>Confirm rendering style</option>}{select([...renderingStyles])}</select></label>
+          {visual.requiresStyleConfirmation&&<small className="muted">Your old theme specifies atmosphere, not rendering technique. Pick a style before generating new artwork. Existing artwork is kept.</small>}
           <details><summary>Image generation preferences</summary><div className="form">
             <label>Checkpoint override<input placeholder="Automatic (installed compatible SDXL)" value={config.generation?.checkpoint??''} onChange={e=>patch('generation',{...migrateVisualConfig(config).generation,checkpoint:e.target.value||null})}/></label>
             {(['characterConsistency','environmentConsistency','frameContinuity','inspection'] as const).map(key=><label key={key}><input type="checkbox" checked={migrateVisualConfig(config).generation[key]} onChange={e=>patch('generation',{...migrateVisualConfig(config).generation,[key]:e.target.checked})}/>{({characterConsistency:'Character consistency',environmentConsistency:'Environment consistency',frameContinuity:'Frame continuity',inspection:'Quality inspection'})[key]}</label>)}

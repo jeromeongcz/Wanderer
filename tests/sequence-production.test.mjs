@@ -5,13 +5,14 @@ import {forestPlan} from '../benchmarks/sequence-v3/plan.mjs';
 import {encodePng} from '../app/server/imagegen/matte.mjs';
 import {configDefault} from '../app/server/creative/schema.mjs';
 
-async function project(f){
+async function project(f,modify=()=>{}){
   const {body:{id}}=await f.post('/projects',{title:'Forest',kind:'Folklore',format:'16:9',premise:'A lantern in the forest.'});
   const base='/projects/'+id;
   const cfg={...configDefault,duration:8,quality:'Draft',details:{research:'disabled',fields:{'Production plan format':'Sequences'}}};
   assert.equal((await f.post(base+'/creative/config',{version:0,config:cfg})).status,200);
   const draft=forestPlan();
   for(const q of draft.scenes[0].production.shots)q.sequences=q.sequences.filter(s=>['background','character','camera','narration','environment'].includes(s.kind));
+  modify(draft);
   const saved=await f.post(base+'/creative/draft',{version:1,draft});assert.equal(saved.status,200,JSON.stringify(saved.body));
   return {base,draft,approve:()=>f.post(base+'/creative/approve',{version:saved.body.version,continue:true})};
 }
@@ -72,4 +73,43 @@ test('importing a prepared PNG creates a review candidate without invoking Comfy
   assert.equal(item.candidates.length,1);assert.equal(item.binding,null);
   assert.equal(item.candidates[0].model,'local-import');
   assert.ok((await f.state()).scenes.every(s=>s.asset_id===null));
+});
+
+test('approval rejects timed poses that cannot be compiled without harming another project',async t=>{
+  const f=await app(t);
+  const {approve,base}=await project(f,draft=>{
+    const s=draft.scenes[0].production.shots[0].sequences.find(s=>s.kind==='character');
+    s.poses=['0s - initial','1s - slight turn','2s - turn','3s - look','4s - wait'];
+    s.frameHint=5;
+  });
+  const failed=await approve();assert.equal(failed.status,400,JSON.stringify(failed.body));
+  assert.match(JSON.stringify(failed.body),/Timed poses require one image per pose/);
+  assert.equal((await f.get(base+'/sequences')).status,409);
+  const other=await project(f);assert.equal((await other.approve()).status,200);
+  assert.equal((await f.state()).projects.length,2);
+});
+
+test('selected local dialogue voice is saved, synthesized and reflected in production status',async t=>{
+  const {runSpeech}=await import('../app/server/audio/engine.mjs');
+  const voice='cmu_us_kal',line='Look there.';
+  const signal=new AbortController().signal;
+  const [expected,defaultVoice]=await Promise.all([runSpeech(line,signal,voice),runSpeech(line,signal)]);
+  assert.notDeepEqual(expected.bytes,defaultVoice.bytes);
+  const f=await app(t);
+  let sequenceId;
+  const {base,approve}=await project(f,draft=>{
+    const shot=draft.scenes[0].production.shots[0],narration=shot.sequences.find(s=>s.kind==='narration');
+    sequenceId=narration.id;Object.assign(narration,{kind:'dialogue',description:line,subjectId:'traveler'});
+  });
+  const approved=await approve();assert.equal(approved.status,200,JSON.stringify(approved.body));
+  assert.equal((await f.post(base+'/sequences/voice',{sequenceId,voice})).status,200);
+  const result=await f.post(base+'/sequences/audio',{sequenceId});assert.equal(result.status,202,JSON.stringify(result.body));
+  await until(async()=>(await job(f,result.body.id))?.state==='completed');
+  const state=await f.state();
+  const wav=state.assets.find(a=>a.mime==='audio/wav');
+  assert.ok(wav);
+  const bytes=await (await fetch(f.url()+'/api/assets/'+wav.id)).arrayBuffer();
+  assert.deepEqual(Buffer.from(bytes),expected.bytes);
+  const info=(await f.get(base+'/sequences')).body.audio.find(a=>a.id===sequenceId);
+  assert.equal(info.voice,voice);assert.equal(info.hasAudio,true);
 });

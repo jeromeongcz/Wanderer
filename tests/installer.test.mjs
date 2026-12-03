@@ -52,3 +52,35 @@ test('an existing file is never overwritten by an install',async t=>{
   await assert.rejects(s.installer.install('bg-removal',s.lists),e=>e.status===409);
   assert.equal(await readFile(join(s.folder,'m.safetensors'),'utf8'),'mine');
 });
+
+test('installation reserves before its first await and cancellation removes the staged file',async t=>{
+  let started;
+  const opened=new Promise(resolve=>{started=resolve;});
+  const s=await setup(t,bytes,{fetchImpl:async(url,{signal})=>{
+    return new Response(new ReadableStream({
+      start(controller){
+        controller.enqueue(bytes.subarray(0,16));started();
+        signal.addEventListener('abort',()=>controller.error(signal.reason),{once:true});
+      },
+    }));
+  }});
+  const first=s.installer.install('bg-removal',s.lists);
+  await assert.rejects(s.installer.install('bg-removal',s.lists),/Another download/);
+  await first;await opened;
+  await assert.rejects(s.installer.remove('bg-removal',s.lists),/installation/);
+  s.installer.cancel('bg-removal');await s.installer.wait('bg-removal');
+  assert.deepEqual(await readdir(s.folder),[]);
+  assert.equal((await s.installer.describe('bg-removal',s.lists)).download.state,'cancelled');
+});
+
+test('installer does not replace a model created during download',async t=>{
+  let release;
+  const ready=new Promise(resolve=>{release=resolve;});
+  const s=await setup(t,bytes,{fetchImpl:async()=>{await ready;return new Response(bytes);}});
+  await s.installer.install('bg-removal',s.lists);
+  const file=join(s.folder,'m.safetensors');await writeFile(file,'manual download');
+  release();await s.installer.wait('bg-removal');
+  assert.equal(await readFile(file,'utf8'),'manual download');
+  assert.deepEqual(await readdir(s.folder),['m.safetensors']);
+  assert.match((await s.installer.describe('bg-removal',s.lists)).download.error,/overwritten/);
+});

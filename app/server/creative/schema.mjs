@@ -39,7 +39,7 @@ export function settingsInput(value){
   for(const [k,allowed] of Object.entries({poseGuidance:['auto','off'],referenceGeneration:['auto','manual'],quality:['project','Draft','Cinematic','Premium'],seedMode:['auto','sequence','manual']}))if(!allowed.includes(g[k]))throw bad('Invalid generation preference '+k);
   integer(g.maxRetries,0,2,'generation retries');integer(g.seed,0,2**32-1,'generation seed');
   if(g.checkpoint!==null)string(g.checkpoint,240,'checkpoint');
-  const result={...visual,visualTheme:string(visual.visualTheme,300,'visual theme',true),
+  const result={generation:visual.generation,...(visual.requiresStyleConfirmation?{}:{renderingStyle:visual.renderingStyle}),visualTheme:string(visual.visualTheme,300,'visual theme',true),
     ...(v.details!==undefined?{details:briefInput(v.details)}:{}),
     genre:[...new Set(list(v.genre,3,'genres',g=>choice(g,genres,'genre'),1))],
     style:choice(v.style,looks,'look'),duration:integer(v.duration,3,600,'duration'),

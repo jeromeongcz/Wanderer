@@ -376,7 +376,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       const project=expect(get('SELECT * FROM projects WHERE id=?',match[1]),'Project');
       if (b.step!==undefined && (!Number.isInteger(b.step) || b.step<0 || b.step>3))
         throw new Fault(400,'Invalid workflow step.');
-      if (b.step!==undefined && b.step>project.step) gates.requireStep(project.id,b.step);
+      if (b.step!==undefined) gates.requireStep(project.id,b.step);
       if ((['premise','kind','format'].some(k=>b[k]!==undefined&&b[k]!==project[k]))&&creative.read(project.id).approved)
         throw new Fault(409,'Unlock the approved creative plan before changing the concept, content type or aspect ratio.');
       if (b.premise!==undefined && (typeof b.premise!=='string'||b.premise.length>8000))

@@ -953,3 +953,12 @@ Baseline: `faab2caa6e577a29da4ab97a0b40f04160064b13` (merged PR #23; current `ma
 - MD-03: model installation reserves its slot only after asynchronous checks. The streaming checksum alone does not verify the stored file.
 
 Unverified requirements remain open. Do not interpret this initial audit as completion of all Phase 0 checks.
+
+### First stabilization pass (in progress)
+
+- Added a shared pre-approval check for frame timing and legacy-style confirmation on new generation; previously saved and approved assets are preserved.
+- Photographic negative prompts retain style exclusions. Existing frame keys remain accepted as aliases.
+- Model installation claims its slot before asynchronous preflight, shares the media lock, reads the checksum from disk, and publishes without replacing an existing file.
+- The image queue can condition supported consecutive frames on preceding candidates, including after partial generation; it does not approve those candidates. A failed upstream frame stops its dependents.
+- Fixed voice selection propagation, Flite trailing-silence handling, preview buffering and playback feedback, and stale workflow navigation controls.
+- Do not mark any phase complete based on this pass. Browser, queue and compatibility verification and remaining implementation are in progress.
