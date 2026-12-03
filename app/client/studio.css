@@ -1099,3 +1099,8 @@ div.shot-strip>button small .image-count{margin:0 4px 0 0;font-style:normal;padd
   .sequence-scope-actions button{width:100%}
   .sequence-sections button{flex:1 0 auto}
 }
+
+.sequence-production-panel{min-width:0}
+.sequence-job-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.65rem;align-items:center;min-width:0}
+.sequence-job-row .progress{grid-template-columns:minmax(0,1fr)}
+.sequence-job-row .progress-meta span{white-space:normal;overflow-wrap:anywhere}

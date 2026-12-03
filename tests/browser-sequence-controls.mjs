@@ -66,6 +66,7 @@ test('prompt inspector requires fresh successful inspection after a targeted cor
 for(const viewport of [{width:1280,height:900},{width:390,height:844}]){
   test('scene and shot generation show the selected scope at '+viewport.width+'px',async t=>{
     const mock=await mockComfy();t.after(()=>mock.close());
+    mock.hold();
     const f=await app(t,{mock}),setup=await sequenceControlFixture(f,{prepare:false});
     const browser=await chromium.launch({executablePath:process.env.WANDERER_BROWSER,args:['--no-sandbox','--disable-dev-shm-usage']});
     try{
@@ -91,6 +92,14 @@ for(const viewport of [{width:1280,height:900},{width:390,height:844}]){
       assert.deepEqual(shotRun.request().postDataJSON(),{sceneId:setup.sceneId,shotId:setup.shot.id,confirm:true});
       const {id}=await shotRun.json();
       await panel.getByText(/Artwork generation queued for this selection/).waitFor();
+      await panel.getByRole('button',{name:'Cancel job',exact:true}).waitFor();
+      const size=await page.evaluate(()=>({
+        width:document.documentElement.scrollWidth,
+        overflow:[...document.querySelectorAll('body *')].filter(el=>el.getBoundingClientRect().right>innerWidth+1)
+          .slice(0,12).map(el=>[el.tagName,el.className,Math.round(el.getBoundingClientRect().right)]),
+      }));
+      assert.equal(size.width,viewport.width,JSON.stringify(size));
+      mock.release();
       await until(async()=>(await job(f,id))?.state==='completed');
       const sheet=(await f.get(setup.scope)).body;
       assert.ok(sheet.assets.some(a=>a.uses.some(u=>u.shotId===setup.shot.id)&&a.candidates.length));

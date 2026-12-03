@@ -200,7 +200,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
   }
   const actions=view==='Visuals'?['Asset Requirements','References','Generate Artwork','Prepare Assets','Review Artwork']:['Generate Motion','Scene Preview','Review & Approval'];
   const scopeReady=sheet?.approvals.shots.filter(q=>scopedShots.some(s=>s.id===q.id))??[];
-  return <section className="panel form" aria-label={reviewOnly?'Automatic composition':'Automatic sequence production'}>
+  return <section className="panel form sequence-production-panel" aria-label={reviewOnly?'Automatic composition':'Automatic sequence production'}>
     {reviewOnly?<><h2>Automatic composition</h2><p>Start with the automatic cut, or refine the timeline below.</p></>:<>
       <div className="sequence-workspace-heading">
         <div><h2>Sequence Production</h2><p className="muted">Choose what to produce, generate missing artwork, then preview and approve the motion.</p></div>
@@ -239,7 +239,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
         </div>
       </section>}
       {work&&<Progress label={work} done={upload?.done} total={upload?.total}/>}
-      {active&&<div className="inline"><Progress label={active.stage} done={active.done} total={active.total}/><button type="button" disabled={!!work} onClick={async()=>{try{await request('/jobs/'+active.id+'/cancel',{});refresh();}catch(e){setError((e as Error).message);}}}>Cancel job</button></div>}
+      {active&&<div className="sequence-job-row"><Progress label={active.stage} done={active.done} total={active.total}/><button type="button" disabled={!!work} onClick={async()=>{try{await request('/jobs/'+active.id+'/cancel',{});refresh();}catch(e){setError((e as Error).message);}}}>Cancel job</button></div>}
       {status&&<p role="status">{status}</p>}
       {error&&<p role="alert" className="error">{error}</p>}
       {view==='Visuals'&&openImageSettings&&((error&&/comfy|checkpoint|model|adapter|controlnet|clip vision/i.test(error))||current?.state==='failed'&&!!current.detail)&&
