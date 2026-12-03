@@ -1,6 +1,6 @@
 import { Images, Layers } from 'lucide-react';
 import {useState} from 'react';
-import { newSequence, plannedFrames, sequenceKinds, sequenceMethods } from '../shared/sequences.ts';
+import { newSequence, plannedFrames, trimSequence, sequenceKinds, sequenceMethods } from '../shared/sequences.ts';
 import type { Sequence } from '../shared/sequences.ts';
 
 const poseLines=(value:string)=>value.split('\n').map(s=>s.trim()).filter(Boolean);
@@ -50,7 +50,7 @@ export function SequencePlan({seconds,items,subjects,change,quality}:{quality:st
         <PoseList poses={s.poses} change={poses=>patch(s.id,{poses})}/>
         {([['loop','Loop'],['hold','Hold last state'],['alpha','Transparent artwork']] as const).map(([k,label])=><label key={k}><input type="checkbox" checked={s[k]} onChange={e=>patch(s.id,{[k]:e.target.checked})}/>{label}</label>)}
       </div>
-      <button type="button" disabled={items.length>=32||s.end<=s.start} onClick={()=>{const a=(s.start+s.end)/2;change(items.flatMap(x=>x===s?[{...s,end:a},{...s,id:crypto.randomUUID(),start:a}]:[x]));}}>Split timing</button>
+      <button type="button" disabled={items.length>=32||s.end<=s.start} onClick={()=>{const a=(s.start+s.end)/2;change(items.flatMap(x=>x===s?[trimSequence(s,s.start,a),{...trimSequence(s,a,s.end),id:crypto.randomUUID()}]:[x]));}}>Split timing</button>
       <button type="button" disabled={items.length>=32||!s.track.trim()} onClick={()=>change([...items,{...s,id:crypto.randomUUID(),track:(s.track.slice(0,49)+'-'+crypto.randomUUID().slice(0,8))}])}>Duplicate on another track</button>
       <button type="button" onClick={()=>{if(window.confirm('Remove this sequence from the plan?'))change(items.filter(x=>x!==s));}}>Remove sequence</button>
     </details>;})}

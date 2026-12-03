@@ -154,3 +154,5 @@ The first two passes stabilize model installs, pre-approval timing, sequential f
 - Stabilization: identity reference revisions flag changed appearances and selectively invalidate affected frame requirements. Prior reference versions and unrelated artwork remain intact.
 
 - Stabilization: added script-linked audio invalidation and recording history, plus editable sequence composition. Verified the edited 59-second fixture through the actual HyperFrames export path. Live ComfyUI acceptance remains outstanding.
+
+- Stabilization: added sequence readiness checks, effective quality and prompt settings, pose undo/redo and safe cuts, linked shot speech, and optional transcripts for imported captions. PR #24 incorporates the current Tailscale and OpenRouter fixes from main; live cinematic acceptance remains open.

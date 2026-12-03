@@ -1,0 +1,34 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {forestPlan} from '../benchmarks/sequence-v3/plan.mjs';
+import {synchronizeSpeech} from '../app/server/creative/speech-sync.mjs';
+import {buildAudio} from '../app/server/sequence/audio.mjs';
+import {synthAmbience} from '../app/server/audio/engine.mjs';
+import {mkdtemp,writeFile,rm} from 'node:fs/promises';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+const bad=(status,message)=>Object.assign(new Error(message),{status});
+const opener=d=>d.scenes[0].production.shots[0];
+const voice=d=>opener(d).sequences.find(s=>s.kind==='narration');
+test('shot narration and explicit timed cue edits update the linked script in both directions',()=>{
+ const base=forestPlan(),shot=structuredClone(base);
+ opener(shot).fields.Narration='A pale light flickers.';
+ const synced=synchronizeSpeech(base,shot,bad);
+ assert.equal(voice(synced).description,'A pale light flickers.');
+ assert.match(synced.scenes[0].narration,/^A pale light flickers\./);
+ const cue=structuredClone(synced);voice(cue).description='The lantern goes dark.';
+ assert.equal(opener(synchronizeSpeech(synced,cue,bad)).fields.Narration,'The lantern goes dark.');
+ assert.match(cue.scenes[0].narration,/^The lantern goes dark\./);
+ const conflict=structuredClone(cue);
+ opener(conflict).fields.Narration='The forest grows quiet.';
+ voice(conflict).description='Thunder shakes the ground.';
+ assert.throws(()=>synchronizeSpeech(cue,conflict,bad),/timed cue disagree/);
+});
+test('imported speech uses the entered transcript instead of silently displaying different planned dialogue',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'wanderer-transcript-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const file=join(dir,'fixture.wav');await writeFile(file,synthAmbience(2));
+ const seq={name:'Line',kind:'dialogue',description:'Planned line.',start:0,end:3};
+ const audio=await buildAudio(seq,'English',{input:file,transcript:'Recorded line.'});
+ assert.equal(audio.captions.map(x=>x.text).join(' '),'Recorded line.');
+ assert.ok(audio.duration<=3);
+});

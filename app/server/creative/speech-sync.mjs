@@ -3,6 +3,31 @@ const line=value=>String(value??'').trim().replace(/\s+/g,' ');
 const speech=(s,kind)=>s.production?.shots?.flatMap(q=>(q.sequences??[])
   .filter(x=>x.kind===kind&&x.method==='audio').sort((a,b)=>a.start-b.start).map(cue=>({q,cue})))??[];
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+const shotDialogue=q=>(q.dialogue??[]).map(x=>[x.speakerId,line(x.line)]);
+const cueDialogue=rows=>rows.map(x=>[x.cue.subjectId,line(x.cue.description)]);
+function syncShot(old,q,fail){
+  const inShot=(shot,kind)=>speech({production:{shots:[shot]}},kind);
+  const before=inShot(old,'narration'),after=inShot(q,'narration');
+  const beforeText=line(old.fields.Narration),afterText=line(q.fields.Narration);
+  if(before.length===1&&after.length===1&&before[0].cue.id===after[0].cue.id&&beforeText&&line(before[0].cue.description)===beforeText){
+    const cue=after[0].cue,desired=line(cue.description);
+    if(afterText!==beforeText&&desired!==beforeText&&afterText!==desired)
+      throw fail(409,'Shot narration and its timed cue disagree in '+q.title+'. Match their text before saving.');
+    if(afterText!==beforeText)cue.description=afterText;
+    else if(desired!==beforeText)q.fields.Narration=desired;
+  }
+  const prior=shotDialogue(old),newScript=shotDialogue(q);
+  const beforeDialogue=inShot(old,'dialogue'),now=inShot(q,'dialogue'),newCues=cueDialogue(now);
+  if(prior.length&&same(prior,cueDialogue(beforeDialogue))&&same(beforeDialogue.map(x=>x.cue.id),now.map(x=>x.cue.id))&&!same(newScript,newCues)){
+    if(!same(prior,newScript)&&!same(prior,newCues))
+      throw fail(409,'Shot dialogue and its timed cues disagree in '+q.title+'. Match them before saving.');
+    if(same(prior,newScript))q.dialogue=newCues.map(([speakerId,line])=>({speakerId,line}));
+    else{
+      if(now.length!==newScript.length)throw fail(409,'Add or remove the corresponding timed dialogue cue in '+q.title+'.');
+      now.forEach(({cue},i)=>{const [speakerId,description]=newScript[i];cue.subjectId=speakerId;cue.description=description;});
+    }
+  }
+}
 export function synchronizeSpeech(previous,next,fail){
   if(!previous?.scenes||!next?.scenes)return next;
   const before=new Map(previous.scenes.map(s=>[s.production?.id,s]));
@@ -12,9 +37,13 @@ export function synchronizeSpeech(previous,next,fail){
     if(!scene.production?.id)continue;
     const old=before.get(scene.production.id);
     if(!old)continue;
+    const oldShots=new Map(old.production.shots.map(q=>[q.id,q]));
+    for(const q of scene.production.shots){const was=oldShots.get(q.id);if(was)syncShot(was,q,fail);}
     const oldNarr=speech(old,'narration'), narr=speech(scene,'narration');
     const oldLine=line(old.narration),newLine=line(scene.narration);
     const aligned=oldNarr.length&&oldLine===oldNarr.map(x=>line(x.cue.description)).join(' ');
+    const fromCues=narr.map(x=>line(x.cue.description)).join(' ');
+    if(aligned&&newLine===oldLine&&fromCues!==oldLine)scene.narration=fromCues;
     if(aligned&&newLine!==oldLine&&newLine!==narr.map(x=>line(x.cue.description)).join(' ')){
       const sameSlots=same(narr.map(x=>x.cue.id),oldNarr.map(x=>x.cue.id));
       const unchanged=same(narr.map(x=>line(x.cue.description)),oldNarr.map(x=>line(x.cue.description)));
@@ -33,6 +62,10 @@ export function synchronizeSpeech(previous,next,fail){
     const script=(s,roster)=>(s.dialogue??[]).map(x=>[roster.get(x.speaker)??null,line(x.line)]);
     const cues=rows=>rows.map(x=>[x.cue.subjectId,line(x.cue.description)]);
     const prior=script(old,previousPeople),edited=script(scene,people);
+    if(prior.length&&same(prior,cues(oldDialogue))&&same(prior,edited)&&!same(prior,cues(dialogue))){
+      const names=new Map(next.characters.map(c=>[c.identity?.id,c.name]));
+      scene.dialogue=cues(dialogue).map(([id,text])=>({speaker:names.get(id)??'',line:text}));
+    }
     if(prior.length&&same(prior,cues(oldDialogue))&&!same(prior,edited)&&!same(edited,cues(dialogue))){
       if(edited.length!==dialogue.length||!same(prior,cues(dialogue))||!same(dialogue.map(x=>x.cue.id),oldDialogue.map(x=>x.cue.id)))
         throw fail(409,'Dialogue changed in '+scene.title+'. Update its timed dialogue cues to match before saving.');

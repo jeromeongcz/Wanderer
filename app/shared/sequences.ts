@@ -12,8 +12,22 @@ export type Sequence={
 };
 export const wantsSequences=(fields?:Record<string,string>)=>fields?.['Production plan format']?.trim().toLowerCase()==='sequences';
 export const newSequence=(seconds:number):Sequence=>({id:crypto.randomUUID(),name:'Background',kind:'background',subjectId:'',track:'background',start:0,end:seconds,speed:1,loop:false,hold:false,method:'static',perspective:'',description:'',action:'',positive:'',negative:'',alpha:false,poses:[],frameHint:1,continuity:'',reuseKey:''});
+const timedLine=/^\s*(\d+(?:\.\d+)?)\s*s?\s*[-:—]\s*(.+)$/;
+export function trimSequence(s:Sequence,from:number,to:number,offset=0):Sequence{
+  const first=Math.max(s.start,from),last=Math.min(s.end,to);
+  const clip={...s,start:first-offset,end:last-offset};
+  if(s.method!=='frames'||!s.poses.length)return clip;
+  const keys=s.poses.map(p=>p.match(timedLine)).map(m=>m?{at:+m[1]!,pose:m[2]!}:null);
+  if(!keys.every(k=>k!==null))return clip;
+  if(keys[0]!.at!==s.start||keys.some((k,i)=>k.at>=s.end||i>0&&k.at<=keys[i-1]!.at))return clip;
+  const active=keys.filter(k=>k.at<=first).at(-1)!;
+  const retained=[{...active,at:first},...keys.filter(k=>k.at>first&&k.at<last)];
+  if(retained.length===1)return {...clip,method:'static',frameHint:1,poses:[active.pose],
+    positive:[active.pose,s.positive].filter(Boolean).join(', ').slice(0,650),loop:false};
+  return {...clip,poses:retained.map(k=>`${k.at-offset}s - ${k.pose}`),frameHint:retained.length};
+}
 export function cutSequences(sequences:Sequence[]|undefined,start:number,end:number,copy=false){
-  return sequences?.filter(s=>s.start<end&&s.end>start).map(s=>({...s,...(copy?{id:crypto.randomUUID()}:{}),start:Math.max(s.start,start)-start,end:Math.min(s.end,end)-start}));
+  return sequences?.filter(s=>s.start<end&&s.end>start).map(s=>({...trimSequence(s,start,end,start),...(copy?{id:crypto.randomUUID()}:{} )}));
 }
 
 // How many still images one sequence asks for. The server plans with this same rule, so Shot Planning shows the real number.

@@ -452,6 +452,9 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     const loaded=load(id),rows=audioRows(id,loaded,scope??{});
     const source=scope?.sourceId?get(`SELECT a.* FROM assets a JOIN scenes s ON s.id=a.scene_id WHERE a.id=? AND s.project_id=? AND a.mime IN ('audio/wav','audio/mpeg')`,scope.sourceId,id):null;
     if(scope?.sourceId&&(!source||!scope.sequenceId||rows.length!==1))throw err(400,'Choose one audio sequence and a WAV or MP3 from this project.');
+    const transcript=scope?.transcript;
+    if(transcript!==undefined&&(!source||!['dialogue','narration'].includes(rows[0]?.seq.kind)||typeof transcript!=='string'||!transcript.trim()||transcript.length>500||transcript.includes('\0')))
+      throw err(400,'Supply a spoken transcript of up to 500 characters for one imported dialogue or narration cue.');
     if(scope?.analyse===true&&(!source||rows[0]?.seq.kind!=='dialogue'))throw err(400,'Select one dialogue recording for phonetic analysis.');
     if(scope?.replaceSpeech===true&&(!scope.sequenceId||rows.length!==1||!['dialogue','narration'].includes(rows[0].seq.kind)))
       throw err(400,'Select one speech sequence to replace.');
@@ -477,7 +480,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
           run('UPDATE jobs SET stage=?,updated=? WHERE id=?','Audio · '+seq.name,Date.now(),job);lock.beat(job);publish();
           let assetId=source?.id, staged=null;
           try{
-            const result=await buildAudio(seq,loaded.config.language,{input:source?join(media,source.id):null,mime:source?.mime,analyse:scope?.analyse===true,voice,signal});
+            const result=await buildAudio(seq,loaded.config.language,{input:source?join(media,source.id):null,mime:source?.mime,analyse:scope?.analyse===true,transcript:transcript?.trim(),voice,signal});
             signal.throwIfAborted();
             if(result.bytes){
               assetId=randomUUID();staged=join(media,assetId+'.part');
@@ -489,7 +492,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
               tx(()=>{
                 if(result.bytes)run('INSERT INTO assets VALUES (?,?,?,?,?,?)',assetId,sceneId,seq.name+'.wav','audio/wav',result.bytes.length,Date.now());
                 storeAudio(id,seq.id,key,assetId,result.duration,JSON.stringify({
-                  source:source?'imported recording':'local synthesis',phones:result.phones??[],visemes:result.visemes??[],captions:result.captions??[],
+                  source:source?'imported recording':'local synthesis',transcript:transcript?.trim()??null,phones:result.phones??[],visemes:result.visemes??[],captions:result.captions??[],
                 }));
               });
             }catch(e){if(result.bytes)await rm(join(media,assetId),{force:true});throw e;}

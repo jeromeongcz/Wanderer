@@ -347,10 +347,12 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
             </div>}
             <form className="form" onSubmit={e=>{
               e.preventDefault();const data=new FormData(e.currentTarget);
-              void act('Assigning recording','/audio',{sequenceId:a.id,sourceId:data.get('recording'),analyse:data.get('analysis')==='on'});
+              const transcript=String(data.get('transcript')??'').trim();
+              void act('Assigning recording','/audio',{sequenceId:a.id,sourceId:data.get('recording'),analyse:data.get('analysis')==='on',...(transcript?{transcript}:{})});
             }}>
               <label>Existing recording<select required name="recording" defaultValue="" disabled={busy}>
                 <option value="">Choose WAV or MP3</option>{assets.filter(x=>['audio/wav','audio/mpeg'].includes(x.mime)&&x.scene_id&&sceneIds.has(x.scene_id)).map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
+              {['narration','dialogue'].includes(a.kind)&&<label>Recording transcript for captions (optional)<textarea name="transcript" maxLength={500} rows={2} disabled={busy} placeholder="Leave blank to use the approved script."/></label>}
               {a.kind==='dialogue'&&<label><input type="checkbox" name="analysis" disabled={busy}/> Analyze mouth timing with local Rhubarb (approximate; review the result)</label>}
               <button disabled={busy}>Assign recording</button>
             </form>

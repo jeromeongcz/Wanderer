@@ -992,3 +992,21 @@ The edited prepared-art benchmark rendered and fully decoded a 59-second, 1,416-
 ### Creative Plan preflight and frame prompt fidelity
 
 Sequence approval now uses the same supported effect classification as playback and rejects incomplete background coverage, multiple camera tracks, unavailable motion methods and invalid timed poses before the user generates anything. The Generation Quality override now drives both planning counts and effective model settings; the prompt inspector shows the resolved policy. Pose lines follow undo, redo and selection changes. Frame prompts distinguish references, character motion, face/mouth detail, objects and environment layers and reserve space for pose and framing. Previous compiler keys remain lookup aliases so approved artwork is not automatically regenerated.
+
+### Linked shot speech, timed cuts and release baseline
+
+- A previously linked shot script and its timed narration/dialogue cues update together. Scene summaries follow those cue edits when they previously matched; conflicting edits are flagged rather than silently rendering the old line. Legacy independently authored cues remain independent.
+- Imported speech can include a user-entered transcript for captions. Prior recordings and their captions remain versioned.
+- Splitting a timed sequence retains the active pose and rebases subsequent keys. A cut containing only one held pose becomes a still instead of asking for duplicate frames.
+- Integrated the already-merged private Tailscale and OpenRouter fixes; stabilization stays on this draft branch.
+
+### Remaining verification and capability gaps
+
+| Area | Still open |
+| --- | --- |
+| Creative and prompt workflow | Broader editor controls audit; intentionally independent legacy speech needs manual reconciliation. |
+| Models and visual consistency | Verify the supported third-party checkpoints and real identity/pose conditioning on the production Mac; do not infer success from model discovery. |
+| Quality inspection | Semantic quality remains manual or optional-model-assisted; deterministic checks cannot establish realism or identity. |
+| Animation and composition | Interpolation is not available. The timeline does not attempt an independent pro audio mixer; full native captions/phoneme acceptance still needs real dialogue recordings. |
+| Jobs and interface | Older image jobs lack a saved retry signature. The browser suite exercises representative paths, not every control or browser. |
+| Live cinematic acceptance | B01's previous live reference was cropped; B02–B10 and the 30-second Mara/Lola film remain unverified. The 59-second rendered fixture used prepared artwork, not live ComfyUI. |
