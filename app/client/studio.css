@@ -196,9 +196,11 @@ details{color:var(--muted);font-size:12px}summary{cursor:pointer;padding:3px 0;c
   .shell,.shell.narrow{display:block;--top:56px}
   .header{height:var(--top);gap:7px}
   .header .menu,.brand small,.header-jobs span{display:none}
-  .brand b{font-size:17px}
+  /* Let wider system fonts yield space to the fixed header controls. */
+  .brand,.brand>span{min-width:0}
+  .brand b{font-size:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .brand svg{width:20px}.brand{gap:4px}
-  .header-actions{gap:4px}.header-local-jobs{gap:4px}.local{gap:3px;font-size:10px}.header-actions .icon{width:30px;height:34px;min-height:34px}.header-jobs{padding-inline:5px;gap:4px;font-size:11px}
+  .header-actions{gap:4px;flex:none}.header-local-jobs{gap:4px}.local{gap:3px;font-size:10px}.header-actions .icon{width:30px;height:34px;min-height:34px}.header-jobs{padding-inline:5px;gap:4px;font-size:11px}
   .ai-chip{padding-inline:5px;gap:4px;max-width:130px}.ai-chip strong{font-size:11px}.ai-chip small{font-size:9px}
   .sidebar{top:var(--top);height:auto;display:block;border-bottom:1px solid var(--border);border-right:0;padding:4px 6px}
   .sidebar nav{display:flex;justify-content:space-between}
