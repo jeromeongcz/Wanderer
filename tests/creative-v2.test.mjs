@@ -207,3 +207,21 @@ test('opt-in sequence planning uses one structured request and rejects an incomp
   await x.restart();
   assert.deepEqual((await x.state()).creative[id].draft,saved.draft);
 });
+
+test('review flags independently authored timed speech without modifying legacy cues',()=>{
+  const draft=plan(),scene=draft.scenes[0],shot=scene.production.shots[0],speakerId=draft.characters[0].identity.id;
+  shot.fields.Narration='Updated narration';
+  shot.dialogue=[{speakerId,line:'Updated dialogue'}];
+  shot.sequences=[
+    {kind:'dialogue',method:'audio',start:1,description:'Recorded dialogue',subjectId:speakerId},
+    {kind:'narration',method:'audio',start:0,description:'Recorded narration'},
+  ];
+  const before=structuredClone(shot.sequences);
+  const inspect=()=>inspectProduction({draft,config:configDefault,kind:'Folklore',concept:'Premise',library:[]}).issues;
+  assert.equal(inspect().filter(x=>x.severity==='Warning'&&/timed (narration|dialogue).*differs?/.test(x.text)).length,3);
+  assert.deepEqual(shot.sequences,before);
+  scene.narration='Recorded narration';
+  shot.fields.Narration='Recorded   narration';
+  shot.dialogue[0].line='Recorded dialogue';
+  assert.equal(inspect().filter(x=>/timed (narration|dialogue).*differs?/.test(x.text)).length,0);
+});

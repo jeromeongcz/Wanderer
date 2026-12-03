@@ -26,6 +26,7 @@ const supportedAssets=new Set(['foreground','background','other']);
 const nativeActions=new Set(['Idle','Breathing','Walking','Running','Gestures','Talking']);
 const supportedCameras=new Set(['Static']);
 const cut=(s:string)=>s.slice(0,125);
+const speechText=(s:string)=>s.trim().replace(/\s+/g,' ');
 function listRequirements({draft,library,requirements=[],existingSceneAssets={}}:Inputs){
   const available=new Map(library.filter(eligible).map(x=>[x.id,x]));
   const byName=new Map(requirements.filter(r=>r.library_id&&available.has(r.library_id)).map(r=>[r.key,r.library_id!]));
@@ -104,7 +105,19 @@ export function inspectProduction(input:Inputs){
     if(speech>scene.seconds)add('Warning','script',tag+'estimated speech lasts '+speech+'s for '+scene.seconds+'s of picture.',id);
     if(fact&&(!scene.sourceIds.length||scene.sourceIds.some(x=>!refSources.has(x))))add('Blocking','scenes',tag+'cite a reviewed source.',id);
     if(!picks.length||picks.reduce((n,q)=>n+q.seconds,0)!==scene.seconds)add('Blocking','scenes',tag+'shot lengths must equal scene duration.',id);
+    const spoken=picks.flatMap(q=>[...(q.sequences??[])].sort((a,b)=>a.start-b.start))
+      .filter(s=>s.method==='audio'&&(s.kind==='narration'||s.kind==='dialogue'));
+    const timedNarration=spoken.filter(s=>s.kind==='narration').map(s=>speechText(s.description)).join(' ');
+    if(timedNarration&&scene.narration.trim()&&timedNarration!==speechText(scene.narration))
+      add('Warning','scenes',tag+'the timed narration differs from the scene script. Sequence audio and captions use the timed narration. Review the cues before production.',id);
     for(const q of picks){
+      const cues=[...(q.sequences??[])].filter(s=>s.method==='audio').sort((a,b)=>a.start-b.start);
+      const narration=cues.filter(s=>s.kind==='narration').map(s=>speechText(s.description)).join(' ');
+      const dialogue=cues.filter(s=>s.kind==='dialogue').map(s=>[s.subjectId,speechText(s.description)]);
+      if(narration&&q.fields.Narration?.trim()&&narration!==speechText(q.fields.Narration))
+        add('Warning','scenes',tag+q.title+' · timed narration differs from the shot script.',id,q.id);
+      if(dialogue.length&&q.dialogue.length&&JSON.stringify(dialogue)!==JSON.stringify(q.dialogue.map(d=>[d.speakerId,speechText(d.line)])))
+        add('Warning','scenes',tag+q.title+' · timed dialogue text or speakers differ from the shot script.',id,q.id);
       if(wantsSequences(config.details?.fields))for(const issue of sequenceReadiness(q,effectiveGenerationQuality(config.quality,{quality:config.generation?.quality??'project'})))
         add('Blocking','scenes',tag+q.title+' · '+issue.text,id,q.id);
       if(q.reuseIds.some(x=>brokenLink(x,library)))add('Blocking','scenes',tag+q.title+' links to a library image that is no longer approved.',id,q.id);
