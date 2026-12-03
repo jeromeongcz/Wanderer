@@ -1,3 +1,7 @@
+import {createPortal} from 'react-dom';
+import type {ReactNode} from 'react';
+import {useRemembered} from './remember.ts';
+import {AlertTriangle,ArrowRight,CircleCheck,Clapperboard,Clock3,Eye,EyeOff,Film,Image as ImageIcon,Images,Wand2} from 'lucide-react';
 import {useEffect,useRef,useState} from 'react';
 import {request,uploadSound,uploadSequenceFrame} from './api.ts';
 import {Progress} from './progress.tsx';
@@ -81,10 +85,11 @@ function SequencePlayer({data,format}:{data:Preview;format:string}){
   </section>;
 }
 
-export function SequenceProduction({project,scenes,assets,jobs,refresh,online,reviewOnly=false}:{project:Project;scenes:Scene[];assets:Asset[];jobs:Job[];refresh:()=>void;online:boolean;reviewOnly?:boolean}){
+export function SequenceProduction({project,scenes,assets,jobs,refresh,online,reviewOnly=false,statsSlot,peek}:{peek?:ReactNode;project:Project;scenes:Scene[];assets:Asset[];jobs:Job[];refresh:()=>void;online:boolean;reviewOnly?:boolean;statsSlot?:HTMLElement|null}){
   const base='/projects/'+project.id+'/sequences';
   const [sheet,setSheet]=useState<Sheet|null>(null),[error,setError]=useState(''),[status,setStatus]=useState(''),[work,setWork]=useState('');
   const [view,setView]=useState('Visuals'),[tab,setTab]=useState('Asset Requirements');
+  const [showPeek,setShowPeek]=useRemembered<boolean>('sequencePeek',false,value=>typeof value==='boolean');
   const [scene,setScene]=useState(''),[shot,setShot]=useState(''),[sequence,setSequence]=useState('');
   const [preview,setPreview]=useState<Preview|null>(null),[upload,setUpload]=useState<{done:number;total:number}|null>(null);
   const sceneIds=new Set(scenes.map(s=>s.id));
@@ -112,6 +117,11 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
     (selectedLayer.kind==='object'||s.subjectId===selectedLayer.subjectId)&&s.start<=selectedLayer.start&&s.end>=selectedLayer.end)??[];
   const attachment=sheet?.attachments[sequence];
   const missing=rows.filter(x=>!x.binding&&!x.candidates.length).length;
+  // The estimate follows the Scene, Shot and Sequence filters: the server's time per image times what is still missing here.
+  const perImage=sheet?.summary.missing?sheet.summary.estimatedSeconds/sheet.summary.missing:180;
+  const hereMinutes=Math.ceil(missing*perImage/60);
+  const where=sequence?'this sequence':shot?'this shot':scene?'this scene':'the whole project';
+  const timeText=missing?`About ${hereMinutes} min for ${where}`:rows.length?`Nothing left to generate in ${where}`:`No frames in ${where}`;
   async function act(name:string,path:string,params:unknown,previewMode=false){
     setError('');setStatus('');setWork(name);
     try{
@@ -129,14 +139,26 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
   }
   const actions=view==='Visuals'?['Asset Requirements','Generate Visuals','Prepare Assets','Review Artwork']:['Generate Motion','Scene Preview','Review & Approval'];
   const scopeReady=sheet?.approvals.shots.filter(q=>scopedShots.some(s=>s.id===q.id))??[];
-  return <section className="panel form" aria-label={reviewOnly?'Automatic composition':'Automatic sequence production'}>
-    {reviewOnly?<><h2>Automatic composition</h2><p>All approved shots are placed in Creative Studio order with their planned motion and sound.</p></>:<>
-      <div className="inline" aria-label="Production workspaces">{['Visuals','Animation'].map(name=><button type="button" key={name} aria-pressed={view===name} onClick={()=>show(name)}>{name}</button>)}</div>
-      <div className="inline" aria-label="Workspace sections">{actions.map(name=><button type="button" key={name} aria-pressed={tab===name} onClick={()=>{setTab(name);setPreview(null);}}>{name}</button>)}</div>
+  const approvedFrames=rows.filter(a=>a.binding).length,withImage=rows.filter(a=>a.binding||a.candidates.length).length;
+  const readyShots=scopeReady.filter(q=>q.approved).length;
+  const stats=sheet&&!reviewOnly?<div className={'seq-stats'+(statsSlot?' panel compact':'')} aria-label="Progress in this selection">
+      {([[Images,'planned frames',rows.length,''],[Wand2,'still to generate',missing,missing?'warn':'good'],[CircleCheck,'frames approved',`${approvedFrames} of ${rows.length}`,rows.length&&approvedFrames===rows.length?'good':''],[Clapperboard,'shots approved',`${readyShots} of ${scopeReady.length}`,scopeReady.length&&readyShots===scopeReady.length?'good':'']] as const).map(([Icon,label,value,tone])=>
+        <div key={label} className={'seq-stat '+tone}><Icon size={18}/><strong>{value}</strong><small>{label}</small></div>)}
+      <div className="seq-meter" role="progressbar" aria-label="Frames with an image" aria-valuemin={0} aria-valuemax={rows.length} aria-valuenow={withImage}><span style={{width:rows.length?`${100*withImage/rows.length}%`:'0%'}}/></div></div>:null;
+  return <section className="panel form seq" aria-label={reviewOnly?'Automatic composition':'Automatic sequence production'}>
+    <header className="seq-head"><span className="shots-head-icon" aria-hidden="true">{reviewOnly?<Clapperboard size={20}/>:<Film size={20}/>}</span>
+      <div><h2>{reviewOnly?'Automatic composition':'Sequence production'}</h2><p className="muted">{reviewOnly?'All approved shots are placed in Creative Studio order with their planned motion and sound.':'Make the frames your shots need, then animate them. Everything runs on this computer.'}</p></div>
+      {!!peek&&<button type="button" className="seq-peek-toggle" aria-expanded={showPeek} onClick={()=>setShowPeek(v=>!v)}>{showPeek?<EyeOff size={15}/>:<Eye size={15}/>} {showPeek?'Hide preview & scenes':'Show preview & scenes'}</button>}</header>
+    {!!peek&&showPeek&&peek}
+    {statsSlot?createPortal(stats,statsSlot):stats}
+    {!reviewOnly&&<>
+      <div className="seq-views" aria-label="Production workspaces">{([['Visuals','Make and approve the frames',Images],['Animation','Move them and add sound',Clapperboard]] as const).map(([name,hint,Icon])=>
+        <button type="button" key={name} aria-label={name} aria-pressed={view===name} onClick={()=>show(name)}><span className="asset-group-icon"><Icon size={17}/></span><span><strong>{name}</strong><small>{hint}</small></span></button>)}</div>
+      <ol className="seq-steps" aria-label="Workspace sections">{actions.map((name,i)=><li key={name}><button type="button" aria-label={name} aria-pressed={tab===name} onClick={()=>{setTab(name);setPreview(null);}}><span>{i+1}</span>{name}</button></li>)}</ol>
     </>}
     {!sheet&&!error&&<Progress label="Reading approved sequence plan"/>}
     {sheet&&<>
-      <div className="direction-grid">
+      <div className="seq-filters">
         <label>Scene<select aria-label="Scene" value={scene} onChange={e=>{setScene(e.target.value);setShot('');setSequence('');setPreview(null);}}>
           <option value="">All scenes</option>{[...new Map(sheet.shots.map(q=>[q.sceneId,q.sceneTitle]))].map(([id,title])=><option key={id} value={id}>{title}</option>)}
         </select></label>
@@ -146,18 +168,18 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
           {scopedShots.flatMap(q=>q.sequences).map(s=><option key={s.id} value={s.id}>{s.name} · {s.kind}</option>)}</select></label>}
       </div>
       {!reviewOnly&&view==='Visuals'&&<>
-        <p className="muted">{rows.length} planned frames · {missing} still need generation · {rows.filter(a=>a.binding).length} approved.
-          {' '}{sheet.summary.unsupported?sheet.summary.unsupported+' unsupported sequence(s) in the project. ':''}
-          {sheet.budget===null?'':('Project image budget: '+sheet.budget+'.')}</p>
-        {tab==='Asset Requirements'&&<>
-          <p>These are image assets, not rendered video frames. The project estimate before generation is about {Math.ceil(sheet.summary.estimatedSeconds/60)} min ({sheet.summary.estimate}).</p>
-          <details><summary>Inspect plan and capabilities</summary>
-            {scopeReady.map(q=><p key={q.id}>{scopedShots.find(s=>s.id===q.id)?.title} · {q.ready?'Ready':q.reason}</p>)}
+        {(!!sheet.summary.unsupported||sheet.budget!==null)&&<p className="seq-note">{sheet.summary.unsupported?<><AlertTriangle size={15}/> {sheet.summary.unsupported} unsupported sequence(s) in the project. </>:null}{sheet.budget===null?'':('Project image budget: '+sheet.budget+'.')}</p>}
+        {tab==='Asset Requirements'&&<div className="seq-action">
+          <div><strong role="status"><Clock3 size={16}/> {timeText}</strong><small>{missing} of {rows.length} frames still to generate{scene||shot||sequence?` · whole project: about ${Math.ceil(sheet.summary.estimatedSeconds/60)} min`:''}. These are image assets, not rendered video frames ({sheet.summary.estimate}).</small></div>
+          <button type="button" className="primary" onClick={()=>setTab('Generate Visuals')}>Continue to Generate Visuals <ArrowRight size={15}/></button>
+          <details className="soft-details"><summary>Inspect plan and capabilities</summary><ul className="seq-shots">
+            {scopeReady.map(q=><li key={q.id}><strong>{scopedShots.find(s=>s.id===q.id)?.title}</strong><span className={'vi-pill '+(q.ready?'approved':'locked')}>{q.ready?'Ready':q.reason}</span></li>)}</ul>
           </details>
-          <button type="button" onClick={()=>setTab('Generate Visuals')}>Continue to Generate Visuals</button>
-        </>}
-        {tab==='Generate Visuals'&&<button type="button" className="primary" disabled={busy||!missing} onClick={()=>generate(scope,missing)}>Generate missing frames</button>}
-        {tab==='Prepare Assets'&&<button type="button" className="primary" disabled={busy||!rows.some(a=>a.candidates.length&&!a.candidates[0]?.prepared)} onClick={()=>void act('Preparing frames','/prepare',scope)}>Prepare generated frames</button>}
+        </div>}
+        {tab==='Generate Visuals'&&<div className="seq-action"><div><strong>{missing?`${missing} frame${missing===1?'':'s'} still to generate here`:'Every frame here has an image'}</strong><small>{missing?`${timeText}. `:''}ComfyUI makes one at a time. Narrow the Scene, Shot or Sequence above to do fewer.</small></div>
+          <button type="button" className="primary" disabled={busy||!missing} onClick={()=>generate(scope,missing)}><Wand2 size={15}/> Generate missing frames</button></div>}
+        {tab==='Prepare Assets'&&<div className="seq-action"><div><strong>Prepare the new images</strong><small>Sizes and aligns each frame so it can be animated.</small></div>
+          <button type="button" className="primary" disabled={busy||!rows.some(a=>a.candidates.length&&!a.candidates[0]?.prepared)} onClick={()=>void act('Preparing frames','/prepare',scope)}>Prepare generated frames</button></div>}
         {tab==='Review Artwork'&&character&&<div className="form">
           <button type="button" disabled={busy} onClick={()=>void act('Analyzing character continuity','/landmarks',{sequenceId:sequence})}>Analyze approved frames locally</button>
           {report?.stale&&<p>Approved frames changed. Run the analysis again.</p>}
@@ -179,11 +201,15 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
           })()}
         </details>}
         {tab==='Review Artwork'&&<button type="button" className="primary" disabled={busy||!rows.some(a=>!a.binding&&a.candidates.some(c=>c.prepared))} onClick={()=>void act('Approving prepared artwork','/approve-frames',scope)}>Approve prepared frames in scope</button>}
-        {tab!=='Asset Requirements'&&<details open={!!sequence}><summary>Frame details and versions</summary>
+        <details className="seq-frames" open={tab!=='Asset Requirements'}><summary><Images size={16}/> <span>Frame details and versions</span><span className="chip">{rows.length}</span></summary>
           <div className="sequence-gallery">{rows.map(row=>{
             const use=row.uses.find(u=>(!scene||u.sceneId===scene)&&(!shot||u.shotId===shot)&&(!sequence||u.sequenceId===sequence))!;
             const name=scopedShots.find(q=>q.id===use.shotId)?.sequences.find(s=>s.id===use.sequenceId)?.name??row.role;
-            return <details key={row.fingerprint}><summary>{name} · frame {use.frame+1} · {row.binding?'Approved':row.candidates.length?'Candidate':'Missing'}</summary>
+            const shown=row.candidates.find(c=>c.id===row.binding?.original_id)??row.candidates[0],state=row.binding?'approved':row.candidates.length?'candidate':'missing';
+            return <article key={row.fingerprint} className={'frame-card is-'+state}>
+              <div className={'frame-thumb'+(row.alpha?' checker':'')}>{shown?<img loading="lazy" src={media(shown.prepared?.asset_id??shown.id)} alt=""/>:<span className="asset-empty"><ImageIcon size={24}/><small>Not generated</small></span>}<span className="frame-n">Frame {use.frame+1}</span></div>
+              <div className="frame-info"><strong title={name}>{name}</strong><span className={'vi-pill '+(state==='approved'?'approved':state==='candidate'?'locked':'')}>{state==='approved'?'Approved':state==='candidate'?'Candidate':'Missing'}</span></div>
+              <details className="soft-details"><summary>Prompt, versions and import</summary>
               <p>{row.prompt}</p><small>{row.negative}</small>
               {row.candidates.map(c=><div key={c.id} className="form">
                 <img loading="lazy" src={media(c.prepared?.asset_id??c.id)} alt={name+' frame '+(use.frame+1)}/>
@@ -212,10 +238,11 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
                   <button disabled={busy}>Generate pose-guided candidate</button>
                 </form>
               </details>}
-              <button type="button" disabled={busy} onClick={()=>generate({...use,frame:use.frame},1,!!row.candidates.length)}>Generate {row.candidates.length?'new candidate':'this frame'}</button>
-            </details>;
+              </details>
+              <button type="button" disabled={busy} onClick={()=>generate({...use,frame:use.frame},1,!!row.candidates.length)}><Wand2 size={14}/> Generate {row.candidates.length?'new candidate':'this frame'}</button>
+            </article>;
           })}</div>
-        </details>}
+        </details>
       </>}
       {!reviewOnly&&view==='Animation'&&tab==='Generate Motion'&&<>
         <p>Motion is assembled from approved frames and the saved timing. Prepare local speech and other timed audio before previewing.</p>
@@ -311,11 +338,10 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
           </li>)}</ul></li>)}</ol></details>}
         {preview&&<SequencePlayer key={preview.shots.map(q=>q.id).join('-')} data={preview} format={project.format}/>}
         {(!reviewOnly&&tab==='Review & Approval')&&<button type="button" disabled={busy||!scopeReady.some(q=>q.ready&&!q.approved)} onClick={()=>void act('Approving shot versions','/approve-shots',{sceneId:scene||undefined,shotId:shot||undefined})}>{scene||shot?'Approve selected shots':'Approve all ready shots'}</button>}
-        <ol className="art-links">{scopeReady.map(q=><li key={q.id}>{scopedShots.find(s=>s.id===q.id)?.title} · {q.approved?'Approved':q.ready?'Ready to review':q.reason}</li>)}</ol>
+        <ol className="seq-shots">{scopeReady.map(q=><li key={q.id}><strong>{scopedShots.find(s=>s.id===q.id)?.title}</strong><span className={'vi-pill '+(q.approved?'approved':q.ready?'locked':'')}>{q.approved?'Approved':q.ready?'Ready to review':q.reason}</span></li>)}</ol>
       </>}
     </>}
     {work&&<Progress label={work} done={upload?.done} total={upload?.total}/>}
-    {active&&<div className="inline"><Progress label={active.stage} done={active.done} total={active.total}/><button type="button" disabled={!!work} onClick={async()=>{try{await request('/jobs/'+active.id+'/cancel',{});refresh();}catch(e){setError((e as Error).message);}}}>Cancel job</button></div>}
     {current?.detail&&<p className="muted">{current.detail}</p>}
     {status&&<p role="status">{status}</p>}
     {error&&<p role="alert" className="error">{error}</p>}

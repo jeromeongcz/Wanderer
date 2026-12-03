@@ -156,6 +156,7 @@ export function Studio() {
   const [jobFilter,setJobFilter]=useState('all');
   const [vtab,setVtab]=useRemembered<VTab>('visualsTab','visuals',oneOf(...vtabs.map(t=>t[0])));
   const [setting,setSetting]=useState<'appearance'|'ai'|'images'>(()=>{const v=savedView().setting;return v==='ai'||v==='images'?v:'appearance';});
+  const [statsSlot,setStatsSlot]=useState<HTMLDivElement|null>(null);
   const [pending,setPending]=useState('');
   const [error,setError]=useState('');
   const [feedback,setFeedback]=useState('');
@@ -279,6 +280,40 @@ export function Studio() {
     })}</ul>;
   }
 
+  const previewViewer=project?<>
+            <section className="viewer" aria-label="Scene preview">
+              <Preview key={(asset?.id??'blank')+':'+(project.step===2?scene?.trim_in:'')} asset={asset} format={project.format}
+                trim={project.step===2?scene?.trim_in:0} length={project.step===2?scene?.duration:null}/>
+              <footer><Film size={16}/><strong>{scene?.title??'Scene preview'}</strong><span>{asset?.mime.startsWith('video/')?'Video preview':asset?'Still preview':'No preview yet'}</span></footer>
+            </section>
+  </>:null;
+  const sceneStrip=project?<>
+          <div className="line scene-heading"><h2>Scenes <small>({scenes.length})</small></h2><span className="muted">Select a scene to preview it</span></div>
+          <div className="scenes" aria-label="Scene strip">{scenes.map((s,i)=>{
+            const a=byScene(s), job=running.find(j=>j.scene_id===s.id);
+            return <button className="scene-card" key={s.id} aria-pressed={s.id===scene?.id} onClick={()=>setSelectedScene(s.id)}>
+              <div className="scene-thumb">{a&&a.mime.startsWith('image/')?<img src={mediaPath(a)} alt=""/>:<Film size={24}/>}<span>{String(i+1).padStart(2,'0')}</span></div>
+              <strong className="truncate">{s.title}</strong><small>{job?'Importing':a?'Preview saved':'No preview'}</small>
+              {job&&<Progress label={`Import progress for ${s.title}`} done={job.stage==='Receiving file'?job.done:null} total={job.total} hiddenText/>}
+            </button>;
+          })}
+          <button className="add-scene" onClick={()=>setDialog('scene')} disabled={!online||!!pending}><Plus size={23}/> Add Scene</button></div>
+          {transfer?.scene===scene?.id&&transfer&&<div className="import-progress"><Progress label={transfer.done===transfer.total?'Saving imported asset':'Uploading selected preview'} done={transfer.done===transfer.total?null:transfer.done} total={transfer.total}/></div>}
+  </>:null;
+  const progressPanel=project?<>
+              <section className="panel production-progress">
+                <h2>Production Progress</h2>
+                <p className="muted">Local preview readiness</p>
+                {scenes.length?<Progress label={`${ready} of ${scenes.length} scenes have a preview`} done={ready} total={scenes.length}/>:<p>Create a scene to get started.</p>}
+                {busyScene&&<div className="selected-progress"><small>{scene?.title} · Selected scene</small><JobProgress job={busyScene}/></div>}
+              </section>
+  </>:null;
+  const queuePanel=project?<>
+              <section className="panel queue">
+                <div className="line"><h2>Job Queue <small>({projectJobs.filter(j=>j.state==='running').length} active)</small></h2><button className="text-button" onClick={()=>{setFocusedJob('');setDialog('jobs');}}>View all <ChevronRight size={15}/></button></div>
+                {projectJobs.length?jobRows(projectJobs.slice(0,3)):<p className="muted">No jobs yet. Imported previews will appear here.</p>}
+              </section>
+  </>:null;
   return <div className={'shell'+(look.sidebar?' narrow':'')}>
     <JobToasts jobs={state.jobs} projects={state.projects} onOpen={p=>{open(p);void action('Opening plan',()=>request('/projects/'+p.id,{step:0}));}}/>
     {creativeRetry?.route&&<AiConfirmDialog ask={{title:'Retry this creative request?',route:[creativeRetry.route.provider,creativeRetry.route.model,creativeRetry.route.reasoning].join(' · '),provider:creativeRetry.route.provider,
@@ -375,39 +410,23 @@ export function Studio() {
           </div>
         </div>}
         {project.step>=1&&<>
-          {project.step<3&&<>
+          {project.step===1&&sequenceWorkspace&&<div className="production seq-layout">
+            <SequenceProduction key={project.id} project={project} scenes={scenes} assets={state.assets} jobs={state.jobs} refresh={()=>refresh.current()} online={online} statsSlot={statsSlot} peek={<div className="seq-peek">{previewViewer}{sceneStrip}</div>}/>
+            <div className="production-side"><div ref={setStatsSlot}/>
+              {progressPanel}
+              {queuePanel}
+            </div>
+          </div>}
+          {project.step<3&&!(project.step===1&&sequenceWorkspace)&&<>
           <div className="production">
-            <section className="viewer" aria-label="Scene preview">
-              <Preview key={(asset?.id??'blank')+':'+(project.step===2?scene?.trim_in:'')} asset={asset} format={project.format}
-                trim={project.step===2?scene?.trim_in:0} length={project.step===2?scene?.duration:null}/>
-              <footer><Film size={16}/><strong>{scene?.title??'Scene preview'}</strong><span>{asset?.mime.startsWith('video/')?'Video preview':asset?'Still preview':'No preview yet'}</span></footer>
-            </section>
+            {previewViewer}
             <div className="production-side">
-              <section className="panel production-progress">
-                <h2>Production Progress</h2>
-                <p className="muted">Local preview readiness</p>
-                {scenes.length?<Progress label={`${ready} of ${scenes.length} scenes have a preview`} done={ready} total={scenes.length}/>:<p>Create a scene to get started.</p>}
-                {busyScene&&<div className="selected-progress"><small>{scene?.title} · Selected scene</small><JobProgress job={busyScene}/></div>}
-              </section>
-              <section className="panel queue">
-                <div className="line"><h2>Job Queue <small>({projectJobs.filter(j=>j.state==='running').length} active)</small></h2><button className="text-button" onClick={()=>{setFocusedJob('');setDialog('jobs');}}>View all <ChevronRight size={15}/></button></div>
-                {projectJobs.length?jobRows(projectJobs.slice(0,3)):<p className="muted">No jobs yet. Imported previews will appear here.</p>}
-              </section>
+              {progressPanel}
+              {queuePanel}
             </div>
           </div>
-          <div className="line scene-heading"><h2>Scenes <small>({scenes.length})</small></h2><span className="muted">Select a scene to preview it</span></div>
-          <div className="scenes" aria-label="Scene strip">{scenes.map((s,i)=>{
-            const a=byScene(s), job=running.find(j=>j.scene_id===s.id);
-            return <button className="scene-card" key={s.id} aria-pressed={s.id===scene?.id} onClick={()=>setSelectedScene(s.id)}>
-              <div className="scene-thumb">{a&&a.mime.startsWith('image/')?<img src={mediaPath(a)} alt=""/>:<Film size={24}/>}<span>{String(i+1).padStart(2,'0')}</span></div>
-              <strong className="truncate">{s.title}</strong><small>{job?'Importing':a?'Preview saved':'No preview'}</small>
-              {job&&<Progress label={`Import progress for ${s.title}`} done={job.stage==='Receiving file'?job.done:null} total={job.total} hiddenText/>}
-            </button>;
-          })}
-          <button className="add-scene" onClick={()=>setDialog('scene')} disabled={!online||!!pending}><Plus size={23}/> Add Scene</button></div>
-          {transfer?.scene===scene?.id&&transfer&&<div className="import-progress"><Progress label={transfer.done===transfer.total?'Saving imported asset':'Uploading selected preview'} done={transfer.done===transfer.total?null:transfer.done} total={transfer.total}/></div>}
+          {sceneStrip}
           </>}
-          {project.step===1&&sequenceWorkspace&&<SequenceProduction key={project.id} project={project} scenes={scenes} assets={state.assets} jobs={state.jobs} refresh={()=>refresh.current()} online={online}/>}
           {project.step===1&&!sequenceWorkspace&&<div className="visual-tabs">
             <div className="plan-tabs visual-tabbar" role="tablist" aria-label="Visuals and animation workspaces">{vtabs.map(([id,label,Icon,caption])=>
               <button key={id} role="tab" aria-selected={vtab===id} aria-pressed={vtab===id} onClick={()=>setVtab(id)}><span className="plan-tab-icon"><Icon size={16}/></span><span className="plan-tab-text"><small>{caption}</small>{label}</span></button>)}</div>
