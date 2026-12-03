@@ -1,4 +1,5 @@
-import { repairLengths, repairShot, uniqueIds } from './repair.mjs';
+import {fitShotsToScene} from '../../shared/shot-timing.ts';
+import { repairShot, uniqueIds } from './repair.mjs';
 import { sequencesSchema, validateSequences } from './sequences.mjs';
 import { createHash } from 'node:crypto';
 import { CreativeError } from './providers.mjs';
@@ -92,7 +93,7 @@ export function validateProduction(raw,plan,{namespace='legacy',sceneLinks=[],ba
       id:fallbackId(id,'shot:0'),title:'Main shot',seconds:s.seconds,characterIds:cast,camera:'Static',
       fields:{Objective:s.beat,Framing:s.shot,'Image generation instructions':s.art,'Ambient audio':s.audio,Transition:s.transition},
     }]}:obj(raw.scenes[i].production,'scene production');
-    const shots=list(ai?repairLengths(v.shots,s.seconds):v.shots,24,'shots',x=>validateShot(x,cast,props.map(p=>p.id),{ai,editing:allowTimingMismatch,complete:requireSequences,environment:environments.find(e=>e.name===s.environment)?.identity.id}),1);
+    const shots=list(ai?(fitShotsToScene(v.shots,s.seconds)??v.shots):v.shots,24,'shots',x=>validateShot(x,cast,props.map(p=>p.id),{ai,editing:allowTimingMismatch,complete:requireSequences,environment:environments.find(e=>e.name===s.environment)?.identity.id}),1);
     if(!allowTimingMismatch&&shots.reduce((a,b)=>a+b.seconds,0)!==s.seconds)bad('Shot lengths must add up to the scene duration for '+s.title+'.');
     return {...s,production:{id:ident(ai&&matches.length===1&&matches[0]?.production?.id?matches[0].production.id:v.id,'scene'),objective:text(v.objective??'',600,'scene objective'),emotion:text(v.emotion??'',400,'scene emotion'),
       style:asFields(v.style,artFields,'scene override'),shots}};
