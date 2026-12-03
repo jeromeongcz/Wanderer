@@ -657,12 +657,14 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       let reference=null;
       if(refId){
         if(requirements?.staleLibrary(project.id,refId))throw err(409,'This identity reference is outdated. Review and approve the current reference first.','reference_stale');
-        const a=get(`SELECT a.id,a.mime,a.bytes FROM library_entries l JOIN assets a ON a.id=l.asset_id WHERE l.id=? AND l.approved IS NOT NULL`,refId);
+        const a=get(`SELECT a.id,a.mime,a.bytes,l.role FROM library_entries l JOIN assets a ON a.id=l.asset_id WHERE l.id=? AND l.approved IS NOT NULL`,refId);
         if(!a||!['image/png','image/jpeg','image/webp'].includes(a.mime)||a.bytes>16*1024*1024)throw err(409,'An approved compatible reference is required.','reference_missing');
+        const compatibleRoles={character:['Character','Reference sheet','Expression sheet','Action sheet','Other'],background:['Background','Reference sheet','Other'],object:['Object','Reference sheet','Other']};
+        if(!compatibleRoles[kind].includes(a.role))throw err(409,'The approved image has a different asset role. Choose a '+kind+' identity reference, or use the separate style reference field.','reference_role');
         reference={asset:a.id,mime:a.mime,weight:preset.referenceWeight,libraryId:refId};
       }else if(referenceEnabled){
         const r=requirements?.referenceFor(project.id,kind,row.subjectName??'');
-        if(r)reference={...localAsset(project.id,r.chosen_asset_id,'reference'),weight:preset.referenceWeight,libraryId:r.library_id,version:r.versions[0]?.version??1};
+        if(r)reference={...localAsset(project.id,r.chosen_asset_id,'reference'),weight:preset.referenceWeight,libraryId:r.library_id,version:r.versions.find(v=>v.asset_id===r.chosen_asset_id&&v.library_id===r.library_id)?.version??1};
       }
       const consistencySetting=kind==='character'?'characterConsistency':kind==='background'?'environmentConsistency':null;
       const requiresReference=!!(row.subjectId&&consistencySetting&&config?.generation?.[consistencySetting]===true);

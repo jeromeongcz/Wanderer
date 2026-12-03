@@ -141,6 +141,8 @@ test('production resolves reference prerequisites, versions and shared physical 
  assert.equal(h.requirements.one(char.id).versions.length,1);
  assert.throws(()=>h.imagegen.discard(char.chosen_asset_id),/approved|reference/);
  const a=h.sequences.inspect(h.id).assets.find(a=>a.role==='character');const inspect=await h.sequences.inspectGeneration(h.id,a.uses[0]);assert.ok(inspect.items[0].reference);
+ const environment=h.requirements.list().find(r=>r.kind==='background');
+ await assert.rejects(h.sequences.inspectGeneration(h.id,{...a.uses[0],referenceId:environment.library_id}),/different asset role/);
  const generated=await h.sequences.generate(h.id,a.uses[0]);await wait(()=>h.job(generated.id).state!=='running');assert.equal(h.job(generated.id).state,'completed',h.job(generated.id).detail);
  const flow=h.submissions.at(-1).prompt;assert.equal(flow[11].class_type,'IPAdapterAdvanced');
 });
@@ -316,9 +318,18 @@ test('appearance revisions preserve reference history and invalidate only depend
  const next=h.sequences.inspect(h.id).assets;
  assert.deepEqual(next.filter(x=>x.role==='background').map(x=>x.fingerprint),prior.filter(x=>x.role==='background').map(x=>x.fingerprint));
  assert.ok(next.filter(x=>x.role==='character').every(x=>x.referenceOutdated&&!prior.some(y=>y.fingerprint===x.fingerprint)));
+ const freshJob=await h.imagegen.batch(h.id,{scope:'selected',requirementIds:[traveler.id]});
+ await wait(()=>h.job(freshJob.id).state!=='running');
+ const fresh=h.imagegen.results().find(x=>x.job_id===freshJob.id);
+ const chosen=await h.requirements.approve(traveler.id,{resultId:fresh.id});
+ assert.notEqual(chosen.libraryId,original.library_id);
+ const scope=h.sequences.inspect(h.id).assets.find(x=>x.role==='character').uses[0];
+ await assert.rejects(h.sequences.inspectGeneration(h.id,{...scope,referenceId:original.library_id}),/identity reference is outdated/);
  await h.requirements.approve(traveler.id,{resultId:result.id,confirmCurrentIdentity:true});
  assert.equal(h.requirements.one(traveler.id).referenceStale,false);
- assert.equal(h.requirements.one(traveler.id).versions.length,2);
+ assert.equal(h.requirements.one(traveler.id).versions.length,3);
+ assert.equal(h.requirements.staleLibrary(h.id,original.library_id),false);
+ assert.equal((await h.sequences.inspectGeneration(h.id,scope)).items[0].reference.version,3);
 });
 
 test('Jobs retry keeps successful candidates and repeats only unfinished saved recipes',async t=>{

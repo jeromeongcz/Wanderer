@@ -228,6 +228,14 @@ export function createRequirements({store,publish,artwork}){
     }
     return result;
   }
-  const staleLibrary=(projectId,id)=>all('SELECT * FROM asset_requirements WHERE project_id=? AND library_id=?',projectId,id).some(row=>state(row).stale);
+  function staleLibrary(projectId,id){
+    const rows=all(`SELECT * FROM asset_requirements r WHERE r.project_id=? AND
+      (r.library_id=? OR EXISTS(SELECT 1 FROM imagegen_reference_versions v WHERE v.requirement_id=r.id AND v.library_id=?))`,projectId,id,id);
+    return rows.some(row=>{
+      if(row.library_id===id&&!row.identity_source)return state(row).stale;
+      const old=versionsFor(row.id).find(v=>v.library_id===id)?.metadata.identityRevision;
+      return !!old&&old!==revision(row);
+    });
+  }
   return {referenceFor,dependencyKeys,staleLibrary,list,one,sync,add,update,remove,approve,adopt,setError,roleOf};
 }

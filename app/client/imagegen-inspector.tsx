@@ -47,15 +47,16 @@ export function ReferenceWorkspace({projectId,rows,results,onChange,busy}:{proje
  async function act(name:string,path:string,body:unknown){setWork(name);setError('');try{await request(path,body);await onChange();}catch(e){setError((e as Error).message);}finally{setWork('');}}
  return <div className="form"><p>Approved identity references guide artwork. Generate missing references before scene frames, then review and approve each candidate.</p>
   <button type="button" disabled={busy||!!work} onClick={()=>void act('Finding required references','/projects/'+projectId+'/asset-list/sync',{})}>Find required references</button>
-  <div className="sequence-gallery">{rows.map(r=><details key={r.id}><summary>{r.name} · {r.referenceStale?'Outdated reference':r.identity_source?'Shared identity':r.chosen_asset_id?'Approved':'Needs reference'}</summary>
-    <p>{r.description}</p>{r.referenceStale&&<p className="warn-text">The approved image may no longer match this identity. Generate a new reference or explicitly reapprove a compatible version.</p>}{r.chosen_asset_id&&<img loading="lazy" src={'/api/assets/'+r.chosen_asset_id} alt={r.name+' approved reference'}/>}
+  <div className="sequence-gallery">{rows.map(r=>{const owner=rows.find(x=>x.id===r.identity_source);const current=owner??r;return <details key={r.id}><summary>{r.name} · {r.referenceStale?'Outdated reference':r.identity_source?'Shared identity':r.chosen_asset_id?'Approved':'Needs reference'}</summary>
+    <p>{r.description}</p>{r.referenceStale&&<p className="warn-text">The approved image may no longer match this identity. Generate a new reference or explicitly reapprove a compatible version.</p>}{owner&&<p>Uses {owner.name}’s reference. Approve or restore the reference on {owner.name}.</p>}
+    {current.chosen_asset_id&&<img loading="lazy" src={'/api/assets/'+current.chosen_asset_id} alt={current.name+' approved reference'}/>}
 
     <label>Share physical identity with<select disabled={busy||!!work} value={r.identity_source??''} onChange={e=>void act('Saving shared identity','/asset-list/'+r.id+'/update',{identitySource:e.target.value||null})}><option value="">Own identity</option>{rows.filter(x=>x.id!==r.id&&x.kind===r.kind&&!x.identity_source).map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
     <button type="button" disabled={busy||!!work} onClick={()=>void act('Generating reference','/projects/'+projectId+'/imagegen/batch',{scope:'selected',requirementIds:[r.identity_source??r.id]})}>Generate reference candidate</button>
     {results.filter(c=>c.requirement_id===r.id).map(c=><div key={c.id} className="form"><img loading="lazy" src={'/api/assets/'+c.id} alt={r.name+' reference'}/><small>{c.meta.label} · seed {c.meta.seed}</small>
       {c.meta.flags?.map((f,i)=><small key={i}>{f}</small>)}<button type="button" disabled={busy||!!work||!!r.identity_source||r.chosen_asset_id===c.id&&!r.referenceStale} onClick={()=>void act('Approving reference','/asset-list/'+r.id+'/approve',{resultId:c.id})}>Approve this reference</button></div>)}
     {!!r.versions?.length&&<details><summary>Reference version history</summary>{r.versions.map(v=><div key={v.version}><small>v{v.version} · seed {v.metadata.seed}</small><button type="button" disabled={busy||!!work||!!r.identity_source||r.chosen_asset_id===v.asset_id&&!r.referenceStale} onClick={()=>void act('Restoring approved reference','/asset-list/'+r.id+'/approve',{resultId:v.asset_id,confirmCurrentIdentity:r.referenceStale===true})}>{r.referenceStale?'Confirm this version matches the current identity':'Restore this reference'}</button></div>)}</details>}
-  </details>)}</div>
+  </details>;})}</div>
   {work&&<Progress label={work}/>} {error&&<p className="error" role="alert">{error}</p>}
  </div>;
 }
