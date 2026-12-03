@@ -170,3 +170,6 @@ The first two passes stabilize model installs, pre-approval timing, sequential f
 - Recovered artwork requirements from older sequence plans without modifying the saved creative plan. Added optional macOS Vision cutout refinement, explicitly selected macOS voices, and isolated unreadable export jobs from healthy queue entries.
 - Improved local image model selection and phone layouts. Live artistic consistency and the full cinematic acceptance run remain open; see the stabilization roadmap.
 - Made the Jobs and Notifications dropdowns more compact, with diagnostics available on demand and job actions still visible.
+
+- Aligned Sequence Production with the project header on desktop, tablet and mobile. Artwork approval, preparation and cutout work now use the existing bottom workflow bar.
+- Added non-destructive subject-aware cutout drafts (including a tighter pass on macOS) and a local manual eraser with Undo for remaining patches. Saving never changes approval. Artwork history loads previously unseen versions on the first request.

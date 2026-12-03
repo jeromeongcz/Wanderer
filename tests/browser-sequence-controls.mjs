@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {chromium} from 'playwright-core';
 import {app,mockComfy,until,job} from './helpers/imagegen-fixtures.mjs';
+import {decodePng,encodePng} from '../app/server/imagegen/matte.mjs';
 import {sequenceControlFixture} from './helpers/sequence-control-fixture.mjs';
 
 async function generationDialog(page){
@@ -269,10 +270,29 @@ test('Scene Assets keeps scope and model filters across workspaces and reviews a
     await model.selectOption('sdxl');
     await gallery.getByRole('button',{name:'Drafts',exact:true}).click();
     const draft=gallery.getByRole('article',{name:/Draft/});
+    let startPrepare,finishPrepare;
+    const prepareStarted=new Promise(r=>{startPrepare=r;});
+    const prepareHold=new Promise(r=>{finishPrepare=r;});
+    await page.route('**'+setup.scope+'/prepare',async route=>{startPrepare();await prepareHold;await route.continue();});
     await draft.getByRole('button',{name:'Prepare for approval'}).click();
+    await prepareStarted;
+    const bottomBar=page.getByRole('region',{name:'Visuals & Animation actions'});
+    await bottomBar.getByText('Preparing scene asset',{exact:true}).waitFor();
+    assert.equal(await bottomBar.evaluate(el=>el.classList.contains('working')),true);
+    assert.equal(await page.locator('.floating-work').count(),0);
+    finishPrepare();
     await draft.getByRole('button',{name:'Approve',exact:true}).click();
     assert.equal((await f.get(setup.scope)).body.assets[0].binding.original_id,first.binding.original_id);
+    let startApprove,finishApprove;
+    const approveStarted=new Promise(r=>{startApprove=r;});
+    const approveHold=new Promise(r=>{finishApprove=r;});
+    await page.route('**'+setup.scope+'/approve-frames',async route=>{startApprove();await approveHold;await route.continue();});
     await page.getByRole('dialog').getByRole('button',{name:'Approve artwork',exact:true}).click();
+    await approveStarted;
+    await bottomBar.getByText('Approving scene asset',{exact:true}).waitFor();
+    assert.equal(await bottomBar.evaluate(el=>el.classList.contains('working')),true);
+    finishApprove();
+    await bottomBar.getByText('Approving scene asset',{exact:true}).waitFor({state:'hidden'});
     await gallery.getByText('No images match these filters.').waitFor();
     await gallery.getByRole('button',{name:'Approved',exact:true}).click();
     await gallery.getByRole('article',{name:/Approved/}).waitFor();
@@ -284,6 +304,63 @@ test('Scene Assets keeps scope and model filters across workspaces and reviews a
     assert.equal(width,390);
     await panel.getByRole('button',{name:'Visuals',exact:true}).click();
     await gallery.getByRole('article',{name:/Approved/}).waitFor();
+  }finally{await browser.close();}
+});
+
+test('the first history click adds earlier images and the eraser saves only a draft',async t=>{
+  const f=await app(t),setup=await sequenceControlFixture(f,{prepare:false,character:true});
+  const initial=(await f.get(setup.scope)).body;
+  const row=initial.assets.find(a=>a.alpha&&a.uses.some(u=>u.shotId===setup.shot.id));
+  assert.ok(row);
+  const rgba=Buffer.alloc(64*64*4);
+  for(let y=4;y<60;y++)for(let x=4;x<60;x++)rgba.set([220,140,80,255],(y*64+x)*4);
+  const bytes=encodePng({width:64,height:64,rgba});
+  const ids=[];
+  for(let i=0;i<11;i++){
+    const result=await fetch(f.url()+'/api'+setup.scope+'/import/'+row.fingerprint,{method:'POST',
+      headers:{'Content-Type':'image/png','X-Wanderer':'1','X-File-Name':'character-'+i+'.png'},body:bytes});
+    assert.equal(result.status,201,await result.clone().text());ids.push((await result.json()).id);
+  }
+  const original=ids.at(-1),scope={fingerprint:row.fingerprint,candidateId:original};
+  const jobStart=await f.post(setup.scope+'/prepare',scope);assert.equal(jobStart.status,202);
+  await until(async()=>(await job(f,jobStart.body.id))?.state==='completed');
+  assert.equal((await f.post(setup.scope+'/approve-frames',scope)).status,200);
+  const browser=await chromium.launch({executablePath:process.env.WANDERER_BROWSER,args:['--no-sandbox','--disable-dev-shm-usage']});
+  try{
+    const page=await browser.newPage({viewport:{width:390,height:844},hasTouch:true});
+    await page.goto(f.url()+'/#project='+setup.id,{waitUntil:'domcontentloaded'});
+    const panel=page.getByRole('region',{name:'Automatic sequence production'});
+    await panel.getByLabel('Scene',{exact:true}).selectOption(setup.sceneId);
+    await panel.getByLabel('Shot',{exact:true}).selectOption(setup.shot.id);
+    const glyph=row.uses.find(u=>u.shotId===setup.shot.id).sequenceId;
+    await panel.getByLabel('Sequence',{exact:true}).selectOption(glyph);
+    const card=panel.locator('.frame-card.is-approved');
+    await card.getByText('Versions & tools',{exact:true}).click();
+    const versions=card.getByRole('group',{name:'Saved frame versions'});
+    assert.equal(await versions.locator('.frame-version-card').count(),8);
+    await card.getByRole('button',{name:'Load earlier artwork versions'}).click();
+    await versions.locator('.frame-version-card').nth(10).waitFor();
+    assert.equal(await versions.locator('.frame-version-card').count(),11);
+    await versions.locator('.is-current').getByRole('button',{name:'Erase background'}).click();
+    const erase=page.getByRole('dialog',{name:'Erase leftover background'});
+    const canvas=erase.getByLabel('Cutout eraser canvas');
+    const box=await canvas.boundingBox();
+    assert.ok(box);
+    await page.touchscreen.tap(box.x+box.width*.5,box.y+box.height*.5);
+    await erase.getByRole('button',{name:'Undo',exact:true}).click();
+    assert.equal(await erase.getByRole('button',{name:'Save as draft'}).isDisabled(),true);
+    await page.touchscreen.tap(box.x+box.width*.5,box.y+box.height*.5);
+    await erase.getByRole('button',{name:'Save as draft'}).click();
+    await panel.getByText('Edited cutout saved as a draft. Existing approvals are unchanged.',{exact:true}).waitFor();
+    const current=(await f.get(setup.scope)).body.assets.find(a=>a.fingerprint===row.fingerprint);
+    const edited=current.candidates.find(c=>c.meta.matteMethod==='manual-erase-v1');
+    assert.equal(current.binding.original_id,original);
+    assert.ok(edited?.prepared);
+    const out=decodePng(await f.file('/assets/'+edited.id));
+    assert.equal(out.rgba[(32*64+32)*4+3],0);
+    assert.equal(out.rgba[(13*64+13)*4+3],255);
+    const before=decodePng(await f.file('/assets/'+original));
+    assert.equal(before.rgba[(32*64+32)*4+3],255);
   }finally{await browser.close();}
 });
 
@@ -301,6 +378,30 @@ test('budget blocker is visible before generation or reference preparation',asyn
     const result=await f.post(setup.scope+'/production-assets',{shotId:setup.shot.id,confirm:true});
     assert.equal(result.status,409,JSON.stringify(result.body));
     assert.equal(mock.state.submissions,0);
+  }finally{await browser.close();}
+});
+
+test('sequence workspace lines up with the project header and stepper',async t=>{
+  const f=await app(t),setup=await sequenceControlFixture(f,{prepare:false});
+  const browser=await chromium.launch({executablePath:process.env.WANDERER_BROWSER,args:['--no-sandbox','--disable-dev-shm-usage']});
+  try{
+    const page=await browser.newPage({viewport:{width:1280,height:900}});
+    await page.goto(f.url()+'/#project='+setup.id,{waitUntil:'domcontentloaded'});
+    const panel=page.getByRole('region',{name:'Automatic sequence production'});
+    await panel.getByLabel('Scene',{exact:true}).waitFor();
+    for(const width of [1280,820,390]){
+      await page.setViewportSize({width,height:900});
+      const boxes=await page.locator('.work').evaluate(work=>{
+        const box=s=>work.querySelector(s).getBoundingClientRect().toJSON();
+        return {title:box('.project-title'),steps:box('.stepper'),panel:box('.sequence-production-panel'),side:box('.seq-layout .production-side'),
+          visual:box('.seq-views button:first-child'),visualIcon:box('.seq-views button:first-child .asset-group-icon'),scrollWidth:document.documentElement.scrollWidth};
+      });
+      assert.ok(Math.abs(boxes.panel.left-boxes.title.left)<1,JSON.stringify({width,...boxes}));
+      assert.ok(Math.abs(boxes.panel.left-boxes.steps.left)<1,JSON.stringify({width,...boxes}));
+      assert.ok(Math.abs(boxes[width>1000?'side':'panel'].right-boxes.steps.right)<1,JSON.stringify({width,...boxes}));
+      assert.ok(boxes.visualIcon.left-boxes.visual.left>=10&&boxes.visualIcon.left-boxes.visual.left<=20);
+      assert.equal(boxes.scrollWidth,width);
+    }
   }finally{await browser.close();}
 });
 

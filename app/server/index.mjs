@@ -348,7 +348,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     const seqImport=idRoute('projects','/sequences/import/([0-9a-f]{32})').exec(p);
     if(method==='POST'&&seqImport)return receive(req,res,sequences.frameDestination(seqImport[1],seqImport[2]),url,null,seqImport[2]);
     const seqHistory=idRoute('projects','/sequences/history/([0-9a-f]{32})').exec(p);
-    if(method==='GET'&&seqHistory)return reply(res,200,sequences.candidateHistory(seqHistory[1],seqHistory[2],url.searchParams.get('before')));
+    if(method==='GET'&&seqHistory)return reply(res,200,sequences.candidateHistory(seqHistory[1],seqHistory[2],url.searchParams.get('before'),url.searchParams.getAll('skip')));
     const seqCompose=idRoute('projects','/sequences/composition').exec(p);
     if(method==='GET'&&seqCompose)return reply(res,200,sequences.composition(seqCompose[1]));
     if(method==='POST'&&seqCompose)return reply(res,200,sequences.saveComposition(seqCompose[1],await jsonBody(req,160_000)));
@@ -459,6 +459,11 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     if(method==='POST'&&match){
       const body=await jsonBody(req,16_000);
       return reply(res,200,match[2]==='update'?requirements.update(match[1],body):match[2]==='delete'?requirements.remove(match[1]):match[2]==='adopt'?requirements.adopt(match[1],body):await requirements.approve(match[1],body));
+    }
+    match=idRoute('imagegen/results','/edit-cutout').exec(p);
+    if(method==='POST'&&match){
+      const body=await jsonBody(req,24_000);
+      return reply(res,201,await imagegen.editCutout(match[1],body?.strokes));
     }
     match=idRoute('imagegen/results','/(use|unuse|discard|remove-background|refine-cutout)').exec(p);
     if(method==='POST'&&match)return reply(res,200,match[2]==='use'?imagegen.use(match[1]):match[2]==='unuse'?imagegen.unuse(match[1]):match[2]==='discard'?imagegen.discard(match[1]):await imagegen.removeBackground(match[1],{refine:match[2]==='refine-cutout'}));
