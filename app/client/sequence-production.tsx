@@ -185,6 +185,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
       const page=await request<{items:Candidate[];next:number|null}>(base+'/history/'+row.fingerprint+'?'+query);
       setStatus(page.items.length?`Loaded ${page.items.length} earlier artwork ${page.items.length===1?'version':'versions'}.`:'No more earlier artwork versions for this frame.');
       setHistory(v=>({...v,[row.fingerprint]:{items:[...(prior?.items??[]),...page.items],next:page.next}}));
+      return page.items;
     }catch(e){setError((e as Error).message);}finally{setWork('');}
   }
   const busy=!!work||!!referenceAction||!!active||!online;
@@ -218,6 +219,21 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
   const assetModels=[...new Set(['sdxl','animagine',...assetEntries.map(e=>e.candidate.model).filter(Boolean),...(assetModel?[assetModel]:[])])];
   const shownAssets=assetEntries.filter(e=>(!assetModel||assetModel===e.candidate.model)&&
     (assetStatus==='all'||(assetStatus==='approved'?e.approved:!e.approved&&!e.candidate.outdated)));
+  const canLoadVersions=(row:Frame)=>history[row.fingerprint]?.next!==null&&
+    (row.fingerprint!==row.baseFingerprint||row.candidateCount>frameVersions(row,history[row.fingerprint]?.items).length);
+  const firstVisibleVersion=new Map<string,string>();
+  for(const entry of shownAssets)if(!firstVisibleVersion.has(entry.row.fingerprint))firstVisibleVersion.set(entry.row.fingerprint,entry.key);
+  const hiddenVersionRows=isSceneAssets?rows.filter(row=>canLoadVersions(row)&&!firstVisibleVersion.has(row.fingerprint)):[];
+  async function moreGalleryVersions(row:Frame){
+    const loaded=await moreVersions(row);
+    if(!loaded?.length)return;
+    const statusMatches=(c:Candidate)=>assetStatus==='all'||(assetStatus==='approved'?c.id===row.binding?.original_id:!c.outdated&&c.id!==row.binding?.original_id);
+    if(!loaded.some(c=>statusMatches(c)&&(!assetModel||assetModel===c.model))){
+      if(assetModel&&!loaded.some(c=>c.model===assetModel))setAssetModel('');
+      setAssetStatus('all');
+      setStatus('Earlier versions loaded. Filters were widened to show them.');
+    }
+  }
   const scopeFrames=new Set(rows.map(r=>r.fingerprint));
   const refNeeds=(sheet?.referenceNeeds??[]).filter(r=>r.frames.some(key=>scopeFrames.has(key)));
   const missingReferences=(sheet?.missingReferences??[]).filter(r=>r.frames.some(key=>scopeFrames.has(key)));
@@ -431,16 +447,18 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
             }}>Approve</button>:<button type="button" disabled={busy} onClick={()=>void act('Preparing scene asset','/prepare',{fingerprint:row.fingerprint,candidateId:c.id})}>Prepare for approval</button>)}
             {row.alpha&&!!c.prepared&&!c.outdated&&<button type="button" disabled={busy} onClick={()=>setErase(c)}>Erase background</button>}
             {canRefineCutout(row,c)&&<button type="button" disabled={busy} onClick={()=>refineCutout(row,c)}>Refine cutout</button>}
+            {firstVisibleVersion.get(row.fingerprint)===key&&canLoadVersions(row)&&
+              <button type="button" disabled={busy} onClick={()=>void moreGalleryVersions(row)}>Load earlier versions</button>}
             <button type="button" disabled={busy} onClick={()=>generate(use,1,true)}><RefreshCw size={14} aria-hidden="true"/> Regenerate</button>
           </div>
         </article>)}</div>
-        {rows.some(row=>row.candidateCount>frameVersions(row,history[row.fingerprint]?.items).length&&history[row.fingerprint]?.next!==null)&&
-          <details className="soft-details"><summary>Load more saved versions</summary>
-            <div className="inline">{rows.filter(row=>row.candidateCount>frameVersions(row,history[row.fingerprint]?.items).length&&history[row.fingerprint]?.next!==null).map(row=>{
-              const entry=assetEntries.find(e=>e.row===row);
-              return <button key={row.fingerprint} type="button" disabled={busy} onClick={()=>void moreVersions(row)}>{entry?.name??row.role} · frame {(entry?.use.frame??0)+1}</button>;
-            })}</div>
-          </details>}
+        {!!hiddenVersionRows.length&&<div className="inline" role="group" aria-label="Earlier versions outside the current filters">
+          {hiddenVersionRows.map(row=>{
+            const use=row.uses.find(u=>(!scene||scene===u.sceneId)&&(!shot||shot===u.shotId)&&(!sequence||sequence===u.sequenceId));
+            const name=scopedShots.find(q=>q.id===use?.shotId)?.sequences.find(q=>q.id===use?.sequenceId)?.name??row.role;
+            return <button key={row.fingerprint} type="button" disabled={busy} onClick={()=>void moreGalleryVersions(row)}>Load earlier versions · {name} · frame {(use?.frame??0)+1}</button>;
+          })}
+        </div>}
       </section>}
       {!reviewOnly&&view==='Visuals'&&!isSceneAssets&&<>
         {tab==='Asset Requirements'&&<>
@@ -536,7 +554,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
                     </div>
                   </div>)}
                 </div>:<p className="muted">No versions loaded. New artwork will appear here.</p>}
-                {(candidates.length<row.candidateCount||row.fingerprint!==row.baseFingerprint)&&(!older||older.next!==null)&&<button type="button" disabled={busy} onClick={()=>void moreVersions(row)}>Load earlier artwork versions</button>}
+                {canLoadVersions(row)&&<button type="button" disabled={busy} onClick={()=>void moreVersions(row)}>Load earlier artwork versions</button>}
                 <details className="frame-advanced">
                   <summary>Prompt, import &amp; model</summary>
                   <div className="frame-prompt"><strong>Positive prompt</strong><p>{row.prompt}</p><strong>Negative prompt</strong><p>{row.negative||'None'}</p></div>
