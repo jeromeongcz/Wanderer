@@ -8,6 +8,8 @@ import { createComfyClient, ImageGenError, loopbackUrl } from './comfyui.mjs';
 import { validatePng, ImageError } from './png.mjs';
 import { removeBackground as matte } from './matte.mjs';
 import {macSubjectMask} from './subject-mask.mjs';
+import {eraseCutout} from './erase-mask.mjs';
+import {describeFrame} from '../sequence/prepare.mjs';
 import { setupFor } from './setup.mjs';
 import { createInstaller } from './installer.mjs';
 import { readFile } from 'node:fs/promises';
@@ -790,31 +792,42 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     publish();return {id:r.id};
   }
   /** Save a separate candidate; never replace the source or its approved library entry. */
-  async function removeBackground(resultId,{refine=false}={}){
+  async function removeBackground(resultId,{refine=false,sequenceJob,signal}={}){
     const selected=get("SELECT * FROM imagegen_results WHERE id=? AND state!='discarded'",resultId);
     if(!selected)throw err(404,'Generated image not found.');
     const chosen=JSON.parse(selected.meta);
+    if(refine&&chosen.matteMethod==='mac-subject-tight-v1')throw err(409,'This image already has the tighter cutout. The saved image was not changed.','matte');
     if(chosen.alpha&&!refine)throw err(409,'This image already has a transparent background.');
-    if(refine&&chosen.kind==='background')throw err(409,'Use subject cutout on a character or object, not on scenery.');
-    const r=refine&&chosen.matteOf?get("SELECT * FROM imagegen_results WHERE id=? AND project_id=? AND state!='discarded'",chosen.matteOf,selected.project_id):selected;
+    if(sequenceJob&&(!refine||!chosen.sequenceKey||lock.holder()?.owner!==sequenceJob))throw err(409,'Start cutout refinement from Scene Assets.');
+    if(refine&&!sequenceJob&&chosen.kind==='background')throw err(409,'Use subject cutout on a character or object, not on scenery.');
+    const sourceId=refine?(sequenceJob?chosen.cutoutSource:chosen.matteOf):null;
+    const r=sourceId?get("SELECT * FROM imagegen_results WHERE id=? AND project_id=? AND scene_id=? AND state!='discarded'",sourceId,selected.project_id,selected.scene_id):selected;
     if(!r)throw err(409,'The original image for this cutout is unavailable.');
-    const meta=JSON.parse(r.meta),method=refine?'mac-subject-v1':'plain-background';
+    const meta=JSON.parse(r.meta),tight=refine&&!!sourceId&&['mac-subject-v1','mac-subject-tight-v1'].includes(chosen.matteMethod);
+    if(sequenceJob&&meta.sequenceKey!==chosen.sequenceKey)throw err(409,'The original image does not belong to this frame.');
+    const method=refine?(tight?'mac-subject-tight-v1':'mac-subject-v1'):'plain-background';
     const existing=all("SELECT id,meta,requirement_id FROM imagegen_results WHERE scene_id=? AND state!='discarded'",r.scene_id).find(x=>{
       const prior=JSON.parse(x.meta);
-      return prior.matteOf===r.id&&(prior.matteMethod??'plain-background')===method&&(selected.requirement_id??r.requirement_id??null)===(x.requirement_id??null);
+      return (sequenceJob?prior.cutoutSource===r.id&&prior.sequenceKey===meta.sequenceKey:prior.matteOf===r.id)&&
+        (prior.matteMethod??'plain-background')===method&&(selected.requirement_id??r.requirement_id??null)===(x.requirement_id??null);
     });
     if(existing)return {id:existing.id,reused:true};
-    const owner=refine?randomUUID():null;
+    const owner=refine&&!sequenceJob?randomUUID():null;
     if(owner&&!lock.acquire('image-matte',owner))throw err(409,'Wait for the current image or render job to finish.');
     const beat=owner?setInterval(()=>lock.beat(owner),10_000):null;
     try{
       let result;
-      try{result=refine?await macSubjectMask(join(media,r.id)):matte(await readFile(join(media,r.id)));}
+      try{result=refine?await macSubjectMask(join(media,r.id),signal,{tight}):matte(await readFile(join(media,r.id)));}
       catch(e){if(e instanceof ImageError)throw err(422,e.message,'matte');throw e;}
+      signal?.throwIfAborted();
+      if(tight){
+        const previous=await readFile(join(media,selected.id));
+        if(previous.equals(result.png))throw err(422,'The tighter cleanup did not change this cutout. The existing version was kept.','matte');
+      }
       const inspection=inspectArtwork(result.png,{alpha:true});
       if(inspection.blocking.length)throw err(422,'Could not preserve a visible subject. The reference was not changed.','matte');
       const key=randomUUID(),file=join(media,key),staged=file+'.part';
-      const next={...meta,inspection,alpha:true,flags:[...inspection.warnings],matteOf:r.id,matteMethod:method,seconds:0,rights:meta.rights};
+      const next={...meta,inspection,alpha:true,flags:[...inspection.warnings],...(sequenceJob?{cutoutSource:r.id}:{matteOf:r.id}),matteMethod:method,seconds:0,rights:meta.rights};
       try{
         const fd=await open(staged,'wx',0o600);
         try{await fd.writeFile(result.png);await fd.sync();}finally{await fd.close();}
@@ -823,7 +836,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
           const now=Date.now(),asset=get('SELECT name FROM assets WHERE id=?',r.id);
           run('INSERT INTO assets VALUES (?,?,?,?,?,?)',key,r.scene_id,(asset?.name??'image').replace(/\.png$/,'')+(refine?' refined cutout.png':' no background.png'),'image/png',result.png.length,now);
           run("INSERT INTO imagegen_results (id,job_id,scene_id,project_id,state,meta,created,requirement_id) VALUES (?,?,?,?,'candidate',?,?,?)",
-            key,r.job_id,r.scene_id,r.project_id,JSON.stringify(next),now,selected.requirement_id??r.requirement_id??null);
+            key,sequenceJob??r.job_id,r.scene_id,r.project_id,JSON.stringify(next),now,selected.requirement_id??r.requirement_id??null);
         });
       }catch(e){await Promise.all([rm(file,{force:true}),rm(staged,{force:true})]).catch(()=>{});throw e;}
       publish();return {id:key,removed:Math.round(result.removed*100)};
@@ -831,6 +844,42 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       if(beat)clearInterval(beat);
       if(owner){lock.release(owner);publish();exporter?.kick?.();}
     }
+  }
+  async function editCutout(id,strokes){
+    const source=get("SELECT * FROM imagegen_results WHERE id=? AND state!='discarded'",id);
+    if(!source)throw err(404,'Artwork not found.');
+    const meta=JSON.parse(source.meta);
+    const prepared=meta.sequenceKey?get('SELECT asset_id FROM sequence_frame_versions WHERE project_id=? AND fingerprint=? AND original_id=?',source.project_id,meta.sequenceKey,id):null;
+    if(meta.sequenceKey?!prepared||meta.needsAlpha===false:!meta.alpha||meta.kind==='background')
+      throw err(409,'Choose a prepared transparent image to edit.');
+    const owner=randomUUID();
+    if(!lock.acquire('image-matte',owner))throw err(409,'Wait for the current image or render job to finish.');
+    const key=randomUUID(),path=join(media,key),part=path+'.part';
+    try{
+      const original=await readFile(join(media,prepared?.asset_id??id));
+      if(!validatePng(original).alpha)throw err(409,'This artwork was not prepared as a transparent cutout.');
+      const edited=eraseCutout(original,strokes),geometry=describeFrame(edited,true);
+      const inspection=inspectArtwork(edited,{alpha:true});
+      if(inspection.blocking.length)throw new ImageError('The edit did not leave usable artwork.');
+      const next={...meta,alpha:true,seconds:0,inspection,flags:[...inspection.warnings],matteMethod:'manual-erase-v1',
+        ...(meta.sequenceKey?{cutoutSource:meta.cutoutSource??id}:{matteOf:meta.matteOf??id})};
+      const fd=await open(part,'wx',0o600);
+      try{await fd.writeFile(edited);await fd.sync();}finally{await fd.close();}
+      await rename(part,path);
+      tx(()=>{
+        const now=Date.now(),asset=get('SELECT name FROM assets WHERE id=?',id);
+        run('INSERT INTO assets VALUES (?,?,?,?,?,?)',key,source.scene_id,(asset?.name??'Artwork').replace(/\.png$/i,'')+' edited cutout.png','image/png',edited.length,now);
+        run("INSERT INTO imagegen_results (id,job_id,scene_id,project_id,state,meta,created,requirement_id) VALUES (?,?,?,?,'candidate',?,?,?)",
+          key,source.job_id,source.scene_id,source.project_id,JSON.stringify(next),now,source.requirement_id);
+        if(prepared)run('INSERT INTO sequence_frame_versions VALUES (?,?,?,?,?,?,?)',source.project_id,meta.sequenceKey,key,key,
+          JSON.stringify(geometry),createHash('sha256').update(edited).digest('hex'),now);
+      });
+      return {id:key,message:'Edited cutout saved as a draft. Existing approvals are unchanged.'};
+    }catch(e){
+      await Promise.all([rm(path,{force:true}),rm(part,{force:true})]).catch(()=>{});
+      if(e instanceof ImageError)throw err(422,e.message,'matte');
+      throw e;
+    }finally{lock.release(owner);publish();exporter?.kick?.();}
   }
   function discard(resultId){
     const r=get("SELECT * FROM imagegen_results WHERE id=? AND state!='discarded'",resultId);
@@ -840,7 +889,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     run("UPDATE imagegen_results SET state='discarded' WHERE id=?",r.id);
     publish();return {id:r.id};
   }
-  return {requirements,status,manageModel,deleteCheckpoint,saveSettings,settings,prompt,generate,generateSequences,inspectSequences,segmentFrame,batch,planBatch,recover,use,unuse,discard,removeBackground,results,jobIds,retryJob,retryableJobs,
+  return {requirements,status,manageModel,deleteCheckpoint,saveSettings,settings,prompt,generate,generateSequences,inspectSequences,segmentFrame,batch,planBatch,recover,use,unuse,discard,removeBackground,editCutout,results,jobIds,retryJob,retryableJobs,
     cancel(id){const t=active.get(id);if(!t)return false;t.controller.abort(err(409,'Cancelled.','cancelled'));return true;},
     async close(){closing=true;await installer.close();const tasks=[...active.values()];for(const t of tasks)t.controller.abort();await Promise.allSettled(tasks.map(t=>t.promise));},
   };

@@ -6,7 +6,7 @@ import type { FormEvent, ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, Bell, Check, ChevronRight, CircleAlert, Clapperboard, Film, Folder, House,
   Cpu, Image, Layers, Menu, Palette, Plus, Settings as Gear, Sparkles, Upload, X } from 'lucide-react';
 import { accepted, request, upload } from './api.ts';
-import { Elapsed, JobProgress, Progress, workOf } from './progress.tsx';
+import { Elapsed, JobProgress, Progress, workOf, type Work } from './progress.tsx';
 import { SeriesStudio } from './series.tsx';
 import { TimelineEditor } from './timeline.tsx';
 import { ExportPanel } from './export.tsx';
@@ -165,6 +165,7 @@ export function Studio() {
   const [vtab,setVtab]=useRemembered<VTab>('visualsTab','visuals',oneOf(...vtabs.map(t=>t[0])));
   const [setting,setSetting]=useState<'appearance'|'ai'|'images'>(()=>{const v=savedView().setting;return v==='ai'||v==='images'?v:'appearance';});
   const [statsSlot,setStatsSlot]=useState<HTMLDivElement|null>(null);
+  const [sequenceWork,setSequenceWork]=useState<Work>(null);
   const [pending,setPending]=useState('');
   const [error,setError]=useState('');
   const [feedback,setFeedback]=useState('');
@@ -426,7 +427,7 @@ export function Studio() {
         </div>}
         {project.step>=1&&<>
           {project.step===1&&sequenceWorkspace&&<div className="production seq-layout">
-            <SequenceProduction key={project.id} project={project} scenes={scenes} assets={state.assets} jobs={state.jobs} refresh={()=>refresh.current()} online={online} openImageSettings={()=>{goto('Settings');setSetting('images');}} statsSlot={statsSlot} peek={<div className="seq-peek">{previewViewer}{sceneStrip}</div>}/>
+            <SequenceProduction key={project.id} project={project} scenes={scenes} assets={state.assets} jobs={state.jobs} refresh={()=>refresh.current()} online={online} openImageSettings={()=>{goto('Settings');setSetting('images');}} statsSlot={statsSlot} onWorkChange={setSequenceWork} peek={<div className="seq-peek">{previewViewer}{sceneStrip}</div>}/>
             <div className="production-side"><div ref={setStatsSlot}/>
               {progressPanel}
               {queuePanel}
@@ -459,7 +460,7 @@ export function Studio() {
             <div hidden={vtab!=='approve'}><SceneApproval scenes={scenes} asset={byScene} motion={state.motion} sound={state.sound} current={scene?.id}
               select={setSelectedScene} openTab={setVtab}/></div>
           </div>}
-          {project.step===2&&sequenceWorkspace&&<SequenceProduction key={project.id+':compose'} reviewOnly project={project} scenes={scenes} assets={state.assets} jobs={state.jobs} refresh={()=>refresh.current()} online={online}/>}
+          {project.step===2&&sequenceWorkspace&&<SequenceProduction key={project.id+':compose'} reviewOnly onWorkChange={setSequenceWork} project={project} scenes={scenes} assets={state.assets} jobs={state.jobs} refresh={()=>refresh.current()} online={online}/>}
           {project.step===2&&!sequenceWorkspace&&<CompositionReview scenes={scenes} timeline={state.timelines[project.id]} motion={state.motion} sound={state.sound}
             assets={state.assets} planSeconds={state.creative[project.id]?.config.duration} exports={state.exports.filter(e=>e.project_id===project.id)}
             current={scene?.id} select={setSelectedScene} gate={gate}/>}
@@ -469,12 +470,12 @@ export function Studio() {
             globalBusy={!online} refresh={()=>refresh.current()} timelineVersion={state.timelines[project.id]?.version} previewOnly={project.step===2}/>}
           {project.step===3&&<PublishKitPanel key={project.id} project={project} scenes={scenes} assets={state.assets} saved={state.publish[project.id]}
             plan={state.creative[project.id]} exports={state.exports} refresh={()=>refresh.current()}/>}
-          {project.step===1&&<StepBar icon={Film} step={2} title="Visuals & Animation" work={work}
+          {project.step===1&&<StepBar icon={Film} step={2} title="Visuals & Animation" work={sequenceWork??work}
             status={sequenceWorkspace?(gate.visuals?'Sequence shots approved':'Review sequence artwork and shots'):scenes.length?`${readyScenes} of ${scenes.length} scene${scenes.length===1?'':'s'} ready`:'No scenes yet'}
             back={{label:'Creative Studio',onClick:()=>jump(0)}}
             actions={!sequenceWorkspace&&<button type="button" className="plan-bar-save" disabled={!scene||!!busyScene||!!transfer||!online} title={scene?'Import a picture or clip for the selected scene':'Select a scene first'} onClick={()=>choose(scene)}><Upload size={15}/> Import Preview</button>}
             next={{label:'Continue to Compose and Refine',onClick:()=>jump(2),disabled:!!pending||!online||!canOpen(2),title:canOpen(2)?undefined:gateMessages[1]}}/>}
-          {project.step===2&&<StepBar icon={Layers} step={3} title="Compose and Refine" work={work}
+          {project.step===2&&<StepBar icon={Layers} step={3} title="Compose and Refine" work={sequenceWork??work}
             status={gate.compose?'Composition approved':`${scenes.length} scene${scenes.length===1?'':'s'} · not approved yet`}
             back={{label:'Visuals & Animation',onClick:()=>jump(1)}}
             next={{label:'Continue to Export & Publish',onClick:()=>jump(3),disabled:!!pending||!online||!canOpen(3),title:canOpen(3)?undefined:gateMessages[2]}}>
