@@ -131,6 +131,11 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     try{return await task;}
     finally{if(!connect&&probes.get(provider)===task)probes.delete(provider);}
   }
+  async function verifyOpenRouterKey(key){
+    const adapter=adapters['OpenRouter Free'];
+    if(typeof adapter?.connect!=='function')throw error(503,'OpenRouter key verification is not available.');
+    await adapter.connect(key);
+  }
   async function signIn(provider){
     if(!providers.includes(provider))throw error(400,'Unknown provider.');
     if(!adapters[provider].signIn)throw error(400,provider+' has no sign-in. Configure it on the server.');
@@ -356,7 +361,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
       }
     });
   }
-  return {stats,read,catalog,signIn,saveRoutes,saveConfig,saveDraft,generate,approve,unlock,restore,recover,retry,
+  return {stats,read,catalog,verifyOpenRouterKey,signIn,saveRoutes,saveConfig,saveDraft,generate,approve,unlock,restore,recover,retry,
     clearLimit(provider){if(!providers.includes(provider))throw error(400,'Unknown provider.');run('DELETE FROM creative_limits WHERE provider=?',provider);publish();},
     mark(id){if(id)run('UPDATE creative_notices SET seen=1 WHERE id=?',id);else run('UPDATE creative_notices SET seen=1');},
     cancel(job){const s=active.get(job);if(!s)return false;s.controller.abort();return true;},

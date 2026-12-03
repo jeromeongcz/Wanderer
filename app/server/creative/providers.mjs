@@ -209,8 +209,12 @@ async function claudeGenerate(route,prompt,schema,maxOutput,signal){
 }
 
 const priceZero=(x)=>x===0||(typeof x==='string'&&/^\+?0+(?:\.0+)?(?:e[+-]?\d+)?$/i.test(x));
-export function isVerifiedPrice(p){
-  return !!p&&typeof p==='object'&&['prompt','completion','request','image'].every(k=>Object.hasOwn(p,k)&&priceZero(p[k]))
+export function isVerifiedPrice(p,{freeTextVariant=false}={}){
+  // The live :free text catalog and endpoint records may omit non-applicable request/image prices.
+  // Keep both token prices explicit, reject every nonzero or unknown value that is present,
+  // and use the sparse form only on an independently verified exact :free variant.
+  const required=freeTextVariant?['prompt','completion']:['prompt','completion','request','image'];
+  return !!p&&typeof p==='object'&&!Array.isArray(p)&&required.every(k=>Object.hasOwn(p,k)&&priceZero(p[k]))
     &&Object.values(p).every(priceZero);
 }
 const routerUrl='https://openrouter.ai/api/v1';
@@ -236,7 +240,7 @@ async function routerRequest(fetcher,path,{body,key,signal}={}){
 async function routerCatalog(fetcher){
   const data=await routerRequest(fetcher,'/models');
   if(!Array.isArray(data.data))throw unavailable('OpenRouter did not return a model catalog.');
-  return data.data.filter(m=>typeof m.id==='string'&&slugPattern.test(m.id)&&isVerifiedPrice(m.pricing)&&
+  return data.data.filter(m=>typeof m.id==='string'&&slugPattern.test(m.id)&&isVerifiedPrice(m.pricing,{freeTextVariant:true})&&
     m.architecture?.input_modalities?.includes('text')&&m.architecture?.output_modalities?.includes('text')&&
     m.supported_parameters?.includes('structured_outputs')).map(m=>catalogRow(m.id,m.name,[])).filter(Boolean);
 }
@@ -251,8 +255,8 @@ async function routerGenerate(fetcher,getKey,route,prompt,schema,maxOutput,signa
   if(routes.data?.id!==route.model)throw unavailable('OpenRouter could not verify this exact model.');
   const endpoints=routes.data?.endpoints;
   if(!Array.isArray(endpoints))throw unavailable('OpenRouter did not return endpoints.');
-  const endpoint=endpoints.find(e=>e.model_id===route.model&&typeof e.tag==='string'&&/^[a-z0-9][a-z0-9_-]{0,60}$/i.test(e.tag)&&
-    isVerifiedPrice(e.pricing)&&e.supported_parameters?.includes('structured_outputs')&&
+  const endpoint=endpoints.find(e=>e.model_id===route.model&&typeof e.tag==='string'&&/^[a-z0-9][a-z0-9_-]{0,60}(?:\/[a-z0-9][a-z0-9_-]{0,60})?$/i.test(e.tag)&&
+    isVerifiedPrice(e.pricing,{freeTextVariant:true})&&e.supported_parameters?.includes('structured_outputs')&&
     (maxOutput==null||(typeof e.max_completion_tokens==='number'&&e.max_completion_tokens>=maxOutput)));
   if(!endpoint)throw unavailable('No endpoint has verified zero pricing and the required structured-output capability.');
   const response=await routerRequest(fetcher,'/chat/completions',{key,signal,body:{
@@ -284,10 +288,13 @@ export function createProviders({fetcher=fetch,getKey=()=>process.env.OPENROUTER
       signIn:()=>startSignIn('claude',['auth','login'],'Install Claude Code first (the claude command was not found).')},
     'OpenRouter Free':{
       catalog:()=>routerCatalog(fetcher),
-      connect:async()=>{
-        const key=getKey();
+      connect:async(candidate)=>{
+        const key=candidate??getKey();
         if(!key)throw unavailable('Set OPENROUTER_API_KEY on the local Wanderer server.');
-        await routerRequest(fetcher,'/key',{key});
+        const result=await routerRequest(fetcher,'/key',{key});
+        if(!result?.data||typeof result.data!=='object')throw unavailable('OpenRouter did not confirm this API key.');
+        if(result.data.is_management_key===true||result.data.is_provisioning_key===true)
+          throw invalid('Use a regular OpenRouter API key, not a management key.');
       },
       generate:(...args)=>routerGenerate(fetcher,getKey,...args),
     },
