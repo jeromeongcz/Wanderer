@@ -105,7 +105,7 @@ Implemented after Visual Production work on the existing V3 sequence path. The r
 ### Verification and stop point
 
 - Required checks: targeted action scheduler and sequence V3 tests; full repository tests; `npm run typecheck`; production build; Forest Journey 8-second render; 60-second application fixture; desktop/mobile browser regressions.
-- The Visual Production acceptance work was completed before this implementation, per the revised user direction to perform review after implementation. This implementation ends at the action-animation review gate.
+- The Visual Production implementation is present, but human review was intentionally deferred until after this work per the latest user direction. Visual Production acceptance and action-animation acceptance remain open; this implementation stops before those reviews.
 - Remaining acceptance is human review of action pose visibility, combined poses, attachment continuity and cross-shot motion. Live model inference/artwork, artistic acceptance and M1 measurement remain deferred. Automated fixtures cannot establish those qualities.
 - No Blender, skeletal rig, new animation engine or unrelated Animation & Effects work was introduced. No merge to `main` is authorized.
 
