@@ -12,10 +12,10 @@ type Use={sceneId:string;shotId:string;sequenceId:string;frame:number};
 type Candidate={id:string;outdated?:boolean;alpha:boolean;model:string;meta?:ImageGenResult['meta']&{checkpoint?:string;method?:string;reference?:{asset:string}|null};prepared:{asset_id:string;digest:string;geometry:{w:number;h:number;x:number;y:number;width:number;height:number}}|null};
 type Frame={fingerprint:string;baseFingerprint:string;referenceOutdated:boolean;role:string;alpha:boolean;prompt:string;negative:string;uses:Use[];candidateCount:number;candidates:Candidate[];binding:{asset_id:string;original_id:string}|null};
 type Shot={id:string;sceneId:string;localSceneId:string|null;sceneTitle:string;title:string;seconds:number;sequences:Sequence[]};
-type Decision={id:string;sceneId:string;approved:boolean;ready:boolean;reason?:string};
+type Decision={id:string;sceneId:string;approved:boolean;ready:boolean;reason?:string;fingerprint?:string};
 type Sheet={references:ImageGenRequirement[];referenceCandidates:ImageGenResult[];shots:Shot[];assets:Frame[];summary:{unsupported:number;missing:number;estimatedSeconds:number;estimate:string;exceedsBudget:boolean};budget:number|null;
   landmarks:Record<string,{stale:boolean;autoMouth:boolean;frames?:number;faces?:number;hands?:number;poses?:number;comparisons?:number;observations?:{frame:number|null;message:string}[]}>;attachments:Record<string,Attachment>;adjustments:Record<string,{speed:number;intensity:number;start?:number;end?:number}>;audio:{id:string;title:string;shotId:string;hasAudio:boolean;kind:string;voice:string;language:string;engine:string|null;assetId:string|null;versions:{id:string|null;assetId:string;duration:number;created:number;compatible:boolean;source:string}[]}[];approvals:{visuals:boolean;compose:boolean;shots:Decision[]}};
-type Preview={seconds:number;shots:(SequenceShot&{playStart:number;playEnd:number;title:string;cues:{start:number;end:number;text:string}[];audio:{src:string;start:number;duration:number;offset:number;gain:number}[]})[]};
+type Preview={seconds:number;reviewVersions?:Record<string,string>|null;shots:(SequenceShot&{playStart:number;playEnd:number;title:string;cues:{start:number;end:number;text:string}[];audio:{src:string;start:number;duration:number;offset:number;gain:number}[]})[]};
 type Scope={sceneId?:string;shotId?:string;sequenceId?:string;frame?:number};
 const media=(id:string)=>'/api/assets/'+encodeURIComponent(id);
 
@@ -116,13 +116,14 @@ function SequencePlayer({data,format}:{data:Preview;format:string}){
 export function SequenceProduction({project,scenes,assets,jobs,refresh,online,reviewOnly=false}:{project:Project;scenes:Scene[];assets:Asset[];jobs:Job[];refresh:()=>void;online:boolean;reviewOnly?:boolean}){
   const base='/projects/'+project.id+'/sequences';
   const [timelineDirty,setTimelineDirty]=useState(false);
+  const operation=useRef(false);
   const [sheet,setSheet]=useState<Sheet|null>(null),[error,setError]=useState(''),[status,setStatus]=useState(''),[work,setWork]=useState('');
   const [view,setView]=useState('Visuals'),[tab,setTab]=useState('Asset Requirements');
   const [history,setHistory]=useState<Record<string,{items:Candidate[];next:number|null}>>({});
   const [scene,setScene]=useState(''),[shot,setShot]=useState(''),[sequence,setSequence]=useState('');
   const [preview,setPreview]=useState<Preview|null>(null),[upload,setUpload]=useState<{done:number;total:number}|null>(null);
   const sceneIds=new Set(scenes.map(s=>s.id));
-  const relevant=jobs.filter(j=>j.scene_id&&sceneIds.has(j.scene_id)&&/Sequence visuals|Prepare sequence|Analyze sequence|Local images/.test(j.name));
+  const relevant=jobs.filter(j=>j.scene_id&&sceneIds.has(j.scene_id)&&/Sequence visuals|Prepare sequence|Analyze sequence|Local image/.test(j.name));
   const active=relevant.find(j=>j.state==='running');
   const current=relevant[0];
   const jobsKey=relevant.slice(0,4).map(j=>[j.id,j.state]).join('|');
@@ -155,12 +156,17 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
   const attachment=sheet?.attachments[sequence];
   const missing=rows.filter(x=>!x.binding&&!x.candidates.length).length;
   async function act(name:string,path:string,params:unknown,previewMode=false){
-    setError('');setStatus('');setWork(name);
+    if(operation.current)return;
+    operation.current=true;setError('');setStatus('');setWork(name);
+    if(previewMode)setPreview(null);
     try{
       if(previewMode)setPreview(await request<Preview>(base+path,params));
       else{const result=await request<{message?:string}>(base+path,params);setPreview(null);await reload();refresh();setStatus(result.message??(name+' submitted. See Jobs for any background work.'));}
-    }catch(e){setError(e instanceof Error?e.message:'The sequence action did not finish.');}
-    finally{setWork('');}
+    }catch(e){
+      setError(e instanceof Error?e.message:'The sequence action did not finish.');
+      if(path==='/approve-shots'){setPreview(null);await reload().catch(()=>{});}
+    }
+    finally{operation.current=false;setWork('');}
   }
   function generate(params:Scope&Record<string,unknown>,n:number,replace=false){
     if((replace||n>3)&&!window.confirm(replace?'Generate a new candidate for this frame? The approved version will be kept.':'Generate '+n+' local images? ComfyUI runs one at a time.'))return;
@@ -173,19 +179,19 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
   const scopeReady=sheet?.approvals.shots.filter(q=>scopedShots.some(s=>s.id===q.id))??[];
   return <section className="panel form" aria-label={reviewOnly?'Automatic composition':'Automatic sequence production'}>
     {reviewOnly?<><h2>Automatic composition</h2><p>Start with the automatic cut, or refine the timeline below.</p></>:<>
-      <div className="inline" aria-label="Production workspaces">{['Visuals','Animation'].map(name=><button type="button" key={name} aria-pressed={view===name} onClick={()=>show(name)}>{name}</button>)}</div>
-      <div className="inline" aria-label="Workspace sections">{actions.map(name=><button type="button" key={name} aria-pressed={tab===name} onClick={()=>{setTab(name);setPreview(null);}}>{name}</button>)}</div>
+      <div className="inline" aria-label="Production workspaces">{['Visuals','Animation'].map(name=><button type="button" key={name} aria-pressed={view===name} disabled={!!work} onClick={()=>show(name)}>{name}</button>)}</div>
+      <div className="inline" aria-label="Workspace sections">{actions.map(name=><button type="button" key={name} aria-pressed={tab===name} disabled={!!work} onClick={()=>{setTab(name);setPreview(null);}}>{name}</button>)}</div>
     </>}
     {!sheet&&!error&&<Progress label="Reading approved sequence plan"/>}
     {sheet&&<>
       {reviewOnly&&sheet.approvals.visuals&&<SequenceComposition base={base} disabled={busy} onDirty={setTimelineDirty} onSaved={()=>{setPreview(null);void reload().catch(e=>setError(e.message));refresh();}}/>}
       <div className="direction-grid">
-        <label>Scene<select aria-label="Scene" value={scene} onChange={e=>{setScene(e.target.value);setShot('');setSequence('');setPreview(null);}}>
+        <label>Scene<select aria-label="Scene" disabled={!!work} value={scene} onChange={e=>{setScene(e.target.value);setShot('');setSequence('');setPreview(null);}}>
           <option value="">All scenes</option>{[...new Map(sheet.shots.map(q=>[q.sceneId,q.sceneTitle]))].map(([id,title])=><option key={id} value={id}>{title}</option>)}
         </select></label>
-        <label>Shot<select aria-label="Shot" value={shot} onChange={e=>{setShot(e.target.value);setSequence('');setPreview(null);}}><option value="">All shots</option>
+        <label>Shot<select aria-label="Shot" disabled={!!work} value={shot} onChange={e=>{setShot(e.target.value);setSequence('');setPreview(null);}}><option value="">All shots</option>
           {sheet.shots.filter(q=>!scene||q.sceneId===scene).map(q=><option key={q.id} value={q.id}>{q.title} ({q.seconds}s)</option>)}</select></label>
-        {!reviewOnly&&<label>Sequence<select aria-label="Sequence" value={sequence} onChange={e=>setSequence(e.target.value)}><option value="">All sequences</option>
+        {!reviewOnly&&<label>Sequence<select aria-label="Sequence" disabled={!!work} value={sequence} onChange={e=>setSequence(e.target.value)}><option value="">All sequences</option>
           {scopedShots.flatMap(q=>q.sequences).map(s=><option key={s.id} value={s.id}>{s.name} · {s.kind}</option>)}</select></label>}
       </div>
       {!reviewOnly&&view==='Visuals'&&<>
@@ -375,7 +381,10 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,re
             {t.label} · {(q.playStart+t.start).toFixed(2)}s–{(q.playStart+t.end).toFixed(2)}s
           </li>)}</ul></li>)}</ol></details>}
         {preview&&<SequencePlayer key={preview.shots.map(q=>q.id).join('-')} data={preview} format={project.format}/>}
-        {(!reviewOnly&&tab==='Review & Approval')&&<button type="button" disabled={busy||!scopeReady.some(q=>q.ready&&!q.approved)||!!(scene||shot)&&scopeReady.some(q=>!q.ready)} onClick={()=>void act('Approving shot versions','/approve-shots',{sceneId:scene||undefined,shotId:shot||undefined})}>{shot?'Approve selected shot':scene?'Approve selected scene':'Approve all ready shots'}</button>}
+        {(!reviewOnly&&tab==='Review & Approval')&&<button type="button" disabled={busy||!scopeReady.some(q=>q.ready&&!q.approved)||!!(scene||shot)&&scopeReady.some(q=>!q.ready)} onClick={()=>void act('Approving shot versions','/approve-shots',{
+          sceneId:scene||undefined,shotId:shot||undefined,expectedVersions:preview?.reviewVersions??
+            Object.fromEntries(scopeReady.flatMap(s=>s.ready&&s.fingerprint?[[s.id,s.fingerprint]]:[])),
+        })}>{shot?'Approve selected shot':scene?'Approve selected scene':'Approve all ready shots'}</button>}
         <ol className="art-links">{scopeReady.map(q=><li key={q.id}>{scopedShots.find(s=>s.id===q.id)?.title} · {q.approved?'Approved':q.ready?'Ready to review':q.reason}</li>)}</ol>
       </>}
     </>}

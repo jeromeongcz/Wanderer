@@ -364,3 +364,15 @@ test('asset-aware prompts reserve room for pose and framing rather than truncati
  assert.ok(face.positive.split(/\s+/).length<=72);
  assert.equal(face.previousPositive,compileImagePrompt(input).positive);
 });
+
+test('scoped production submits only references used by that sequence, not its scene peers',async t=>{
+ const h=await harness(t,{generation:{characterConsistency:true,environmentConsistency:true}});
+ const character=h.draft.scenes[0].production.shots[0].sequences.find(q=>q.kind==='character');
+ const started=await h.sequences.productionAssets(h.id,{sequenceId:character.id,confirm:true});
+ assert.equal(started.references,true);
+ await wait(()=>h.job(started.id).state!=='running');
+ const results=h.imagegen.results().filter(x=>x.job_id===started.id);
+ assert.equal(results.length,1);
+ assert.equal(h.requirements.one(results[0].requirement_id).kind,'character');
+ assert.equal(h.submissions.length,1);
+});

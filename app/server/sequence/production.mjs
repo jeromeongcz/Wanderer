@@ -250,11 +250,18 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     if(!scene)throw err(409,'The linked production scene no longer exists.');
     return scene;
   }
+  const requirementKind=role=>['character','expression','face','mouth'].includes(role)?'character':role==='object'?'object':'background';
   async function productionAssets(id,body={}){
     const loaded=load(id);
     if(!imagegen.requirements)throw err(501,'Reference requirements are unavailable.');
+    const {sceneId,shotId,sequenceId,frame}=body;
+    if(frame!==undefined&&(!sequenceId||!Number.isSafeInteger(frame)||frame<0))throw err(400,'Select one sequence and a valid frame.');
+    const scoped=generationScope(loaded.plan,{sceneId,shotId,sequenceId,frame})
+      .filter(a=>!loaded.byKey.has(a.fingerprint)&&!loaded.bindings.has(a.fingerprint));
+    if(!scoped.length)return generate(id,body);
+    const keys=new Set(scoped.filter(a=>a.subjectName).map(a=>requirementKind(a.role)+':'+a.subjectName.trim().toLowerCase()));
     imagegen.requirements.sync(id);
-    const refs=imagegen.requirements.list().filter(r=>r.project_id===id&&r.required&&(!body.sceneId||loaded.shots.some(q=>q.sceneId===body.sceneId&&r.scenes.includes(q.localSceneId)))&&(!body.shotId||loaded.shots.some(q=>q.id===body.shotId&&r.scenes.includes(q.localSceneId))));
+    const refs=imagegen.requirements.list().filter(r=>r.project_id===id&&r.required&&keys.has(r.key));
     const prefs=migrateVisualConfig(loaded.config).generation;
     const enabled=r=>r.kind==='character'?prefs.characterConsistency:r.kind==='background'?prefs.environmentConsistency:true;
     const missing=refs.filter(r=>enabled(r)&&!imagegen.requirements.referenceFor(id,r.kind,r.name));
@@ -630,9 +637,11 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     const loaded=load(id);
     const shots=body.composition===true?composed(id,loaded).filter(q=>(!shotId||q.id===shotId)&&(!sceneId||loaded.shots.find(s=>s.id===q.id)?.sceneId===sceneId)):
       compile(id,{shotId,sceneId},loaded);
+    if(!shots.length)throw err(404,'Select a valid shot or scene.');
     let seconds=0;
     const timeline=shots.map(s=>{const playStart=seconds;seconds+=s.seconds;return {...s,playStart,playEnd:seconds};});
-    return {seconds,shots:timeline};
+    const reviewVersions=body.composition===true?null:Object.fromEntries(shots.map(q=>[q.id,shotSignature(q)]));
+    return {seconds,shots:timeline,reviewVersions};
   }
   function approveShots(id,body){
     const status=approvalStatus(id),rows=status.shots.filter(s=>(!body?.sceneId||body.sceneId===s.sceneId)&&(!body?.shotId||body.shotId===s.id));
@@ -641,6 +650,13 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     if(hasScope&&rows.some(s=>!s.ready))throw err(409,rows.find(s=>!s.ready).reason);
     const approved=rows.filter(s=>s.ready);
     if(!approved.length)throw err(409,'No shots are ready for approval.');
+    if(body?.expectedVersions!==undefined){
+      const versions=body.expectedVersions;
+      if(!versions||typeof versions!=='object'||Array.isArray(versions)||Object.keys(versions).length>576||
+        Object.values(versions).some(v=>typeof v!=='string'||!/^[a-f0-9]{64}$/.test(v)))throw err(400,'Invalid shot review versions.');
+      if(approved.length!==Object.keys(versions).length||approved.some(s=>!Object.hasOwn(versions,s.id)||versions[s.id]!==s.fingerprint))
+        throw err(409,'Shot versions changed since you reviewed them. Open a new preview before approving.');
+    }
     tx(()=>{
       for(const s of approved)run(`INSERT INTO sequence_shot_approvals VALUES (?,?,?,?) ON CONFLICT(project_id,shot_id) DO UPDATE SET
         fingerprint=excluded.fingerprint,approved=excluded.approved`,id,s.id,s.fingerprint,Date.now());

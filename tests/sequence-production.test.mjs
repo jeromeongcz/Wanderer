@@ -235,3 +235,22 @@ test('Generation Quality override drives the actual frame count and checkpoint s
   assert.equal(result.body.items[0].steps,35);
   assert.equal(mock.state.submissions,0);
 });
+
+test('review tokens reject an edited shot, preserving unrelated approvals',async t=>{
+ const {sequenceControlFixture}=await import('./helpers/sequence-control-fixture.mjs');
+ const f=await app(t),{scope,shot,other,camera}=await sequenceControlFixture(f);
+ const first=await f.post(scope+'/preview',{shotId:shot.id});
+ assert.equal(first.status,200);
+ const otherVersion=(await f.post(scope+'/preview',{shotId:other.id})).body.reviewVersions;
+ assert.equal((await f.post(scope+'/approve-shots',{shotId:other.id,expectedVersions:otherVersion})).status,200);
+ assert.equal((await f.post(scope+'/adjust-motion',{sequenceId:camera,speed:1,intensity:1.5})).status,200);
+ const stale=await f.post(scope+'/approve-shots',{shotId:shot.id,expectedVersions:first.body.reviewVersions});
+ assert.equal(stale.status,409);
+ assert.match(JSON.stringify(stale.body),/versions changed/);
+ const sheet=(await f.get(scope)).body;
+ assert.equal(sheet.approvals.shots.find(s=>s.id===other.id).approved,true);
+ assert.equal(sheet.approvals.shots.find(s=>s.id===shot.id).approved,false);
+ const next=await f.post(scope+'/preview',{shotId:shot.id});
+ assert.notDeepEqual(next.body.reviewVersions,first.body.reviewVersions);
+ assert.equal((await f.post(scope+'/approve-shots',{shotId:shot.id,expectedVersions:next.body.reviewVersions})).status,200);
+});

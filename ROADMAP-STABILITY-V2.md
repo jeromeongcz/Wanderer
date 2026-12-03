@@ -1010,3 +1010,10 @@ Sequence approval now uses the same supported effect classification as playback 
 | Animation and composition | Interpolation is not available. The timeline does not attempt an independent pro audio mixer; full native captions/phoneme acceptance still needs real dialogue recordings. |
 | Jobs and interface | Older image jobs lack a saved retry signature. The browser suite exercises representative paths, not every control or browser. |
 | Live cinematic acceptance | B01's previous live reference was cropped; B02–B10 and the 30-second Mara/Lola film remain unverified. The 59-second rendered fixture used prepared artwork, not live ComfyUI. |
+
+### Production controls audit
+
+- Scoped production only requests missing identity references for the selected shot, sequence or frame. Existing candidates and unrelated scene identities no longer trigger extra ComfyUI jobs. Verified with a character-only action and environment consistency enabled.
+- New shot approvals carry the fingerprints from the reviewed footage. If the artwork or motion changes in another window, the app refuses the stale approval, refreshes, and lets the user preview the new version. Approval on a different shot stays intact. The older API remains compatible with callers that do not yet send review versions.
+- Sequence preview clears a failed or superseded preview instead of leaving mismatched footage on screen. Busy states include single local image jobs; repeated sequence actions are guarded while a request is in flight.
+- Added desktop and phone-width browser coverage for stale approval, preview recovery, selected-shot approval, and preserving the other shot's state. Visual generation in these checks is not a live cinematic benchmark.
