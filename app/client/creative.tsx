@@ -35,9 +35,9 @@ function starter(p:Project,c:CreativeConfig):Draft{
       shot:'',art:'',motion:'',transition:'Cut',audio:'',sourceIds:[],production:newScene(c.duration)}]};
 }
 
-export function CreativePlanner({project,document,routes,limits,active,online,dirtyNotes,refresh,openAI,notes,setFormat,setKind,onContinue,onApproved,work,library=[],requirements=[],images=[]}:{
+export function CreativePlanner({project,document,routes,limits,active,online,dirtyNotes,refresh,openAI,notes,setFormat,setKind,saveTitle,onContinue,onApproved,work,library=[],requirements=[],images=[]}:{
   project:Project;document:Creative|undefined;routes:Routes;limits:Provider[];active:Job|undefined;
-  online:boolean;dirtyNotes:boolean;refresh:()=>void;openAI:()=>void;notes?:ReactNode;setFormat?:(format:string)=>void;setKind?:(kind:string)=>void;onContinue?:()=>void;onApproved?:()=>void;work?:Work;library?:LibraryEntry[];requirements?:ImageGenRequirement[];images?:ImageGenResult[];
+  online:boolean;dirtyNotes:boolean;refresh:()=>void;openAI:()=>void;notes?:ReactNode;setFormat?:(format:string)=>void;setKind?:(kind:string)=>void;saveTitle?:(title:string)=>void;onContinue?:()=>void;onApproved?:()=>void;work?:Work;library?:LibraryEntry[];requirements?:ImageGenRequirement[];images?:ImageGenResult[];
 }){
   const persisted=document??empty;
   const [config,setConfig]=useState<CreativeConfig>(persisted.config);
@@ -56,6 +56,7 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
   const sceneBlocks=report?.issues.filter(x=>x.severity==='Blocking'&&x.area==='scenes')??[];
   const [seenVersion,setSeenVersion]=useState(persisted.version);
   const [baseline,setBaseline]=useState(persisted);
+  const [projectTitle,setProjectTitle]=useState(project.title_custom?project.title:'');
   const [busy,setBusy]=useState('');
   const [error,setError]=useState('');
   const [feedback,setFeedback]=useState('');
@@ -76,6 +77,8 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
   const refinement=routes.overrides.scene??routes.default;
   const researchRoute=routes.overrides.research??routes.default;
   useEffect(()=>{if(draft&&selected>=draft.scenes.length)setSelected(Math.max(0,draft.scenes.length-1));},[draft,selected]);
+  useEffect(()=>setProjectTitle(project.title_custom?project.title:''),[project.id,project.title,project.title_custom]);
+  const saveProjectTitle=()=>{const title=projectTitle.trim();if(title&&title!==project.title)saveTitle?.(title);};
   const shot=draft?.scenes[selected];
   const showRoute=(r:typeof route)=>r?`${r.provider} · ${r.model} · ${r.reasoning==='default'?'provider default':r.reasoning}`:'No route configured';
   // Every action that sends a request to an AI provider asks first, so the user always decides.
@@ -157,6 +160,8 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
       <button onClick={()=>reset(persisted)}>Load saved version</button></div>}
     <form id="brief-form" className="form" hidden={tab!=='research'} onSubmit={e=>{e.preventDefault();void send('config','Saving creative brief',{version:seenVersion,config});}}>
       <div className="brief-groups">
+        <div className="brief-column concept-column">
+          <label>Project title <small>(optional)</small><input aria-label="Project title (optional)" maxLength={100} placeholder="Leave blank to use your creative plan title" value={projectTitle} onChange={e=>setProjectTitle(e.target.value)} onBlur={saveProjectTitle} disabled={disabled}/></label>
         <fieldset className="brief-card concept-card" disabled={disabled||locked||stale}>
           <legend><SwatchBook size={15}/> Concept</legend>
           <label>Content type<select value={project.kind} disabled={!setKind} onChange={e=>setKind?.(e.target.value)}>{select(kinds)}</select></label>
@@ -175,6 +180,9 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
           <label>Rendering style<select value={visual.requiresStyleConfirmation?'':visual.renderingStyle} onChange={e=>patch('renderingStyle',e.target.value as typeof renderingStyles[number])}>{visual.requiresStyleConfirmation&&<option value="" disabled>Confirm rendering style</option>}{select([...renderingStyles])}</select></label>
           {visual.requiresStyleConfirmation&&<small className="muted">Your old theme specifies atmosphere, not rendering technique. Pick a style before generating new artwork. Existing artwork is kept.</small>}
         </fieldset>
+        </div>
+        <div className="brief-column format-column">
+          {notes}
         <fieldset className="brief-card" disabled={disabled||locked||stale}>
           <legend><Clock3 size={15}/> Format</legend>
           <label>Length<select value={config.duration} onChange={e=>patch('duration',Number(e.target.value))}>
@@ -190,6 +198,7 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
           <label>Quality<select value={config.quality} onChange={e=>patch('quality',e.target.value)}>{select(['Draft','Cinematic','Premium'])}</select></label>
           <label>Aspect ratio<select aria-label="Aspect ratio" value={project.format} disabled={!online||!!busy||!setFormat} onChange={e=>setFormat?.(e.target.value)}>{select(formats)}</select></label>
         </fieldset>
+        </div>
         <fieldset className="brief-card" disabled={disabled||locked||stale}>
           <legend><Settings2 size={15}/> Workflow</legend>
           <label>Mode<select value={config.mode} onChange={e=>patch('mode',e.target.value)}>{select(['Automatic','Guided','Manual'])}</select></label>
@@ -214,7 +223,6 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
           </div></details>
         </fieldset>
       </div>
-      {notes}
       <EnhancedBrief value={config.details} factual={fact} disabled={disabled||locked||stale} onChange={v=>patch('details',v)}/>
     </form>
       <form className="form sources-box" hidden={tab!=='research'} onSubmit={e=>{e.preventDefault();void send('config','Saving sources',{version:seenVersion,config});}}>

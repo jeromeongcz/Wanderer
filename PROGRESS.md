@@ -239,3 +239,9 @@ The first two passes stabilize model installs, pre-approval timing, sequential f
 
 - Moved Generation quality and the character, environment and frame consistency controls into the Workflow section. Moved the Image generation preferences disclosure to the bottom of Workflow; advanced generation settings and Quality inspection remain inside it.
 - `npm run typecheck`, `npm run build`, browser workflow and 13 sequence-control checks passed. The build retains the existing large JavaScript chunk advisory.
+
+## Create Video entry and brief layout — 2026-12-03
+
+- Create Video navigation and entry buttons now open Creative Studio immediately by creating a default untitled project. Project title is optional above Concept in column one; story and production notes are in column two.
+- A supplied title saves on blur; leaving it blank preserves automatic naming from the creative plan. Content type, aspect ratio and notes remain editable in the brief.
+- `npm run typecheck`, `npm run build`, browser workflow and all 13 sequence-control checks passed. The production build still reports the existing large-bundle advisory.

@@ -40,12 +40,12 @@ async function overflowDiagnostics(page,context){
     return `${context}: horizontal overflow\n${JSON.stringify({viewport,documentWidth,overflowing},null,2)}`;
   },context);
 }
-async function assertProjectControlsAboveGallery(page){
-  const gallery=await page.getByRole('group',{name:'Content type'}).boundingBox();
-  for(const control of [page.getByLabel('Project title'),page.getByLabel('Aspect ratio'),page.getByRole('button',{name:'Create project'})]){
-    const box=await control.boundingBox();
-    assert.ok(box&&gallery&&box.y+box.height<gallery.y,'Project controls must be above the content gallery');
-  }
+async function assertCreativeColumns(page){
+  const concept=page.locator('.concept-column');
+  const title=concept.getByLabel('Project title (optional)');
+  const titleBox=await title.boundingBox(),conceptBox=await concept.locator('.concept-card').boundingBox();
+  assert.ok(titleBox&&conceptBox&&titleBox.y+titleBox.height<conceptBox.y,'Project title appears above Concept in the first column');
+  assert.equal(await page.locator('.story-notes').evaluate(el=>!!el.closest('.format-column')),true,'Story and production notes appear in the second column');
 }
 const name='The Witch’s Awakening';
 const sceneName='The Balete Watcher';
@@ -59,21 +59,16 @@ try {
   page.on('pageerror',err=>crashes.push(err.message));
   await page.goto(url);
   await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Create Video'}).click();
-  await assertProjectControlsAboveGallery(page);
-  const gallery=page.getByRole('group',{name:'Content type'});
-  const images=gallery.locator('img');
-  assert.equal(await gallery.getByRole('radio').count(),8);
-  assert.equal(await images.count(),8);
-  await page.waitForFunction(()=>[...document.querySelectorAll('.content-type-cover img')]
-    .every(img=>img.complete&&img.naturalWidth>0));
-  assert.equal(new Set(await images.evaluateAll(imgs=>imgs.map(img=>img.src))).size,8);
-  const first=gallery.getByRole('radio',{name:'Original short story',exact:true});
-  assert.equal(await first.isChecked(),true);
-  await first.focus();
-  await page.keyboard.press('ArrowRight');
-  assert.equal(await gallery.getByRole('radio',{name:'Original series',exact:true}).isChecked(),true);
-  await gallery.getByText('Folklore',{exact:true}).click();
-  assert.equal(await gallery.getByRole('radio',{name:'Folklore',exact:true}).isChecked(),true);
+  await page.getByRole('heading',{name:'Story and creative plan'}).waitFor();
+  await assertCreativeColumns(page);
+  const projectTitle=page.getByLabel('Project title (optional)');
+  await projectTitle.fill(name);
+  await projectTitle.press('Tab');
+  await page.getByRole('heading',{name}).waitFor();
+  const contentType=page.getByLabel('Content type');
+  const kindSaved=page.waitForResponse(r=>/\/api\/projects\/[0-9a-f-]+$/.test(new URL(r.url()).pathname)&&r.request().method()==='POST');
+  await contentType.selectOption('Folklore');
+  assert.equal((await kindSaved).ok(),true);
   assert.equal(await page.locator('.header-local-jobs .local + .header-jobs').count(),1);
   await page.getByRole('button',{name:'Jobs (0 active)'}).click();
   await page.getByRole('dialog',{name:'Job Queue'}).waitFor();
@@ -84,12 +79,11 @@ try {
   phone.on('pageerror',err=>crashes.push(err.message));
   await phone.goto(url);
   await phone.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Create Video'}).tap();
-  await assertProjectControlsAboveGallery(phone);
-  await phone.getByText('Science & education',{exact:true}).tap();
-  assert.equal(await phone.getByRole('radio',{name:'Science & education',exact:true}).isChecked(),true);
+  await phone.getByRole('heading',{name:'Story and creative plan'}).waitFor();
+  await assertCreativeColumns(phone);
   for(const width of [320,390]){
     await phone.setViewportSize({width,height:844});
-    assert.equal(await phone.evaluate(()=>document.documentElement.scrollWidth),width,await overflowDiagnostics(phone,'Create Video'));
+    assert.equal(await phone.evaluate(()=>document.documentElement.scrollWidth),width,await overflowDiagnostics(phone,'Creative Studio'));
     const [local,jobs]=await phone.locator('.header-local-jobs').locator('.local, .header-jobs').evaluateAll(els=>els.map(el=>{
       const {x,y,width,height}=el.getBoundingClientRect();return {x,y,width,height};
     }));
@@ -99,9 +93,6 @@ try {
   if(process.env.WANDERER_GALLERY_MOBILE_SCREENSHOT)await phone.screenshot({path:process.env.WANDERER_GALLERY_MOBILE_SCREENSHOT,fullPage:true});
   await phone.close();
 
-  await page.getByLabel('Project title').fill(name);
-  await page.getByRole('button',{name:'Create project'}).click();
-  await page.getByRole('heading',{name}).waitFor();
   assert.equal(await page.evaluate(async title=>(await (await fetch('/api/state')).json()).projects
     .find(project=>project.title===title)?.kind,name),'Folklore');
   // V2 atmosphere and rendering style are independent; generation preferences persist without inference.
@@ -343,7 +334,7 @@ try {
   await page.getByRole('button',{name:'Episodes',exact:true}).click();
   await page.getByRole('button',{name:'Create an Original series project'}).waitFor();
   assert.deepEqual(crashes,[]);
-  console.log(`Browser checks passed: content gallery selection and mobile header, combined Creative Studio plan/visuals workspace, three user-facing stages with legacy four-step persistence, persisted ${sample?'MP4 playback/seek':'image preview'}, V2 independent atmosphere/rendering style and persisted image preferences without inference, notifications, queue, theme, simulated AI route and active job, edited/approved storyboard, local raster and asset approval, playable motion preview, local soundtrack and effects, non-destructive timeline history, native queue controls, Series Bible, mobile layout`);
+  console.log(`Browser checks passed: Create Video opens Creative Studio directly, optional project title and story notes occupy the first two brief columns, combined Creative Studio plan/visuals workspace, three user-facing stages with legacy four-step persistence, persisted ${sample?'MP4 playback/seek':'image preview'}, V2 independent atmosphere/rendering style and persisted image preferences without inference, notifications, queue, theme, simulated AI route and active job, edited/approved storyboard, local raster and asset approval, playable motion preview, local soundtrack and effects, non-destructive timeline history, native queue controls, Series Bible, mobile layout`);
 }finally{
   await browser?.close();
   await server.close();
