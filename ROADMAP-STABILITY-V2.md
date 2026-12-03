@@ -988,3 +988,7 @@ Clear scene-script edits now update already-linked timed speech; ambiguous narra
 Compose & Refine now supports shot reorder, non-destructive trims, layer visibility, audio gain, undo/redo and reset. Saved edits affect preview and full export and require fresh composition approval. Scene exports keep the original approved shot versions.
 
 The edited prepared-art benchmark rendered and fully decoded a 59-second, 1,416-frame HyperFrames MP4 with AAC narration, ambience and captions. It exercised the mobile timeline, undo, playback, seeking and export approval on an isolated Linux instance. This was not a live ComfyUI or Mac performance test. The complete control-by-control audit, independent legacy cue reconciliation and live Mara/Lola acceptance remain open.
+
+### Creative Plan preflight and frame prompt fidelity
+
+Sequence approval now uses the same supported effect classification as playback and rejects incomplete background coverage, multiple camera tracks, unavailable motion methods and invalid timed poses before the user generates anything. The Generation Quality override now drives both planning counts and effective model settings; the prompt inspector shows the resolved policy. Pose lines follow undo, redo and selection changes. Frame prompts distinguish references, character motion, face/mouth detail, objects and environment layers and reserve space for pose and framing. Previous compiler keys remain lookup aliases so approved artwork is not automatically regenerated.

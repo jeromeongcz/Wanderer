@@ -1,3 +1,4 @@
+import {effectiveGenerationQuality} from '../../shared/image-generation-v2.ts';
 import {synchronizeSpeech} from './speech-sync.mjs';
 import {migrateVisualConfig} from '../../shared/image-generation-v2.ts';
 import {planAssets} from '../sequence/assets.mjs';
@@ -208,7 +209,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     const draft=validatePlan(c.draft,c.config,p.kind,false,validation(id,{requireSequences:wantsSequences(c.config.details?.fields)}));
     // Use the same frame planning rules before committing approval as Visuals uses afterwards.
     if(wantsSequences(c.config.details?.fields)) {
-      try{planAssets(draft,{quality:c.config.quality,config:c.config,format:p.format});}
+      try{planAssets(draft,{quality:effectiveGenerationQuality(c.config.quality,{quality:c.config.generation?.quality??'project'}),config:c.config,format:p.format});}
       catch(e){if(e instanceof CreativeError)throw error(400,e.message);throw e;}
     }
     const library=all(`SELECT l.*, a.mime,a.bytes FROM library_entries l JOIN assets a ON a.id=l.asset_id WHERE l.approved IS NOT NULL`);

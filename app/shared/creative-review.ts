@@ -1,3 +1,6 @@
+import {sequenceReadiness} from './sequence-readiness.ts';
+import {wantsSequences} from './sequences.ts';
+import {effectiveGenerationQuality} from './image-generation-v2.ts';
 import type { CreativeConfig,Draft } from './creative.ts';
 import { factualKinds } from './creative.ts';
 import type { ImageGenRequirement,ImageGenResult,LibraryEntry } from './model.ts';
@@ -102,6 +105,8 @@ export function inspectProduction(input:Inputs){
     if(fact&&(!scene.sourceIds.length||scene.sourceIds.some(x=>!refSources.has(x))))add('Blocking','scenes',tag+'cite a reviewed source.',id);
     if(!picks.length||picks.reduce((n,q)=>n+q.seconds,0)!==scene.seconds)add('Blocking','scenes',tag+'shot lengths must equal scene duration.',id);
     for(const q of picks){
+      if(wantsSequences(config.details?.fields))for(const issue of sequenceReadiness(q,effectiveGenerationQuality(config.quality,{quality:config.generation?.quality??'project'})))
+        add('Blocking','scenes',tag+q.title+' · '+issue.text,id,q.id);
       if(q.reuseIds.some(x=>brokenLink(x,library)))add('Blocking','scenes',tag+q.title+' links to a library image that is no longer approved.',id,q.id);
       if(!config.dialogue&&q.dialogue.length)add('Blocking','script',tag+'remove shot dialogue or enable dialogue in the brief.',id,q.id);
       if(speakingSeconds([q.fields.Narration??'',...q.dialogue.map(x=>x.line)].join(' '))>q.seconds)add('Warning','scenes',tag+q.title+' has more estimated speech than screen time.',id);

@@ -213,6 +213,13 @@ try {
   await sequences.getByRole('button',{name:'Add sequence',exact:true}).click();
   await page.getByText('Background · background',{exact:true}).click();
   await page.getByLabel('Description',{exact:true}).fill('Ancient trees in blue dusk');
+  const poses=page.getByLabel('Ordered pose or state per line');
+  await poses.fill('First state\nSecond state');
+  assert.equal(await poses.inputValue(),'First state\nSecond state');
+  await page.getByRole('button',{name:'Undo draft edit'}).click();
+  assert.equal(await poses.inputValue(),'');
+  await page.getByRole('button',{name:'Redo draft edit'}).click();
+  assert.equal(await poses.inputValue(),'First state\nSecond state');
   await page.getByRole('button',{name:'Save Scene Draft'}).click();
   await cs.getByRole('tab',{name:/Visual Identity/}).click();
   await page.getByRole('heading',{name:'Project Art Direction'}).waitFor();

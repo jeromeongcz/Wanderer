@@ -21,17 +21,44 @@ export function migrateVisualConfig(c:VisualConfig,approvedArtDirection?:Record<
     renderingStyle:explicit??inferred??'Illustrated',requiresStyleConfirmation,generation:{...generationDefaults,...c.generation}};
 }
 export const qualityPresets={Draft:{quality:'draft',steps:20,cfg:5,retries:0,referenceWeight:.55},Cinematic:{quality:'standard',steps:28,cfg:6,retries:1,referenceWeight:.65},Premium:{quality:'high',steps:35,cfg:6,retries:2,referenceWeight:.75}} as const;
-export function generationPreset(projectQuality:string,prefs:GenerationPreferences){return qualityPresets[(prefs.quality==='project'?projectQuality:prefs.quality) as keyof typeof qualityPresets]??qualityPresets.Cinematic;}
+export function effectiveGenerationQuality(projectQuality:string,prefs:Pick<GenerationPreferences,'quality'>){
+  const quality=prefs.quality==='project'?projectQuality:prefs.quality;
+  return Object.hasOwn(qualityPresets,quality)?quality as keyof typeof qualityPresets:'Cinematic';
+}
+export function generationPreset(projectQuality:string,prefs:GenerationPreferences){return qualityPresets[effectiveGenerationQuality(projectQuality,prefs)];}
 export function stableSeed(key:string,manual?:number){if(manual!==undefined)return manual;let h=2166136261;for(const c of key){h^=c.charCodeAt(0);h=Math.imul(h,16777619);}return h>>>0;}
 const banned=/\b(?:captions?|subtitles?|publishing|publish|export|fps|timestamps?|duration|animate|animation|keyframes?|narration|dialogue|soundtrack|transitions?|render video)\b/i;
 const styleWords=/\b(?:anime|photorealistic|photorealism|documentary|painterly|illustrated|illustration|stylized 3d)\b/gi;
 const fragments=(value:unknown)=>String(value??'').split(/[,;\n.]+/).map(s=>s.replace(/\b\d+(?:\.\d+)?\s*(?:s|seconds?)\b/gi,'').replace(/\b\d+:\d+(?::\d+)?\b/g,'').trim()).filter(s=>s&&!banned.test(s));
 const compact=(parts:unknown[],budget:number)=>{const out:string[]=[];let size=0;for(const p of parts.flatMap(fragments)){const key=p.toLowerCase();if(out.some(s=>s.toLowerCase()===key||(key.length>4&&s.toLowerCase().includes(key))))continue;const words=p.split(/\s+/).length;if(size>=budget)break;const clipped=p.split(/\s+/).slice(0,budget-size).join(' ');out.push(clipped);size+=Math.min(words,budget-size);}return out.join(', ');};
-export function compileImagePrompt({subject='',fields={},environment='',pose='',perspective='',positive='',negative='',theme='',style='Illustrated',kind='character',format='single',tags=false,budget=72}:{subject?:string;fields?:Record<string,string>;environment?:string;pose?:string;perspective?:string;positive?:string;negative?:string;theme?:string;style?:string;kind?:string;format?:'single'|'sheet';tags?:boolean;budget?:number}){
+export function compileImagePrompt({subject='',fields={},environment='',pose='',perspective='',positive='',negative='',theme='',style='Illustrated',kind='character',role='',format='single',tags=false,budget=72}:{subject?:string;fields?:Record<string,string>;environment?:string;pose?:string;perspective?:string;positive?:string;negative?:string;theme?:string;style?:string;kind?:string;role?:string;format?:'single'|'sheet';tags?:boolean;budget?:number}){
   const clean=(s:string)=>s.replace(styleWords,'').trim();
   const relevant=Object.entries(fields).filter(([k])=>!banned.test(k)&&!/(narrative|personality|body language|expressions?|poses?|variations?|requirements?|prompt|Art style|Illustration technique|design rules)/i.test(k)).map(([,v])=>v);
   const base=kind==='background'?['environment only','no people',environment,...relevant]:[kind==='character'?'single person':'single object',subject,pose,...relevant];
-  const pos=compact([tags?'masterpiece, best quality':'',style,format==='single'?'single cinematic image':'',...base.map(clean),clean(perspective),clean(theme),clean(positive),'consistent lighting, detailed texture, no text'],Math.max(24,Math.min(120,budget)));
+  const cap=Math.max(24,Math.min(120,budget));
+  const prefix=[tags?'masterpiece, best quality':'',style,format==='single'?'single cinematic image':''];
+  const previousPositive=compact([...prefix,...base.map(clean),clean(perspective),clean(theme),clean(positive),'consistent lighting, detailed texture, no text'],cap);
+  const guide:Record<string,string>={
+    'character-reference':'full body head to toe in frame, centered single person, plain background',
+    character:'one clearly readable subject, consistent physical identity',
+    expression:'same face and clothing, expression detail',
+    face:'one face close-up, stable facial features',
+    mouth:'aligned mouth detail, matching face and lighting',
+    background:'environment establishing layer, no people',
+    midground:'midground environment layer, readable depth',
+    foreground:'foreground element, clear near-camera silhouette',
+    object:'one complete object with readable silhouette and scale',
+    environment:'one environment state with stable architecture',
+    lighting:'lighting overlay, no people',
+  };
+  const limit=(v:string,n:number)=>compact([clean(v)],n);
+  const identity=kind==='background'?environment:subject;
+  // Reserve space for pose and framing. One long identity paragraph cannot displace them.
+  const pos=Object.hasOwn(guide,role)?compact([
+    ...prefix,limit(pose,11),limit(perspective,8),guide[role],limit(identity,19),
+    ...relevant.map(v=>limit(v,7)),limit(positive,13),limit(theme,8),'consistent lighting, detailed texture, no text',
+  ],cap):previousPositive;
+
   const common='lowres, blurry, watermark, text, deformed anatomy';
   const single=format==='single'?'comic panels, storyboard grid, character sheet, expression sheet, collage, duplicate subjects, split screen, multiple views':'';
   const photo=['Photorealistic','Documentary'].includes(style)?'anime, manga, cartoon rendering':'';
@@ -39,7 +66,7 @@ export function compileImagePrompt({subject='',fields={},environment='',pose='',
   // The old key remains a lookup alias for already generated V2 artwork. Prompts sent to
   // the backend always use the current negative conditioning, not the alias text.
   const previousNegative=compact([clean(negative),common,single],100);
-  return {positive:pos,negative:neg,previousNegative,compiler:{version:3,wordBudget:budget,conditioning:'Word budget is conservative; exact checkpoint tokenizer usage is unavailable.'}};
+  return {positive:pos,negative:neg,previousPositive,previousNegative,compiler:{version:role?4:3,wordBudget:budget,conditioning:'Word budget is conservative; exact checkpoint tokenizer usage is unavailable.'}};
 }
 export function chooseGenerationMethod({previous=false,reference=false,pose=false,change='',continuity=true,mask=false}:{previous?:boolean;reference?:boolean;pose?:boolean;change?:string;continuity?:boolean;mask?:boolean}){
   if(mask)return {method:'inpainting',denoise:.45};

@@ -351,3 +351,16 @@ test('Jobs retry refuses a stale saved request without submitting any new image'
  await assert.rejects(h.imagegen.retryJob(first.id),/settings or references changed/);
  assert.equal(h.submissions.length,1);
 });
+
+test('asset-aware prompts reserve room for pose and framing rather than truncating them after identity',()=>{
+ const subject='A fictional traveler in a wool coat '.repeat(30);
+ const input={subject,pose:'0s - lifts her eyes toward the window',perspective:'eye-level close-up',style:'Photorealistic',kind:'character'};
+ const face=compileImagePrompt({...input,role:'expression'});
+ const body=compileImagePrompt({...input,role:'character-reference'});
+ assert.match(face.positive,/lifts her eyes toward the window/);
+ assert.match(face.positive,/eye-level close-up/);
+ assert.match(face.positive,/expression detail/);
+ assert.match(body.positive,/full body head to toe/);
+ assert.ok(face.positive.split(/\s+/).length<=72);
+ assert.equal(face.previousPositive,compileImagePrompt(input).positive);
+});

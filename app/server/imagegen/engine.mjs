@@ -207,6 +207,10 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       if(!item.reference&&!item.requirementId&&['character','background'].includes(item.kind)&&config&&visual.generation[item.kind==='character'?'characterConsistency':'environmentConsistency'])item.warnings.push('No approved compatible identity reference is available; review continuity or generate references first.');
       if(visual.generation.poseGuidance==='auto'&&!item.pose&&/walk|run|gesture/i.test(item.change??''))item.warnings.push('This action benefits from a pose guide. Choose a local guide in frame details; automatic text guidance does not guarantee body pose.');
       item.maxRetries??=config?Math.min(visual.generation.maxRetries,preset.retries):0;
+      item.effectiveSettings={style:item.renderingStyle,quality:item.quality,poseGuidance:visual.generation.poseGuidance,
+        seedMode:visual.generation.seedMode,frameContinuity:visual.generation.frameContinuity,
+        identityConsistency:item.kind==='character'?visual.generation.characterConsistency:item.kind==='background'?visual.generation.environmentConsistency:null,
+        inspection:item.inspectionPolicy,retries:item.maxRetries};
     }
     const extras=items.some(i=>i.reference||i.pose||i.source||i.dependency)?await comfy.extras():null;
     for(const item of items){
@@ -269,14 +273,13 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
   // ---- the project's asset list: batch planning ----
   const hasImages=r=>!!requirements.referenceFor(r.project_id,r.kind,r.name)||!!get("SELECT id FROM imagegen_results WHERE requirement_id=? AND state!='discarded' AND (json_extract(meta,'$.identityRevision')=? OR (json_extract(meta,'$.identityRevision') IS NULL AND ?=0))",r.identity_source??r.id,(r.identity_source?requirements.one(r.identity_source):r).identityRevision,+r.referenceStale);
   function requirementPrompt(r,model,project){
-    const link=get('SELECT position FROM creative_links WHERE scene_id=?',r.scenes[0]);
     const plan=get('SELECT * FROM creative_plans WHERE project_id=?',r.project_id);
     const draft=plan?.draft?JSON.parse(plan.draft):null;
-    const config=plan?.config?JSON.parse(plan.config):{};
-    const shot=link&&draft?.scenes[link.position];
-    const visual=migrateVisualConfig(config);
+    const visual=projectPolicy(project.id).visual;
+    const entries=r.kind==='character'?draft?.characters:r.kind==='background'?draft?.environments:draft?.props;
+    const profile=entries?.find(x=>x.name.toLowerCase()===r.name.toLowerCase()),fields=(profile?.identity??profile)?.fields??{};
     const built=compileImagePrompt({kind:r.kind,environment:r.description||r.name,subject:r.description||r.name,pose:r.kind==='character'?'full body, neutral pose, plain background':'',
-      fields:draft?.characters?.find(c=>c.name===r.name)?.identity?.fields??{},style:visual.renderingStyle,theme:visual.visualTheme,tags:model==='animagine'});
+      fields,role:r.kind==='character'?'character-reference':r.kind,style:visual.renderingStyle,theme:visual.visualTheme,tags:model==='animagine'});
     return {positive:r.prompt??built.positive,negative:r.negative??built.negative};
   }
   function itemFor(r,{quality,count,project,s,transparent}){
@@ -341,7 +344,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     try{await fd.writeFile(bytes);await fd.sync();}finally{await fd.close();}
     await rename(staged,file);
     const seed=(item.seed+index)>>>0,label=item.label??models[item.model]?.label??item.model;
-    const meta={identityRevision:item.identityRevision,checkpoint:item.checkpoint,renderingStyle:item.renderingStyle,method:item.method,routing:item.routing,denoise:item.denoise,reference:item.reference,source:item.source,pose:item.pose,inspectionPolicy:item.inspectionPolicy,compiler:item.compiler,inspection,version:2,model:item.model,label,kind:item.kind,quality:item.quality,seed,width:info.width,height:info.height,steps:item.steps,cfg:item.cfg,
+    const meta={identityRevision:item.identityRevision,effectiveSettings:item.effectiveSettings,checkpoint:item.checkpoint,renderingStyle:item.renderingStyle,method:item.method,routing:item.routing,denoise:item.denoise,reference:item.reference,source:item.source,pose:item.pose,inspectionPolicy:item.inspectionPolicy,compiler:item.compiler,inspection,version:2,model:item.model,label,kind:item.kind,quality:item.quality,seed,width:info.width,height:info.height,steps:item.steps,cfg:item.cfg,
       sampler:item.sampler,scheduler:item.scheduler,positive:item.positive,negative:item.negative,seconds,promptId,comfyVersion:version,alpha:info.alpha,
       name:item.name,...(item.sequenceKey?{sequenceKey:item.sequenceKey,frameBaseKey:item.frameBaseKey,needsAlpha:item.transparent}:{}),flags:[...(item.kind==='character'&&!info.alpha?['Has a background (not transparent)']:[]),...(item.warnings??[]),...inspection.warnings],
       rights:`Generated locally with ${label}. Check the model license before publishing.`};

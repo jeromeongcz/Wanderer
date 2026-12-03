@@ -2,7 +2,7 @@ import {useState} from 'react';
 import {request} from './api.ts';
 import {Progress} from './progress.tsx';
 import type {Asset,ImageGenRequirement} from '../shared/model.ts';
-export type CompiledImage={positive:string;negative:string;seed:number;width:number;height:number;checkpoint:string;method:string;denoise:number;reference:{asset:string;libraryId?:string}|null;source:{asset:string;mask?:string}|null;warnings:string[];routing:string;steps:number;cfg:number;sampler:string;scheduler:string};
+export type CompiledImage={positive:string;negative:string;seed:number;width:number;height:number;checkpoint:string;method:string;denoise:number;reference:{asset:string;libraryId?:string}|null;source:{asset:string;mask?:string}|null;warnings:string[];routing:string;effectiveSettings?:{style:string;quality:string;poseGuidance:string;seedMode:string;frameContinuity:boolean;identityConsistency:boolean|null;inspection:string;retries:number};steps:number;cfg:number;sampler:string;scheduler:string};
 export function ImagePromptInspector({base,scope,assets,references,busy,onGenerate}:{base:string;scope:Record<string,unknown>;assets:Asset[];references:ImageGenRequirement[];busy:boolean;onGenerate:(options:Record<string,unknown>)=>void}){
  const [item,setItem]=useState<CompiledImage|null>(null),[options,setOptions]=useState<Record<string,unknown>>({}),[work,setWork]=useState(false),[error,setError]=useState('');
  async function inspect(){setWork(true);setError('');try{const result=await request<{items:CompiledImage[]}>(base+'/inspect-generation',{...scope,...options});setItem(result.items[0]??null);}catch(e){setError((e as Error).message);}finally{setWork(false);}}
@@ -15,6 +15,7 @@ export function ImagePromptInspector({base,scope,assets,references,busy,onGenera
   {item&&<div className="form">
     <p>{item.checkpoint} · {item.method} · {item.width}×{item.height} · {item.steps} steps · CFG {item.cfg} · {item.sampler} / {item.scheduler}</p>
     <small>{item.routing}. Reference: {item.reference?.asset??'none'}. Source: {item.source?.asset??'none'}. Compiler uses no AI calls.</small>
+    {item.effectiveSettings&&<small>{item.effectiveSettings.style} · {item.effectiveSettings.quality} quality · {item.effectiveSettings.seedMode} seed · pose guidance {item.effectiveSettings.poseGuidance} · frame continuity {item.effectiveSettings.frameContinuity?'on':'off'} · {item.effectiveSettings.inspection} inspection · {item.effectiveSettings.retries} allowed retries</small>}
     {item.warnings.map((w,i)=><small className="warn-text" key={i}>{w}</small>)}
     <label>Positive prompt<textarea rows={4} maxLength={4000} value={String(options.positive??item.positive)} onChange={e=>field('positive',e.target.value)}/></label>
     <label>Negative prompt<textarea rows={3} maxLength={4000} value={String(options.negative??item.negative)} onChange={e=>field('negative',e.target.value)}/></label>

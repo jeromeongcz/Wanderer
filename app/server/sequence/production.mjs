@@ -1,5 +1,5 @@
 import {applyComposition,normalizeComposition} from './composition.mjs';
-import {migrateVisualConfig} from '../../shared/image-generation-v2.ts';
+import {migrateVisualConfig,effectiveGenerationQuality} from '../../shared/image-generation-v2.ts';
 import {localLanguageRoute} from '../audio/multilingual.mjs';
 import {describeConsistency,detectLandmarks,trackPoints} from './landmarks.mjs';
 import {wantsSequences} from '../../shared/sequences.ts';
@@ -98,7 +98,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     const budgetText=config.details?.fields['Asset generation budget'];
     const budget=budgetText?.trim()?Number(budgetText):Infinity;
     const stored=all('SELECT * FROM sequence_frames WHERE project_id=?',id);
-    const configQuality=config.quality;
+    const configQuality=effectiveGenerationQuality(config.quality,{quality:config.generation?.quality??'project'});
     const preservedFingerprints=new Set([...stored.map(x=>x.fingerprint),...all("SELECT json_extract(meta,'$.sequenceKey') AS key FROM imagegen_results WHERE project_id=?",id).map(x=>x.key)]);
     const plan=planAssets(draft,{format:project.format,quality:configQuality,config,preservedFingerprints,identityDependencies:imagegen.requirements?.dependencyKeys(id,draft),budget,approvedAssets:stored.map(x=>({fingerprint:x.fingerprint,assetId:x.asset_id,approved:x.approved}))});
     const candidates=all(`SELECT r.id,r.meta,r.scene_id,a.mime FROM imagegen_results r JOIN assets a ON a.id=r.id

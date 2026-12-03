@@ -186,6 +186,7 @@ test('opt-in sequence planning uses one structured request and rejects an incomp
     assert.match(prompt,/Add sequences to every shot/);
     assert.ok(schema.properties.scenes.items.properties.production.properties.shots.items.properties.sequences);
     const result=forestPlan();
+    for(const q of result.scenes[0].production.shots)for(const seq of q.sequences)if(seq.method==='layered')seq.method='static';
     if(++calls===2)delete result.scenes[0].production.shots[1].sequences;
     return {result};
   });

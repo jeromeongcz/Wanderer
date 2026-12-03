@@ -197,3 +197,41 @@ test('script narration edits invalidate only the linked audio and keep recording
  assert.ok(changed.versions.some(v=>v.assetId===first.assetId&&!v.compatible));
  assert.equal((await f.post(base+'/sequences/audio-restore',{sequenceId:voice,versionId:version.id})).status,409);
 });
+
+test('Creative Plan blocks unsupported production without saving an approval',async t=>{
+  const f=await app(t);
+  const one=await project(f,draft=>{
+    const q=draft.scenes[0].production.shots[0];
+    q.sequences.find(s=>s.kind==='character').method='rig';
+  });
+  const response=await one.approve();
+  assert.equal(response.status,400);
+  assert.match(JSON.stringify(response.body),/rig motion/);
+  assert.equal((await f.get(one.base+'/sequences')).status,409);
+  const two=await project(f,draft=>{
+    const q=draft.scenes[0].production.shots[0];
+    q.sequences.find(s=>s.kind==='background').end=q.seconds-1;
+  });
+  const coverage=await two.approve();
+  assert.equal(coverage.status,400);
+  assert.match(JSON.stringify(coverage.body),/background sequence covering the entire shot/);
+});
+
+test('Generation Quality override drives the actual frame count and checkpoint settings',async t=>{
+  const mock=await mockComfy();t.after(()=>mock.close());
+  const f=await app(t,{mock});
+  const {base}=await project(f);
+  const current=(await f.state()).creative[base.split('/').at(-1)];
+  const updated=await f.post(base+'/creative/config',{version:current.version,config:{...current.config,generation:{...current.config.generation,quality:'Premium'}}});
+  assert.equal(updated.status,200,JSON.stringify(updated.body));
+  const ok=await f.post(base+'/creative/approve',{version:updated.body.version});
+  assert.equal(ok.status,200,JSON.stringify(ok.body));
+  const sheet=(await f.get(base+'/sequences')).body;
+  const shot=sheet.shots[0],walk=shot.sequences.find(s=>s.kind==='character');
+  const requirements=sheet.assets.filter(a=>a.uses.some(u=>u.sequenceId===walk.id));
+  assert.equal(requirements.length,8);
+  const result=await f.post(base+'/sequences/inspect-generation',{sequenceId:walk.id,frame:6});
+  assert.equal(result.status,200,JSON.stringify(result.body));
+  assert.equal(result.body.items[0].steps,35);
+  assert.equal(mock.state.submissions,0);
+});
