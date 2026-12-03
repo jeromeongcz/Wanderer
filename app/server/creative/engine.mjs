@@ -4,7 +4,7 @@ import { inspectProduction } from '../../shared/creative-review.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { guardVisual, targetedRefinement, validateProduction } from './production.mjs';
 import { CreativeError, providers, createProviders } from './providers.mjs';
-import { buildPrompt, buildSourcePrompt, decodePlan, validateSuggestedSources, sourcesSchema, configDefault, factualKinds, planSchema, sequencePlanSchema, processes, sceneSchema, settingsInput, validatePlan, validateScene } from './schema.mjs';
+import { buildPrompt, buildSourcePrompt, decodePlan, validateSuggestedSources, sourcesSchema, configDefault, factualKinds, planSchema, sequencePlanSchema, processes, sceneSchema, settingsInput, validateGeneratedPlan, validatePlan, validateScene } from './schema.mjs';
 
 const error=(status,message,code)=>new CreativeError(status,message,code);
 const parse=(v, fallback=null)=>v?JSON.parse(v):fallback;
@@ -322,16 +322,18 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
         }
         const rawPlan=scene===null&&!target?decodePlan(parsed):null;
         const partial=!!rawPlan&&rawPlan.schemaVersion===undefined;
-        const draft=target?guardVisual(c.draft,target.apply(parsed),true):scene===null?guardVisual(c.draft,validatePlan(rawPlan,c.config,p.kind,true,validation(id,{ai:true,baseline:c.draft,requireV2:requireSequences||!partial,requireSequences})),true):
+        const generated=rawPlan?validateGeneratedPlan(rawPlan,c.config,p.kind,validation(id,{ai:true,baseline:c.draft,requireV2:requireSequences||!partial,requireSequences})):null;
+        const draft=target?guardVisual(c.draft,target.apply(parsed),true):generated?guardVisual(c.draft,generated.draft,true):
           validateScene(result.result,c.draft,scene,c.config,p.kind);
+        const countReview=generated?.review;
         const latest=read(id),current=projectBy(id);
         if(latest.version!==c.version||current.premise!==p.premise||current.title!==p.title||current.kind!==p.kind||current.format!==p.format||latest.approved||seriesContext(current)!==continuity)
           throw error(409,'Project changed while the provider was working. The current plan was preserved.');
         tx(()=>{
           persist(id,{...c,draft,version:c.version+1});
-          run('INSERT OR REPLACE INTO creative_cache VALUES (?,?,?)',key,stringify(target?parsed:scene===null?draft:draft.scenes[scene]),now());
-          run("UPDATE creative_jobs SET state='completed',stage='Draft saved',result_meta=?,updated=? WHERE id=?",stringify(resultMeta),now(),job);
-          notice(job,'Creative draft ready',partial?'Recovered a valid legacy script and storyboard. Review and complete the missing V2 production guidance before approval.':'Review the new draft in Creative Studio before approving.');
+          if(!countReview)run('INSERT OR REPLACE INTO creative_cache VALUES (?,?,?)',key,stringify(target?parsed:scene===null?draft:draft.scenes[scene]),now());
+          run("UPDATE creative_jobs SET state='completed',stage=?,detail=?,result_meta=?,updated=? WHERE id=?",countReview?'Draft saved for review':'Draft saved',countReview??null,stringify(resultMeta),now(),job);
+          notice(job,countReview?'Creative draft needs review':'Creative draft ready',countReview??(partial?'Recovered a valid legacy script and storyboard. Review and complete the missing V2 production guidance before approval.':'Review the new draft in Creative Studio before approving.'));
         });
       }catch(e){
         const status=controller.signal.aborted?'cancelled':e.code==='limit'?'limit':'failed';
