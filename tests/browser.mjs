@@ -25,6 +25,21 @@ const renderer=async(_snapshot,ctx)=>{
 };
 const server=await start({port:0,dir,creativeAdapters,renderer});
 const url=`http://127.0.0.1:${server.port}`;
+async function overflowDiagnostics(page,context){
+  return page.evaluate(context=>{
+    const viewport=innerWidth,documentWidth=document.documentElement.scrollWidth;
+    if(documentWidth<=viewport)return '';
+    const overflowing=[...document.querySelectorAll('body *')].flatMap(el=>{
+      const rect=el.getBoundingClientRect();
+      if(!rect.width||!rect.height||rect.right<=viewport&&rect.left>=0)return [];
+      return [{tag:el.tagName,classes:el.getAttribute('class')??'',id:el.id,
+        label:el.getAttribute('aria-label'),width:rect.width,left:rect.left,right:rect.right,
+        clientWidth:el.clientWidth,scrollWidth:el.scrollWidth,overflowX:getComputedStyle(el).overflowX,
+        parentClasses:el.parentElement?.getAttribute('class')??''}];
+    });
+    return `${context}: horizontal overflow\n${JSON.stringify({viewport,documentWidth,overflowing},null,2)}`;
+  },context);
+}
 async function assertProjectControlsAboveGallery(page){
   const gallery=await page.getByRole('group',{name:'Content type'}).boundingBox();
   for(const control of [page.getByLabel('Project title'),page.getByLabel('Aspect ratio'),page.getByRole('button',{name:'Create project'})]){
@@ -74,7 +89,7 @@ try {
   assert.equal(await phone.getByRole('radio',{name:'Science & education',exact:true}).isChecked(),true);
   for(const width of [320,390]){
     await phone.setViewportSize({width,height:844});
-    assert.equal(await phone.evaluate(()=>document.documentElement.scrollWidth),width);
+    assert.equal(await phone.evaluate(()=>document.documentElement.scrollWidth),width,await overflowDiagnostics(phone,'Create Video'));
     const [local,jobs]=await phone.locator('.header-local-jobs').locator('.local, .header-jobs').evaluateAll(els=>els.map(el=>{
       const {x,y,width,height}=el.getBoundingClientRect();return {x,y,width,height};
     }));
@@ -204,7 +219,7 @@ try {
   await page.getByLabel('Continuity rules').fill('Keep the lantern warm.');
   await page.getByRole('button',{name:'Save Visual Identity'}).click();
   await page.setViewportSize({width:390,height:844});
-  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),390);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),390,await overflowDiagnostics(page,'Creative Studio'));
   await cs.getByRole('tab',{name:'Review & Approval'}).click();
   await page.getByRole('region',{name:'Production readiness'}).getByText('30s · 2 scenes · 3 shots',{exact:true}).waitFor();
   await page.setViewportSize({width:1440,height:900});
@@ -262,7 +277,7 @@ try {
   await page.getByRole('button',{name:'Approve motion'}).click();
   await page.getByRole('region',{name:'Shape the motion'}).getByText('Approved',{exact:true}).waitFor();
   await page.setViewportSize({width:390,height:844});
-  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),await overflowDiagnostics(page,'Visuals & Animation / Motion Editor'));
   await page.getByRole('button',{name:/Jobs \(0 active/}).click();
   await page.getByRole('dialog',{name:'Job Queue'}).waitFor();
   await page.getByRole('button',{name:'Close',exact:true}).click();
