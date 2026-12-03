@@ -286,3 +286,37 @@ test('enabled identity consistency blocks direct generation and allows only an e
  await wait(()=>h.job(start.id).state!=='running');assert.equal(h.job(start.id).state,'completed');
  assert.match(h.imagegen.results()[0].meta.flags.join(' '),/Explicit one-frame bypass/);
 });
+
+test('appearance revisions preserve reference history and invalidate only dependent frames',async t=>{
+ const h=await harness(t,{generation:{characterConsistency:true}});
+ h.requirements.sync(h.id);
+ const traveler=h.requirements.list().find(x=>x.kind==='character');
+ const job=await h.imagegen.batch(h.id,{scope:'selected',requirementIds:[traveler.id]});
+ await wait(()=>h.job(job.id).state!=='running');
+ const result=h.imagegen.results().find(x=>x.requirement_id===traveler.id);
+ await h.requirements.approve(traveler.id,{resultId:result.id});
+ const original=h.requirements.one(traveler.id);
+ assert.equal(result.meta.identityRevision,original.identityRevision);
+ const peer=h.requirements.add(h.id,{kind:'character',name:'Young Traveler'});
+ h.requirements.update(peer.id,{identitySource:traveler.id});
+ assert.equal(h.requirements.referenceFor(h.id,'character',peer.name).chosen_asset_id,result.id);
+ const prior=h.sequences.inspect(h.id).assets;
+ const edit=structuredClone(h.creative.read(h.id).draft);
+ edit.characters[0].identity.fields.Personality='Quiet';
+ h.store.run('UPDATE creative_plans SET draft=? WHERE project_id=?',JSON.stringify(edit),h.id);
+ assert.equal(h.requirements.one(traveler.id).identityRevision,original.identityRevision);
+ edit.characters[0].identity.fields.Hair='Silver braids';
+ h.store.run('UPDATE creative_plans SET draft=? WHERE project_id=?',JSON.stringify(edit),h.id);
+ const stale=h.requirements.one(traveler.id);
+ assert.equal(stale.referenceStale,true);
+ assert.equal(h.requirements.one(peer.id).referenceStale,true);
+ assert.equal(h.requirements.referenceFor(h.id,'character',traveler.name),null);
+ assert.equal(stale.versions[0].asset_id,result.id);
+ await assert.rejects(h.requirements.approve(traveler.id,{resultId:result.id}),/older appearance/);
+ const next=h.sequences.inspect(h.id).assets;
+ assert.deepEqual(next.filter(x=>x.role==='background').map(x=>x.fingerprint),prior.filter(x=>x.role==='background').map(x=>x.fingerprint));
+ assert.ok(next.filter(x=>x.role==='character').every(x=>x.referenceOutdated&&!prior.some(y=>y.fingerprint===x.fingerprint)));
+ await h.requirements.approve(traveler.id,{resultId:result.id,confirmCurrentIdentity:true});
+ assert.equal(h.requirements.one(traveler.id).referenceStale,false);
+ assert.equal(h.requirements.one(traveler.id).versions.length,2);
+});

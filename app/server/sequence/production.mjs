@@ -91,7 +91,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     const stored=all('SELECT * FROM sequence_frames WHERE project_id=?',id);
     const configQuality=config.quality;
     const preservedFingerprints=new Set([...stored.map(x=>x.fingerprint),...all("SELECT json_extract(meta,'$.sequenceKey') AS key FROM imagegen_results WHERE project_id=?",id).map(x=>x.key)]);
-    const plan=planAssets(draft,{format:project.format,quality:configQuality,config,preservedFingerprints,budget,approvedAssets:stored.map(x=>({fingerprint:x.fingerprint,assetId:x.asset_id,approved:x.approved}))});
+    const plan=planAssets(draft,{format:project.format,quality:configQuality,config,preservedFingerprints,identityDependencies:imagegen.requirements?.dependencyKeys(id,draft),budget,approvedAssets:stored.map(x=>({fingerprint:x.fingerprint,assetId:x.asset_id,approved:x.approved}))});
     const candidates=all(`SELECT r.id,r.meta,r.scene_id,a.mime FROM imagegen_results r JOIN assets a ON a.id=r.id
       WHERE r.project_id=? AND r.state!='discarded' AND json_extract(r.meta,'$.sequenceKey') IS NOT NULL AND json_extract(r.meta,'$.matteOf') IS NULL ORDER BY r.rowid DESC`,id);
     const bindings=new Map(stored.map(x=>[x.fingerprint,x]));
@@ -246,7 +246,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     const enabled=r=>r.kind==='character'?prefs.characterConsistency:r.kind==='background'?prefs.environmentConsistency:true;
     const missing=refs.filter(r=>enabled(r)&&!imagegen.requirements.referenceFor(id,r.kind,r.name));
     if(missing.length){
-      const ready=missing.filter(r=>!loaded.byKey.has(r.id)&&!imagegen.results().some(x=>x.requirement_id===(r.identity_source??r.id)));
+      const ready=missing.filter(r=>!imagegen.results().some(x=>{const owner=r.identity_source?imagegen.requirements.one(r.identity_source):r;return x.requirement_id===owner.id&&(x.meta.identityRevision?x.meta.identityRevision===owner.identityRevision:!owner.referenceStale);}));
       if(prefs.referenceGeneration==='manual'||!ready.length)return {awaitingApproval:true,references:missing.map(r=>r.id),message:'Approve the required reference candidates before producing scene artwork.'};
       const targets=[...new Set(ready.map(r=>r.identity_source??r.id))];
       const job=await imagegen.batch(id,{scope:'selected',requirementIds:targets,confirm:body.confirm===true});

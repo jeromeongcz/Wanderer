@@ -36,7 +36,7 @@ export type ImageGenStatus = { settings:ImageGenSettings; connection:{ok:boolean
   models:Record<ImageModel,{label:string;use:string}> };
 export type ImageGenRequirement = { id:string; project_id:string; key:string; kind:'background'|'character'|'object'; name:string; description:string;
   model:ImageModel|null; required:boolean; scenes:string[]; prompt:string|null; negative:string|null; chosen_asset_id:string|null; library_id:string|null;
-  identity_source?:string|null;versions?:{version:number;asset_id:string;library_id:string;metadata:ImageGenResult['meta'];created:number}[];last_error:string|null; source:'plan'|'manual'; edited:boolean };
+  identityRevision?:string;referenceStale?:boolean;identity_source?:string|null;versions?:{version:number;asset_id:string;library_id:string;metadata:ImageGenResult['meta'];created:number}[];last_error:string|null; source:'plan'|'manual'; edited:boolean };
 export type BatchPlan = { images:number; byModel:Partial<Record<ImageModel,number>>; swaps:number; estimateSeconds:number|null; quality:string;
   assets:{requirementId:string;name:string;kind:string;model:ImageModel;count:number}[]; items:{requirementId:string;name:string;positive:string;negative:string}[] };
 export type State = { projects:Project[]; scenes:Scene[]; assets:Asset[]; jobs:Job[]; notices:Notice[]; unread:number; aiRoutes:Routes; aiLimits:Provider[]; creative:Record<string,Creative>; library:LibraryEntry[]; artLayers:ArtLayer[]; motion:Record<string,MotionRecord>; sound:Record<string,SceneSound>; exports:ExportRecord[]; timelines:Record<string,Timeline>;publish:Record<string,PublishKit>; imagegen:{settings:ImageGenSettings;results:ImageGenResult[];requirements:ImageGenRequirement[]}; gates:Record<string,Gate>; series:Series[] };

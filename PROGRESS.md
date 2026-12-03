@@ -150,3 +150,5 @@ The updated Chrome suite passed on macOS, including the 320px header and 390px M
 See [the stabilization roadmap](ROADMAP-STABILITY-V2.md) for scope and verification evidence. Work starts from the merged PR #23 tree at `faab2ca`, on `fix/image-generation-v2-stability`. Live M1/ComfyUI benchmarks are not yet verified.
 
 The first two passes stabilize model installs, pre-approval timing, sequential frame conditioning, required reference dispatch, artwork candidate history, voice selection, preview buffering, navigation gates, and retry routing for saved sequence preparation/audio/landmark operations. Additive tables store typed job requests and scene import job markers. The main branch is unchanged. The full control audit, sequence timeline editing, identity revision, comprehensive script/audio synchronization and live Mara/Lola acceptance remain open.
+
+- Stabilization: identity reference revisions flag changed appearances and selectively invalidate affected frame requirements. Prior reference versions and unrelated artwork remain intact.

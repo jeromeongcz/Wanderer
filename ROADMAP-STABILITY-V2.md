@@ -972,3 +972,7 @@ Unverified requirements remain open. Do not interpret this initial audit as comp
 - Linux builds and the existing browser suite have passed; see the pull request for the latest exact run results. The existing suite is not an exhaustive audit of every button or a live production benchmark.
 
 Remaining work includes identity-revision tracking, complete script-to-audio synchronization and version review, generation-job retry routing, the full button audit, sequence-based multitrack composition, and live cinematic acceptance. Do not mark any remaining verification complete from mock results.
+
+### Identity revision tracking (REF-02)
+
+The selected reference records the physical identity it was reviewed against. Appearance and reference-prompt changes flag the reference and dependent frames; shared identities follow their owner's reference. Unrelated frames and saved images are retained. Existing selected references are grandfathered against the appearance at upgrade. An older reference can be reapproved after explicit review. Live character-consistency quality is not established by the automated regression.

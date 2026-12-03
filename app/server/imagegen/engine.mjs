@@ -190,7 +190,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       const picked=(()=>{try{return routeCheckpoint({registry,override:item.modelOverride??(!config?item.model:null),project:visual.generation.checkpoint,
         style:config?visual.renderingStyle:(item.model==='animagine'?'Anime':'Illustrated'),global:settings().roleDefaults[item.kind]});}catch(e){throw err(409,e.message,'no_model');}})();
       item.model=picked.id;item.label=picked.label;item.checkpoint=picked.filename;item.verifiedCheckpoint=picked.verified;item.routing=picked.reason;
-      if(item.requirementId){const r=requirements.one(item.requirementId);Object.assign(item,requirementPrompt(r,picked.id,project));}
+      if(item.requirementId){const r=requirements.one(item.requirementId);Object.assign(item,requirementPrompt(r,picked.id,project),{identityRevision:r.identityRevision});}
       if(item.recipeSampling){const defaults=settings().models[picked.id]??settings().models.sdxl;item.sampler=defaults.sampler;item.scheduler=defaults.scheduler;}
       item.renderingStyle=config?visual.renderingStyle:(item.model==='animagine'?'Anime':'Illustrated');
       item.warnings??=[];item.inspectionPolicy=visual.generation.inspection?'standard':'technical-only';
@@ -266,7 +266,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
   }
 
   // ---- the project's asset list: batch planning ----
-  const hasImages=r=>!!r.chosen_asset_id||!!get("SELECT id FROM imagegen_results WHERE requirement_id=? AND state!='discarded'",r.id);
+  const hasImages=r=>!!requirements.referenceFor(r.project_id,r.kind,r.name)||!!get("SELECT id FROM imagegen_results WHERE requirement_id=? AND state!='discarded' AND (json_extract(meta,'$.identityRevision')=? OR (json_extract(meta,'$.identityRevision') IS NULL AND ?=0))",r.identity_source??r.id,(r.identity_source?requirements.one(r.identity_source):r).identityRevision,+r.referenceStale);
   function requirementPrompt(r,model,project){
     const link=get('SELECT position FROM creative_links WHERE scene_id=?',r.scenes[0]);
     const plan=get('SELECT * FROM creative_plans WHERE project_id=?',r.project_id);
@@ -309,6 +309,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       chosen=rows.filter(r=>!hasImages(r)&&(r.required||body.includeOptional===true));
     }else throw err(400,'Choose selected, scene or missing assets.');
     if(!chosen.length)throw err(409,'Nothing to generate: every asset already has images.','nothing');
+    chosen=[...new Map(chosen.map(r=>[r.identity_source??r.id,r.identity_source?requirements.one(r.identity_source):r])).values()];
     const items=chosen.map(r=>itemFor(r,{quality,count,project,s,transparent:body.transparent===undefined?undefined:!!body.transparent})).sort((a,b)=>modelIds.indexOf(a.model)-modelIds.indexOf(b.model));
     await resolveItems(items);items.sort((a,b)=>a.checkpoint.localeCompare(b.checkpoint));
     const byModel={};for(const i of items)byModel[i.model]=(byModel[i.model]??0)+i.count;
@@ -339,7 +340,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     try{await fd.writeFile(bytes);await fd.sync();}finally{await fd.close();}
     await rename(staged,file);
     const seed=(item.seed+index)>>>0,label=item.label??models[item.model]?.label??item.model;
-    const meta={checkpoint:item.checkpoint,renderingStyle:item.renderingStyle,method:item.method,routing:item.routing,denoise:item.denoise,reference:item.reference,source:item.source,pose:item.pose,inspectionPolicy:item.inspectionPolicy,compiler:item.compiler,inspection,version:2,model:item.model,label,kind:item.kind,quality:item.quality,seed,width:info.width,height:info.height,steps:item.steps,cfg:item.cfg,
+    const meta={identityRevision:item.identityRevision,checkpoint:item.checkpoint,renderingStyle:item.renderingStyle,method:item.method,routing:item.routing,denoise:item.denoise,reference:item.reference,source:item.source,pose:item.pose,inspectionPolicy:item.inspectionPolicy,compiler:item.compiler,inspection,version:2,model:item.model,label,kind:item.kind,quality:item.quality,seed,width:info.width,height:info.height,steps:item.steps,cfg:item.cfg,
       sampler:item.sampler,scheduler:item.scheduler,positive:item.positive,negative:item.negative,seconds,promptId,comfyVersion:version,alpha:info.alpha,
       name:item.name,...(item.sequenceKey?{sequenceKey:item.sequenceKey,needsAlpha:item.transparent}:{}),flags:[...(item.kind==='character'&&!info.alpha?['Has a background (not transparent)']:[]),...(item.warnings??[]),...inspection.warnings],
       rights:`Generated locally with ${label}. Check the model license before publishing.`};
@@ -598,6 +599,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       const refId=options.referenceId||identityRefs[0];
       let reference=null;
       if(refId){
+        if(requirements?.staleLibrary(project.id,refId))throw err(409,'This identity reference is outdated. Review and approve the current reference first.','reference_stale');
         const a=get(`SELECT a.id,a.mime,a.bytes FROM library_entries l JOIN assets a ON a.id=l.asset_id WHERE l.id=? AND l.approved IS NOT NULL`,refId);
         if(!a||!['image/png','image/jpeg','image/webp'].includes(a.mime)||a.bytes>16*1024*1024)throw err(409,'An approved compatible reference is required.','reference_missing');
         reference={asset:a.id,mime:a.mime,weight:preset.referenceWeight,libraryId:refId};
@@ -609,7 +611,8 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       const requiresReference=!!(row.subjectId&&consistencySetting&&config?.generation?.[consistencySetting]===true);
       const bypass=options.bypassConsistency===true&&rows.length===1&&Number.isSafeInteger(options.frame);
       const warnings=[];
-      if(requiresReference&&!reference){
+      if(row.referenceOutdated)warnings.push('The saved identity reference is outdated. Previous artwork is preserved but no longer current.');
+      if((requiresReference||row.referenceOutdated)&&!reference){
         if(!inspectOnly&&!bypass)throw err(409,'Approve a compatible '+kind+' reference for '+(row.subjectName||row.name)+' before generation. A one-frame bypass is available in the prompt inspector.','reference_missing');
         warnings.push(bypass?'Explicit one-frame bypass: generation will run without the required identity reference.':'This frame cannot generate yet. Approve its identity reference, or explicitly allow a one-frame bypass.');
       }
