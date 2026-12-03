@@ -9,7 +9,7 @@ import type { RefineTarget } from './creative-story-v2.tsx';
 import { emptyVisual, newScene } from '../shared/creative-v2.ts';
 import { EnhancedBrief } from './creative-brief-v2.tsx';
 import { useEffect, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { Dispatch, ReactNode, SetStateAction } from 'react';
 import { SampleGrid, genreArt, styleArt } from './concept-samples.tsx';
 import { AiConfirmDialog } from './ai-confirm.tsx';
 import type { AiAsk } from './ai-confirm.tsx';
@@ -35,12 +35,14 @@ function starter(p:Project,c:CreativeConfig):Draft{
       shot:'',art:'',motion:'',transition:'Cut',audio:'',sourceIds:[],production:newScene(c.duration)}]};
 }
 
-export function CreativePlanner({project,document,routes,limits,active,online,dirtyNotes,refresh,openAI,notes,setFormat,setKind,onContinue,onApproved,work,library=[],requirements=[],images=[]}:{
+export function CreativePlanner({project,document,routes,limits,active,online,dirtyNotes,refresh,openAI,titleField,notes,setFormat,setKind,onContinue,onApproved,work,newVideo,library=[],requirements=[],images=[]}:{
+  newVideo?:{config:[CreativeConfig,Dispatch<SetStateAction<CreativeConfig>>];generate:(config:CreativeConfig)=>void;save:()=>void};
   project:Project;document:Creative|undefined;routes:Routes;limits:Provider[];active:Job|undefined;
-  online:boolean;dirtyNotes:boolean;refresh:()=>void;openAI:()=>void;notes?:ReactNode;setFormat?:(format:string)=>void;setKind?:(kind:string)=>void;onContinue?:()=>void;onApproved?:()=>void;work?:Work;library?:LibraryEntry[];requirements?:ImageGenRequirement[];images?:ImageGenResult[];
+  online:boolean;dirtyNotes:boolean;refresh:()=>void;openAI:()=>void;titleField?:ReactNode;notes?:ReactNode;setFormat?:(format:Project['format'])=>void;setKind?:(kind:Project['kind'])=>void;onContinue?:()=>void;onApproved?:()=>void;work?:Work;library?:LibraryEntry[];requirements?:ImageGenRequirement[];images?:ImageGenResult[];
 }){
   const persisted=document??empty;
-  const [config,setConfig]=useState<CreativeConfig>(persisted.config);
+  const savedConfig=useState<CreativeConfig>(persisted.config);
+  const [config,setConfig]=newVideo?.config??savedConfig;
   const [editor,setEditor]=useState<{draft:Draft|null;undo:Draft[];redo:Draft[]}>({draft:persisted.draft,undo:[],redo:[]});
   const {draft}=editor;
   const setDraft=(next:Draft|null)=>setEditor(x=>({draft:next,undo:x.draft?[...x.undo.slice(-29),x.draft]:[],redo:[]}));
@@ -69,7 +71,7 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
   const stale=seenVersion<persisted.version;
   const disabled=!online||!!busy||!!active;
   const locked=!!persisted.approved;
-  const configDirty=JSON.stringify(config)!==JSON.stringify(baseline.config);
+  const configDirty=!newVideo&&JSON.stringify(config)!==JSON.stringify(baseline.config);
   const draftDirty=JSON.stringify(draft)!==JSON.stringify(baseline.draft)||editJson!==null;
   const fact=factualKinds.has(project.kind);
   const route=routes.overrides.plan??routes.default;
@@ -107,6 +109,7 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
     if(draft&&draft.scenes[at])setDraft({...draft,scenes:draft.scenes.map((s,i)=>i===at?{...s,...value}:s)});
   }
   async function send(action:string,label:string,body:unknown,updates=true){
+    if(newVideo)return;
     setBusy(label);setError('');setFeedback('');
     try {
       const response=await request<Creative & {cached?:boolean}>(`/projects/${project.id}/creative/${action}`,body);
@@ -117,9 +120,9 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
     }catch(e){setError(e instanceof Error?e.message:'Creative Studio action failed.');}
     finally{setBusy('');refresh();}
   }
-  const genDisabled=disabled||locked||configDirty||draftDirty||stale||dirtyNotes||persisted.config.mode==='Manual';
+  const genDisabled=disabled||locked||configDirty||draftDirty||stale||dirtyNotes||config.mode==='Manual';
   const routeLimited=route&&limits.includes(route.provider);
-  const suggestOff=(config.details!==undefined&&config.details.research!=='automatic')||disabled||locked||stale||configDirty||dirtyNotes||!researchRoute||limits.includes(researchRoute.provider)||!project.premise.trim()||persisted.config.mode==='Manual'||config.sources.length>=8;
+  const suggestOff=!!newVideo||(config.details!==undefined&&config.details.research!=='automatic')||disabled||locked||stale||configDirty||dirtyNotes||!researchRoute||limits.includes(researchRoute.provider)||!project.premise.trim()||persisted.config.mode==='Manual'||config.sources.length>=8;
   function refineTarget(target:RefineTarget){
     const process=target.type==='text'?'script':target.type==='shot'||target.type==='action'?'shot':target.kind==='style'?'direction':'identity';
     const model=routes.overrides[process]??routes.default;
@@ -157,9 +160,14 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
       <button onClick={()=>reset(persisted)}>Load saved version</button></div>}
     <form id="brief-form" className="form" hidden={tab!=='research'} onSubmit={e=>{e.preventDefault();void send('config','Saving creative brief',{version:seenVersion,config});}}>
       <div className="brief-groups">
+        <div className="brief-column">
+          <fieldset className="brief-card project-card-group">
+            <legend><Clapperboard size={15}/> Project</legend>
+            <div className="concept-input-row">{titleField}{notes}</div>
+          </fieldset>
         <fieldset className="brief-card concept-card" disabled={disabled||locked||stale}>
           <legend><SwatchBook size={15}/> Concept</legend>
-          <label>Content type<select value={project.kind} disabled={!setKind} onChange={e=>setKind?.(e.target.value)}>{select(kinds)}</select></label>
+          <label>Content type<select value={project.kind} disabled={!setKind} onChange={e=>setKind?.(e.target.value as Project['kind'])}>{select(kinds)}</select></label>
           <div className="concept-block"><div className="line"><strong>Genre</strong><small className="muted">Pick up to two. The first is the primary genre.</small></div>
             <SampleGrid label="Genre" items={genres} art={genreArt} max={2} selected={config.genre}
               onPick={name=>{
@@ -175,6 +183,9 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
           <label>Rendering style<select value={visual.requiresStyleConfirmation?'':visual.renderingStyle} onChange={e=>patch('renderingStyle',e.target.value as typeof renderingStyles[number])}>{visual.requiresStyleConfirmation&&<option value="" disabled>Confirm rendering style</option>}{select([...renderingStyles])}</select></label>
           {visual.requiresStyleConfirmation&&<small className="muted">Your old theme specifies atmosphere, not rendering technique. Pick a style before generating new artwork. Existing artwork is kept.</small>}
         </fieldset>
+        </div>
+        <div className="brief-column">
+          <div className="brief-settings">
         <fieldset className="brief-card" disabled={disabled||locked||stale}>
           <legend><Clock3 size={15}/> Format</legend>
           <label>Length<select value={config.duration} onChange={e=>patch('duration',Number(e.target.value))}>
@@ -188,7 +199,7 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
             <small className="muted">Used when the AI writes the plan. More shots mean more images to generate.</small></label>
           <label>Language<select value={config.language} onChange={e=>patch('language',e.target.value)}>{select(languages)}</select></label>
           <label>Quality<select value={config.quality} onChange={e=>patch('quality',e.target.value)}>{select(['Draft','Cinematic','Premium'])}</select></label>
-          <label>Aspect ratio<select aria-label="Aspect ratio" value={project.format} disabled={!online||!!busy||!setFormat} onChange={e=>setFormat?.(e.target.value)}>{select(formats)}</select></label>
+          <label>Aspect ratio<select aria-label="Aspect ratio" value={project.format} disabled={!online||!!busy||!setFormat} onChange={e=>setFormat?.(e.target.value as Project['format'])}>{select(formats)}</select></label>
         </fieldset>
         <fieldset className="brief-card" disabled={disabled||locked||stale}>
           <legend><Settings2 size={15}/> Workflow</legend>
@@ -213,8 +224,9 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
             <label>Manual seed<input type="number" min={0} max={4294967295} value={migrateVisualConfig(config).generation.seed} onChange={e=>patch('generation',{...migrateVisualConfig(config).generation,seed:Number(e.target.value)})}/></label>
           </div></details>
         </fieldset>
+          </div>
+        </div>
       </div>
-      {notes}
       <EnhancedBrief value={config.details} factual={fact} disabled={disabled||locked||stale} onChange={v=>patch('details',v)}/>
     </form>
       <form className="form sources-box" hidden={tab!=='research'} onSubmit={e=>{e.preventDefault();void send('config','Saving sources',{version:seenVersion,config});}}>
@@ -234,7 +246,7 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
         {!config.sources.length&&<p className="muted">No sources yet.</p>}
         <div className="inline">
           {!locked&&<button type="button" disabled={disabled||stale||config.sources.length>=8} onClick={()=>patch('sources',[...config.sources,newSource()])}>Add a source myself</button>}
-          {!locked&&<button disabled={disabled||stale||!configDirty}>Save sources</button>}
+          {!newVideo&&!locked&&<button disabled={disabled||stale||!configDirty}>Save sources</button>}
         </div>
       </form>
     <div hidden={tab!=='script'} className="form">
@@ -375,12 +387,12 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
         onClick={()=>void send('approve','Approving plan',{version:seenVersion,confirmSources:confirmed,continue:true})}>Approve &amp; Continue to Visuals</button>}
       {tab==='research'&&<>
         <button type="button" className="plan-bar-icon" aria-label="AI settings" title="AI settings" onClick={openAI}><Settings2 size={16}/></button>
-        {!locked&&<button type="submit" form="brief-form" className="plan-bar-save" disabled={disabled||stale||!configDirty}><Check size={15}/> Save Plan</button>}
-        {!draft&&!locked&&<button type="button" className="plan-bar-manual" disabled={disabled||stale||configDirty} onClick={()=>setDraft(starter(project,config))}>Manual draft</button>}
+        {!locked&&(newVideo?<button type="button" className="plan-bar-save" disabled={disabled||!online} onClick={newVideo.save}><Check size={15}/> Save Plan</button>:<button type="submit" form="brief-form" className="plan-bar-save" disabled={disabled||stale||!configDirty}><Check size={15}/> Save Plan</button>)}
+        {!newVideo&&!draft&&!locked&&<button type="button" className="plan-bar-manual" disabled={disabled||stale||configDirty} onClick={()=>setDraft(starter(project,config))}>Manual draft</button>}
         {locked?<button type="button" className="primary generate-button" disabled={disabled||stale}
           title="This plan is approved, so it is locked. Unlocking withdraws the approval and locks the later steps until you approve again. The approved version is kept under Saved plan versions. No AI request is sent."
           onClick={()=>void send('unlock','Unlocking draft',{version:seenVersion})}><LockOpen size={16}/> Unlock to Regenerate</button>
-        :<button className="primary generate-button ai-button" title="Uses AI tokens. You'll be asked to confirm first." disabled={genDisabled||!route||!!routeLimited} onClick={()=>confirmAi(route,persisted.draft?'Regenerate the plan with AI?':'Generate the plan with AI?',['Sends your saved brief and story notes (and checked sources) in one request.','Returns the script, storyboard and scene specifications together.'],persisted.draft?'Regenerate Plan':'Generate Plan',()=>void send('generate',persisted.draft?'Regenerating creative plan':'Starting creative job',{version:seenVersion,...(persisted.draft?{force:true}:{})},false),persisted.draft?'This replaces the current script and storyboard with a new draft. Your media is kept.':undefined)}><Sparkles size={16}/> {persisted.draft?'Regenerate Plan':'Generate Creative Plan'}</button>}
+        :<button className="primary generate-button ai-button" title="Uses AI tokens. You'll be asked to confirm first." disabled={genDisabled||!route||!!routeLimited} onClick={()=>confirmAi(route,persisted.draft?'Regenerate the plan with AI?':'Generate the plan with AI?',[newVideo?'Creates your project and sends the brief, story notes, and checked sources.':'Sends your saved brief and story notes (and checked sources) in one request.','Returns the script, storyboard and scene specifications together.'],persisted.draft?'Regenerate Plan':'Generate Plan',()=>newVideo?newVideo.generate(config):void send('generate',persisted.draft?'Regenerating creative plan':'Starting creative job',{version:seenVersion,...(persisted.draft?{force:true}:{})},false),persisted.draft?'This replaces the current script and storyboard with a new draft. Your media is kept.':undefined)}><Sparkles size={16}/> {persisted.draft?'Regenerate Plan':'Generate Creative Plan'}</button>}
       </>}
       {locked?(onContinue&&<button type="button" className="plan-bar-continue primary" disabled={!online||!!busy} onClick={onContinue}>Continue to Visuals &amp; Animation <ArrowRight size={16}/></button>)
         :nextTab&&<button type="button" className="plan-bar-continue primary" onClick={()=>setTab(nextTab[0])}>Next: {nextTab[1]} <ArrowRight size={16}/></button>}
