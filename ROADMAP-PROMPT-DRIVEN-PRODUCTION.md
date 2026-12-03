@@ -93,7 +93,7 @@ Implementation starts from requested base `feature/comprehensive-creative-planni
 
 ## Animate Structured Actions in V3 — implementation pass
 
-Implemented after Visual Production work on the existing V3 sequence path. The requested review is after implementation; the current stopping point is the action-animation review gate. No merge to `main` is authorized.
+Implemented after Visual Production work on the existing V3 sequence path. The requested review is after implementation; the stopping point at the time was the action-animation review gate. No merge to `main` had yet been authorized at that checkpoint.
 
 - Reused `actionOccurrences` as the only timing evaluator for authored timing, sequence speed, cycle phase and event boundaries. Millisecond rounding remains in the evaluator; output-frame mapping is half-open and never lengthens authored intervals. Action speed changes state cadence only within the evaluator's occurrence, avoiding double application.
 - Final state holds are reserved inside each interval. States with no output frame at 24 or 30 fps produce warnings and block shot readiness. Output-rate changes persist, recompile timing, invalidate the matching shot fingerprints and revalidate readiness.
@@ -113,7 +113,11 @@ Creative Studio and Visuals & Animation are presented as two panes within one Cr
 
 This is a presentation integration on the existing V3 workflow. Persisted `Project.step` values, server gate behavior, sequence production, approval fingerprints, jobs, progress reporting and export remain unchanged. Existing projects resume in their prior plan or visual pane. Compose and export remain separate downstream stages; this does not cross the Visual Production or action-animation review gates.
 - Remaining acceptance is human review of action pose visibility, combined poses, attachment continuity and cross-shot motion. Live model inference/artwork, artistic acceptance and M1 measurement remain deferred. Automated fixtures cannot establish those qualities.
-- No Blender, skeletal rig, new animation engine or unrelated Animation & Effects work was introduced. No merge to `main` is authorized.
+- No Blender, skeletal rig, new animation engine or unrelated Animation & Effects work was introduced.
+
+## Main integration — 2026-12-04
+
+At the user's explicit request, PR [#31](https://github.com/jeromeongcz/Wanderer/pull/31) was merged to `main` with merge commit `199db77ab5dad4fdc11895a514cfd72c9586f17d`. This records repository integration only; Visual Production and action-animation human review, live inference/artwork quality, artistic acceptance and M1 performance measurement remain open. The implementation remains stopped at the action-animation review gate; no Animation & Effects work was started.
 
 
 ## Creative Studio structured-action extension — audit and architecture gate

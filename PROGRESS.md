@@ -229,3 +229,8 @@ The first two passes stabilize model installs, pre-approval timing, sequential f
 - Kept persisted four-step project values and server gate contracts intact for compatibility; Compose and Refine and Export & Publish remain separate stages. Existing projects retain their current pane when opened.
 - This workspace change does not waive or pass the Visual Production or action-animation review gates. No downstream production scope was added.
 - Verification for workspace integration: `npm test` passed (190 passed, 2 skipped); `npm run typecheck`, `npm run build`, and `git diff --check` passed. `WANDERER_BROWSER=/usr/bin/chromium npm run test:browser` passed the full browser workflow and all 13 sequence control checks, including mobile layouts. The first sandboxed attempts could not bind localhost; reruns with the test's required localhost access passed. The build still reports the existing large JavaScript chunk advisory.
+
+## Main integration — 2026-12-04
+
+- At the user's explicit request, merged PR [#31](https://github.com/jeromeongcz/Wanderer/pull/31) into `main` as merge commit `199db77ab5dad4fdc11895a514cfd72c9586f17d`.
+- This records code integration only. Visual Production and action-animation human review, live inference/artwork quality, artistic acceptance and M1 performance measurement remain open. The implementation stops at the action-animation review gate; Animation & Effects remains out of scope.
