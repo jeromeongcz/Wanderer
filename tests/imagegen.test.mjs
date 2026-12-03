@@ -83,6 +83,7 @@ test('status reports the connection and which of the two models are installed',a
   await f.post('/imagegen/settings',{url:'http://127.0.0.1:9'});
   const down=(await f.get('/imagegen/status')).body;
   assert.equal(down.connection.ok,false);assert.match(down.connection.error,/not reachable/);
+  assert.deepEqual(down.installed,{sdxl:null,animagine:null});
 });
 
 test('generates one image: real progress, a validated draft saved with its settings, no scene picture changed',async t=>{

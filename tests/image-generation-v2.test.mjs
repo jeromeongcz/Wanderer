@@ -21,7 +21,7 @@ import {forestPlan} from '../benchmarks/sequence-v3/plan.mjs';
 
 function image(w=32,h=32,n=1){const rgba=Buffer.alloc(w*h*4);for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=(y*w+x)*4;rgba[i]=n*20;rgba[i+1]=y%255;rgba[i+2]=x%255;rgba[i+3]=x>w*.25&&x<w*.75&&y>h*.1&&y<h*.9?255:0;}return encodePng({width:w,height:h,rgba});}
 const wait=async(fn)=>{for(let i=0;i<200;i++){const r=fn();if(r)return r;await new Promise(r=>setTimeout(r,5));}assert.fail('Timed out');};
-async function harness(t,{nodes=true,style='Photorealistic',quality='Draft',generation={},modify=()=>{}}={}){
+async function harness(t,{nodes=true,style='Photorealistic',quality='Draft',generation={},checkpoints=['sd_xl_base_1.0.safetensors','animagine-xl-3.1.safetensors'],modify=()=>{}}={}){
  const dir=await mkdtemp(join(tmpdir(),'wanderer-v2-')),media=join(dir,'media');await mkdir(media);
  const store=createStore(join(dir,'db.sqlite')),events=[],jobs=new Map(),submissions=[];
  const publish=()=>events.push(store.all('SELECT stage,state,done,total FROM jobs'));
@@ -30,7 +30,7 @@ async function harness(t,{nodes=true,style='Photorealistic',quality='Draft',gene
  const fetchImpl=async(url,opt={})=>{
   const u=new URL(url),path=u.pathname;let data={};
   if(path==='/system_stats')data={system:{comfyui_version:'mock-v2',ram_total:16e9,ram_free:4e9}};
-  else if(path==='/object_info/CheckpointLoaderSimple')data={CheckpointLoaderSimple:{input:{required:{ckpt_name:[['sd_xl_base_1.0.safetensors','animagine-xl-3.1.safetensors']]}}}};
+  else if(path==='/object_info/CheckpointLoaderSimple')data={CheckpointLoaderSimple:{input:{required:{ckpt_name:[checkpoints]}}}};
   else if(path.startsWith('/object_info/')){
    const node=path.split('/').at(-1),opts={ipadapter_file:[['ip-adapter-plus_sdxl_vit-h.safetensors']],clip_name:[['CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors']],control_net_name:[['openpose-sdxl.safetensors']]};
    if(!nodes)return Response.json({}, {status:404});data={[node]:{input:{required:opts}}};
@@ -60,6 +60,16 @@ async function harness(t,{nodes=true,style='Photorealistic',quality='Draft',gene
  const saved=creative.saveDraft(id,{version:1,draft});creative.approve(id,{version:saved.version,continue:true});
  return {id,dir,store,media,fetchImpl,creative,artwork,requirements,imagegen,sequences,lock,events,submissions,draft,fail:n=>{fail=n;},hold:value=>{hold=value;},job:id=>store.get('SELECT * FROM jobs WHERE id=?',id)};
 }
+
+test('V2 status preserves legacy null keys for absent built-in checkpoints',async t=>{
+ const checkpoints=['sd_xl_base_1.0.safetensors'];
+ const h=await harness(t,{checkpoints});
+ assert.deepEqual((await h.imagegen.status()).installed,{sdxl:checkpoints[0],animagine:null});
+ checkpoints.splice(0,1,'animagine-xl-3.1.safetensors');
+ assert.deepEqual((await h.imagegen.status()).installed,{sdxl:null,animagine:checkpoints[0]});
+ checkpoints.length=0;
+ assert.deepEqual((await h.imagegen.status()).installed,{sdxl:null,animagine:null});
+});
 
 test('V2 preferences migrate old styles without mutating legacy inputs and validate saved choices',()=>{
  const old={style:'Dark folklore',approved:['asset']},before=structuredClone(old);

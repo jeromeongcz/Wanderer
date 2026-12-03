@@ -87,12 +87,13 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
   }
   async function status(){
     const s=settings();
-    let connection,installed={},system=[],registry=[],diskFreeBytes=null;
+    // Keep legacy built-in keys present even when ComfyUI is down or a model is absent.
+    let connection,installed={sdxl:null,animagine:null},system=[],registry=[],diskFreeBytes=null;
     try{
       const c=client();
       const h=await c.health(),found=await c.checkpoints();
       connection={ok:true,version:h.version,ramFree:h.ramFree,ramTotal:h.ramTotal,device:h.device};
-      registry=decorateRegistry(found.registry);installed=Object.fromEntries(registry.filter(r=>r.compatible).map(r=>[r.id,r.filename]));
+      registry=decorateRegistry(found.registry);Object.assign(installed,Object.fromEntries(registry.filter(r=>r.compatible).map(r=>[r.id,r.filename])));
       const x=await c.extras().catch(()=>null),lists=await c.folderLists();
       const folders=Object.fromEntries(Object.entries(lists).map(([k,v])=>[k,v[0]]));
       if(folders.checkpoints){const disk=await statfs(folders.checkpoints).catch(()=>null);if(disk)diskFreeBytes=disk.bavail*disk.bsize;}

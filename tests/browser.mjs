@@ -89,6 +89,32 @@ try {
   await page.getByRole('heading',{name}).waitFor();
   assert.equal(await page.evaluate(async title=>(await (await fetch('/api/state')).json()).projects
     .find(project=>project.title===title)?.kind,name),'Folklore');
+  // V2 atmosphere and rendering style are independent; generation preferences persist without inference.
+  await page.getByLabel('Visual atmosphere',{exact:true}).fill('Dark folklore, warm lantern light');
+  const renderingStyle=page.locator('label').filter({hasText:'Rendering style'}).locator('select');
+  await renderingStyle.selectOption('Photorealistic');
+  assert.equal(await page.getByLabel('Visual atmosphere',{exact:true}).inputValue(),'Dark folklore, warm lantern light');
+  const imagePreferences=page.locator('details').filter({has:page.getByText('Image generation preferences',{exact:true})});
+  assert.equal(await imagePreferences.evaluate(el=>el.open),false);
+  await imagePreferences.locator('summary').click();
+  const seedManagement=imagePreferences.locator('label').filter({hasText:'Seed management'}).locator('select');
+  await seedManagement.selectOption('manual');
+  await imagePreferences.getByLabel('Manual seed',{exact:true}).fill('170031');
+  await imagePreferences.getByLabel('Maximum retries',{exact:true}).fill('0');
+  const [briefSaved]=await Promise.all([
+    page.waitForResponse(r=>r.url().endsWith('/creative/config')&&r.request().method()==='POST'),
+    page.getByRole('button',{name:'Save Plan',exact:true}).click(),
+  ]);
+  assert.equal(briefSaved.ok(),true);
+  await page.reload();
+  await renderingStyle.waitFor();
+  assert.equal(await renderingStyle.inputValue(),'Photorealistic');
+  assert.equal(await page.getByLabel('Visual atmosphere',{exact:true}).inputValue(),'Dark folklore, warm lantern light');
+  await imagePreferences.locator('summary').click();
+  assert.equal(await seedManagement.inputValue(),'manual');
+  assert.equal(await imagePreferences.getByLabel('Manual seed',{exact:true}).inputValue(),'170031');
+  assert.equal(await imagePreferences.getByLabel('Maximum retries',{exact:true}).inputValue(),'0');
+  assert.equal(providerRequests,0,'V2 preferences must not invoke a provider');
   await page.getByLabel('Story idea').fill('A watcher stands beside the lantern.');
   await page.getByRole('button',{name:'Save notes'}).click();
   await page.getByText('Project saved.').waitFor();
@@ -98,7 +124,8 @@ try {
   await page.evaluate(async scene=>{
     const id=location.hash.slice(9),h={'content-type':'application/json','x-wanderer':'1'};
     const call=async(path,body)=>{const r=await fetch('/api/projects/'+id+path,{method:'POST',headers:h,body:JSON.stringify(body)});if(!r.ok)throw new Error(await r.text());return r.json();};
-    const d=await call('/creative/draft',{version:0,draft:{title:'Pre-approved',logline:'L',storyArc:'A',characters:[],
+    const state=await (await fetch('/api/state')).json();
+    const d=await call('/creative/draft',{version:state.creative[id].version,draft:{title:'Pre-approved',logline:'L',storyArc:'A',characters:[],
       environments:[{name:'Forest',description:'An old forest.'}],scenes:[{title:scene,seconds:30,beat:'b',narration:'n',dialogue:[],characters:[],
         environment:'Forest',shot:'s',art:'a',motion:'m',transition:'Cut',audio:'x',sourceIds:[]}]}});
     await call('/creative/approve',{version:d.version});
@@ -278,7 +305,7 @@ try {
   await page.getByRole('button',{name:'Episodes',exact:true}).click();
   await page.getByRole('button',{name:'Create an Original series project'}).waitFor();
   assert.deepEqual(crashes,[]);
-  console.log(`Browser checks passed: content gallery selection and mobile header, four steps, persisted ${sample?'MP4 playback/seek':'image preview'}, notifications, queue, theme, simulated AI route and active job, edited/approved storyboard, local raster and asset approval, playable motion preview, local soundtrack and effects, non-destructive timeline history, native queue controls, Series Bible, mobile layout`);
+  console.log(`Browser checks passed: content gallery selection and mobile header, four steps, persisted ${sample?'MP4 playback/seek':'image preview'}, V2 independent atmosphere/rendering style and persisted image preferences without inference, notifications, queue, theme, simulated AI route and active job, edited/approved storyboard, local raster and asset approval, playable motion preview, local soundtrack and effects, non-destructive timeline history, native queue controls, Series Bible, mobile layout`);
 }finally{
   await browser?.close();
   await server.close();
