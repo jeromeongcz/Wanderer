@@ -1,3 +1,4 @@
+import { ComputeConfirmDialog } from './ai-confirm.tsx';
 import { Images, Layers } from 'lucide-react';
 import {useState} from 'react';
 import { newSequence, plannedFrames, trimSequence, sequenceKinds, sequenceMethods } from '../shared/sequences.ts';
@@ -18,6 +19,7 @@ function PoseList({poses,change}:{poses:string[];change:(poses:string[])=>void})
 
 export function SequencePlan({seconds,items,subjects,change,quality}:{quality:string;seconds:number;items:Sequence[];subjects:{id:string;name:string}[];change:(items:Sequence[])=>void}){
   const [selected,setSelected]=useState('');
+  const [removing,setRemoving]=useState('');
   const patch=(id:string,p:Partial<Sequence>)=>change(items.map(s=>s.id===id?{...s,...p}:s));
   const images=(n:number)=>`${n} image${n===1?'':'s'}`;
   const total=items.reduce((sum,s)=>sum+plannedFrames(s,quality).count,0);
@@ -52,7 +54,9 @@ export function SequencePlan({seconds,items,subjects,change,quality}:{quality:st
       </div>
       <button type="button" disabled={items.length>=32||s.end<=s.start} onClick={()=>{const a=(s.start+s.end)/2;change(items.flatMap(x=>x===s?[trimSequence(s,s.start,a),{...trimSequence(s,a,s.end),id:crypto.randomUUID()}]:[x]));}}>Split timing</button>
       <button type="button" disabled={items.length>=32||!s.track.trim()} onClick={()=>change([...items,{...s,id:crypto.randomUUID(),track:(s.track.slice(0,49)+'-'+crypto.randomUUID().slice(0,8))}])}>Duplicate on another track</button>
-      <button type="button" onClick={()=>{if(window.confirm('Remove this sequence from the plan?'))change(items.filter(x=>x!==s));}}>Remove sequence</button>
+      <button type="button" onClick={()=>setRemoving(s.id)}>Remove sequence</button>
+      {removing===s.id&&<ComputeConfirmDialog title="Remove this sequence from the plan?" confirm="Remove sequence" lines={[`“${s.name||'Untitled sequence'}” is removed from this shot.`,'Images already generated are kept. Undo draft edit brings the sequence back until you save.']}
+        onCancel={()=>setRemoving('')} onConfirm={()=>{setRemoving('');change(items.filter(x=>x.id!==s.id));}}/>}
     </details>;})}
     <button type="button" disabled={items.length>=32} onClick={()=>change([...items,newSequence(seconds)])}>Add sequence</button>
   </details>;

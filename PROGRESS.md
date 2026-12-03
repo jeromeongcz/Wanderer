@@ -162,3 +162,11 @@ The first two passes stabilize model installs, pre-approval timing, sequential f
 - Stabilization Phases 1–4: surfaced independently authored speech mismatches without changing old cues, required fresh prompt inspection for targeted correction, respected compatible saved checkpoint defaults with clear automatic fallback diagnostics, and rejected stale historical or wrong-role identity references while preserving their artwork. Shared identities display their owner's reference. See the stabilization roadmap for the separate implementation and live acceptance gates.
 
 - Sequence Production now owns its scene/shot/sequence selection instead of showing the unrelated legacy scene strip. Use the scoped Generate button, approve any required references in the automatically opened review panel, then run Generate again without losing selection. The image budget is checked before starting reference work; existing artwork stays intact. Browser regressions exercise scoped jobs, reference review, and budget guidance without live ComfyUI inference.
+
+### Sequence Production and local stabilization
+
+- Added a shared Scene Assets gallery to Visuals and Animation. Scene, shot, sequence, source model and approval filters apply to saved artwork. Existing approvals are preserved until a different prepared version is approved.
+- Added scoped missing-reference generation and separate artwork/reference counts. Local generation requires confirmation with estimated time and zero LLM-token cost. Generated frames and saved versions now have a touch-friendly gallery, full-size previews and optional advanced controls.
+- Recovered artwork requirements from older sequence plans without modifying the saved creative plan. Added optional macOS Vision cutout refinement, explicitly selected macOS voices, and isolated unreadable export jobs from healthy queue entries.
+- Improved local image model selection and phone layouts. Live artistic consistency and the full cinematic acceptance run remain open; see the stabilization roadmap.
+- Made the Jobs and Notifications dropdowns more compact, with diagnostics available on demand and job actions still visible.

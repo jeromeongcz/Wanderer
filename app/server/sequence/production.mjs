@@ -3,7 +3,7 @@ import {migrateVisualConfig,effectiveGenerationQuality} from '../../shared/image
 import {localLanguageRoute} from '../audio/multilingual.mjs';
 import {describeConsistency,detectLandmarks,trackPoints} from './landmarks.mjs';
 import {wantsSequences} from '../../shared/sequences.ts';
-import {audioKey,buildAudio,bindMouth,mixTracks,localVoices} from './audio.mjs';
+import {audioKey,buildAudio,bindMouth,mixTracks,localVoices,narrationVoiceKey,voiceOptions,englishVoiceEngine} from './audio.mjs';
 import {compileShots} from './assemble.mjs';
 import {createHash,randomUUID} from 'node:crypto';
 import {readFile,writeFile,rename,rm} from 'node:fs/promises';
@@ -11,6 +11,7 @@ import {join} from 'node:path';
 import {describeFrame,compositeMask} from './prepare.mjs';
 import {CreativeError} from '../creative/providers.mjs';
 import {generationScope,planAssets} from './assets.mjs';
+import {recoverArtwork} from './artwork-recovery.mjs';
 
 const err=(code,text)=>new CreativeError(code,text);
 export const isSequencePlan=draft=>!!draft?.scenes?.some(s=>s.production?.shots?.some(q=>q.sequences?.length));
@@ -93,8 +94,9 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
   function load(id,{candidateId}={}){
     const project=get('SELECT id,format FROM projects WHERE id=?',id);
     if(!project)throw err(404,'Project not found.');
-    const {draft,approved,config}=creative.read(id);
-    if(!approved||!wantsSequences(config.details?.fields)||!isSequencePlan(draft))throw err(409,'Approve a Creative Studio plan with shot sequences first.');
+    const {draft:savedDraft,approved,config}=creative.read(id);
+    if(!approved||!wantsSequences(config.details?.fields)||!isSequencePlan(savedDraft))throw err(409,'Approve a Creative Studio plan with shot sequences first.');
+    const {draft,recovered}=recoverArtwork(savedDraft);
     const budgetText=config.details?.fields['Asset generation budget'];
     const budget=budgetText?.trim()?Number(budgetText):Infinity;
     const stored=all('SELECT * FROM sequence_frames WHERE project_id=?',id);
@@ -136,7 +138,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
         return parent&&prior.fingerprint===hash([seq,parent])?[[seq.id,attachment]]:[];
       });
     }));
-    const loaded={candidateCounts,project,draft,plan,shots,byKey,bindings,budget,byVersion,config,adjustments,attachments};
+    const loaded={candidateCounts,project,draft,recovered,plan,shots,byKey,bindings,budget,byVersion,config,adjustments,attachments};
     const saved=all('SELECT * FROM sequence_landmarks WHERE project_id=?',id);
     loaded.landmarks=new Map(saved.map(row=>{
       const frames=currentFrames(loaded,row.sequence_id);
@@ -218,16 +220,20 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       const peers=characters.filter(x=>x.id!==s.id&&x.subjectId===s.subjectId).map(x=>landmarks.get(x.id)?.frames).filter(Boolean);
       return [[s.id,{autoMouth:row.autoMouth,stale:!row.frames,...(row.frames?describeConsistency(row.frames,peers):{})}]];
     }));
-    const language=loaded.config.language,engine=language==='English'?'Flite':localLanguageRoute(language)?.engine??null;
+    const language=loaded.config.language,engine=localLanguageRoute(language)?.engine??null;
     const audio=audioRows(id,loaded,{}).map(({seq,shot,saved,voice,key})=>({
-      id:seq.id,title:seq.name,shotId:shot.id,hasAudio:!!saved,kind:seq.kind,voice,language,engine,
+      id:seq.id,title:seq.name,shotId:shot.id,hasAudio:!!saved,kind:seq.kind,voice,language,engine:language==='English'?englishVoiceEngine(voice):engine,
       assetId:saved?.asset_id??null,versions:audioHistory(id,seq.id,key),
     }));
     const approvals=approvalStatus(id);
     const missing=plan.assets.filter(x=>!bindings.has(x.fingerprint)&&!byKey.has(x.fingerprint)).length;
     const measured=[...byKey.values()].flatMap(x=>x.slice(0,1)).map(x=>x.seconds).filter(n=>Number.isFinite(n)&&n>1);
     const useMs=measured.length>=3,mean=useMs?measured.reduce((a,b)=>a+b,0)/measured.length:180;
-    return {...plan,referenceCandidates:imagegen.results().filter(r=>r.project_id===id&&r.requirement_id),references:imagegen.requirements?.list().filter(r=>r.project_id===id)??[],summary:{...plan.summary,missing,estimatedSeconds:missing*mean,estimate:useMs?'recent mean for this project':'planning fallback'},shots,audio,approvals,landmarks:landmarkReport,attachments:Object.fromEntries(attachments),adjustments:Object.fromEntries(adjustments),budget:Number.isFinite(budget)?budget:null,assets:plan.assets.map(x=>({...x,candidateCount:loaded.candidateCounts.get(x.fingerprint)??0,candidates:(byKey.get(x.fingerprint)??[]).map(c=>({...c,prepared:byVersion.get(x.fingerprint+':'+c.id)??null})),binding:bindings.get(x.fingerprint)??null}))};
+    const references=imagegen.requirements?.list().filter(r=>r.project_id===id)??[];
+    const referenceCandidates=imagegen.results().filter(r=>r.project_id===id&&r.requirement_id);
+    const referenceNeeds=requiredReferences(id,loaded,plan.assets.filter(x=>!bindings.has(x.fingerprint)&&!byKey.has(x.fingerprint)),references,referenceCandidates);
+    const missingReferences=imagegen.requirements?requiredReferences(id,loaded,plan.assets,references,referenceCandidates,true):[];
+    return {...plan,missingReferences,voiceOptions:language==='English'?voiceOptions():[],recoveredShots:loaded.recovered,referenceCandidates,references,referenceNeeds,summary:{...plan.summary,missing,estimatedSeconds:missing*mean,estimate:useMs?'recent mean for this project':'planning fallback'},shots,audio,approvals,landmarks:landmarkReport,attachments:Object.fromEntries(attachments),adjustments:Object.fromEntries(adjustments),budget:Number.isFinite(budget)?budget:null,assets:plan.assets.map(x=>({...x,candidateCount:loaded.candidateCounts.get(x.fingerprint)??0,candidates:(byKey.get(x.fingerprint)??[]).map(c=>({...c,prepared:byVersion.get(x.fingerprint+':'+c.id)??null})),binding:bindings.get(x.fingerprint)??null}))};
   }
   function candidateHistory(id,fingerprint,before){
     const {plan,byVersion}=load(id);
@@ -251,6 +257,39 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     return scene;
   }
   const requirementKind=role=>['character','expression','face','mouth'].includes(role)?'character':role==='object'?'object':'background';
+  function requiredReferences(id,loaded,frames,references,candidates,missingOnly=false){
+    const prefs=migrateVisualConfig(loaded.config).generation, rows=new Map(references.map(r=>[r.key,r])), owners=new Map(references.map(r=>[r.id,r]));
+    const result=new Map(),existing=new Map();
+    for(const frame of frames){
+      if(!frame.subjectName)continue;
+      const kind=requirementKind(frame.role),key=kind+':'+frame.subjectName.trim().toLowerCase(),row=rows.get(key);
+      if(kind==='character'?!prefs.characterConsistency:kind==='background'?!prefs.environmentConsistency:!row?.required)continue;
+      const owner=owners.get(row?.identity_source)??row;
+      // A single approved identity image linked directly from Creative Studio already satisfies the gate.
+      if(frame.identityRefs?.length===1){
+        const ref=frame.identityRefs[0],entry=get('SELECT l.role,a.mime,a.bytes FROM library_entries l JOIN assets a ON a.id=l.asset_id WHERE l.id=? AND l.approved IS NOT NULL',ref);
+        const roles={character:['Character','Reference sheet','Expression sheet','Action sheet','Other'],background:['Background','Reference sheet','Other'],object:['Object','Reference sheet','Other']};
+        if(entry&&roles[kind].includes(entry.role)&&['image/png','image/jpeg','image/webp'].includes(entry.mime)&&entry.bytes<=16*1024*1024&&!imagegen.requirements?.staleLibrary(id,ref))continue;
+      }
+      if(imagegen.requirements?.referenceFor(id,kind,frame.subjectName))continue;
+      // An explicit missing-only run never replaces existing work, even if a draft
+      // failed review or an approval belongs to an older identity revision.
+      if(missingOnly&&owner){
+        if(!existing.has(owner.id))existing.set(owner.id,!!(owner.chosen_asset_id||get("SELECT id FROM imagegen_results WHERE requirement_id=? AND state!='discarded' LIMIT 1",owner.id)));
+        if(existing.get(owner.id))continue;
+      }
+      const ownerKey=owner?.key??key;
+      let need=result.get(ownerKey);
+      if(!need){
+        const matching=owner&&candidates.some(x=>x.requirement_id===owner.id&&!x.meta.inspection?.blocking?.length
+          &&(x.meta.identityRevision?x.meta.identityRevision===owner.identityRevision:!owner.referenceStale));
+        need={key:ownerKey,id:owner?.id??null,name:owner?.name??frame.subjectName,kind,stage:matching?'review':owner?.referenceStale?'outdated':'missing',frames:[]};
+        result.set(ownerKey,need);
+      }
+      need.frames.push(frame.fingerprint);
+    }
+    return [...result.values()];
+  }
   function checkGenerationScope({shots},{sceneId,shotId,sequenceId,frame}){
     if(frame!==undefined&&(!sequenceId||!Number.isSafeInteger(frame)||frame<0))throw err(400,'Select one sequence and a valid frame.');
     if(sceneId&&!shots.some(q=>q.sceneId===sceneId)||shotId&&!shots.some(q=>q.id===shotId)||sequenceId&&!shots.some(q=>q.sequences.some(s=>s.id===sequenceId)))throw err(404,'Production scope not found.');
@@ -264,25 +303,30 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     if(!imagegen.requirements)throw err(501,'Reference requirements are unavailable.');
     checkGenerationScope(loaded,body);
     const {sceneId,shotId,sequenceId,frame}=body;
-    const scoped=generationScope(loaded.plan,{sceneId,shotId,sequenceId,frame})
-      .filter(a=>!loaded.byKey.has(a.fingerprint)&&!loaded.bindings.has(a.fingerprint));
-    if(!scoped.length)return {message:'No missing artwork in this selection. Prepare or review the existing candidates.'};
-    checkGenerationBudget(loaded,scoped.length);
-    const keys=new Set(scoped.filter(a=>a.subjectName).map(a=>requirementKind(a.role)+':'+a.subjectName.trim().toLowerCase()));
+    const scoped=generationScope(loaded.plan,{sceneId,shotId,sequenceId,frame,missingOnly:body.referencesOnly!==true})
+      .filter(a=>body.referencesOnly===true||!loaded.byKey.has(a.fingerprint)&&!loaded.bindings.has(a.fingerprint));
+    if(!scoped.length)return {message:body.referencesOnly===true?'No missing references in this selection. Existing drafts and approved references were kept.':'No missing artwork in this selection. Prepare or review the existing candidates.'};
+    if(body.reviewFirst!==true&&body.referencesOnly!==true)checkGenerationBudget(loaded,scoped.length);
     imagegen.requirements.sync(id);
-    const refs=imagegen.requirements.list().filter(r=>r.project_id===id&&r.required&&keys.has(r.key));
+    const refs=imagegen.requirements.list().filter(r=>r.project_id===id);
+    const candidates=imagegen.results().filter(x=>x.project_id===id&&x.requirement_id);
+    if(body.referencesOnly===true){
+      const referenceIds=requiredReferences(id,loaded,scoped,refs,candidates,true).flatMap(r=>r.id?[r.id]:[]);
+      if(!referenceIds.length)return {referenceIds:[],message:'No missing references in this selection. Existing drafts and approved references were kept.'};
+      const job=await imagegen.batch(id,{scope:'selected',requirementIds:referenceIds,confirm:body.confirm===true});
+      return {...job,references:true,referenceIds,message:'Missing references are being generated. Existing drafts and approved references were kept.'};
+    }
+    const missing=requiredReferences(id,loaded,scoped,refs,candidates);
     const prefs=migrateVisualConfig(loaded.config).generation;
-    const enabled=r=>r.kind==='character'?prefs.characterConsistency:r.kind==='background'?prefs.environmentConsistency:true;
-    const missing=refs.filter(r=>enabled(r)&&!imagegen.requirements.referenceFor(id,r.kind,r.name));
     if(missing.length){
-      const ready=missing.filter(r=>!imagegen.results().some(x=>{const owner=r.identity_source?imagegen.requirements.one(r.identity_source):r;return x.requirement_id===owner.id&&(x.meta.identityRevision?x.meta.identityRevision===owner.identityRevision:!owner.referenceStale);}));
-      const referenceIds=[...new Set(missing.map(r=>r.identity_source??r.id))];
-      if(prefs.referenceGeneration==='manual'||!ready.length)return {awaitingApproval:true,references:missing.map(r=>r.id),referenceIds,
-        message:ready.length?'Generate or choose the required references below, then approve them before generating artwork.':'Approve the required references below, then generate artwork for this selection.'};
-      const targets=[...new Set(ready.map(r=>r.identity_source??r.id))];
-      const job=await imagegen.batch(id,{scope:'selected',requirementIds:targets,confirm:body.confirm===true});
+      const referenceIds=missing.flatMap(r=>r.id?[r.id]:[]);
+      const ready=missing.flatMap(r=>r.id&&r.stage!=='review'?[r.id]:[]);
+      if(body.reviewFirst===true||prefs.referenceGeneration==='manual'||!ready.length)return {awaitingApproval:true,references:referenceIds,referenceIds,
+        message:missing.some(r=>r.stage!=='review')?'Create or choose the required references below, then approve them before generating artwork.':'Approve the required references below, then generate artwork for this selection.'};
+      const job=await imagegen.batch(id,{scope:'selected',requirementIds:ready,confirm:body.confirm===true});
       return {...job,references:true,referenceIds,message:'Reference candidates are being generated. Approve them below, then generate artwork for this selection.'};
     }
+    if(body.reviewFirst===true)return {referenceIds:[],message:'Your required references are ready. Use Generate artwork to start.'};
     return generate(id,body);
   }
   async function generate(id,body,inspectOnly=false){
@@ -291,6 +335,9 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     const {sceneId,shotId,sequenceId,frame,confirm}=body??{};
     checkGenerationScope(loaded,body??{});
     const redo=body?.replace===true||inspectOnly;
+    // A frame can have its own model; it wins over the run's choice.
+    const own=body?.models??{};
+    if(typeof own!=='object'||Array.isArray(own)||Object.keys(own).length>300||Object.values(own).some(v=>v!=='sdxl'&&v!=='animagine'))throw err(400,'Choose Stable Diffusion XL or Animagine XL for each frame.');
     let pose=null;
     if(body?.poseAssetId){
       if(frame===undefined)throw err(400,'Pose guidance applies to a single character frame.');
@@ -300,9 +347,11 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       if(typeof strength!=='number'||!Number.isFinite(strength)||strength<.1||strength>1)throw err(400,'Use pose strength from 0.1 to 1.');
       pose={asset:guide.id,mime:guide.mime,detect:body.poseDetect===true,strength};
     }
-    if(redo&&!inspectOnly&&(frame===undefined||!confirm))throw err(409,'Confirm an explicit frame replacement.');
+    if(redo&&!inspectOnly&&!confirm)throw err(409,'Confirm before making new versions.');
     const selectable=generationScope(plan,{sceneId,shotId,sequenceId,frame,missingOnly:!redo});
-    const rows=selectable.filter(x=>redo||(!byKey.has(x.fingerprint)&&!bindings.has(x.fingerprint)));
+    const has=x=>byKey.has(x.fingerprint)||bindings.has(x.fingerprint);
+    const rows=selectable.filter(x=>inspectOnly||redo&&frame!==undefined||(redo?has(x):!has(x)));
+    if(redo&&!rows.length)throw err(409,'No frames with an image match this selection.');
     if(!redo)checkGenerationBudget(loaded,rows.length);
     const queuedKeys=new Set(rows.map(x=>x.fingerprint));
     const generationRows=rows.map(x=>{
@@ -316,7 +365,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       const history=byKey.get(x.fingerprint)?.[0]?.meta;
       const provisional=!previous?.approved&&previousKey
         ?byKey.get(previousKey)?.find(c=>c.meta.inspection&&c.meta.checkpoint):null;
-      return {...x,pose,previous:previous?.approved?previous.original_id:provisional?.id??null,
+      return {...x,pose,choice:Object.hasOwn(own,x.fingerprint)?own[x.fingerprint]:undefined,previous:previous?.approved?previous.original_id:provisional?.id??null,
         dependency:previousKey!==x.fingerprint&&queuedKeys.has(previousKey)?previousKey:null,seed:history?.seed,checkpoint:body?.checkpoint??null,sceneId:link.scene_id,name:seq.name+' · frame '+(chosen.frame+1)};
     });
     return inspectOnly?{items:await imagegen.inspectSequences(project,generationRows,body??{})}:imagegen.generateSequences(project,generationRows,{...body,confirm:confirm===true});
@@ -423,19 +472,20 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
   function audioRows(id,loaded,scope){
     const {shots,config}=loaded;
     return shots.filter(q=>(!scope.sceneId||q.sceneId===scope.sceneId)&&(!scope.shotId||q.id===scope.shotId)).flatMap(q=>q.sequences.filter(s=>s.method==='audio'&&(!scope.sequenceId||s.id===scope.sequenceId)).map(seq=>{
-      const voice=seq.kind==='dialogue'?(get('SELECT voice FROM sequence_voices WHERE project_id=? AND identity=?',id,seq.subjectId)?.voice??localVoices[0]):localVoices[0];
+      const identity=seq.kind==='narration'?narrationVoiceKey:seq.kind==='dialogue'?seq.subjectId:null;
+      const voice=identity?(get('SELECT voice FROM sequence_voices WHERE project_id=? AND identity=?',id,identity)?.voice??localVoices[0]):localVoices[0];
       const key=audioKey(seq,config.language,voice);
       const saved=get('SELECT * FROM sequence_audio WHERE project_id=? AND sequence_id=? AND key=?',id,seq.id,key);
-      return {seq,shot:q,key,saved,voice};
+      return {seq,shot:q,key,saved,voice,identity};
     }));
   }
   function setVoice(id,body){
     const loaded=load(id);
-    if(typeof body?.sequenceId!=='string'||!body.sequenceId)throw err(400,'Select a dialogue sequence.');
-    const item=audioRows(id,loaded,{sequenceId:body.sequenceId}).find(x=>x.seq.kind==='dialogue'&&x.seq.subjectId);
-    if(loaded.config.language!=='English'||!item||!localVoices.includes(body.voice))throw err(400,'Choose a supported local voice for one character dialogue sequence.');
+    if(typeof body?.sequenceId!=='string'||!body.sequenceId)throw err(400,'Select a narration or dialogue sequence.');
+    const item=audioRows(id,loaded,{sequenceId:body.sequenceId}).find(x=>x.identity);
+    if(loaded.config.language!=='English'||!item||!voiceOptions().some(v=>v.id===body.voice))throw err(400,'Choose a supported and available local voice.');
     if(lock.holder())throw err(409,'Wait for the active media job to finish before changing the voice.');
-    run('INSERT INTO sequence_voices VALUES (?,?,?) ON CONFLICT(project_id,identity) DO UPDATE SET voice=excluded.voice',id,item.seq.subjectId,body.voice);
+    run('INSERT INTO sequence_voices VALUES (?,?,?) ON CONFLICT(project_id,identity) DO UPDATE SET voice=excluded.voice',id,item.identity,body.voice);
     invalidate(id);publish();return {voice:body.voice};
   }
   function audioHistory(id,sequenceId,key){
@@ -509,7 +559,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
               tx(()=>{
                 if(result.bytes)run('INSERT INTO assets VALUES (?,?,?,?,?,?)',assetId,sceneId,seq.name+'.wav','audio/wav',result.bytes.length,Date.now());
                 storeAudio(id,seq.id,key,assetId,result.duration,JSON.stringify({
-                  source:source?'imported recording':'local synthesis',transcript:transcript?.trim()??null,phones:result.phones??[],visemes:result.visemes??[],captions:result.captions??[],
+                  source:source?'imported recording':result.engine??'local synthesis',transcript:transcript?.trim()??null,phones:result.phones??[],visemes:result.visemes??[],captions:result.captions??[],
                 }));
               });
             }catch(e){if(result.bytes)await rm(join(media,assetId),{force:true});throw e;}

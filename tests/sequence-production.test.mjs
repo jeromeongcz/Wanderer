@@ -8,7 +8,7 @@ import {configDefault} from '../app/server/creative/schema.mjs';
 async function project(f,modify=()=>{}){
   const {body:{id}}=await f.post('/projects',{title:'Forest',kind:'Folklore',format:'16:9',premise:'A lantern in the forest.'});
   const base='/projects/'+id;
-  const cfg={...configDefault,duration:8,quality:'Draft',generation:{characterConsistency:false,environmentConsistency:false},details:{research:'disabled',fields:{'Production plan format':'Sequences'}}};
+  const cfg={...configDefault,duration:8,quality:'Draft',renderingStyle:'Anime',generation:{characterConsistency:false,environmentConsistency:false},details:{research:'disabled',fields:{'Production plan format':'Sequences'}}};
   assert.equal((await f.post(base+'/creative/config',{version:0,config:cfg})).status,200);
   const draft=forestPlan();
   for(const q of draft.scenes[0].production.shots)q.sequences=q.sequences.filter(s=>['background','character','camera','narration','environment'].includes(s.kind));
@@ -64,6 +64,27 @@ test('approved sequence uses existing local image jobs; target exactly one frame
   assert.equal(repeat.status,202);
   await until(async()=>(await job(f,repeat.body.id))?.state==='completed');
   assert.equal((await f.get(base+'/sequences')).body.assets.find(a=>a.fingerprint===after.fingerprint).candidates[0].meta.seed,versions[0].meta.seed);
+  // the image model can be chosen for a run instead of the Settings default for characters
+  assert.equal((await f.post(base+'/sequences',{...request,replace:true,confirm:true,model:'flux'})).status,400);
+  const chosen=await f.post(base+'/sequences',{...request,replace:true,confirm:true,model:'sdxl'});
+  assert.equal(chosen.status,202,JSON.stringify(chosen.body));
+  await until(async()=>(await job(f,chosen.body.id))?.state==='completed');
+  const models=(await f.get(base+'/sequences')).body.assets.find(a=>a.fingerprint===after.fingerprint).candidates.map(c=>c.model);
+  assert.equal(models.filter(m=>m==='sdxl').length,1);assert.equal(models.filter(m=>m==='animagine').length,3);
+  // a frame's own model wins over the run's choice, and anything else is refused
+  assert.equal((await f.post(base+'/sequences',{...request,replace:true,confirm:true,models:{[after.fingerprint]:'flux'}})).status,400);
+  const mine=await f.post(base+'/sequences',{...request,replace:true,confirm:true,model:'animagine',models:{[after.fingerprint]:'sdxl'}});
+  assert.equal(mine.status,202,JSON.stringify(mine.body));
+  await until(async()=>(await job(f,mine.body.id))?.state==='completed');
+  const later=(await f.get(base+'/sequences')).body.assets.find(a=>a.fingerprint===after.fingerprint).candidates.map(c=>c.model);
+  assert.equal(later.filter(m=>m==='sdxl').length,2);
+  // regenerating a whole selection remakes only the frames that already have an image, and always needs confirmation
+  assert.equal((await f.post(base+'/sequences',{shotId:q.id,replace:true})).status,409);
+  const before=mock.state.submissions;
+  const all=await f.post(base+'/sequences',{shotId:q.id,replace:true,confirm:true});
+  assert.equal(all.status,202,JSON.stringify(all.body));
+  await until(async()=>(await job(f,all.body.id))?.state==='completed');
+  assert.equal(mock.state.submissions,before+1);
 });
 
 test('importing a prepared PNG creates a review candidate without invoking ComfyUI or touching the legacy scene picture',async t=>{

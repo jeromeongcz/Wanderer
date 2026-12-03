@@ -1,4 +1,5 @@
 import {localLanguageRoute,synthesizeLanguage} from '../audio/multilingual.mjs';
+import {installedMacVoices,runMacSpeech} from '../audio/macos-voice.mjs';
 import {phoneticTiming} from '../audio/phonetic.mjs';
 import {createHash} from 'node:crypto';
 import {captionCues,synthAmbience,runSpeech} from '../audio/engine.mjs';
@@ -8,6 +9,9 @@ import {CreativeError} from '../creative/providers.mjs';
 const err=(status,message)=>new CreativeError(status,message);
 const speechKinds=new Set(['narration','dialogue']);
 export const localVoices=['cmu_us_slt','cmu_us_kal','cmu_us_awb','cmu_us_rms'];
+export const narrationVoiceKey='@narrator';
+export const voiceOptions=()=>[...localVoices.map(id=>({id,label:'Flite '+id.slice(7).toUpperCase()+' (must be installed)'})),...installedMacVoices()];
+export const englishVoiceEngine=id=>id.startsWith('mac:')?'macOS system voice':'Flite';
 export const audioKey=(seq,language,voice=localVoices[0])=>createHash('sha256').update(JSON.stringify(['seq-audio-v1',
   seq.kind,seq.subjectId,seq.description,seq.action,seq.end-seq.start,language,...(voice===localVoices[0]?[]:[voice])])).digest('hex');
 export async function buildAudio(seq,language,{input=null,mime=null,analyse=false,transcript=null,voice=localVoices[0],route=localLanguageRoute(language),signal}={}){
@@ -25,8 +29,8 @@ export async function buildAudio(seq,language,{input=null,mime=null,analyse=fals
       data.visemes=await phoneticTiming(input,mime,duration,signal);
     }
   }else if(spoken){
-    data=language==='English'?await runSpeech(line,signal,voice):await synthesizeLanguage(line,language,route,signal);
-    if(language!=='English')data.captions=captionCues(line,data.duration,[]);
+    data=language==='English'?(voice.startsWith('mac:')?await runMacSpeech(line,voice,signal):await runSpeech(line,signal,voice)):await synthesizeLanguage(line,language,route,signal);
+    if(language!=='English'||data.engine==='macOS system voice')data.captions=captionCues(line,data.duration,[]);
     if(data.duration>seconds+1/24)throw err(422,'Speech for '+seq.name+' exceeds its planned timing. Shorten the line or extend the sequence.');
   }else if(seq.kind==='ambience'&&/wind|forest|air|ambient/i.test(line)){
     if(seconds>120)throw err(409,'Limit local ambience to 120 seconds per sequence.');

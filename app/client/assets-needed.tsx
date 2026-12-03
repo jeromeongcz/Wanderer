@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Check, Eraser, ImageIcon, Mountain, Package, Plus, RefreshCw, Trash2, User, X } from 'lucide-react';
 import { request } from './api.ts';
-import { ComputeConfirmDialog } from './ai-confirm.tsx';
+import { ComputeConfirmDialog, localImageEstimate, localImageUsage, localImageWork } from './ai-confirm.tsx';
 import { ImageViewer } from './image-viewer.tsx';
 import { oneOf, useRemembered } from './remember.ts';
 import { Elapsed, Progress } from './progress.tsx';
@@ -40,13 +40,11 @@ export function AssetsNeededPanel({projectId,scenes,scene,settings,requirements,
     try{await fn();}catch(e){setError(e instanceof Error?e.message:'Something went wrong.');}
     finally{setBusy('');refresh();}
   };
-  // Plan first so the user sees the image count and time; more than three images needs an explicit confirmation.
+  // Plan first so the user sees the image count and time; every generation needs an explicit confirmation.
   const generate=(raw:Record<string,unknown>)=>run('Planning',async()=>{
     const body={...raw,transparent};
     const plan=await request<BatchPlan>(`/projects/${projectId}/imagegen/plan`,body);
-    if(plan.images>3){setConfirm({plan,body});return;}
-    await request(`/projects/${projectId}/imagegen/batch`,{...body,confirm:true});
-    setFeedback(`Generating ${plan.images} image${plan.images===1?'':'s'} locally. Progress is shown here and in Jobs.`);
+    setConfirm({plan,body});
   });
   const sceneBody={scope:'scene',sceneId:scene.id,count};
   return <div className="form assets-needed">
@@ -85,12 +83,12 @@ export function AssetsNeededPanel({projectId,scenes,scene,settings,requirements,
         {rows.length?rows.map(r=><AssetCard key={r.id} picked={picked.includes(r.id)} toggle={()=>toggle(r.id)} r={r} scenes={scenes} settings={settings} images={imagesOf(r)} pool={pool} library={library} busy={!!busy||!!active} count={count} run={run} generate={generate} setFeedback={setFeedback} setBig={setBig}/>)
           :<div className="asset-col-empty"><KindIcon size={22}/><small>No {kindNames[kind].toLowerCase()} in the list.</small></div>}</section>;
     })}</div>}
-    {confirm&&<ComputeConfirmDialog title={`Generate ${confirm.plan.images} images?`}
+    {confirm&&<ComputeConfirmDialog title={`Generate ${confirm.plan.images} ${confirm.plan.images===1?'image':'images'}?`}
       lines={[`${confirm.plan.assets.length} assets, ${confirm.plan.images} images, one at a time on this Mac.`,
-        confirm.plan.estimateSeconds?`About ${mins(confirm.plan.estimateSeconds)} in total (from images already measured here).`:'The time is unknown until the first image finishes. Expect several minutes per image.',
+        localImageEstimate(confirm.plan.images,confirm.plan.estimateSeconds),
         Object.entries(confirm.plan.byModel).map(([m,n])=>`${modelName(m as ImageModel)}: ${n}`).join(' · ')+(confirm.plan.swaps?'. Images are grouped by model so each one loads once.':'.'),
-        'Video exports wait until this finishes. No AI tokens are used. You can cancel at any time, and finished images are kept.']}
-      confirm={`Generate ${confirm.plan.images} images`} onCancel={()=>setConfirm(null)}
+        localImageUsage,localImageWork]}
+      confirm="Confirm generation" onCancel={()=>setConfirm(null)}
       onConfirm={()=>{const c=confirm;setConfirm(null);void run('Starting',async()=>{await request(`/projects/${projectId}/imagegen/batch`,{...c.body,confirm:true});setFeedback(`Generating ${c.plan.images} images locally.`);});}}/>}
     {big&&<ImageViewer image={big} onClose={()=>setBig(null)}/>}
   </div>;

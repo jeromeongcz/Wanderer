@@ -19,6 +19,7 @@ import { CompositionReview } from './compose.tsx';
 import { StepBar } from './step-bar.tsx';
 import { oneOf, useRemembered } from './remember.ts';
 import { JobToasts } from './job-toast.tsx';
+import { imageEngine } from './job-engine.ts';
 import { PublishKitPanel } from './publish.tsx';
 import { CharacterAnimation, SceneApproval, vtabs } from './visuals.tsx';
 import type { VTab } from './visuals.tsx';
@@ -41,7 +42,7 @@ const savedView=():{page?:string;setting?:string;scene?:{project:string;id:strin
 const projectFromHash=()=>location.hash.startsWith('#project=')?location.hash.slice(9):'';
 const errorMessage=(e:unknown)=>e instanceof Error?e.message:'Something went wrong.';
 
-function Dropdown({title,close,children}:{title:string;close:()=>void;children:ReactNode}) {
+function Dropdown({title,close,children,kind}:{title:string;close:()=>void;children:ReactNode;kind?:'jobs'|'notices'}) {
   const ref=useRef<HTMLDivElement>(null);
   useEffect(()=>{
     const away=(e:MouseEvent)=>{const el=e.target as Element|null;if(!ref.current?.contains(el)&&!el?.closest('[data-drop-trigger]'))close();};
@@ -49,7 +50,7 @@ function Dropdown({title,close,children}:{title:string;close:()=>void;children:R
     document.addEventListener('mousedown',away);document.addEventListener('keydown',key);
     return()=>{document.removeEventListener('mousedown',away);document.removeEventListener('keydown',key);};
   },[close]);
-  return <div ref={ref} className="dropdown" role="dialog" aria-label={title}>
+  return <div ref={ref} className={'dropdown'+(kind?' compact-activity-drop drop-'+kind:'')} role="dialog" aria-label={title}>
     <div className="dialog-title"><h2>{title}</h2><button className="icon" aria-label="Close" onClick={close}><X/></button></div>
     {children}
   </div>;
@@ -123,12 +124,18 @@ function JobRow({job,scene,project,open,full,cancel,retry,manage}:{job:Job;scene
     <div className="job-icon">{job.route?<Sparkles size={16}/>:<Upload size={16}/>}</div>
     <div className="job-content">
       <strong className="truncate" title={job.name}>{job.name}</strong>
-      <small>{project?.title??scene?.title??'Scene'} · {job.route?.provider??'Local'} · <Elapsed job={job}/></small>
-      {job.route&&<small>Requested: {job.route.model} · {job.route.reasoning}</small>}
+      <small className="job-meta">{project?.title??scene?.title??'Scene'} · {job.route?.provider??(imageEngine(job)?['ComfyUI',imageEngine(job)!.model].filter(Boolean).join(' · '):'Local')} · <Elapsed job={job}/></small>
+      {!full&&job.route&&<small>Requested: {job.route.model} · {job.route.reasoning}</small>}
       {job.state==='running'?<JobProgress job={job}/>:<span className={'tag '+job.state}>{job.stage}</span>}
-      {full&&<details><summary>Details</summary><p>{job.detail??(job.state==='completed'?(job.route?'The creative draft was saved.':job.name.startsWith('Native')?'The verified MP4 was saved.':'The local asset was saved.'):'No additional diagnostics.')}</p>{job.route&&<p>{reportedModel(job)}</p>}
-        {job.resultMeta?.usage&&<p>Tokens: input {job.resultMeta.usage.input??'unknown'} · output {job.resultMeta.usage.output??'unknown'} · reasoning {job.resultMeta.usage.reasoning??'unknown'}</p>}
-        <small>{date(job.updated)}</small></details>}
+      {full&&<div className="job-extra">
+        <details><summary>Details</summary>
+          {job.route&&<small>Requested: {job.route.model} · {job.route.reasoning}</small>}
+          <p>{job.detail??(job.state==='completed'?(job.route?'The creative draft was saved.':job.name.startsWith('Native')?'The verified MP4 was saved.':'The local asset was saved.'):'No additional diagnostics.')}</p>{job.route&&<p>{reportedModel(job)}</p>}
+          {job.resultMeta?.usage&&<p>Tokens: input {job.resultMeta.usage.input??'unknown'} · output {job.resultMeta.usage.output??'unknown'} · reasoning {job.resultMeta.usage.reasoning??'unknown'}</p>}
+          <small>{date(job.updated)}</small>
+        </details>
+        {open&&<button className="text-button" onClick={open}>{job.route?'Open project':'Open scene'} <ChevronRight size={14}/></button>}
+      </div>}
       {full&&job.nativeExport&&['queued','paused'].includes(job.state)&&<div className="inline">
         <button className="subtle" onClick={()=>manage(job.state==='queued'?'pause':'resume')}>{job.state==='queued'?'Pause before render':'Resume export'}</button>
         <button className="subtle" onClick={()=>manage('priority')}>Cycle priority ({job.priority??0})</button></div>}
@@ -137,7 +144,6 @@ function JobRow({job,scene,project,open,full,cancel,retry,manage}:{job:Job;scene
       {full&&job.creativeRetry&&<button className="subtle" onClick={()=>manage('creative-retry')}>Retry creative request</button>}
       {full&&job.nativeExport&&!!job.saved_plan&&['failed','interrupted','cancelled'].includes(job.state)&&
         <button className="subtle" onClick={()=>manage('retry')}>Retry saved export</button>}
-      {full&&open&&<button className="text-button" onClick={open}>{job.route?'Open project':'Open scene'} <ChevronRight size={14}/></button>}
     </div>
     {(['queued','paused','running'].includes(job.state))?<button className="subtle" onClick={cancel}>Cancel</button>:
       full&&job.importRetry&&['failed','cancelled','interrupted'].includes(job.state)?<button className="subtle" onClick={retry}>Choose original file to retry</button>:null}
@@ -158,6 +164,7 @@ export function Studio() {
   const [jobFilter,setJobFilter]=useState('all');
   const [vtab,setVtab]=useRemembered<VTab>('visualsTab','visuals',oneOf(...vtabs.map(t=>t[0])));
   const [setting,setSetting]=useState<'appearance'|'ai'|'images'>(()=>{const v=savedView().setting;return v==='ai'||v==='images'?v:'appearance';});
+  const [statsSlot,setStatsSlot]=useState<HTMLDivElement|null>(null);
   const [pending,setPending]=useState('');
   const [error,setError]=useState('');
   const [feedback,setFeedback]=useState('');
@@ -215,9 +222,13 @@ export function Studio() {
   const projectJobs=state.jobs.filter(j=>j.project_id===project?.id||scenes.some(s=>s.id===j.scene_id));
   const activeAI=running.find(j=>j.route);
   const activeRoute=activeAI?.route;
-  const activeLabel=activeRoute&&activeAI?
+  // With no AI request running, the chip describes the local work instead of the saved AI model, which isn't being used.
+  const localJob=activeRoute?undefined:running.find(j=>imageEngine(j))??running[0];
+  const comfy=imageEngine(localJob);
+  const localName=comfy?.engine??'Local';
+  const localDetail=comfy?.model??(localJob?.name.startsWith('Native')?'Video export':localJob?.name??'');
+  const activeLabel=localJob?`${localName} · ${localDetail} · ${running.length} active`:activeRoute&&activeAI?
     `${activeRoute.model} · ${activeRoute.reasoning} · ${activeAI.name} · ${activeAI.stage}`:
-    running.length?`${running[0]?.name.startsWith('Native')?'Native export':'Local processing'} · ${running.length} active`:
     `Idle · ${ai?.model??'Model not set'} · ${ai?.reasoning??'Reasoning not set'}`;
   const busyScene=running.find(j=>j.scene_id===scene?.id);
   const currentJobs=jobFilter==='all'?state.jobs:state.jobs.filter(j=>j.state===jobFilter);
@@ -283,6 +294,40 @@ export function Studio() {
     })}</ul>;
   }
 
+  const previewViewer=project?<>
+            <section className="viewer" aria-label="Scene preview">
+              <Preview key={(asset?.id??'blank')+':'+(project.step===2?scene?.trim_in:'')} asset={asset} format={project.format}
+                trim={project.step===2?scene?.trim_in:0} length={project.step===2?scene?.duration:null}/>
+              <footer><Film size={16}/><strong>{scene?.title??'Scene preview'}</strong><span>{asset?.mime.startsWith('video/')?'Video preview':asset?'Still preview':'No preview yet'}</span></footer>
+            </section>
+  </>:null;
+  const sceneStrip=project?<>
+          <div className="line scene-heading"><h2>Scenes <small>({scenes.length})</small></h2><span className="muted">Select a scene to preview it</span></div>
+          <div className="scenes" aria-label="Scene strip">{scenes.map((s,i)=>{
+            const a=byScene(s), job=running.find(j=>j.scene_id===s.id);
+            return <button className="scene-card" key={s.id} aria-pressed={s.id===scene?.id} onClick={()=>setSelectedScene(s.id)}>
+              <div className="scene-thumb">{a&&a.mime.startsWith('image/')?<img src={mediaPath(a)} alt=""/>:<Film size={24}/>}<span>{String(i+1).padStart(2,'0')}</span></div>
+              <strong className="truncate">{s.title}</strong><small>{job?'Importing':a?'Preview saved':'No preview'}</small>
+              {job&&<Progress label={`Import progress for ${s.title}`} done={job.stage==='Receiving file'?job.done:null} total={job.total} hiddenText/>}
+            </button>;
+          })}
+          <button className="add-scene" onClick={()=>setDialog('scene')} disabled={!online||!!pending}><Plus size={23}/> Add Scene</button></div>
+          {transfer?.scene===scene?.id&&transfer&&<div className="import-progress"><Progress label={transfer.done===transfer.total?'Saving imported asset':'Uploading selected preview'} done={transfer.done===transfer.total?null:transfer.done} total={transfer.total}/></div>}
+  </>:null;
+  const progressPanel=project?<>
+              <section className="panel production-progress">
+                <h2>Production Progress</h2>
+                <p className="muted">Local preview readiness</p>
+                {scenes.length?<Progress label={`${ready} of ${scenes.length} scenes have a preview`} done={ready} total={scenes.length}/>:<p>Create a scene to get started.</p>}
+                {busyScene&&<div className="selected-progress"><small>{scene?.title} · Selected scene</small><JobProgress job={busyScene}/></div>}
+              </section>
+  </>:null;
+  const queuePanel=project?<>
+              <section className="panel queue">
+                <div className="line"><h2>Job Queue <small>({projectJobs.filter(j=>j.state==='running').length} active)</small></h2><button className="text-button" onClick={()=>{setFocusedJob('');setDialog('jobs');}}>View all <ChevronRight size={15}/></button></div>
+                {projectJobs.length?jobRows(projectJobs.slice(0,3)):<p className="muted">No jobs yet. Imported previews will appear here.</p>}
+              </section>
+  </>:null;
   return <div className={'shell'+(look.sidebar?' narrow':'')}>
     <JobToasts jobs={state.jobs} projects={state.projects} onOpen={p=>{open(p);void action('Opening plan',()=>request('/projects/'+p.id,{step:0}));}}/>
     {creativeRetry?.route&&<AiConfirmDialog ask={{title:'Retry this creative request?',route:[creativeRetry.route.provider,creativeRetry.route.model,creativeRetry.route.reasoning].join(' · '),provider:creativeRetry.route.provider,
@@ -304,9 +349,9 @@ export function Studio() {
           title={activeLabel} aria-label={`AI provider: ${activeLabel}`}>
           <span className="ai-mark" aria-hidden="true"><Cpu size={18}/><i className={'ai-pulse'+(running.length?' on':ai?' ready':'')}/></span>
           <span className="ai-content">
-            <span className="ai-top"><strong>{activeRoute?.provider??(running.length?'Local':ai?.provider??'Not configured')}{running.length>1?` · ${running.length} jobs`:''}</strong>
+            <span className="ai-top"><strong>{activeRoute?.provider??(localJob?localName:ai?.provider??'Not configured')}{running.length>1?` · ${running.length} jobs`:''}</strong>
               <em className={'ai-state'+(running.length?' on':'')}>{running.length?(activeAI?<>Running · <Elapsed job={activeAI}/></>:'Working'):ai?'Idle':'Not set'}</em></span>
-            <span className="ai-meta">{activeRoute||ai?<>
+            <span className="ai-meta">{localJob?<span title={comfy?'Image model':'Local task'}>{localDetail}</span>:activeRoute||ai?<>
               <span title="Model">{(activeRoute??ai)?.model}</span><span title="Reasoning">{(activeRoute??ai)?.reasoning==='default'?'default reasoning':(activeRoute??ai)?.reasoning}</span></>
               :<span>{running.length?activeLabel:'Choose a provider in Settings'}</span>}</span>
           </span>
@@ -380,39 +425,23 @@ export function Studio() {
           </div>
         </div>}
         {project.step>=1&&<>
+          {project.step===1&&sequenceWorkspace&&<div className="production seq-layout">
+            <SequenceProduction key={project.id} project={project} scenes={scenes} assets={state.assets} jobs={state.jobs} refresh={()=>refresh.current()} online={online} openImageSettings={()=>{goto('Settings');setSetting('images');}} statsSlot={statsSlot} peek={<div className="seq-peek">{previewViewer}{sceneStrip}</div>}/>
+            <div className="production-side"><div ref={setStatsSlot}/>
+              {progressPanel}
+              {queuePanel}
+            </div>
+          </div>}
           {project.step<3&&!(project.step===1&&sequenceWorkspace)&&<>
           <div className="production">
-            <section className="viewer" aria-label="Scene preview">
-              <Preview key={(asset?.id??'blank')+':'+(project.step===2?scene?.trim_in:'')} asset={asset} format={project.format}
-                trim={project.step===2?scene?.trim_in:0} length={project.step===2?scene?.duration:null}/>
-              <footer><Film size={16}/><strong>{scene?.title??'Scene preview'}</strong><span>{asset?.mime.startsWith('video/')?'Video preview':asset?'Still preview':'No preview yet'}</span></footer>
-            </section>
+            {previewViewer}
             <div className="production-side">
-              <section className="panel production-progress">
-                <h2>Production Progress</h2>
-                <p className="muted">Local preview readiness</p>
-                {scenes.length?<Progress label={`${ready} of ${scenes.length} scenes have a preview`} done={ready} total={scenes.length}/>:<p>Create a scene to get started.</p>}
-                {busyScene&&<div className="selected-progress"><small>{scene?.title} · Selected scene</small><JobProgress job={busyScene}/></div>}
-              </section>
-              <section className="panel queue">
-                <div className="line"><h2>Job Queue <small>({projectJobs.filter(j=>j.state==='running').length} active)</small></h2><button className="text-button" onClick={()=>{setFocusedJob('');setDialog('jobs');}}>View all <ChevronRight size={15}/></button></div>
-                {projectJobs.length?jobRows(projectJobs.slice(0,3)):<p className="muted">No jobs yet. Imported previews will appear here.</p>}
-              </section>
+              {progressPanel}
+              {queuePanel}
             </div>
           </div>
-          <div className="line scene-heading"><h2>Scenes <small>({scenes.length})</small></h2><span className="muted">Select a scene to preview it</span></div>
-          <div className="scenes" aria-label="Scene strip">{scenes.map((s,i)=>{
-            const a=byScene(s), job=running.find(j=>j.scene_id===s.id);
-            return <button className="scene-card" key={s.id} aria-pressed={s.id===scene?.id} onClick={()=>setSelectedScene(s.id)}>
-              <div className="scene-thumb">{a&&a.mime.startsWith('image/')?<img src={mediaPath(a)} alt=""/>:<Film size={24}/>}<span>{String(i+1).padStart(2,'0')}</span></div>
-              <strong className="truncate">{s.title}</strong><small>{job?'Importing':a?'Preview saved':'No preview'}</small>
-              {job&&<Progress label={`Import progress for ${s.title}`} done={job.stage==='Receiving file'?job.done:null} total={job.total} hiddenText/>}
-            </button>;
-          })}
-          <button className="add-scene" onClick={()=>setDialog('scene')} disabled={!online||!!pending}><Plus size={23}/> Add Scene</button></div>
-          {transfer?.scene===scene?.id&&transfer&&<div className="import-progress"><Progress label={transfer.done===transfer.total?'Saving imported asset':'Uploading selected preview'} done={transfer.done===transfer.total?null:transfer.done} total={transfer.total}/></div>}
+          {sceneStrip}
           </>}
-          {project.step===1&&sequenceWorkspace&&<SequenceProduction key={project.id} project={project} scenes={scenes} assets={state.assets} jobs={state.jobs} refresh={()=>refresh.current()} online={online} openImageSettings={()=>{goto('Settings');setSetting('images');}} openJobs={()=>{setFocusedJob('');setDialog('jobs');}}/>}
           {project.step===1&&!sequenceWorkspace&&<div className="visual-tabs">
             <div className="plan-tabs visual-tabbar" role="tablist" aria-label="Visuals and animation workspaces">{vtabs.map(([id,label,Icon,caption])=>
               <button key={id} role="tab" aria-selected={vtab===id} aria-pressed={vtab===id} onClick={()=>setVtab(id)}><span className="plan-tab-icon"><Icon size={16}/></span><span className="plan-tab-text"><small>{caption}</small>{label}</span></button>)}</div>
@@ -456,22 +485,27 @@ export function Studio() {
         </>}
       </section>}
 
-      {dialog==='jobs'&&<Dropdown title="Job Queue" close={closeDrop}>
-        <p className="muted">{running.length} active · {pendingNative} queued or paused native exports. Only not-yet-started exports can pause. Retry uses the saved inputs.</p>
-        <label className="inline">Filter state<select aria-label="Filter job state" value={jobFilter} onChange={e=>setJobFilter(e.target.value)}>
-          {['all','running','queued','paused','completed','failed','interrupted','cancelled','limit'].map(s=><option key={s} value={s}>{s}</option>)}
-        </select></label>
+      {dialog==='jobs'&&<Dropdown title="Job Queue" close={closeDrop} kind="jobs">
+        <div className="activity-drop-toolbar">
+          <small>{running.length} active{pendingNative?' · '+pendingNative+' queued or paused':''}</small>
+          <label>Filter <select aria-label="Filter job state" value={jobFilter} onChange={e=>setJobFilter(e.target.value)}>
+            {['all','running','queued','paused','completed','failed','interrupted','cancelled','limit'].map(s=><option key={s} value={s}>{s.charAt(0).toUpperCase()+s.slice(1)}</option>)}
+          </select></label>
+        </div>
         {pending&&<Progress label={pending}/>}
-        {shownJobs.length?jobRows(shownJobs,true):<p>No jobs yet.</p>}
+        {shownJobs.length?jobRows(shownJobs,true):<p className="activity-drop-empty">{jobFilter==='all'?'No jobs yet.':'No jobs match this filter.'}</p>}
         {error&&<p className="error" role="alert">{error}</p>}
       </Dropdown>}
-      {dialog==='notices'&&<Dropdown title="Notifications" close={closeDrop}>
-        <button className="subtle" disabled={!state.unread||!!pending} onClick={()=>void action('Marking notifications read',()=>request('/notices/read',{}))}>Mark all read</button>
+      {dialog==='notices'&&<Dropdown title="Notifications" close={closeDrop} kind="notices">
+        <div className="activity-drop-toolbar">
+          <small>{state.unread} unread</small>
+          <button className="text-button" disabled={!state.unread||!!pending} onClick={()=>void action('Marking notifications read',()=>request('/notices/read',{}))}>Mark all read</button>
+        </div>
         {pending&&<Progress label={pending}/>}
-        {!state.notices.length&&<p className="muted">You’re all caught up.</p>}
+        {!state.notices.length&&<p className="activity-drop-empty">You’re all caught up.</p>}
         <ul className="notices">{state.notices.map(n=><li key={n.id} className={n.seen?'':'unread'}>
-          <details><summary><strong>{n.title}</strong> <small>{date(n.created)}</small></summary><p>{n.detail}</p></details>
-          <button className="text-button" onClick={()=>void action('Opening notification',()=>request('/notices/read',{id:n.id}),()=>{setFocusedJob(n.job_id);setJobFilter('all');setDialog('jobs');})}>View job <ChevronRight size={15}/></button>
+          <details><summary><strong>{n.title}</strong><small>{date(n.created)}</small></summary><p>{n.detail}</p></details>
+          <button className="text-button" onClick={()=>void action('Opening notification',()=>request('/notices/read',{id:n.id}),()=>{setFocusedJob(n.job_id);setJobFilter('all');setDialog('jobs');})}>View job <ChevronRight size={14}/></button>
         </li>)}</ul>
       </Dropdown>}
       {(dialog==='scene'||dialog==='rename')&&project&&<Dialog title={dialog==='scene'?'Add Scene':'Rename project'} close={()=>setDialog(null)}>
