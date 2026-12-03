@@ -173,3 +173,14 @@ The first two passes stabilize model installs, pre-approval timing, sequential f
 
 - Aligned Sequence Production with the project header on desktop, tablet and mobile. Artwork approval, preparation and cutout work now use the existing bottom workflow bar.
 - Added non-destructive subject-aware cutout drafts (including a tighter pass on macOS) and a local manual eraser with Undo for remaining patches. Saving never changes approval. Artwork history loads previously unseen versions on the first request.
+
+
+## Creative Studio V3 structured-action audit — 2026-12-03
+
+- Audited `main` at `7d91074ff1e20f3aeca33b13454de26f19bb0d5d`; findings and architecture decisions are recorded in [ROADMAP-PROMPT-DRIVEN-PRODUCTION.md](ROADMAP-PROMPT-DRIVEN-PRODUCTION.md).
+- Confirmed baseline: plan schema v2; Sequence v1 with shot-relative seconds, speed, loop/hold, general action text and ordered poses; optional V3 sequence planning; deterministic fingerprint-based asset estimates/reuse; versioned plan and downstream shot/composition approvals; existing jobs/progress; 8-second native proof and 60-second app-path fixture proof.
+- Blocking compatibility gap: strict sequence schemas reject unknown properties, and sequence validation rebuilds a fixed field list. A supported/opaque action-extension preservation adapter must precede action persistence; unknown versions must round-trip without interpretation or loss.
+- Action-level timing, IDs, asset requirements, prompt compilation, dependencies and approval invalidation are not implemented. Existing capability/readiness checks do not constitute a general environment-specific verification registry.
+- The baseline branch `feature/production-v3-foundation` was fast-forwarded from its direct-ancestor commit to audited `main` before these doc changes. Integration branch `feature/prompt-driven-production` was 42 commits behind main at audit time and must be refreshed before later integration.
+- No tests, provider calls, image generation, or production rendering were run in this documentation-only milestone. Existing benchmark claims above are repository-recorded evidence, not rerun in this audit.
+- Milestone A audit documentation is complete. Structured-action implementation remains gated on review of the documented architecture and begins with extension preservation/round-trip compatibility.
