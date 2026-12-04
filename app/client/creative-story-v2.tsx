@@ -8,7 +8,7 @@ import type { Draft, Shot } from '../shared/creative.ts';
 import { artFields, assetKinds, cameraMoves, capabilities, motionFields, newId, newScene, newShot, resolvedStyle, scriptFields, shotFields, speakingSeconds, subjectActions, timedShots, wordCount } from '../shared/creative-v2.ts';
 import type { DirectionFields, PlanScene, ShotSpec, SubjectMotion } from '../shared/creative-v2.ts';
 import type { LibraryEntry } from '../shared/model.ts';
-import { Box, Camera, ChevronDown, ChevronUp, Clock3, Copy, Move, Palette, Plus, Scissors, Sparkles, Trash2, OctagonAlert } from 'lucide-react';
+import { Box, Camera, ChevronDown, ChevronUp, Clock3, Copy, Move, Palette, Plus, Scissors, Sparkles, Trash2, OctagonAlert, Wrench } from 'lucide-react';
 import { brokenLink } from '../shared/creative-review.ts';
 import type { Issue } from '../shared/creative-review.ts';
 
@@ -120,7 +120,7 @@ function trimMotion(q:ShotSpec,seconds:number){return q.motions.map(m=>{
   const start=Math.min(m.start,seconds),end=Math.max(start,Math.min(m.end,seconds));
   return {...m,start,end,entranceSeconds:Math.min(m.entranceSeconds,start),exitSeconds:Math.min(m.exitSeconds,seconds-end)};
 });}
-export function ShotEditor({quality,scene,draft,library,change,disabled,refine,dialogueOn,blocks=[],focus}:{quality:string;blocks?:Issue[];focus?:{id:string;n:number};scene:Shot;draft:Draft;library:LibraryEntry[];change:(p:Partial<Shot>)=>void;disabled:boolean;refine?:(t:RefineTarget)=>void;dialogueOn:boolean}){
+export function ShotEditor({quality,scene,draft,library,change,disabled,refine,dialogueOn,blocks=[],focus,repair,repairDisabled}:{quality:string;blocks?:Issue[];repair?:(kind:NonNullable<Issue['repair']>,shotId:string)=>void;repairDisabled?:boolean;focus?:{id:string;n:number};scene:Shot;draft:Draft;library:LibraryEntry[];change:(p:Partial<Shot>)=>void;disabled:boolean;refine?:(t:RefineTarget)=>void;dialogueOn:boolean}){
   const dragging=useRef<number|null>(null);
   const [confirm,setConfirm]=useState('');
   const [instruction,setInstruction]=useState('');
@@ -163,7 +163,7 @@ export function ShotEditor({quality,scene,draft,library,change,disabled,refine,d
           }}><Scissors size={15}/></button>
           <button type="button" className="tool-button danger" aria-label="Remove shot" title="Remove shot" disabled={p.shots.length===1} onClick={()=>setConfirm(q.id)}><Trash2 size={15}/></button>
           </div></header>
-        {problems.length>0&&<div className="shot-alert" role="alert"><OctagonAlert size={18}/><div>{problems.map((x,n)=><strong key={n}>{x.text}</strong>)}
+        {problems.length>0&&<div className="shot-alert" role="alert"><OctagonAlert size={18}/><div>{problems.map((x,n)=><div className="inline ready-issue-actions" key={n}><strong>{x.text}</strong>{x.repair&&repair&&<button type="button" disabled={repairDisabled} onClick={()=>repair(x.repair!,q.id)}><Wrench size={14}/> Repair</button>}</div>)}
           {missing.length>0&&<small>{missing.length===1?'One linked library image is':`${missing.length} linked library images are`} no longer available as approved. Removing the link keeps your saved files.</small>}</div>
           {missing.length>0&&<button type="button" onClick={()=>edit(q.id,{reuseIds:q.reuseIds.filter(id=>!missing.includes(id))})}><Trash2 size={14}/> Remove unavailable {missing.length===1?'asset':'assets'}</button>}</div>}
         {confirm===q.id&&<div className="message"><p>Remove this shot from the plan?</p><button type="button" onClick={()=>{shots(p.shots.filter(x=>x.id!==q.id));setConfirm('');}}>Confirm removal</button><button type="button" onClick={()=>setConfirm('')}>Keep shot</button></div>}
@@ -180,7 +180,7 @@ export function ShotEditor({quality,scene,draft,library,change,disabled,refine,d
           {dialogueOn&&q.characterIds.length>0&&<button type="button" disabled={q.dialogue.length>=12} onClick={()=>edit(q.id,{dialogue:[...q.dialogue,{speakerId:q.characterIds[0]!,line:'New dialogue'}]})}>Add shot dialogue</button>}
         </details>
         <MotionRequirements shot={q} subjects={[...subjects.filter(x=>q.characterIds.includes(x.id)||q.objectIds.includes(x.id)),...draft.environments.flatMap(x=>x.name===scene.environment&&x.identity?[{id:x.identity.id,name:x.name}]:[])]} change={motionIntents=>edit(q.id,{motionIntents})}/>
-        <SequencePlan quality={quality} seconds={q.seconds} items={q.sequences??[]} subjects={[...subjects,...draft.environments.flatMap(x=>x.name===scene.environment&&x.identity?[{id:x.identity.id,name:x.name}]:[])]} change={sequences=>edit(q.id,{sequences,motionIntents:q.motionIntents?.map(r=>({...r,coverage:'unresolved',reason:'Save the edited draft to recheck coverage.'}))})} refine={refine} sceneId={p.id} shotId={q.id} compatibility={q.actionCompatibility}/>
+        <SequencePlan quality={quality} seconds={q.seconds} items={q.sequences??[]} subjects={[...subjects,...draft.environments.flatMap(x=>x.name===scene.environment&&x.identity?[{id:x.identity.id,name:x.name}]:[])]} change={sequences=>edit(q.id,{sequences,motionIntents:q.motionIntents?.map(r=>({...r,coverage:'unresolved',reason:'Save the edited draft to recheck coverage.'}))})} refine={refine} sceneId={p.id} shotId={q.id} repair={repair?()=>repair('motion',q.id):undefined} repairDisabled={repairDisabled} compatibility={q.actionCompatibility}/>
         <MotionForm shot={q} subjects={subjects} change={part=>edit(q.id,part)}/>
         <StyleOverrides label="Shot style" base={resolvedStyle(base,p.style,{})} value={q.style} onChange={style=>edit(q.id,{style})}/>
         <details className={'soft-details'+(missing.length?' blocked':'')}><summary><Box size={15}/> Shot-specific assets · {q.assets.length}{missing.length>0&&<span className="block-badge">{missing.length} unavailable</span>}</summary>

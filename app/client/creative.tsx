@@ -13,7 +13,7 @@ import type { Dispatch, ReactNode, SetStateAction } from 'react';
 import { SampleGrid, genreArt, styleArt } from './concept-samples.tsx';
 import { AiConfirmDialog } from './ai-confirm.tsx';
 import type { AiAsk } from './ai-confirm.tsx';
-import { AlertTriangle, ArrowLeft, ArrowRight, BookOpen, Camera, Check, ClipboardCheck, Film, Languages, LockOpen, MapPin, Move, Palette, Quote, Route, Shuffle, Users, Volume2, Clapperboard, Lightbulb, PenLine, Settings2, Sparkles, SwatchBook, Clock3, Wand2, OctagonAlert } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, ArrowRight, BookOpen, Camera, Check, ClipboardCheck, Film, Languages, LockOpen, MapPin, Move, Palette, Quote, Route, Shuffle, Users, Volume2, Wrench, Clapperboard, Lightbulb, PenLine, Settings2, Sparkles, SwatchBook, Clock3, Wand2, OctagonAlert } from 'lucide-react';
 import type { FormEvent } from 'react';
 import { request } from './api.ts';
 import { Progress, JobProgress, workProps, type Work } from './progress.tsx';
@@ -191,9 +191,16 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
   }
   function openRepair(kind:'background'|'motion',shotId:string){
     if(disabled||stale||draftDirty||configDirty)return;
-    const panel=window.document.getElementById(kind==='background'?'safe-background-repair':'scoped-motion-repair');
-    panel?.focus({preventScroll:true});
-    panel?.scrollIntoView({block:'start'});
+    const focusRepair=()=>{
+      const panel=window.document.getElementById(kind==='background'?'safe-background-repair':'scoped-motion-repair');
+      panel?.focus({preventScroll:true});
+      panel?.scrollIntoView({block:'start'});
+    };
+    if(tab==='review')focusRepair();
+    else{
+      setTab('review');
+      window.requestAnimationFrame(focusRepair);
+    }
     if(kind==='background')void inspectBackgrounds();
     else void inspectAiRepair(shotId);
   }
@@ -353,7 +360,10 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
       {!draft?needDraft:<>
         {sceneBlocks.length>0&&draft&&<div className="ready-block scene-blocks" role="alert"><h4><OctagonAlert size={15}/> {sceneBlocks.length} blocking {sceneBlocks.length===1?'issue':'issues'} in scene planning</h4>
           <ul className="ready-issues">{sceneBlocks.map((item,n)=>{const at=draft.scenes.findIndex(s=>s.production?.id===item.sceneId);return <li key={n} className="ready-issue blocking"><span className="ready-issue-n" aria-hidden="true">{n+1}</span><span className="ready-issue-text">{item.text}</span>
-            {at>=0&&<button type="button" onClick={()=>{setSelected(at);setChange('');showShot(item.shotId);}}>{item.shotId?'Show shot':'Show scene'} <ArrowRight size={14}/></button>}</li>;})}</ul></div>}
+            <div className="inline ready-issue-actions">
+              {at>=0&&<button type="button" onClick={()=>{setSelected(at);setChange('');showShot(item.shotId);}}>{item.shotId?'Show shot':'Show scene'} <ArrowRight size={14}/></button>}
+              {repairVisible&&item.repair&&item.shotId&&<button type="button" disabled={repairUnavailable} onClick={()=>openRepair(item.repair!,item.shotId!)}><Wrench size={14}/> Repair</button>}
+            </div></li>;})}</ul></div>}
         <div className="scene-picker" role="group" aria-label="Storyboard scene">{draft.scenes.map((s,i)=>
           <button type="button" key={i} aria-pressed={i===selected} className={sceneBlocks.some(x=>x.sceneId===s.production?.id)?'has-block':undefined} onClick={()=>{setSelected(i);setChange('');}}>
             <span className="num">{i+1}</span><span className="scene-picker-text"><b>{s.title}</b><small>{s.seconds}s · {s.environment}</small></span>{(()=>{const n=sceneBlocks.filter(x=>x.sceneId===s.production?.id).length;return n?<span className="block-badge" title={`${n} blocking ${n===1?'issue':'issues'}`}><OctagonAlert size={12}/> {n}</span>:null;})()}</button>)}</div>
@@ -380,7 +390,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
               <label>Structured draft JSON<textarea className="plan-json" rows={12} value={editJson} onChange={e=>setEditJson(e.target.value)}/></label>}
           </details>
         </fieldset>
-        {shot&&<ShotEditor quality={effectiveGenerationQuality(config.quality,visual.generation)} focus={focusShot} key={shot.production?.id??selected} blocks={sceneBlocks} scene={shot} draft={draft} library={library} change={shotPatch} disabled={disabled||locked||stale} refine={refineTarget} dialogueOn={config.dialogue}/>}
+        {shot&&<ShotEditor quality={effectiveGenerationQuality(config.quality,visual.generation)} focus={focusShot} key={shot.production?.id??selected} blocks={sceneBlocks} repair={repairVisible?openRepair:undefined} repairDisabled={repairUnavailable} scene={shot} draft={draft} library={library} change={shotPatch} disabled={disabled||locked||stale} refine={refineTarget} dialogueOn={config.dialogue}/>}
         {shot&&!locked&&refineOpen&&<form className="form refine-form" onSubmit={(e:FormEvent)=>{e.preventDefault();confirmAi(refinement,'Refine this scene with AI?',[change.trim()?`The AI will follow your instruction for scene ${selected+1}: “${change.trim().slice(0,140)}${change.trim().length>140?'…':''}”`:`You gave no instruction, so the AI will decide what to improve in scene ${selected+1}: pacing, narration, continuity and direction.`,'Sends only this scene and a short summary of the scenes next to it, not the whole plan.','Its length, cast and environment names stay the same. Other scenes and your media are kept.'],'Refine this Scene',()=>void send('generate','Starting scene refinement',{version:seenVersion,scene:selected,change},false));}}>
           <strong>Refine this Scene <small className="muted">(scene {selected+1})</small></strong>
           <small className="muted">{showRoute(refinement)}. Other scenes and your existing media will be kept.</small>

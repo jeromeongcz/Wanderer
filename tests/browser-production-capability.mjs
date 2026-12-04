@@ -18,10 +18,12 @@ for(const [width,format] of [[390,'9:16'],[1440,'16:9']])test('reviewed backgrou
   t.after(()=>browser.close());
   const page=await browser.newPage({viewport:{width,height:900}});
   await page.goto(f.url()+'/#project='+id);
-  await page.getByRole('tab',{name:/Review.*Approval/i}).click();
+  await page.getByRole('tab',{name:/Scene & Shot Planning/i}).click();
+  const sceneWarning=page.locator('.scene-blocks li').filter({hasText:'Supply a background sequence covering the entire shot.'}).first();
+  await sceneWarning.getByRole('button',{name:'Repair',exact:true}).click();
+  assert.equal(await page.getByRole('tab',{name:/Review.*Approval/i}).getAttribute('aria-selected'),'true');
   const blocker=page.getByRole('region',{name:'Production readiness'}).locator('li').filter({hasText:'Supply a background sequence covering the entire shot.'}).first();
   assert.equal(await blocker.getByRole('button',{name:'Go to scene planning'}).count(),1);
-  await blocker.getByRole('button',{name:'Repair',exact:true}).click();
   const repair=page.getByRole('region',{name:'Safe background repairs'});
   await repair.getByText(/A forest clearing/).waitFor();
   assert.equal(await repair.evaluate(el=>el===document.activeElement),true);
