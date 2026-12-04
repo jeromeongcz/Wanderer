@@ -141,7 +141,7 @@ export function ShotEditor({quality,scene,draft,library,change,disabled,refine,d
     <div className="shots-head"><span className="shots-head-icon" aria-hidden="true"><Camera size={18}/></span><div><h3>Shots and timing</h3><small>{p.shots.length} shot{p.shots.length===1?'':'s'} · {total}s in this scene</small></div></div>
     <div className="shot-strip" role="tablist" aria-label="Shots">{timedShots(p.shots).map(({shot:q,start,end},i)=>
       <button type="button" key={q.id} role="tab" aria-selected={q.id===current} aria-label={`Shot ${i+1}: ${q.title}`} title={`${q.title} · ${start}s to ${end}s`} 
-        className={blocks.some(x=>x.shotId===q.id)?'blocked':undefined} onClick={()=>setOpen(q.id)}><strong>Shot {i+1}</strong><span>{q.title}</span><small>{planCounts([q]).actions} actions · {planCounts([q]).states} states · <Clock3 size={12}/> {q.seconds}s</small></button>)}</div>
+        className={blocks.some(x=>x.shotId===q.id)?'blocked':undefined} onClick={()=>setOpen(q.id)}><strong>Shot {i+1}</strong><span>{q.title}</span><small>{planCounts([q]).actions} actions · <Clock3 size={12}/> {q.seconds}s</small></button>)}</div>
     <Selection options={cast} value={cast.filter(c=>scene.characters.includes(c.name)).map(c=>c.id)} label="Scene cast" onChange={ids=>{
       const names=cast.filter(c=>ids.includes(c.id)).map(c=>c.name);
       change({characters:names,dialogue:scene.dialogue.filter(x=>names.includes(x.speaker)),production:{...p,shots:p.shots.map(q=>({...q,characterIds:q.characterIds.filter(x=>ids.includes(x)),
@@ -154,7 +154,7 @@ export function ShotEditor({quality,scene,draft,library,change,disabled,refine,d
       const missing=q.reuseIds.filter(id=>brokenLink(id,library));
       return <li hidden={q.id!==current} className={'script-card shot-card'+(problems.length?' blocked':'')} data-shot={q.id} key={q.id} {...drag(i,from=>shots(reorder(p.shots,from,i)),dragging,disabled)}>
         <header className="shot-head"><span className="shot-number" aria-hidden="true">{i+1}</span>
-          <div className="shot-title"><strong><span className="visually-hidden">Shot {i+1} · </span>{q.title}</strong><small><Clock3 size={12}/> {start}s to {end}s · {q.camera} · {planCounts([q]).sequences} sequences · {planCounts([q]).actions} actions · {planCounts([q]).states} states</small></div>
+          <div className="shot-title"><strong><span className="visually-hidden">Shot {i+1} · </span>{q.title}</strong><small><Clock3 size={12}/> {start}s to {end}s · {q.camera}</small></div>
           <div className="shot-tools"><Rank index={i} count={p.shots.length} move={j=>shots(reorder(p.shots,i,j))}/>
           <button type="button" className="tool-button" aria-label="Duplicate shot" title="Duplicate shot" disabled={p.shots.length>=24} onClick={()=>{const copy={...copyShot(q),title:q.title.slice(0,92)+' (copy)'};shots([...p.shots.slice(0,i+1),copy,...p.shots.slice(i+1)]);setOpen(copy.id);}}><Copy size={15}/></button>
           <button type="button" className="tool-button" aria-label="Split shot" title={q.motionIntents?.length?"Move the motion requirements manually before splitting":"Split shot into two"} disabled={q.seconds<2||p.shots.length>=24||!!q.motionIntents?.length} onClick={()=>{

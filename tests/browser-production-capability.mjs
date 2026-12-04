@@ -22,7 +22,14 @@ for(const [width,format] of [[390,'9:16'],[1440,'16:9']])test('reviewed backgrou
   const page=await browser.newPage({viewport:{width,height:900}});
   await page.goto(f.url()+'/#project='+id);
   await page.getByRole('tab',{name:/Scene & Shot Planning/i}).click();
-  const sceneWarning=page.locator('.scene-blocks li').filter({hasText:'Supply a background sequence covering the entire shot.'}).first();
+  const sceneWarning=page.locator('.scene-block-row').filter({hasText:'Supply a background sequence covering the entire shot.'}).first();
+  await sceneWarning.getByText('Scene 1 · Shot 1',{exact:true}).waitFor();
+  assert.equal(await sceneWarning.getByRole('button',{name:'Show shot'}).count(),1);
+  const plan=page.getByRole('region',{name:'Shot production plan'}).filter({visible:true});
+  await plan.getByRole('heading',{name:'What happens in this shot'}).waitFor();
+  await plan.getByRole('button',{name:'Edit',exact:true}).first().click();
+  assert.equal(await plan.locator('details.action-plan-editor[open]').count(),1);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   await sceneWarning.getByRole('button',{name:'Repair',exact:true}).click();
   assert.equal(await page.getByRole('tab',{name:/Scene & Shot Planning/i}).getAttribute('aria-selected'),'true');
   const repair=page.getByRole('dialog',{name:'Shot repair'});
@@ -83,7 +90,7 @@ test('mobile motion repair closes before confirmation and results open separatel
   });
   await page.goto(f.url()+'/#project='+id);
   await page.getByRole('tab',{name:/Scene & Shot Planning/i}).click();
-  const row=page.locator('.scene-blocks li').filter({hasText:/uses rig motion/}).first();
+  const row=page.locator('.scene-block-row').filter({hasText:/uses rig motion/}).first();
   const repairButton=row.getByRole('button',{name:'Repair',exact:true});
   const resultsButton=row.getByRole('button',{name:'Repair results',exact:true});
   const popup=page.getByRole('dialog',{name:'Shot repair'});
