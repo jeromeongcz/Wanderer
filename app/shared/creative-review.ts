@@ -1,4 +1,5 @@
-import {sequenceCameraCapability} from './production-capabilities.ts';
+import {safeBackground} from './scene-plan-repair.ts';
+import {canProposeSequenceRepair,sequenceCameraCapability} from './production-capabilities.ts';
 import {sequenceReadiness} from './sequence-readiness.ts';
 import {wantsSequences} from './sequences.ts';
 import {effectiveGenerationQuality} from './image-generation-v2.ts';
@@ -8,7 +9,7 @@ import type { ImageGenRequirement,ImageGenResult,LibraryEntry } from './model.ts
 import { resolvedStyle,speakingSeconds } from './creative-v2.ts';
 
 export type Area='research'|'script'|'scenes'|'identity'|'review';
-export type Issue={severity:'Blocking'|'Warning'|'Info'|'Unsupported'|'Unverified';area:Area;text:string;sceneId?:string;shotId?:string};
+export type Issue={severity:'Blocking'|'Warning'|'Info'|'Unsupported'|'Unverified';area:Area;text:string;sceneId?:string;shotId?:string;sequenceId?:string;repair?:'background'|'motion'};
 export type RequirementStatus='Existing'|'Reusable'|'Required'|'Variation'|'Outdated'|'Unsupported'|'Unverified';
 type Usage={sceneId:string;shotId:string};
 export type Requirement={id:string;category:string;title:string;uses:Usage[];compatible:string[];status:RequirementStatus;fingerprint:string};
@@ -76,7 +77,7 @@ function listRequirements({draft,config,library,requirements=[],existingSceneAss
 export function inspectProduction(input:Inputs){
   const {draft,config,kind,concept,library,images=[]}=input;
   const issues:Issue[]=[];
-  const add=(severity:Issue['severity'],area:Area,text:string,sceneId?:string,shotId?:string)=>issues.push({severity,area,text,...(sceneId?{sceneId}:{}),...(shotId?{shotId}:{})});
+  const add=(severity:Issue['severity'],area:Area,text:string,sceneId?:string,shotId?:string,repair?:Issue['repair'],sequenceId?:string)=>issues.push({severity,area,text,...(sceneId?{sceneId}:{}),...(shotId?{shotId}:{}),...(repair?{repair}:{}),...(sequenceId?{sequenceId}:{})});
   const fact=factualKinds.has(kind);
   if(!concept.trim())add('Info','research','Add a concept in Research & Ideas so the next collaborator understands the brief.');
   if(!draft.logline.trim()||!draft.storyArc.trim())add('Blocking','script','Write a hook and story arc.');
@@ -119,8 +120,14 @@ export function inspectProduction(input:Inputs){
         add('Warning','scenes',tag+q.title+' · timed narration differs from the shot script.',id,q.id);
       if(dialogue.length&&q.dialogue.length&&JSON.stringify(dialogue)!==JSON.stringify(q.dialogue.map(d=>[d.speakerId,speechText(d.line)])))
         add('Warning','scenes',tag+q.title+' · timed dialogue text or speakers differ from the shot script.',id,q.id);
-      if(wantsSequences(config.details?.fields))for(const issue of sequenceReadiness(q,effectiveGenerationQuality(config.quality,{quality:config.generation?.quality??'project'})))
-        add('Blocking','scenes',tag+q.title+' · '+issue.text,id,q.id);
+      if(wantsSequences(config.details?.fields))for(const issue of sequenceReadiness(q,effectiveGenerationQuality(config.quality,{quality:config.generation?.quality??'project'}))){
+        const sequence=q.sequences?.find(s=>s.id===issue.sequenceId);
+        const environments=issue.missingBackground?draft.environments.filter(e=>e.name===scene.environment&&e.identity?.id):[];
+        const environmentId=environments.length===1?environments[0]?.identity?.id:undefined;
+        const background=environmentId&&safeBackground(q,environmentId);
+        const repair=background?'background':sequence&&canProposeSequenceRepair(sequence)?'motion':undefined;
+        add('Blocking','scenes',tag+q.title+' · '+issue.text,id,q.id,repair,issue.sequenceId);
+      }
       if(wantsSequences(config.details?.fields))for(const required of q.motionIntents??[]){
         if(required.coverage==='unresolved')add(required.importance==='required'?'Blocking':'Warning','scenes',tag+q.title+' · '+required.visible+' — '+required.reason,id,q.id);
       }

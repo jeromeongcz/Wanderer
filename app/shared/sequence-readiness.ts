@@ -11,10 +11,10 @@ export function effectKind(s:Pick<Sequence,'kind'|'action'|'description'>){
 }
 
 export function sequenceReadiness(shot:{seconds:number;sequences?:Sequence[]},quality:string){
-  const issues:{text:string;sequenceId?:string}[]=[],sequences=shot.sequences??[];
+  const issues:{text:string;sequenceId?:string;missingBackground?:true}[]=[],sequences=shot.sequences??[];
   const issue=(text:string,s?:Sequence)=>issues.push({text,sequenceId:s?.id});
   if(!hasBackgroundCoverage(shot.seconds,sequences))
-    issue('Supply a background sequence covering the entire shot.');
+    issues.push({text:'Supply a background sequence covering the entire shot.',missingBackground:true});
   const cameras=sequences.filter(s=>s.kind==='camera');
   if(cameras.length>1)issue('Use one camera sequence per supported shot.');
   for(const s of sequences){

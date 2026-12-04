@@ -1390,3 +1390,12 @@ section.panel.form.seq{max-width:none;margin-inline:0;width:100%}
 .repair-shot>span{display:grid;gap:2px;min-width:0;overflow-wrap:anywhere}
 .repair-shot>span>.muted{font-size:.84rem}
 .repair-footer>small{min-width:0;overflow-wrap:anywhere}
+
+.ready-issue-actions{flex-wrap:wrap}
+#safe-background-repair,#scoped-motion-repair{scroll-margin-top:90px}
+
+.ready-block>.repair-header{margin-bottom:8px}
+.ready-repair-toolbar{display:grid;gap:8px;margin-bottom:10px}
+.ready-repair-toolbar p{margin:0}
+.ready-issue .repair-row-check{display:inline-flex;align-items:center;gap:5px;font-size:13px}
+.ready-proposal-details{flex:0 0 100%;min-width:0}
