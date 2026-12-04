@@ -21,7 +21,7 @@ export function safeBackground(shot:ShotInput, environment:string, used:Readonly
     action:'',positive:'',negative:'',alpha:false,poses:[],frameHint:1,continuity:'',reuseKey:''};
 }
 
-export function proposeSafeBackgrounds(source:Draft){
+export function proposeSafeBackgrounds(source:Draft,shotId?:string){
   const draft=structuredClone(source),changes:{sceneId:string;shotId:string;title:string;description:string;seconds:number}[]=[];
   const used=new Set(draft.scenes.flatMap(s=>(s.production?.shots??[]).flatMap(q=>(q.sequences??[]).map(x=>x.id))));
   for(const s of draft.scenes){
@@ -30,6 +30,7 @@ export function proposeSafeBackgrounds(source:Draft){
     const environment=matches.length===1?matches[0]?.identity?.id:undefined;
     if(!environment)continue;
     for(const q of s.production.shots){
+      if(shotId!==undefined&&q.id!==shotId)continue;
       const bg=safeBackground(q,environment,used);
       if(!bg)continue;
       used.add(bg.id);q.sequences=[bg,...(q.sequences??[])];

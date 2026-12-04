@@ -56,7 +56,8 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
   const visual=migrateVisualConfig(config,(persisted.approved||draft?.artDirection?.approved?draft?.artDirection:persisted.previousApproved?.artDirection)?.fields);
   const blocked=report?.issues.some(x=>x.severity==='Blocking');
   const sceneBlocks=report?.issues.filter(x=>x.severity==='Blocking'&&x.area==='scenes')??[];
-  const [backgroundProposal,setBackgroundProposal]=useState<{version:number;proposal:string;changes:{shotId:string;title:string;description:string;seconds:number}[]}|null>(null);
+  const [backgroundProposal,setBackgroundProposal]=useState<{version:number;proposal:string;shotId?:string;changes:{shotId:string;title:string;description:string;seconds:number}[]}|null>(null);
+  const [sceneRepair,setSceneRepair]=useState<{kind:'background'|'motion';shotId:string}|null>(null);
   const [aiRepair,setAiRepair]=useState<{version:number;route:Routes['default'];candidates:{id:string;scene:string;title:string;sequences:{id:string;name:string;method:string}[]}[];
     attempt:{jobId:string;skipped?:{sequenceId:string;title:string;reason:string}[];recovered?:boolean;proposal:{sequenceId:string;title:string;from:string;to:string;before:string;after:string;actions:{title:string;type:string;states:{at:number;description:string}[]}[]}[]|null}|null}|null>(null);
   const [appliedRepairVersion,setAppliedRepairVersion]=useState<number|null>(null);
@@ -115,12 +116,12 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
   },[persisted,stale,configDirty,draftDirty]);
   // Opening Review loads the saved repair summary without starting a provider job.
   useEffect(()=>{
-    if(tab!=='review'||!online||locked||newVideo||stale||draftDirty||configDirty||!blocked||active||!wantsSequences(config.details?.fields))return;
+    if((tab!=='review'&&!(tab==='scenes'&&sceneRepair?.kind==='motion'))||!online||locked||newVideo||stale||draftDirty||configDirty||!blocked||active||!wantsSequences(config.details?.fields))return;
     let cancelled=false;
     void request<NonNullable<typeof aiRepair>>(`/projects/${project.id}/creative/scoped-production-repair`,{operation:'review',version:seenVersion})
       .then(next=>{if(!cancelled)setAiRepair(next);}).catch(()=>{/* The visible rescan action can retry a failed local read. */});
     return ()=>{cancelled=true;};
-  },[tab,online,locked,!!newVideo,stale,draftDirty,configDirty,blocked,active?.id,project.id,seenVersion]);
+  },[tab,sceneRepair?.kind,online,locked,!!newVideo,stale,draftDirty,configDirty,blocked,active?.id,project.id,seenVersion]);
   function shotPatch(value:Partial<Shot>,at=selected){
     if(draft&&draft.scenes[at])setDraft({...draft,scenes:draft.scenes.map((s,i)=>i===at?{...s,...value}:s)});
   }
@@ -154,6 +155,11 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
     <input type="checkbox" aria-label={`Select ${shot.title} for repair`} disabled={repairUnavailable||(repairShots.length>=9&&!repairShots.includes(shot.id))} checked={repairShots.includes(shot.id)}
       onChange={e=>setRepairShots(ids=>e.target.checked?[...ids,shot.id]:ids.filter(id=>id!==shot.id))}/> Select
   </label>]));
+  const repairShot=sceneRepair?draft?.scenes.flatMap(s=>s.production?.shots??[]).find(q=>q.id===sceneRepair.shotId):undefined;
+  const shotSequenceIds=new Set(repairShot?.sequences?.map(s=>s.id));
+  const shotPending=pending.filter(c=>shotSequenceIds.has(c.sequenceId));
+  const shotSkipped=(viewRepair?.attempt?.skipped??[]).filter(c=>shotSequenceIds.has(c.sequenceId));
+  const scopedBackground=sceneRepair?.kind==='background'&&backgroundProposal?.shotId===repairShot?.id&&backgroundProposal?.version===seenVersion?backgroundProposal:null;
   const genDisabled=disabled||locked||configDirty||draftDirty||stale||dirtyNotes||config.mode==='Manual';
   const routeLimited=route&&limits.includes(route.provider);
   const suggestOff=!!newVideo||(config.details!==undefined&&config.details.research!=='automatic')||disabled||locked||stale||configDirty||dirtyNotes||!researchRoute||limits.includes(researchRoute.provider)||!project.premise.trim()||persisted.config.mode==='Manual'||config.sources.length>=8;
@@ -165,10 +171,13 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
       ()=>void send('generate','Starting targeted refinement',{version:seenVersion,target},false));
   }
   const refineLimited=refinement&&limits.includes(refinement.provider);
-  async function inspectBackgrounds(){
-    setBusy('Checking safe background repairs');setError('');
-    try{setBackgroundProposal(await request<NonNullable<typeof backgroundProposal>>(
-      `/projects/${project.id}/creative/production-repair`,{version:seenVersion}));}
+  async function inspectBackgrounds(shotId?:string){
+    setBusy('Checking safe background repairs');setError('');setBackgroundProposal(null);
+    try{
+      const next=await request<NonNullable<typeof backgroundProposal>>(
+        `/projects/${project.id}/creative/production-repair`,{version:seenVersion,shotId});
+      setBackgroundProposal({...next,shotId});
+    }
     catch(e){setError(e instanceof Error?e.message:'Could not check background repairs.');}
     finally{setBusy('');}
   }
@@ -191,17 +200,14 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
   }
   function openRepair(kind:'background'|'motion',shotId:string){
     if(disabled||stale||draftDirty||configDirty)return;
-    const focusRepair=()=>{
-      const panel=window.document.getElementById(kind==='background'?'safe-background-repair':'scoped-motion-repair');
+    const inline=tab==='scenes';
+    if(inline)setSceneRepair({kind,shotId});
+    window.requestAnimationFrame(()=>{
+      const panel=window.document.getElementById(inline?'scene-repair-panel':kind==='background'?'safe-background-repair':'scoped-motion-repair');
       panel?.focus({preventScroll:true});
       panel?.scrollIntoView({block:'start'});
-    };
-    if(tab==='review')focusRepair();
-    else{
-      setTab('review');
-      window.requestAnimationFrame(focusRepair);
-    }
-    if(kind==='background')void inspectBackgrounds();
+    });
+    if(kind==='background')void inspectBackgrounds(inline?shotId:undefined);
     else void inspectAiRepair(shotId);
   }
   async function applyAiRepair(jobId:string,sequenceId?:string){
@@ -215,10 +221,10 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
     }catch(e){setError(e instanceof Error?e.message:'Could not apply the motion proposal.');}
     finally{setBusy('');refresh();}
   }
-  async function startAiRepair(route:Routes['default'],previousJobId:string|null){
+  async function startAiRepair(route:Routes['default'],previousJobId:string|null,shotIds=repairShots){
     setBusy('Starting scoped repair');setError('');
     try{
-      await request(`/projects/${project.id}/creative/scoped-production-repair`,{operation:'start',version:seenVersion,shotIds:repairShots,route,previousJobId,confirm:true});
+      await request(`/projects/${project.id}/creative/scoped-production-repair`,{operation:'start',version:seenVersion,shotIds,route,previousJobId,confirm:true});
       setAiRepair(null);setRepairShots([]);setFeedback('One repair request started. Check Jobs, then reopen the repair scope to review its proposal.');
     }catch(e){setError(e instanceof Error?e.message:'Could not start repair.');}
     finally{setBusy('');refresh();}
@@ -364,6 +370,31 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
               {at>=0&&<button type="button" onClick={()=>{setSelected(at);setChange('');showShot(item.shotId);}}>{item.shotId?'Show shot':'Show scene'} <ArrowRight size={14}/></button>}
               {repairVisible&&item.repair&&item.shotId&&<button type="button" disabled={repairUnavailable} onClick={()=>openRepair(item.repair!,item.shotId!)}><Wrench size={14}/> Repair</button>}
             </div></li>;})}</ul></div>}
+        {sceneRepair&&repairShot&&<section id="scene-repair-panel" tabIndex={-1} className="panel form review-hero" aria-label="Shot repair">
+          <header className="repair-header"><div><span className="repair-eyebrow"><Wrench size={14}/> Shot repair</span><h3>{repairShot.title}</h3></div>
+            <button type="button" onClick={()=>setSceneRepair(null)}>Close repair</button></header>
+          {(draftDirty||configDirty||stale)&&<p role="status">Save or reload your changes before continuing with this repair.</p>}
+          {sceneRepair.kind==='background'?<>
+            {scopedBackground?.changes.length?<><p>{scopedBackground.changes[0]?.description} · {scopedBackground.changes[0]?.seconds}s. No AI request.</p>
+              <button type="button" className="primary" disabled={repairUnavailable} onClick={()=>{
+                const {version,proposal,shotId}=scopedBackground;
+                void send('production-repair','Applying the background repair',{version,proposal,shotId});
+              }}>Approve background repair</button></>:<p>{busy?'Checking the saved background…':'No background repair is needed for this shot.'}</p>}
+          </>:<>
+            {shotPending.length>0?<><p>Review the proposed motion for this shot before approving.</p>
+              {shotPending.map(c=><div className="ready-issue" key={c.sequenceId}><span className="ready-issue-text">{c.title}</span>{proposals.get(c.sequenceId)?.button}
+                <div className="ready-proposal-details">{proposals.get(c.sequenceId)?.details}</div></div>)}</>:
+              <p>{busy?'Checking the saved repair…':'No proposal is waiting for this shot.'}</p>}
+            {!!shotSkipped.length&&<ul>{shotSkipped.map(x=><li key={x.sequenceId}>{x.title}: {x.reason}</li>)}</ul>}
+            {viewRepair?.candidates.some(s=>s.id===repairShot.id)&&<div className="inline ready-issue-actions">
+              <button type="button" disabled={repairUnavailable} onClick={()=>void inspectAiRepair(repairShot.id)}>Check for proposal</button>
+              <button type="button" disabled={repairUnavailable||repairRouteLimited||!viewRepair.route||config.mode==='Manual'}
+                onClick={()=>confirmAi(viewRepair.route,'Request a repair proposal for this shot?',[repairShot.title],
+                  'Request proposal',()=>void startAiRepair(viewRepair.route,jobId??null,[repairShot.id]),
+                  pending.length?'A new request replaces the previous unapplied proposal, not your draft.':undefined)}>Request repair proposal</button>
+            </div>}
+          </>}
+        </section>}
         <div className="scene-picker" role="group" aria-label="Storyboard scene">{draft.scenes.map((s,i)=>
           <button type="button" key={i} aria-pressed={i===selected} className={sceneBlocks.some(x=>x.sceneId===s.production?.id)?'has-block':undefined} onClick={()=>{setSelected(i);setChange('');}}>
             <span className="num">{i+1}</span><span className="scene-picker-text"><b>{s.title}</b><small>{s.seconds}s · {s.environment}</small></span>{(()=>{const n=sceneBlocks.filter(x=>x.sceneId===s.production?.id).length;return n?<span className="block-badge" title={`${n} blocking ${n===1?'issue':'issues'}`}><OctagonAlert size={12}/> {n}</span>:null;})()}</button>)}</div>
@@ -425,7 +456,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
         {!locked&&!newVideo&&report?.issues.some(x=>x.text.includes('Supply a background sequence'))&&
           <section id="safe-background-repair" tabIndex={-1} className="panel form" aria-label="Safe background repairs">
             <button type="button" disabled={disabled||stale||draftDirty||configDirty} onClick={()=>void inspectBackgrounds()}>Preview safe background repairs</button>
-            {backgroundProposal&&backgroundProposal.version===seenVersion&&!draftDirty&&!configDirty&&<>
+            {backgroundProposal&&!backgroundProposal.shotId&&backgroundProposal.version===seenVersion&&!draftDirty&&!configDirty&&<>
               <p>{backgroundProposal.changes.length?'These shots have no background sequence. Add the described background for the full shot. Existing motion and artwork are not replaced.':'No unambiguous background can be added automatically. Review the affected shots.'}</p>
               <ul>{backgroundProposal.changes.map(c=><li key={c.shotId}><strong>{c.title}</strong> · {c.seconds}s · {c.description}</li>)}</ul>
               {!!backgroundProposal.changes.length&&<button type="button" disabled={disabled||stale} onClick={()=>{

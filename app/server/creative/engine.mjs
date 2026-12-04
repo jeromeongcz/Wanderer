@@ -193,8 +193,11 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     projectBy(id);
     const c=read(id);requireVersion(body,c);
     if(c.approved||!c.draft||!wantsSequences(c.config.details?.fields))throw error(409,'Choose an unapproved sequence draft to review repairs.');
-    const {draft,changes}=proposeSafeBackgrounds(c.draft);
-    const proposal=hash([id,c.version,changes,draft]);
+    const shotId=body.shotId;
+    if(shotId!==undefined&&(typeof shotId!=='string'||!c.draft.scenes.some(s=>s.production?.shots.some(q=>q.id===shotId))))
+      throw error(400,'Choose a shot from the current draft.');
+    const {draft,changes}=proposeSafeBackgrounds(c.draft,shotId);
+    const proposal=hash(shotId===undefined?[id,c.version,changes,draft]:[id,c.version,shotId,changes,draft]);
     if(body.proposal===undefined)return {version:c.version,proposal,changes};
     if(body.proposal!==proposal)throw conflict();
     if(!changes.length)throw error(409,'There are no safe background repairs to apply.');
