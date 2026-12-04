@@ -22,6 +22,23 @@ for(const [width,format] of [[390,'9:16'],[1440,'16:9']])test('reviewed backgrou
   const page=await browser.newPage({viewport:{width,height:900}});
   await page.goto(f.url()+'/#project='+id);
   await page.getByRole('tab',{name:/Scene & Shot Planning/i}).click();
+  const providerWrites=[];
+  page.on('request',r=>{
+    if(r.method()!=='POST')return;
+    const path=new URL(r.url()).pathname;
+    if(path.endsWith('/creative/generate')||
+      (path.endsWith('/creative/scoped-production-repair')&&r.postDataJSON()?.operation==='start'))providerWrites.push(path);
+  });
+  const shortcut=page.getByRole('button',{name:/Review safe fixes/});
+  const safe=page.getByRole('dialog',{name:'Safe fixes · No AI'});
+  await shortcut.click();
+  await safe.getByText(/A forest clearing/).waitFor();
+  await safe.getByText(/An unrelated river bank/).waitFor();
+  await safe.getByRole('button',{name:'Approve 2 safe fixes'}).waitFor();
+  assert.equal((await f.state()).creative[id].version,saved.body.version);
+  await page.keyboard.press('Escape');
+  await safe.waitFor({state:'hidden'});
+  await shortcut.and(page.locator(':focus')).waitFor();
   const sceneWarning=page.locator('.scene-block-row').filter({hasText:'Supply a background sequence covering the entire shot.'}).first();
   await sceneWarning.getByText('Scene 1 · Shot 1',{exact:true}).waitFor();
   assert.equal(await sceneWarning.getByRole('button',{name:'Show shot'}).count(),1);
@@ -58,6 +75,19 @@ for(const [width,format] of [[390,'9:16'],[1440,'16:9']])test('reviewed backgrou
   assert.deepEqual(applied.draft.scenes[0].production.shots[1],saved.body.draft.scenes[0].production.shots[1]);
   assert.equal(await page.getByRole('tab',{name:/Scene & Shot Planning/i}).getAttribute('aria-selected'),'true');
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await page.getByRole('tab',{name:'Review & Approval'}).click();
+  await page.getByRole('region',{name:'Fix these first'}).getByRole('button',{name:/Review safe fixes/}).click();
+  await safe.getByText(/An unrelated river bank/).waitFor();
+  assert.equal(await safe.getByText(/A forest clearing/).count(),0);
+  assert.equal((await f.state()).creative[id].version,applied.version);
+  await safe.getByRole('button',{name:'Approve 1 safe fix',exact:true}).click();
+  await safe.waitFor({state:'hidden'});
+  const fixed=(await f.state()).creative[id];
+  assert.equal(fixed.version,applied.version+1);
+  assert.equal(fixed.approved,null);
+  assert.equal(fixed.draft.scenes[0].production.shots[1].sequences[0].kind,'background');
+  assert.deepEqual(fixed.draft.scenes[0].production.shots[0],applied.draft.scenes[0].production.shots[0]);
+  assert.deepEqual(providerWrites,[]);
 });
 
 test('mobile motion repair closes before confirmation and results open separately',async t=>{
