@@ -54,16 +54,16 @@ function RepairResults({results,approve}:{results:RepairResult[];approve?:(id:st
     </div>
   </li>)}</ul>;
 }
-function ShotRepairDialog({title,close,children}:{title:string;close:()=>void;children:ReactNode}){
+function ShotRepairDialog({title,label,close,children}:{title:string;label:string;close:()=>void;children:ReactNode}){
   const ref=useRef<HTMLDialogElement>(null);
   useEffect(()=>{
     const dialog=ref.current;
     dialog?.showModal();
     return ()=>dialog?.close();
   },[]);
-  return <dialog ref={ref} className="shot-repair-dialog" aria-label="Shot repair"
+  return <dialog ref={ref} className="shot-repair-dialog" aria-label={label}
     onCancel={event=>{event.preventDefault();close();}}>
-    <header className="repair-header"><div><span className="repair-eyebrow"><Wrench size={14}/> Shot repair</span><h3>{title}</h3></div>
+    <header className="repair-header"><div><span className="repair-eyebrow"><Wrench size={14}/> {label}</span><h3>{title}</h3></div>
       <button autoFocus type="button" onClick={close}>Close repair</button></header>
     {children}
   </dialog>;
@@ -92,7 +92,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
   const sceneBlocks=report?.issues.filter(x=>x.severity==='Blocking'&&x.area==='scenes')??[];
   const [backgroundProposal,setBackgroundProposal]=useState<{version:number;proposal:string;shotId?:string;changes:{shotId:string;title:string;description:string;seconds:number}[]}|null>(null);
   const sceneRepairOpener=useRef<HTMLElement|null>(null);
-  const [sceneRepair,setSceneRepair]=useState<{kind:'background'|'motion';shotId:string}|null>(null);
+  const [sceneRepair,setSceneRepair]=useState<{kind:'background'|'motion'|'results';shotId:string}|null>(null);
   const [aiRepair,setAiRepair]=useState<{version:number;route:Routes['default'];candidates:{id:string;scene:string;title:string;sequences:{id:string;name:string;method:string}[]}[];
     attempt:{jobId:string;results?:RepairResult[];skipped?:{sequenceId:string;title:string;reason:string}[];recovered?:boolean;proposal:{sequenceId:string;title:string;from:string;to:string;before:string;after:string;actions:{title:string;type:string;states:{at:number;description:string}[]}[]}[]|null}|null}|null>(null);
   const [appliedRepairVersion,setAppliedRepairVersion]=useState<number|null>(null);
@@ -111,7 +111,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
   const [confirmed,setConfirmed]=useState(false);
   const [tab,setTab]=useRemembered<Tab>(project.id+'.planTab','research',oneOf(...tabs.map(t=>t[0])));
   const [refineOpen,setRefineOpen]=useState(false);
-  const [asking,setAsking]=useState<{ask:AiAsk;run:()=>void}|null>(null);
+  const [asking,setAsking]=useState<{ask:AiAsk;run:()=>void;opener?:HTMLElement|null}|null>(null);
   const stale=seenVersion<persisted.version;
   const disabled=!online||!!busy||!!active;
   const locked=!!persisted.approved;
@@ -125,9 +125,9 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
   const shot=draft?.scenes[selected];
   const showRoute=(r:typeof route)=>r?`${r.provider} · ${r.model} · ${r.reasoning==='default'?'provider default':r.reasoning}`:'No route configured';
   // Every action that sends a request to an AI provider asks first, so the user always decides.
-  const confirmAi=(r:typeof route,title:string,lines:string[],confirm:string,run:()=>void,warn?:string)=>{
+  const confirmAi=(r:typeof route,title:string,lines:string[],confirm:string,run:()=>void,warn?:string,opener?:HTMLElement|null)=>{
     if(!r)return;
-    setAsking({ask:{title,route:showRoute(r),provider:r.provider,lines,confirm,warn},run});
+    setAsking({ask:{title,route:showRoute(r),provider:r.provider,lines,confirm,warn},run,opener});
   };
   const [focusShot,setFocusShot]=useState<{id:string;n:number}>();
   // Brings the shot with a problem into view once its scene is on screen.
@@ -151,7 +151,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
   },[persisted,stale,configDirty,draftDirty]);
   // Opening Review loads the saved repair summary without starting a provider job.
   useEffect(()=>{
-    if((tab!=='review'&&!(tab==='scenes'&&sceneRepair?.kind==='motion'))||!online||locked||newVideo||stale||draftDirty||configDirty||!blocked||active||!wantsSequences(config.details?.fields))return;
+    if((tab!=='review'&&!(tab==='scenes'&&sceneRepair&&sceneRepair.kind!=='background'))||!online||locked||newVideo||stale||draftDirty||configDirty||!blocked||active||!wantsSequences(config.details?.fields))return;
     let cancelled=false;
     void request<NonNullable<typeof aiRepair>>(`/projects/${project.id}/creative/scoped-production-repair`,{operation:'review',version:seenVersion})
       .then(next=>{if(!cancelled)setAiRepair(next);}).catch(()=>{/* The visible rescan action can retry a failed local read. */});
@@ -172,7 +172,8 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
     }catch(e){setError(e instanceof Error?e.message:'Creative Studio action failed.');}
     finally{setBusy('');refresh();}
   }
-  const repairUnavailable=disabled||stale||draftDirty||configDirty;
+  const resultsUnavailable=!online||stale||draftDirty||configDirty;
+  const repairUnavailable=disabled||resultsUnavailable;
   const repairVisible=!locked&&!newVideo&&wantsSequences(config.details?.fields);
   const viewRepair=repairVisible&&aiRepair?.version===seenVersion&&!draftDirty&&!configDirty?aiRepair:null;
   const pending=viewRepair?.attempt?.proposal??[];
@@ -236,8 +237,8 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
     setAiRepair(next);
     setRepairShots(ids=>(shotId?[shotId]:ids).filter(id=>next.candidates.some(shot=>shot.id===id)));
   }
-  function openRepair(kind:'background'|'motion',shotId:string,opener?:HTMLElement){
-    if(disabled||stale||draftDirty||configDirty)return;
+  function openRepair(kind:'background'|'motion'|'results',shotId:string,opener?:HTMLElement){
+    if(kind==='results'?resultsUnavailable:repairUnavailable)return;
     const inline=tab==='scenes';
     if(inline){
       sceneRepairOpener.current=opener??(window.document.activeElement instanceof HTMLElement?window.document.activeElement:null);
@@ -251,14 +252,33 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
     if(kind==='background')void inspectBackgrounds(inline?shotId:undefined);
     else void inspectAiRepair(shotId);
   }
-  function closeSceneRepair(){
-    setSceneRepair(null);
-    const opener=sceneRepairOpener.current;
-    sceneRepairOpener.current=null;
+  function restoreRepairFocus(opener:HTMLElement|null){
     window.requestAnimationFrame(()=>{
       if(opener?.isConnected&&!opener.matches(':disabled'))opener.focus({preventScroll:true});
       else window.document.querySelector<HTMLElement>('.plan-tabs [aria-selected="true"]')?.focus({preventScroll:true});
     });
+  }
+  function closeSceneRepair(){
+    const opener=sceneRepairOpener.current;
+    sceneRepairOpener.current=null;
+    setSceneRepair(null);
+    restoreRepairFocus(opener);
+  }
+  function confirmShotRepair(shotId:string,title:string){
+    const route=viewRepair?.route;
+    if(!route||repairUnavailable)return;
+    const opener=sceneRepairOpener.current;
+    sceneRepairOpener.current=null;
+    setSceneRepair(null);
+    confirmAi(route,'Request a repair proposal for this shot?',[title],
+      'Request proposal',()=>void startAiRepair(route,jobId??null,[shotId]),
+      (pending.length||allResults.length)?'A new request replaces the results shown here, not your draft.':undefined,opener);
+  }
+  function finishAiConfirm(confirmed:boolean){
+    if(!asking)return;
+    setAsking(null);
+    if(asking.opener!==undefined)restoreRepairFocus(asking.opener);
+    if(confirmed)asking.run();
   }
   async function applyAiRepair(jobId:string,sequenceId?:string){
     setBusy('Applying reviewed motion proposal');setError('');setFeedback('');
@@ -275,7 +295,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
     setBusy('Starting scoped repair');setError('');
     try{
       await request(`/projects/${project.id}/creative/scoped-production-repair`,{operation:'start',version:seenVersion,shotIds,route,previousJobId,confirm:true});
-      setAiRepair(null);setRepairShots([]);setFeedback('One repair request started. Check Jobs, then reopen the repair scope to review its proposal.');
+      setAiRepair(null);setRepairShots([]);setFeedback('Repair requested. Check Jobs for progress, then open Repair results.');
     }catch(e){setError(e instanceof Error?e.message:'Could not start repair.');}
     finally{setBusy('');refresh();}
   }
@@ -418,9 +438,12 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
           <ul className="ready-issues">{sceneBlocks.map((item,n)=>{const at=draft.scenes.findIndex(s=>s.production?.id===item.sceneId);return <li key={n} className="ready-issue blocking"><span className="ready-issue-n" aria-hidden="true">{n+1}</span><span className="ready-issue-text">{item.text}</span>
             <div className="inline ready-issue-actions">
               {at>=0&&<button type="button" onClick={()=>{setSelected(at);setChange('');showShot(item.shotId);}}>{item.shotId?'Show shot':'Show scene'} <ArrowRight size={14}/></button>}
-              {repairVisible&&item.repair&&item.shotId&&<button type="button" disabled={repairUnavailable} onClick={e=>openRepair(item.repair!,item.shotId!,e.currentTarget)}><Wrench size={14}/> Repair</button>}
+              {repairVisible&&item.repair&&item.shotId&&<>
+                <button type="button" disabled={repairUnavailable} onClick={e=>openRepair(item.repair!,item.shotId!,e.currentTarget)}><Wrench size={14}/> Repair</button>
+                {item.repair==='motion'&&<button type="button" disabled={resultsUnavailable} onClick={e=>openRepair('results',item.shotId!,e.currentTarget)}>Repair results</button>}
+              </>}
             </div></li>;})}</ul></div>}
-        {tab==='scenes'&&sceneRepair&&repairShot&&<ShotRepairDialog title={repairShot.title} close={closeSceneRepair}>
+        {tab==='scenes'&&sceneRepair&&repairShot&&<ShotRepairDialog title={repairShot.title} label={sceneRepair.kind==='results'?'Repair results':'Shot repair'} close={closeSceneRepair}>
           {error&&<p className="error" role="alert">{error}</p>}
           {feedback&&<p className="status-message" role="status">{feedback}</p>}
           {(draftDirty||configDirty||stale)&&<p role="status">Save or reload your changes before continuing with this repair.</p>}
@@ -430,7 +453,16 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
                 const {version,proposal,shotId}=scopedBackground;
                 void send('production-repair','Applying the background repair',{version,proposal,shotId});
               }}>Approve background repair</button></>:<p>{busy?'Checking the saved background…':'No background repair is needed for this shot.'}</p>}
+          </>:sceneRepair.kind==='motion'?<>
+            <p>Request a proposal for this shot. Your draft will not change until you approve a usable result.</p>
+            {busy&&<p role="status">Checking repair scope…</p>}
+            {repairRouteLimited&&<p role="status">The configured provider is paused after a usage limit. Check AI Settings.</p>}
+            {viewRepair?.candidates.some(s=>s.id===repairShot.id)?<button type="button" className="primary"
+              disabled={repairUnavailable||repairRouteLimited||!viewRepair.route||config.mode==='Manual'}
+              onClick={()=>confirmShotRepair(repairShot.id,repairShot.title)}>Request repair proposal</button>:
+              !busy&&viewRepair&&<p>No repair request is available for this shot.</p>}
           </>:<>
+            {repairJob?.state==='running'&&<p role="status">Repair is running. Results will appear here when ready.</p>}
             {shotResults.length>0&&<><p>{viewRepair?.attempt?.recovered?'Recovered from a saved response. No AI request.':'Only usable results can be approved. Your draft is unchanged until you approve.'}</p>
               <RepairResults results={shotResults} approve={id=>proposals.get(id)?.button}/></>}
             {shotPending.length>0?<><p>Review the proposed motion for this shot before approving.</p>
@@ -438,13 +470,6 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
                 <div className="ready-proposal-details">{proposals.get(c.sequenceId)?.details}</div></div>)}</>:
               !shotResults.length&&<p>{busy?'Checking the saved repair…':repairJob?.stage==='No repair suggested'?'The provider returned no suggestions. Nothing changed.':'No proposal is waiting for this shot.'}</p>}
             {!!shotSkipped.filter(x=>!shotResultIds.has(x.sequenceId)).length&&<ul>{shotSkipped.filter(x=>!shotResultIds.has(x.sequenceId)).map(x=><li key={x.sequenceId}>{x.title}: {x.reason}</li>)}</ul>}
-            {viewRepair?.candidates.some(s=>s.id===repairShot.id)&&<div className="inline ready-issue-actions">
-              <button type="button" disabled={repairUnavailable} onClick={()=>void inspectAiRepair(repairShot.id)}>Check for proposal</button>
-              <button type="button" disabled={repairUnavailable||repairRouteLimited||!viewRepair.route||config.mode==='Manual'}
-                onClick={()=>confirmAi(viewRepair.route,'Request a repair proposal for this shot?',[repairShot.title],
-                  'Request proposal',()=>void startAiRepair(viewRepair.route,jobId??null,[repairShot.id]),
-                  (pending.length||allResults.length)?'A new request replaces the results shown here, not your draft.':undefined)}>Request repair proposal</button>
-            </div>}
           </>}
         </ShotRepairDialog>}
         <div className="scene-picker" role="group" aria-label="Storyboard scene">{draft.scenes.map((s,i)=>
@@ -473,7 +498,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
               <label>Structured draft JSON<textarea className="plan-json" rows={12} value={editJson} onChange={e=>setEditJson(e.target.value)}/></label>}
           </details>
         </fieldset>
-        {shot&&<ShotEditor quality={effectiveGenerationQuality(config.quality,visual.generation)} focus={focusShot} key={shot.production?.id??selected} blocks={sceneBlocks} repair={repairVisible?openRepair:undefined} repairDisabled={repairUnavailable} scene={shot} draft={draft} library={library} change={shotPatch} disabled={disabled||locked||stale} refine={refineTarget} dialogueOn={config.dialogue}/>}
+        {shot&&<ShotEditor quality={effectiveGenerationQuality(config.quality,visual.generation)} focus={focusShot} key={shot.production?.id??selected} blocks={sceneBlocks} repair={repairVisible?openRepair:undefined} repairResults={repairVisible?(id,opener)=>openRepair('results',id,opener):undefined} repairDisabled={repairUnavailable} resultsDisabled={resultsUnavailable} scene={shot} draft={draft} library={library} change={shotPatch} disabled={disabled||locked||stale} refine={refineTarget} dialogueOn={config.dialogue}/>}
         {shot&&!locked&&refineOpen&&<form className="form refine-form" onSubmit={(e:FormEvent)=>{e.preventDefault();confirmAi(refinement,'Refine this scene with AI?',[change.trim()?`The AI will follow your instruction for scene ${selected+1}: “${change.trim().slice(0,140)}${change.trim().length>140?'…':''}”`:`You gave no instruction, so the AI will decide what to improve in scene ${selected+1}: pacing, narration, continuity and direction.`,'Sends only this scene and a short summary of the scenes next to it, not the whole plan.','Its length, cast and environment names stay the same. Other scenes and your media are kept.'],'Refine this Scene',()=>void send('generate','Starting scene refinement',{version:seenVersion,scene:selected,change},false));}}>
           <strong>Refine this Scene <small className="muted">(scene {selected+1})</small></strong>
           <small className="muted">{showRoute(refinement)}. Other scenes and your existing media will be kept.</small>
@@ -572,7 +597,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
         <ol>{persisted.history.map(v=><li key={v.version}><span>Version {v.version} · {new Date(v.created).toLocaleString()}{v.approved?' · approved snapshot':''}</span> <button type="button" disabled={disabled||stale||draftDirty||configDirty||v.version===seenVersion}
           onClick={()=>void send('restore','Restoring saved draft',{version:seenVersion,restoreVersion:v.version})}>Restore version {v.version}</button></li>)}</ol></details>}
     </section>}
-    {asking&&<AiConfirmDialog ask={asking.ask} onCancel={()=>setAsking(null)} onConfirm={()=>{const run=asking.run;setAsking(null);run();}}/>}
+    {asking&&<AiConfirmDialog ask={asking.ask} onCancel={()=>finishAiConfirm(false)} onConfirm={()=>finishAiConfirm(true)}/>}
     <div className={'plan-bar'+workProps(work??null).className} style={workProps(work??null).style} role="region" aria-label="Creative plan actions"
       title="Generate plan: one request returns the script, storyboard and scene specifications together. Matching drafts are reused locally. Free OpenRouter models run with no output cap from Wanderer; local CLI providers report usage only when available.">
       <span className="plan-action-icon" aria-hidden="true">{tab==='research'?<Wand2 size={18}/>:(()=>{const Icon=tabs[tabIndex]?.[2]??Wand2;return <Icon size={18}/>;})()}</span>

@@ -46,3 +46,67 @@ for(const [width,format] of [[390,'9:16'],[1440,'16:9']])test('reviewed backgrou
   assert.equal(await page.getByRole('tab',{name:/Scene & Shot Planning/i}).getAttribute('aria-selected'),'true');
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
 });
+
+test('mobile motion repair closes before confirmation and results open separately',async t=>{
+  const f=await app(t),draft=forestPlan({withActions:true}),shot=draft.scenes[0].production.shots[0];
+  const seq=shot.sequences.find(s=>s.kind==='character');
+  seq.method='rig';
+  seq.actions[0].productionMethod='rig';
+  const p=await f.post('/projects',{title:'Motion repair fixture',kind:'Folklore',format:'9:16',premise:draft.logline}),id=p.body.id;
+  const base='/projects/'+id+'/creative/';
+  const config=await f.post(base+'config',{version:0,config:{...configDefault,duration:8,details:{research:'disabled',fields:{'Production plan format':'Sequences'}}}});
+  const saved=await f.post(base+'draft',{version:config.body.version,draft});
+  assert.equal(saved.status,200,JSON.stringify(saved.body));
+  const browser=await chromium.launch({executablePath:process.env.WANDERER_BROWSER,args:['--no-sandbox']});
+  t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+  const route={provider:'Codex',model:'fixture',reasoning:'default'};
+  let starts=0;
+  await page.route('**/creative/scoped-production-repair',async request=>{
+    const body=request.request().postDataJSON();
+    if(body.operation==='start'){
+      assert.equal(body.confirm,true);
+      assert.deepEqual(body.shotIds,[shot.id]);
+      starts++;
+      return request.fulfill({status:202,json:{id:'fake-job'}});
+    }
+    assert.equal(body.operation,'review');
+    return request.fulfill({json:{version:saved.body.version,route,candidates:[{id:shot.id,title:shot.title,sequences:[{id:seq.id,name:seq.name,method:'rig'}]}],
+      attempt:starts?{jobId:'fake-job',proposal:[],results:[{sequenceId:seq.id,index:0,title:seq.name,method:'frames',effect:'',usable:false,reason:'Timing does not match',
+        actions:[{id:'a',type:'walk',states:[{at:0,description:'Left heel lands',prompt:''}]}]}]}:null}});
+  });
+  await page.goto(f.url()+'/#project='+id);
+  await page.getByRole('tab',{name:/Scene & Shot Planning/i}).click();
+  const row=page.locator('.scene-blocks li').filter({hasText:/uses rig motion/}).first();
+  const repairButton=row.getByRole('button',{name:'Repair',exact:true});
+  const resultsButton=row.getByRole('button',{name:'Repair results',exact:true});
+  const popup=page.getByRole('dialog',{name:'Shot repair'});
+  const confirm=page.getByRole('dialog',{name:'Request a repair proposal for this shot?'});
+  const openConfirm=async()=>{
+    await repairButton.click();
+    await popup.getByRole('button',{name:'Request repair proposal'}).click();
+    await confirm.waitFor();
+    await popup.waitFor({state:'hidden'});
+    assert.equal(await page.locator('dialog[open]').count(),1);
+  };
+  await openConfirm();
+  await confirm.getByRole('button',{name:'Cancel',exact:true}).click();
+  await confirm.waitFor({state:'hidden'});
+  await repairButton.and(page.locator(':focus')).waitFor();
+  assert.equal(starts,0);
+  await openConfirm();
+  await confirm.getByRole('button',{name:'Yes, use AI'}).click();
+  await confirm.waitFor({state:'hidden'});
+  await page.getByText(/Repair requested. Check Jobs/).first().waitFor();
+  assert.equal(starts,1);
+  assert.equal(await page.locator('dialog[open]').count(),0);
+  await resultsButton.click();
+  const results=page.getByRole('dialog',{name:'Repair results'});
+  await results.getByText(/Left heel lands/).waitFor();
+  assert.equal(await results.getByRole('button',{name:/approve|request repair/i}).count(),0);
+  assert.equal(await page.locator('dialog[open]').count(),1);
+  await page.keyboard.press('Escape');
+  await resultsButton.and(page.locator(':focus')).waitFor();
+  assert.equal(starts,1);
+  assert.equal((await f.state()).creative[id].version,saved.body.version);
+});
