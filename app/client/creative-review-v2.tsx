@@ -13,7 +13,7 @@ type Report=NonNullable<ReturnType<typeof useProductionReview>>;
 const minutes=(seconds:number)=>seconds?((Math.round(seconds/6)/10)+' min'):'0 min';
 const places:Record<string,string>={scenes:'scene planning',identity:'visual identity',script:'script'};
 const levels=[['Blocking','blocking',OctagonAlert,'Blocking'],['Warning','warning',AlertTriangle,'Warnings'],['Unsupported','unsupported',Ban,'Unsupported']] as const;
-export function ReviewV2({report,draft,go}:{report:Report;draft:Draft;go:(area:Area,sceneId?:string,shotId?:string)=>void}){
+export function ReviewV2({report,draft,go,repair}:{report:Report;draft:Draft;go:(area:Area,sceneId?:string,shotId?:string)=>void;repair?:{count:number;backgrounds:number;motions:number;disabled:boolean;run:()=>void}}){
   const by=(severity:string)=>report.issues.filter(x=>x.severity===severity);
   const errors=by('Blocking').length;
   const list=(items:Report['issues'],tone:string)=><ul className="ready-issues">{items.map((item,i)=><li key={i} className={'ready-issue '+tone}>
@@ -35,6 +35,8 @@ export function ReviewV2({report,draft,go}:{report:Report;draft:Draft;go:(area:A
       <div><strong>{errors?errors+' blocking '+(errors===1?'issue':'issues'):'No blocking issues'}</strong>
         <small>{errors?'The plan cannot be approved until every blocking issue below is fixed.':'Nothing stops you from approving this plan.'}</small></div>
     </div>
+    {repair&&<div className="ready-repair"><div><strong>Fix these scene planning issues</strong><small>Add {repair.backgrounds} full-shot {repair.backgrounds===1?'background':'backgrounds'} and convert {repair.motions} unsupported motion {repair.motions===1?'sequence':'sequences'} to frames. Existing actions and visual states stay in place. No images are generated.</small></div>
+      <button type="button" className="primary" disabled={repair.disabled} onClick={repair.run}>Fix {repair.count===errors?'all ':''}{repair.count} {repair.count===1?'issue':'issues'} and save</button></div>}
     <div className="ready-counts">{levels.map(([severity,tone,Icon,label])=>{const n=by(severity).length;return <div key={severity} className={'ready-count '+tone+(n?' some':'')}><Icon size={16}/><strong>{n}</strong><small>{label}</small></div>;})}</div>
     {errors>0&&<div className="ready-block"><h4><OctagonAlert size={15}/> Fix these first</h4>{list(by('Blocking'),'blocking')}</div>}
     {levels.slice(1).map(([severity,tone,Icon,label])=>{const items=by(severity);return items.length?<details key={severity} className={'soft-details ready-more '+tone} open={!errors}>

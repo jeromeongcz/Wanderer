@@ -145,6 +145,7 @@ function validateAction(raw,{sequence,cycle,ai,existingIdsByKey,actionsById}){
   if(category==='audio'&&!subjectId&&!details.sourceId&&!details.speakerId)fail('Audio actions require a speaker or source.');
   const method=v.productionMethod;
   if(!sequenceMethods.includes(method))fail('Invalid structured action production method.');
+  if(ai&&['rig','layered','unsupported'].includes(method))fail('Generated action '+v.name+' uses '+method+', which this production workflow cannot render.');
   const speed=asNumber(v.speed??1,'action speed',0.1,8),intensity=asNumber(v.intensity??50,'action intensity',0,100);
   const finalState=asText(v.finalState??'','final action state',500);
   const initialState=asText(v.initialState??'','initial action state',500);

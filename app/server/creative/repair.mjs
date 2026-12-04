@@ -84,7 +84,14 @@ export function repairShot(raw,{cast=[],props=[],environment='',complete=false,s
       if(audioKinds.includes(kind))method='audio';
       else if(method==='audio')method='static';
     }
-    const poses=(Array.isArray(s.poses)?s.poses:[]).map(p=>clip(p,200).trim()).filter(Boolean).slice(0,24);
+    let poses=(Array.isArray(s.poses)?s.poses:[]).map(p=>clip(p,200).trim()).filter(Boolean).slice(0,24);
+    // Preserve authored states when an AI response names a motion system that cannot be rendered.
+    const visualStates=rows(s.actions,24).flatMap(a=>rows(a.visualStates,24).map(state=>clip(state.description,200).trim()).filter(Boolean));
+    const actionStates=rows(s.actions,24).flatMap(a=>[clip(a.initialState,200).trim(),clip(a.finalState,200).trim()].filter(Boolean));
+    if(['rig','layered'].includes(method)){
+      const frames=[...new Set([...visualStates,...poses,...actionStates])].slice(0,24);
+      if(frames.length>=2){method='frames';poses=frames;}
+    }
     if(method==='frames'&&poses.length<2&&!s.actions?.some(a=>a.productionMethod==='frames'))method='static';
     const name=clip(s.name,100).trim()||kind;
     let start=fit(s.start,0,seconds),end=fit(s.end,start,seconds,seconds);
@@ -93,9 +100,9 @@ export function repairShot(raw,{cast=[],props=[],environment='',complete=false,s
       track:clip(s.track,60).trim()||kind,start,end,speed:fit(s.speed,.1,8,1),loop:!!s.loop,hold:!!s.hold,method,
       perspective:clip(s.perspective,160),description:clip(s.description,500).trim()||name,action:clip(s.action,160),positive:clip(s.positive,650),
       negative:clip(s.negative,400),alpha:!!s.alpha,poses,frameHint:Math.round(fit(s.frameHint,0,24)),continuity:clip(s.continuity,400),reuseKey:clip(s.reuseKey,80),
-      ...(Object.hasOwn(s,'actions')?{actions:s.actions}:{}),...(Object.hasOwn(s,'actionSchemaVersion')?{actionSchemaVersion:s.actionSchemaVersion}:{}),...(Object.hasOwn(s,'actionCycle')?{actionCycle:s.actionCycle}:{})};
+      ...(Object.hasOwn(s,'actions')?{actions:Array.isArray(s.actions)&&method==='frames'?s.actions.map(a=>['rig','layered'].includes(a.productionMethod)?{...a,productionMethod:'frames'}:a):s.actions}:{}),...(Object.hasOwn(s,'actionSchemaVersion')?{actionSchemaVersion:s.actionSchemaVersion}:{}),...(Object.hasOwn(s,'actionCycle')?{actionCycle:s.actionCycle}:{})};
   });
-  if(complete&&Array.isArray(sequences)&&!sequences.length)sequences.push({id:`seq-${raw.id??'shot'}-bg`.replace(/[^\w-]/g,'').slice(0,80),name:'Background',kind:'background',subjectId:environment,track:'background',
+  if(complete&&Array.isArray(sequences)&&!sequences.some(s=>s.kind==='background'&&s.start===0&&s.end===seconds&&['static','frames'].includes(s.method)))sequences.unshift({id:`seq-${raw.id??'shot'}-bg-base`.replace(/[^\w-]/g,'').slice(0,80),name:'Background',kind:'background',subjectId:environment,track:'background-base',
     start:0,end:seconds,speed:1,loop:false,hold:false,method:'static',perspective:'',description:'The setting of this shot',action:'',positive:'',negative:'',alpha:false,poses:[],frameHint:1,continuity:'',reuseKey:'',actionSchemaVersion:1,actions:[],actionCycle:null});
   return {...raw,seconds,characterIds:[...characterIds],objectIds:[...objectIds],dialogue,motions,sequences,
     camera:cameraMoves.includes(raw.camera)?raw.camera:'Static',

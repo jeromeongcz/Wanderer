@@ -2,13 +2,14 @@ import {renderingStyles,migrateVisualConfig,effectiveGenerationQuality} from '..
 import { ReviewV2, useProductionReview } from './creative-review-v2.tsx';
 import { index, oneOf, useRemembered } from './remember.ts';
 import { wantsSequences } from '../shared/sequences.ts';
+import {repairScenePlan} from '../shared/scene-plan-repair.ts';
 import type { BriefDetails } from '../shared/creative-v2.ts';
 import { VisualIdentity } from './creative-identity-v2.tsx';
 import { ScriptDetails, ShotEditor } from './creative-story-v2.tsx';
 import type { RefineTarget } from './creative-story-v2.tsx';
 import { emptyVisual, newScene } from '../shared/creative-v2.ts';
 import { EnhancedBrief } from './creative-brief-v2.tsx';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { Dispatch, ReactNode, SetStateAction } from 'react';
 import { SampleGrid, genreArt, styleArt } from './concept-samples.tsx';
 import { AiConfirmDialog } from './ai-confirm.tsx';
@@ -29,6 +30,9 @@ const newSource=():Source=>({id:'S'+crypto.randomUUID().slice(0,8),title:'',url:
 const lengths:[number,string][]=[[15,'15 seconds'],[30,'30 seconds'],[45,'45 seconds'],[60,'1 minute'],[90,'1.5 minutes'],[120,'2 minutes'],[180,'3 minutes'],[240,'4 minutes'],[300,'5 minutes']];
 const lengthLabel=(s:number)=>s%60===0?`${s/60} minute${s===60?'':'s'}`:`${s} seconds`;
 const select=(values:readonly string[])=>values.map(x=><option key={x}>{x}</option>);
+const sceneIssueSummary=(text:string)=>text.includes('Supply a background sequence covering the entire shot')?'Full-shot background is missing':
+  text.includes(' uses rig motion')?'Character motion uses an unsupported rig method':
+  text.includes(' uses layered motion')?'Layered motion is unsupported; use frames':text;
 function starter(p:Project,c:CreativeConfig):Draft{
   return {schemaVersion:2,artDirection:emptyVisual(),title:p.title,logline:'',storyArc:'',characters:[],environments:[{name:'Setting',description:''}],
     scenes:[{title:'Opening',seconds:c.duration,beat:'',narration:'',dialogue:[],characters:[],environment:'Setting',
@@ -45,6 +49,7 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
   const [config,setConfig]=newVideo?.config??savedConfig;
   const [editor,setEditor]=useState<{draft:Draft|null;undo:Draft[];redo:Draft[]}>({draft:persisted.draft,undo:[],redo:[]});
   const {draft}=editor;
+  const repairPreview=useMemo(()=>draft?repairScenePlan(draft):null,[draft]);
   const setDraft=(next:Draft|null)=>setEditor(x=>({draft:next,undo:x.draft?[...x.undo.slice(-29),x.draft]:[],redo:[]}));
   function historyMove(direction:'undo'|'redo'){
     setEditor(x=>{const next=x[direction].at(-1);if(!next||!x.draft)return x;
@@ -56,6 +61,11 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
   const visual=migrateVisualConfig(config,(persisted.approved||draft?.artDirection?.approved?draft?.artDirection:persisted.previousApproved?.artDirection)?.fields);
   const blocked=report?.issues.some(x=>x.severity==='Blocking');
   const sceneBlocks=report?.issues.filter(x=>x.severity==='Blocking'&&x.area==='scenes')??[];
+  const sceneBlockGroups=sceneBlocks.reduce<{sceneId?:string;shotId?:string;issues:typeof sceneBlocks}[]>((groups,item)=>{
+    const group=groups.find(x=>x.sceneId===item.sceneId&&x.shotId===item.shotId);
+    if(group)group.issues.push(item);else groups.push({sceneId:item.sceneId,shotId:item.shotId,issues:[item]});
+    return groups;
+  },[]);
   const [seenVersion,setSeenVersion]=useState(persisted.version);
   const [baseline,setBaseline]=useState(persisted);
   const [busy,setBusy]=useState('');
@@ -266,12 +276,13 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
     </div>
     <div hidden={tab!=='scenes'} className="form">
       {!draft?needDraft:<>
-        {sceneBlocks.length>0&&draft&&<div className="ready-block scene-blocks" role="alert"><h4><OctagonAlert size={15}/> {sceneBlocks.length} blocking {sceneBlocks.length===1?'issue':'issues'} in scene planning</h4>
-          <ul className="ready-issues">{sceneBlocks.map((item,n)=>{const at=draft.scenes.findIndex(s=>s.production?.id===item.sceneId);return <li key={n} className="ready-issue blocking"><span className="ready-issue-n" aria-hidden="true">{n+1}</span><span className="ready-issue-text">{item.text}</span>
-            {at>=0&&<button type="button" onClick={()=>{setSelected(at);setChange('');showShot(item.shotId);}}>{item.shotId?'Show shot':'Show scene'} <ArrowRight size={14}/></button>}</li>;})}</ul></div>}
+        {sceneBlocks.length>0&&draft&&<details className="ready-block scene-blocks soft-details"><summary><OctagonAlert size={18}/><span className="scene-block-summary"><strong>{sceneBlocks.length} planning {sceneBlocks.length===1?'issue':'issues'} across {sceneBlockGroups.length} {sceneBlockGroups.length===1?'shot':'shots'}</strong><small>Open to see what each shot needs.</small></span></summary>
+          <ul className="scene-block-list">{sceneBlockGroups.map((group,n)=>{const at=draft.scenes.findIndex(s=>s.production?.id===group.sceneId);const scene=draft.scenes[at];const shotIndex=scene?.production?.shots.findIndex(s=>s.id===group.shotId)??-1;const shot=shotIndex>=0?scene?.production?.shots[shotIndex]:undefined;
+            return <li key={`${group.sceneId}:${group.shotId}:${n}`} className="scene-block-row"><div className="scene-block-row-main"><span className="scene-block-location">{at>=0?`Scene ${at+1}`:'Scene'}{shotIndex>=0?` · Shot ${shotIndex+1}`:''}</span><strong>{shot?.title??scene?.title??'Planning issue'}</strong><ul>{group.issues.map((issue,i)=><li key={i}>{sceneIssueSummary(issue.text)}</li>)}</ul></div>
+              {at>=0&&<button type="button" onClick={()=>{setSelected(at);setChange('');showShot(group.shotId);}}>{group.shotId?'Open shot':'Open scene'}</button>}</li>;})}</ul></details>}
         <div className="scene-picker" role="group" aria-label="Storyboard scene">{draft.scenes.map((s,i)=>
           <button type="button" key={i} aria-pressed={i===selected} className={sceneBlocks.some(x=>x.sceneId===s.production?.id)?'has-block':undefined} onClick={()=>{setSelected(i);setChange('');}}>
-            <span className="num">{i+1}</span><span className="scene-picker-text"><b>{s.title}</b><small>{s.seconds}s · {s.environment}</small></span>{(()=>{const n=sceneBlocks.filter(x=>x.sceneId===s.production?.id).length;return n?<span className="block-badge" title={`${n} blocking ${n===1?'issue':'issues'}`}><OctagonAlert size={12}/> {n}</span>:null;})()}</button>)}</div>
+            <span className="num">{i+1}</span><span className="scene-picker-text"><b>{s.title}</b><small>{s.seconds}s · {s.production?.shots.length??0} shots · {s.production?.shots.reduce((sum,shot)=>sum+(shot.sequences??[]).reduce((count,sequence)=>count+(sequence.actions?.length??0),0),0)??0} actions</small></span>{(()=>{const n=sceneBlocks.filter(x=>x.sceneId===s.production?.id).length;return n?<span className="block-badge" title={`${n} blocking ${n===1?'issue':'issues'}`}><OctagonAlert size={12}/> {n}</span>:null;})()}</button>)}</div>
         <fieldset className="scene-detail" disabled={disabled||locked||stale}>
           {shot&&<>
             <div className="scene-detail-head">
@@ -327,7 +338,11 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
             {draft.environments.length>0&&<div><small className="muted">Places</small>{draft.environments.map(c=><span className="mini-tag" key={c.name} title={c.description}>{c.name}</span>)}</div>}
           </div>}
         </section>
-        {report&&<ReviewV2 draft={draft} report={report} go={(area,id,shotId)=>{setTab(area);if(id){const i=draft.scenes.findIndex(s=>s.production?.id===id);if(i>=0)setSelected(i);}showShot(shotId);}}/>}
+        {report&&<ReviewV2 draft={draft} report={report} repair={repairPreview&&sceneBlocks.length&&repairPreview.backgrounds+repairPreview.motions?{
+          count:repairPreview.backgrounds+repairPreview.motions,backgrounds:repairPreview.backgrounds,motions:repairPreview.motions,
+          disabled:disabled||locked||stale||configDirty||editJson!==null||!!newVideo,
+          run:()=>void send('draft','Fixing and saving scene plan',{version:seenVersion,draft:repairPreview.draft}),
+        }:undefined} go={(area,id,shotId)=>{setTab(area);if(id){const i=draft.scenes.findIndex(s=>s.production?.id===id);if(i>=0)setSelected(i);}showShot(shotId);}}/>}
         <ol className="review-timeline">{draft.scenes.map((s,i)=><li key={i}>
           <span className="num">{i+1}</span>
           <div className="review-card">

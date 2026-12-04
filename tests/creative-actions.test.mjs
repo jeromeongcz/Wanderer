@@ -3,6 +3,9 @@ import test from 'node:test';
 import {validateActionCollection,validateActionExtension,actionOccurrences,analyzeActionCompatibility} from '../app/server/creative/actions.mjs';
 import {roundHalfUpMilliseconds} from '../app/shared/actions.ts';
 import {generationScope,planAssets} from '../app/server/sequence/assets.mjs';
+import {repairShot} from '../app/server/creative/repair.mjs';
+import {repairScenePlan} from '../app/shared/scene-plan-repair.ts';
+import {sequenceReadiness} from '../app/shared/sequence-readiness.ts';
 import {forestPlan} from '../benchmarks/sequence-v3/plan.mjs';
 import {configDefault,validatePlan} from '../app/server/creative/schema.mjs';
 
@@ -119,6 +122,51 @@ test('plan readiness rejects a walking shot without a character action',()=>{
   assert.throws(()=>validatePlan(input,{...configDefault,duration:8},'Folklore',true,
     {production:true,requireV2:true,requireSequences:true,requireMovementCoverage:true}),
   /walking shot|character movement/i);
+});
+
+test('AI shot normalization supplies a full background alongside movement',()=>{
+  const shot=forestPlan({withActions:true}).scenes[0].production.shots[0];
+  const withoutBackground={...shot,sequences:shot.sequences.filter(sequence=>sequence.kind!=='background')};
+  const repaired=repairShot(withoutBackground,{cast:['traveler'],environment:'forest',complete:true});
+  assert.equal(repaired.sequences[0].kind,'background');
+  assert.equal(repaired.sequences[0].start,0);
+  assert.equal(repaired.sequences[0].end,shot.seconds);
+  assert.ok(repaired.sequences.some(sequence=>sequence.kind==='character'));
+});
+
+test('AI shot normalization keeps visual states when converting unsupported motion',()=>{
+  const shot=forestPlan({withActions:true}).scenes[0].production.shots[0];
+  const walk=shot.sequences.find(s=>s.kind==='character');
+  walk.method='rig';
+  walk.actions[0].productionMethod='rig';
+  walk.actions[0].visualStates=[
+    {at:0,description:'First foot plants',prompt:'First foot plants'},
+    {at:1,description:'Weight shifts',prompt:'Weight shifts'},
+    {at:2,description:'Next foot lands',prompt:'Next foot lands'},
+  ];
+  const repaired=repairShot(shot,{cast:['traveler'],environment:'forest',complete:true});
+  const output=repaired.sequences.find(s=>s.id===walk.id);
+  assert.equal(output.method,'frames');
+  assert.equal(output.actions[0].productionMethod,'frames');
+  assert.deepEqual(output.actions[0].visualStates,walk.actions[0].visualStates);
+  assert.deepEqual(output.poses.slice(0,3),walk.actions[0].visualStates.map(s=>s.description));
+  assert.equal(walk.method,'rig');
+});
+
+test('one-click scene repair resolves missing backgrounds and unsupported motion without changing action states',()=>{
+  const original=forestPlan({withActions:true});
+  const shot=original.scenes[0].production.shots[0];
+  shot.sequences=shot.sequences.filter(sequence=>sequence.kind!=='background');
+  const walk=shot.sequences.find(sequence=>sequence.kind==='character');
+  walk.method='rig';walk.actions[0].productionMethod='rig';
+  const before=structuredClone(original),result=repairScenePlan(original);
+  const fixed=result.draft.scenes[0].production.shots[0];
+  assert.deepEqual([result.backgrounds,result.motions],[1,1]);
+  assert.deepEqual(sequenceReadiness(fixed,'Draft'),[]);
+  assert.deepEqual(fixed.sequences.find(sequence=>sequence.id===walk.id).actions[0].visualStates,walk.actions[0].visualStates);
+  assert.deepEqual(original,before);
+  const again=repairScenePlan(result.draft);
+  assert.deepEqual([again.backgrounds,again.motions],[0,0]);
 });
 
 test('compatible action states share artwork across action IDs while preserving action and frame scopes',()=>{

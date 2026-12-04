@@ -116,9 +116,10 @@ export function validateScene(raw,plan,index,config,kind){
 }
 
 // A scene is usually several shots. Without saying so, some models write one long shot per scene.
-const shotRule=config=>config.shotsPerScene
+const shotRule=config=>(config.shotsPerScene
   ?`Give every scene ${config.shotsPerScene} shot${config.shotsPerScene===1?'':'s'}${config.shotsPerScene>1?`; use fewer only when the scene is shorter than ${config.shotsPerScene*2} seconds`:''}. `
-  :'Break each scene into several shots, normally 2 or 3, each about 2 to 5 seconds with its own framing and action; use a single shot only for a scene of 4 seconds or less. ';
+  :'Break each scene into several shots, normally 2 or 3, each about 2 to 5 seconds with its own framing and action; use a single shot only for a scene of 4 seconds or less. ')+
+  (wantsSequences(config.details?.fields)?'Every shot needs a full-duration static or frame-based background sequence. Choose frames for visible character movement. Choose procedural only for supported rain, fog, wind, water, fire, particles, shadows, lighting or camera movement. Rigged and layered methods cannot be produced here. Match each action production method to its sequence method. ':'');
 export function buildPrompt(project,config,plan,index,change,continuity,baseline=null){
   const fact=factualKinds.has(project.kind);
   const sourceInput=config.sources.filter(s=>s.verified).map(({id,title,excerpt})=>({id,title,excerpt}));

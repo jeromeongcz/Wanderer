@@ -37,8 +37,14 @@ export function SequencePlan({seconds,items,subjects,change,quality,refine,scene
     ?s.actions.reduce((sum,a)=>sum+(a.productionMethod==='frames'?a.visualStates?.length??0:0),0)
     :plannedFrames(s,quality).count;
   const total=items.reduce((sum,s)=>sum+imageCount(s),0);
-  return <details className="soft-details" open><summary><Layers size={15}/> <span>{items.length} sequences · {actionCount} actions · {stateCount} states</span>{total>0&&<span className="image-count"><Images size={12}/> {images(total)} planned</span>}</summary>
-    <p>Sequences on different tracks can play together. Times are relative to this shot.</p>
+  return <section className="action-plan" aria-label="Shot production plan">
+    <header className="action-plan-head"><div><h4>What happens in this shot</h4><p>{items.length} sequences · {actionCount} actions · {stateCount} visual states</p></div>{total>0&&<span className="image-count"><Images size={12}/> {images(total)} planned</span>}</header>
+    {items.length===0?<p className="muted">Add a sequence to plan a subject, background, or effect for this shot.</p>:<div className="action-plan-overview">{items.map(s=><div className="action-plan-overview-item" key={s.id}>
+      <div><strong>{s.name||'Untitled sequence'}</strong><small>{s.kind} · {s.start}–{s.end}s</small></div>
+      <div className="action-plan-overview-actions">{s.actions?.length?s.actions.map(a=><span key={a.id}>{a.name} <small>· {a.visualStates?.length??0} states · {a.productionMethod}</small></span>):<small>No actions planned</small>}</div>
+      <button type="button" onClick={()=>setSelected(s.id)}>Edit</button>
+    </div>)}</div>}
+    <details className="soft-details"><summary><Layers size={15}/> Timing and tracks</summary><p>Sequences on different tracks can play together. Times are relative to this shot.</p>
     <div aria-label="Planning timeline" className="form">
       {[...new Set(items.map(s=>s.track))].map(track=><div key={track}>
         <strong>{track||'Untitled track'}</strong>
@@ -55,8 +61,8 @@ export function SequencePlan({seconds,items,subjects,change,quality,refine,scene
         </div>
       </div>)}
       <small>0s to {seconds}s. Select a clip, then adjust its start and end below.</small>
-    </div>
-    {items.map(s=>{const plan=plannedFrames(s,quality),actionStatus=actionPlanningStatus(s),count=imageCount(s);return <details className="soft-details" key={s.id} open={selected===s.id}><summary><span>{s.name||'Untitled sequence'} · {s.kind}</span><span className={'image-count'+(count?'':' none')}><Images size={12}/> {count?images(count):'No images'} · {s.actions?.length??0} actions · {(s.actions??[]).reduce((sum,a)=>sum+(a.visualStates?.length??0),0)} states</span></summary>
+    </div></details>
+    {items.map(s=>{const plan=plannedFrames(s,quality),actionStatus=actionPlanningStatus(s),count=imageCount(s);return <details className="soft-details action-plan-editor" key={s.id} open={selected===s.id}><summary><span>Edit {s.name||'Untitled sequence'}</span><span className={'image-count'+(count?'':' none')}><Images size={12}/> {count?images(count):'No images'}</span></summary>
       <p className="frame-note" role="status"><strong>{count?images(count)+' planned.':'No generated image requirements.'}</strong> {count&&s.actions?.some(a=>a.visualStates?.length)?'Each frame action uses its ordered states.':plan.why}</p>
       {(s.method==='rig'||s.method==='layered'||s.actions?.some(a=>a.productionMethod==='rig'||a.productionMethod==='layered'))&&<p className="warn-text" role="status">Rigged and layered production need a supported capability before this sequence can generate artwork or play.</p>}
       {compatibility.filter(x=>x.firstSequenceId===s.id||x.secondSequenceId===s.id).map(x=><p className="frame-note" role="status" key={x.firstActionId+x.secondActionId}>Movement compatibility: {x.status.replaceAll('-',' ')}. Tracks do not establish composition compatibility.</p>)}
@@ -119,5 +125,5 @@ export function SequencePlan({seconds,items,subjects,change,quality,refine,scene
         onCancel={()=>setRemoving('')} onConfirm={()=>{setRemoving('');change(items.filter(x=>x.id!==s.id));}}/>}
     </details>;})}
     <button type="button" disabled={items.length>=32} onClick={()=>change([...items,newSequence(seconds)])}>Add sequence</button>
-  </details>;
+  </section>;
 }
