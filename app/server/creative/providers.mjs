@@ -30,6 +30,29 @@ const effortPattern=/^[a-z][a-z-]{0,19}$/;
 const envBase=()=>Object.fromEntries(Object.entries(process.env).filter(([key])=>
   /^(PATH|HOME|USERPROFILE|LOCALAPPDATA|APPDATA|USER|LOGNAME|LANG|LC_[A-Z]+|TMPDIR|TMP|TEMP|SYSTEMROOT|SystemRoot|XDG_(CONFIG|CACHE|DATA)_HOME)$/.test(key)));
 const cliFailure=(message)=>/rate.?limit|quota|usage.?limit|too many requests|overloaded|\b429\b|out of credits/i.test(message)?limit():fail();
+function safeProviderDetail(value){
+  if(typeof value!=='string')return '';
+  return value.replaceAll(process.env.HOME??'\u0000','~')
+    .replace(/\b(?:sk|rk|ghp|github_pat)_[A-Za-z0-9_-]{12,}\b/gi,'[redacted credential]')
+    .replace(/\b(?:bearer|authorization)\s+[^\s,;]+/gi,'[redacted credential]')
+    .replace(/\b(?:api[_ -]?key)\s*[:=]\s*[^\s,;]+/gi,'[redacted credential]')
+    .replace(/[\r\n\t]+/g,' ').replace(/\s+/g,' ').trim().slice(0,220);
+}
+function codexFailure({event,out='',err=''}={}){
+  const serialized=[event?JSON.stringify(event):'',out,err].filter(Boolean).join('\n');
+  if(/rate.?limit|quota|usage.?limit|too many requests|overloaded|\b429\b|out of credits/i.test(serialized))return limit();
+  const events=[];
+  if(event)events.push(event);
+  for(const line of out.split(/\r?\n/)){
+    try{const parsed=JSON.parse(line);if(parsed.type==='turn.failed'||parsed.type==='error')events.push(parsed);}catch{}
+  }
+  const candidates=events.flatMap(item=>[item.error?.message,item.error?.codexErrorInfo,item.error?.code,item.message])
+    .filter(value=>typeof value==='string');
+  const stderrLine=err.split(/\r?\n/).find(line=>/^(?:error|fatal):/i.test(line.trim()));
+  const detail=safeProviderDetail(candidates[0]??stderrLine);
+  console.error('[creative] Codex failed:',detail||'no failure reason was reported');
+  return fail(detail?`Codex could not complete the request: ${detail}`:'Codex stopped before returning a plan. Check Codex sign-in and try again.');
+}
 // Says why Claude Code stopped, so a failed plan can be understood from Jobs. Home paths are shortened and the text is capped.
 export function claudeFailure(source){
   const text=source?.type==='result'
@@ -63,7 +86,7 @@ export const generationMinutes=20;
 const generationMs=generationMinutes*60_000;
 const tooSlow=name=>new CreativeError(504,`${name} was still writing after ${generationMinutes} minutes, so Wanderer stopped it. Nothing was saved. Ask for fewer shots per scene or a lower reasoning level, then try again.`,'timeout');
 
-export function command(bin,args,{cwd,env,input='',signal,timeoutMs=generationMs,name='The provider'}){
+export function command(bin,args,{cwd,env,input='',signal,timeoutMs=generationMs,name='The provider',failure}){
   return new Promise((resolve,reject)=>{
     const timeout=AbortSignal.timeout(timeoutMs);
     const stop=signal?AbortSignal.any([signal,timeout]):timeout;
@@ -76,7 +99,7 @@ export function command(bin,args,{cwd,env,input='',signal,timeoutMs=generationMs
     child.stderr.on('data',buf=>{if(err.length<16_000)err+=buf.toString().slice(0,16_000-err.length);});
     child.stdin.on('error',()=>{});
     child.once('error',error=>reject(timeout.aborted?tooSlow(name):error.code==='ENOENT'?unavailable(`Install ${bin.split('/').at(-1)}, or the ChatGPT desktop app for Codex, then try again.`):unavailable()));
-    child.once('close',code=>code===0&&!oversize?resolve({out,err}):reject(timeout.aborted?tooSlow(name):cliFailure(out.slice(0,16_000)+' '+err)));
+    child.once('close',code=>code===0&&!oversize?resolve({out,err}):reject(timeout.aborted?tooSlow(name):failure?failure({out,err,code,oversize}):cliFailure(out.slice(0,16_000)+' '+err)));
     child.stdin.end(input);
   });
 }
@@ -132,11 +155,11 @@ async function codexGenerate(route,prompt,schema,maxOutput,signal){
     const explicit=route.reasoning==='default'?[]:['-c',`model_reasoning_effort=${JSON.stringify(route.reasoning)}`];
     const {out}=await command(codexBin(),[...codexGuards,...explicit,
       'exec','--ignore-user-config','--json','--ephemeral','--skip-git-repo-check','--output-schema',shape,'--model',route.model,'-'],
-      {cwd,env:envBase(),input:prompt,signal,name:'Codex'});
+      {cwd,env:envBase(),input:prompt,signal,name:'Codex',failure:codexFailure});
     let result,used=null;
     for(const line of out.split(/\r?\n/)){
       let e;try{e=JSON.parse(line);}catch{continue;}
-      if(e.type==='turn.failed'||e.type==='error')throw cliFailure(JSON.stringify(e));
+      if(e.type==='turn.failed'||e.type==='error')throw codexFailure({event:e});
       if(e.type==='item.completed'&&e.item?.type==='agent_message')result=e.item.text;
       if(e.type==='turn.completed')used=usage(e.usage?.input_tokens,e.usage?.output_tokens,e.usage?.reasoning_tokens);
     }

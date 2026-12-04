@@ -11,13 +11,14 @@ const categoryChannels={
   camera:['camera'],
   audio:['audio','narration','dialogue','music','ambience','sound'],
 };
-const detailKeys={
+export const actionDetailKeys={
   character:['bodyPosture','limbPositions','headOrientation','eyeDirection','facialExpression','handGesture','weightTransfer','balance','groundContact','clothingBehavior','hairBehavior','interaction'],
   object:['position','orientation','rotation','scale','attachment','contact','manipulation','interactionState'],
   environment:['targetLayer','direction','speed','parallax','atmosphere','particleBehavior','density','lightingChange'],
   camera:['initialFraming','finalFraming','cameraPosition','trackingDirection','zoom','rotation','subjectFocus','transitionBehavior'],
   audio:['sourceId','speakerId','emotionalDelivery','volumeChanges','synchronization','pauses'],
 };
+export const actionTransparency=['','opaque','transparent','partial','native-alpha','procedural'];
 const asObject=(value,label)=>{if(!value||typeof value!=='object'||Array.isArray(value))fail('Invalid '+label+'.');return value;};
 const asText=(value,label,max=800,required=false)=>{
   if(typeof value!=='string'||value.length>max||value.includes('\0')||(required&&!value.trim()))fail('Invalid '+label+'.');
@@ -36,6 +37,21 @@ const secMs=(seconds,label)=>{
 };
 const msSeconds=ms=>ms/1000;
 const normalizeSeconds=(value,label)=>msSeconds(secMs(value,label));
+
+// AI sometimes writes shot-relative action times inside a shorter authored loop.
+// Fit the whole collection together so concurrent phases retain their relative timing.
+function fitGeneratedActionTimes(actions,sequence,cycle){
+  const limit=cycle?.duration??(sequence.end-sequence.start)*sequence.speed;
+  const last=Math.max(0,...actions.map(a=>a?.timing?.type==='interval'?a.timing.end:a?.timing?.at));
+  if(!Number.isFinite(last)||!Number.isFinite(limit)||limit<=0||last<=limit)return actions;
+  const scale=limit/last;
+  return actions.map(action=>{
+    const timing=action.timing;
+    const time=value=>Number.isFinite(value)?normalizeSeconds(value*scale,'generated action time'):value;
+    return {...action,timing:timing.type==='interval'?{...timing,start:time(timing.start),end:time(timing.end)}:{...timing,at:time(timing.at)},
+      progression:Array.isArray(action.progression)?action.progression.map(p=>({...p,at:time(p.at)})):action.progression};
+  });
+}
 
 function validateTiming(raw,sequence,cycle){
   const v=asObject(raw,'action timing'),durationMs=cycle?secMs(cycle.duration,'cycle duration'):secMs(sequence.end-sequence.start,'sequence duration');
@@ -73,7 +89,7 @@ function validateTiming(raw,sequence,cycle){
 function validateGuidance(raw){
   const v=asObject(raw,'action visual guidance');
   const transparency=v.transparency??'';
-  if(!['','opaque','transparent','partial','native-alpha','procedural'].includes(transparency))fail('Invalid action transparency requirement.');
+  if(!actionTransparency.includes(transparency))fail('Invalid action transparency requirement.');
   return {
     positive:asText(v.positive??'','positive action guidance'),negative:asText(v.negative??'','negative action guidance'),
     framing:asText(v.framing??'','action framing',240),perspective:asText(v.perspective??'','action perspective',240),
@@ -84,7 +100,7 @@ function validateGuidance(raw){
 }
 
 function validateDetails(raw,category){
-  const v=asObject(raw,'category-specific action details'),allowed=new Set(detailKeys[category]);
+  const v=asObject(raw,'category-specific action details'),allowed=new Set(actionDetailKeys[category]);
   for(const key of Object.keys(v))if(!allowed.has(key))fail('Action detail '+key+' does not apply to '+category+' actions.');
   return Object.fromEntries(Object.entries(v).filter(([,value])=>value!==null&&value!==undefined).map(([k,value])=>[k,asText(value,'action detail '+k,500)]));
 }
@@ -115,7 +131,7 @@ function validateAction(raw,{sequence,cycle,ai,existingIdsByKey,actionsById}){
   const details=validateDetails(v.details,category);
   const subjectId=asText(v.subjectId??'','action subject',100);
   const members=category==='character'?sequence.characters:category==='object'?sequence.objects:category==='environment'?sequence.environments:null;
-  if(members&&subjectId&&!members.includes(subjectId))fail('Unknown structured action subject.');
+  if(members&&subjectId&&!members.includes(subjectId))fail('Action “'+asText(v.name,'action name',100,true)+'” uses subject “'+subjectId+'” outside its '+category+' category. Use a registered '+category+' subject.');
   if(category==='character'&&!subjectId)fail('Character actions require a subject.');
   if(category==='object'&&!subjectId)fail('Object actions require a subject.');
   if(category==='audio'&&!subjectId&&!details.sourceId&&!details.speakerId)fail('Audio actions require a speaker or source.');
@@ -154,7 +170,8 @@ export function validateActionCycle(raw,sequence){
 /** Local-only reconciliation: provider keys select existing local IDs or receive new UUIDs. */
 export function validateActionCollection(raw,{sequence,ai=false,existingIdsByKey={}}={}){
   if(!Array.isArray(raw)||raw.length>128)fail('A structured action collection must contain 0–128 actions.');
-  const first=raw.map(item=>asObject(item,'structured action'));
+  const checked=raw.map(item=>asObject(item,'structured action'));
+  const first=ai?fitGeneratedActionTimes(checked,sequence,sequence.actionCycle):checked;
   if(ai){
     const keys=first.map(x=>asId(x.key,'temporary action key'));
     if(new Set(keys).size!==keys.length)fail('Temporary action keys must be unique.');

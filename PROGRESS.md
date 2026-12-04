@@ -243,3 +243,8 @@ The first two passes stabilize model installs, pre-approval timing, sequential f
 ## Direct entry to Creative Studio
 
 - Create Video opens an unsaved draft in the Creative Plan workspace. Confirming generation creates the project with its brief and notes. Project title and story notes are editable in the two-column brief, which stacks on narrow screens. The Series shortcut presets the draft to Original series.
+## Creative Plan validation repair — December 4, 2026
+
+AI action timing now scales an entire action collection to its authored cycle or playback window when the model supplies shot-relative times. Relative phase timing is preserved; manual edits remain strict. Seventeen focused action, dialogue and timing tests pass. Replaying the latest rejected response passes cycle validation but still fails because object actions reference a character or environment. Those subject/category errors now identify the action and subject; the saved response has not been recovered.
+
+On `fix/codex-plan-error-details`, AI plan validation now reconciles speaker names and character identity IDs, registers explicitly named dialogue speakers missing from the roster, and preserves their lines. Manual edits remain strict. Full-plan provider schemas now constrain explicit scene counts. Earlier changes constrain action channels, transparency and category details and improve Codex failure reporting. Targeted dialogue, timing, action and creative V2 tests: 24 passed. The latest rejected local response was inspected without changing its stored data; it also contains one scene against the current three-scene request. Live provider generation and recovery of that incomplete response remain unverified. Changes are local and uncommitted.
