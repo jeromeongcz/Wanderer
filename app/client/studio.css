@@ -1399,3 +1399,38 @@ section.panel.form.seq{max-width:none;margin-inline:0;width:100%}
 .ready-repair-toolbar p{margin:0}
 .ready-issue .repair-row-check{display:inline-flex;align-items:center;gap:5px;font-size:13px}
 .ready-proposal-details{flex:0 0 100%;min-width:0}
+
+/* Let Creative Studio content shrink to the available phone width. */
+@media(max-width:720px){
+  .creative-planner{grid-template-columns:minmax(0,1fr)}
+  .creative-planner>*,
+  .creative-planner :is(.form,.story-card,.review-hero,.review-card,.section-head>div,fieldset,label,details){min-width:0}
+  .creative-planner :is(input:not([type=checkbox]):not([type=radio]),select,textarea){width:100%;min-width:0;max-width:100%}
+  .creative-planner>.form,
+  .creative-planner :is(.brief-column,.brief-card,.scene-detail,.review-card,.vi-group){grid-template-columns:minmax(0,1fr)}
+  .creative-planner .scene-detail-head{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .creative-planner .direction-chips span{white-space:normal;overflow-wrap:anywhere}
+  .creative-planner .review-card .chip{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+  .creative-planner .brief-card :is(legend,summary){max-width:100%;overflow-wrap:anywhere}
+  .creative-planner .image-count{max-width:100%;min-width:0;white-space:normal;overflow-wrap:anywhere}
+  .creative-planner summary:has(.image-count){flex-wrap:wrap;overflow-wrap:anywhere}
+  .creative-planner :is(.plan-title,.review-hero,.ready-issue-text,.story-card,.ready-stat,.script-card){overflow-wrap:anywhere}
+  .creative-planner .plan-progress{
+    display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 10px;overflow:visible
+  }
+  .creative-planner .plan-progress li{min-width:0;white-space:normal;overflow-wrap:anywhere}
+  .creative-planner .plan-tabs button{min-width:0;gap:6px;padding-inline:6px}
+  .creative-planner .plan-tab-icon{width:26px;height:26px}
+  .creative-planner .plan-tab-text{overflow-wrap:anywhere}
+  .creative-planner .ready-stats{grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr))}
+  .creative-planner .plan-bar{
+    position:static;flex-wrap:wrap;gap:8px;overflow:visible
+  }
+  .creative-planner .plan-bar-spacer{display:none}
+  .creative-planner .plan-bar :is(.plan-bar-note,.plan-bar-status,.plan-bar-center){
+    flex:1 1 100%;min-width:0;white-space:normal;overflow-wrap:anywhere
+  }
+  .creative-planner .plan-bar-ready{flex-wrap:wrap}
+  .creative-planner .plan-bar button{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+  .creative-planner .plan-bar button svg{flex:none}
+}
