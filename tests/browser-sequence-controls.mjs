@@ -166,9 +166,16 @@ test('required references send the user directly to review without losing shot s
     await page.goto(f.url()+'/#project='+setup.id,{waitUntil:'domcontentloaded'});
     const panel=page.getByRole('region',{name:'Automatic sequence production'});
     await panel.getByLabel('Shot',{exact:true}).selectOption(setup.shot.id);
-    await panel.getByRole('button',{name:'Artwork generation',exact:true}).click();
-    await panel.getByRole('region',{name:'Generate artwork for selection'}).and(page.locator(':focus')).waitFor();
-    assert.equal(await panel.getByRole('button',{name:'Generate Artwork',exact:true}).getAttribute('aria-pressed'),'true');
+    const tabs=panel.getByRole('navigation',{name:'Workspace sections'});
+    const generateTab=tabs.getByRole('button',{name:'Generate Artwork',exact:true});
+    assert.equal(await panel.getByRole('button',{name:'Artwork generation',exact:true}).count(),0);
+    await generateTab.click();
+    assert.equal(await generateTab.getAttribute('aria-pressed'),'true');
+    assert.equal(await panel.evaluate(el=>{
+      const nav=el.querySelector('.sequence-sections').getBoundingClientRect();
+      const filters=el.querySelector('.sequence-scope-filters').getBoundingClientRect();
+      return nav.bottom<=filters.top&&nav.right<=innerWidth;
+    }),true);
     const required=panel.getByRole('button',{name:'Review required references',exact:true});
     await required.waitFor();
     await panel.getByRole('list',{name:'Required references'}).getByText('Ancient forest').waitFor();

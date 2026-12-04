@@ -130,7 +130,6 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
   const base='/projects/'+project.id+'/sequences';
   const [timelineDirty,setTimelineDirty]=useState(false);
   const operation=useRef(false);
-  const generationCard=useRef<HTMLElement>(null);
   const [referenceFocus,setReferenceFocus]=useState<string[]>([]);
   const [sheet,setSheet]=useState<Sheet|null>(null),[error,setError]=useState(''),[status,setStatus]=useState(''),[work,setWork]=useState('');
   const [view,setView]=useState('Visuals'),[tab,setTab]=useState('Asset Requirements');
@@ -379,13 +378,6 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
     <header className="seq-head"><span className="shots-head-icon" aria-hidden="true">{reviewOnly?<Clapperboard size={20}/>:<Film size={20}/>}</span>
       <div><h2>{reviewOnly?'Automatic composition':'Sequence Production'}</h2><p className="muted">{reviewOnly?'All approved shots are placed in Creative Studio order with their planned motion and sound.':'Make the frames your shots need, then animate them. Everything runs on this computer.'}</p></div>
       <label>Output frame rate<select aria-label="Output frame rate" value={fps} disabled={!!work} onChange={e=>void act('Revalidating action visibility','/output-rate',{fps:Number(e.target.value)})}><option value={24}>24 fps</option><option value={30}>30 fps</option></select></label>
-      {!reviewOnly&&sheet&&<button type="button" className="seq-generate-shortcut" disabled={!!work} onClick={()=>{
-        setView('Visuals');setTab('Generate Artwork');
-        requestAnimationFrame(()=>{
-          generationCard.current?.focus({preventScroll:true});
-          generationCard.current?.scrollIntoView({block:'start'});
-        });
-      }}><Wand2 size={15}/> Artwork generation</button>}
       {!!peek&&<button type="button" className="seq-peek-toggle" aria-expanded={showPeek} onClick={()=>setShowPeek(v=>!v)}>{showPeek?<EyeOff size={15}/>:<Eye size={15}/>} {showPeek?'Hide preview & scenes':'Show preview & scenes'}</button>}</header>
     {!!peek&&showPeek&&peek}
     {statsSlot?createPortal(stats,statsSlot):stats}
@@ -393,6 +385,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
       <div className="seq-tabs">
         <div className="seq-views" aria-label="Production workspaces">{([['Visuals','Make and approve the frames',Images],['Animation','Move them and add sound',Clapperboard]] as const).map(([name,hint,Icon])=>
           <button type="button" key={name} aria-label={name} aria-pressed={view===name} disabled={!!work} onClick={()=>show(name)}><span className="asset-group-icon"><Icon size={17}/></span><span><strong>{name}</strong><small>{hint}</small></span></button>)}</div>
+      {sheet&&<nav className="sequence-sections" aria-label="Workspace sections">{actions.map(name=><button type="button" key={name} aria-pressed={tab===name} disabled={!!work} onClick={()=>{setTab(name);setPreview(null);}}>{name}</button>)}</nav>}
       </div>
     </>}
     {!sheet&&!error&&<Progress label="Reading approved sequence plan"/>}
@@ -415,7 +408,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
           <label>Image model<select aria-label="Image model" value={model} disabled={!!work} onChange={e=>setModel(e.target.value as typeof model)}>
             <option value="">Automatic (by picture type)</option><option value="sdxl">Stable Diffusion XL</option><option value="animagine">Animagine XL</option></select></label>)}
       </div>
-      {!reviewOnly&&view==='Visuals'&&!isSceneAssets&&<section className="sequence-scope-card" ref={generationCard} tabIndex={-1} aria-label="Generate artwork for selection">
+      {!reviewOnly&&view==='Visuals'&&!isSceneAssets&&<section className="sequence-scope-card" aria-label="Generate artwork for selection">
         <div className="sequence-scope-copy">
           <small>{scopeKind.toUpperCase()} SELECTION</small>
           <h3>{scopeTitle}</h3>
@@ -461,7 +454,6 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
       {error&&<p role="alert" className="error">{error}</p>}
       {view==='Visuals'&&openImageSettings&&((error&&/comfy|checkpoint|model|adapter|controlnet|clip vision/i.test(error))||current?.state==='failed'&&!!current.detail)&&
         <div className="inline">{current?.state==='failed'&&current.detail&&<p className="muted">{current.detail}</p>}<button type="button" onClick={openImageSettings}>Open Image Generation settings</button></div>}
-      {!reviewOnly&&<nav className="sequence-sections" aria-label="Workspace sections">{actions.map(name=><button type="button" key={name} aria-pressed={tab===name} disabled={!!work} onClick={()=>{setTab(name);setPreview(null);}}>{name}</button>)}</nav>}
       {isSceneAssets&&<section className="scene-assets-gallery" aria-label="Scene Assets gallery">
         <header className="scene-assets-head">
           <span className="frame-shelf-icon"><Images size={20} aria-hidden="true"/></span>

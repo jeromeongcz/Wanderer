@@ -1120,10 +1120,7 @@ div.shot-strip>button small .image-count{margin:0 4px 0 0;font-style:normal;padd
 .sequence-counts span{border:1px solid var(--border);border-radius:999px;padding:.2rem .55rem;font-size:12px;color:var(--muted)}
 .sequence-counts strong{color:var(--fg)}
 .sequence-scope-actions{display:grid;gap:.45rem}
-.seq-generate-shortcut{display:none}
-.sequence-scope-card{scroll-margin-top:85px}
 @media(max-width:720px){
-  .seq-head .seq-generate-shortcut{display:inline-flex;width:100%;min-height:44px}
   .sequence-scope-actions button{min-height:44px;white-space:normal;overflow-wrap:anywhere}
 }
 @media(max-width:620px){
@@ -1158,6 +1155,11 @@ div.shot-strip>button small .image-count{margin:0 4px 0 0;font-style:normal;padd
 .seq-tabs{border:1px solid var(--border);border-radius:16px;overflow:hidden;background:var(--surface-top)}
 .seq-tabs .seq-views{gap:0;border-bottom:1px solid var(--border)}
 .seq-tabs .seq-views:last-child{border-bottom:0}
+.seq-tabs .sequence-sections{padding:8px}
+@media(max-width:720px){
+  .seq-tabs .sequence-sections{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+  .seq-tabs .sequence-sections button{min-width:0;min-height:44px;padding:6px;white-space:normal;overflow-wrap:anywhere}
+}
 .seq-tabs .seq-views button{border:0;border-radius:0;background:transparent;box-shadow:none;justify-content:flex-start}
 .seq-tabs .seq-views button[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 24%,var(--surface-top));box-shadow:inset 0 3px 0 var(--accent)}
 .seq-tabs .seq-steps{border:0;border-radius:0;padding:0 10px;gap:4px;background:color-mix(in srgb,var(--accent) 24%,var(--surface-top))}
