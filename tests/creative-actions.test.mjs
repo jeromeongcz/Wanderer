@@ -33,6 +33,36 @@ test('unknown action versions remain opaque and are not rewritten',()=>{
   assert.throws(()=>validateActionExtension({...future}, {ai:true}),/unsupported/);
 });
 
+test('AI converts absolute progression points to elapsed action time and manual saves remain strict',()=>{
+  const input=sequence([action('walk',{type:'interval',start:1.5,end:2.7},{progression:[{at:1.6,state:'turn',note:''},{at:2.7,state:'stop',note:''}]})],{end:3});
+  const before=structuredClone(input);
+  const out=validateActionExtension(input,{ai:true});
+  assert.deepEqual(out.actions[0].progression.map(p=>p.at),[.1,1.2]);
+  assert.deepEqual(input,before);
+  assert.throws(()=>validateActionExtension({...input,actions:input.actions.map(({key,...a})=>({...a,id:key}))}),/progression exceeds/);
+});
+test('AI fits overflowing progression points proportionally within a cycle',()=>{
+  const input=sequence([action('walk',{type:'interval',start:0,end:1},{progression:[{at:.5,state:'mid',note:''},{at:2,state:'end',note:''}]})],{loop:true,actionCycle:{duration:1,phase:0,finalBehavior:'continue'}});
+  assert.deepEqual(validateActionExtension(input,{ai:true}).actions[0].progression.map(p=>p.at),[.25,1]);
+});
+
+test('sibling sequence dependencies resolve to persistent IDs and remain valid on save',()=>{
+  const input=sequence([action('walk',{type:'interval',start:0,end:1},{dependencies:{previous:[],next:['turn'],concurrent:[],requires:[],conflicts:[]}})]);
+  const mapped={walk:'saved-walk',turn:'saved-turn'};
+  const out=validateActionCollection(input.actions,{sequence:input,ai:true,existingIdsByKey:mapped,dependencyIds:mapped});
+  assert.deepEqual(out[0].dependencies.next,['saved-turn']);
+  assert.doesNotThrow(()=>validateActionCollection(out,{sequence:input,dependencyIds:{'saved-turn':'saved-turn'}}));
+});
+test('AI dangling ordering hints become review notes while missing hard dependencies stay errors',()=>{
+  const input=sequence([action('walk',{type:'interval',start:0,end:1},{dependencies:{previous:[],next:['missing'],concurrent:[],requires:[],conflicts:[]}})]);
+  const out=validateActionCollection(input.actions,{sequence:input,ai:true});
+  assert.deepEqual(out[0].dependencies.next,[]);
+  assert.match(out[0].description,/Review: unresolved next action reference: missing/);
+  assert.throws(()=>validateActionCollection(out.map(a=>({...a,dependencies:{...a.dependencies,next:['missing']}})),{sequence:input}),/Unknown next/);
+  input.actions[0].dependencies.requires=['missing'];
+  assert.throws(()=>validateActionCollection(input.actions,{sequence:input,ai:true}),/Unknown requires/);
+});
+
 test('repeating cycle endpoint events normalize to the next boundary once',()=>{
   const input=sequence([action('boundary',{type:'event',at:1,eventKind:'trigger'},{category:'environment',subjectId:'forest',channel:'environment',initialState:'',finalState:'',progression:[],productionMethod:'procedural',details:{targetLayer:'mist'}})],{loop:true,end:2.5,actionCycle:{duration:1,phase:0,finalBehavior:'truncate'}});
   const actions=validateActionCollection(input.actions,{sequence:input,ai:true});input.actions=actions;

@@ -41,11 +41,23 @@ export function repairPlanReferences(raw){
   return out;
 }
 
-export function repairShot(raw,{cast=[],props=[],environment='',complete=false}={}){
+export function repairShot(raw,{cast=[],props=[],environment='',complete=false,subjectAliases={}}={}){
   if(!raw||typeof raw!=='object'||Array.isArray(raw))return raw;
   const seconds=Math.round(fit(raw.seconds,1,600,3));
   const characterIds=new Set((Array.isArray(raw.characterIds)?raw.characterIds:[]).filter(id=>cast.includes(id)));
   const objectIds=new Set((Array.isArray(raw.objectIds)?raw.objectIds:[]).filter(id=>props.includes(id)));
+  const resolve=(value,category)=>subjectAliases[category]?.[String(value).trim().toLowerCase()]??value;
+  const repairedSequences=Array.isArray(raw.sequences)?raw.sequences.map(s=>{
+    const category=characterKinds.includes(s.kind)?'character':s.kind==='object'?'object':placeKinds.includes(s.kind)?'environment':s.kind;
+    const subjectId=resolve(s.subjectId,category);
+    const actions=Array.isArray(s.actions)?s.actions.map(a=>{
+      const subjectId=resolve(a.subjectId,a.category);
+      if(a.category==='character'&&cast.includes(subjectId))characterIds.add(subjectId);
+      if(a.category==='object'&&props.includes(subjectId))objectIds.add(subjectId);
+      return {...a,subjectId};
+    }):s.actions;
+    return {...s,subjectId,...(actions===undefined?{}:{actions})};
+  }):raw.sequences;
   // A real character or prop that is referred to but not listed on the shot joins the shot.
   const join=id=>{if(cast.includes(id))characterIds.add(id);else if(props.includes(id))objectIds.add(id);else return false;return true;};
   const dialogue=rows(raw.dialogue,12).filter(d=>cast.includes(d.speakerId)&&clip(d.line,500).trim()).map(d=>{characterIds.add(d.speakerId);return {speakerId:d.speakerId,line:clip(d.line,500)};});
@@ -53,7 +65,7 @@ export function repairShot(raw,{cast=[],props=[],environment='',complete=false}=
     const start=fit(m.start,0,seconds),end=fit(m.end,start,seconds,seconds);
     return {...m,start,end,entranceSeconds:fit(m.entranceSeconds,0,start),exitSeconds:fit(m.exitSeconds,0,seconds-end),intensity:fit(m.intensity,0,100,35),speed:fit(m.speed,.1,8,1),loop:!!m.loop};
   });
-  const sequences=!Array.isArray(raw.sequences)?raw.sequences:rows(raw.sequences,32).map((s,i)=>{
+  const sequences=!Array.isArray(repairedSequences)?repairedSequences:rows(repairedSequences,32).map((s,i)=>{
     let kind=sequenceKinds.includes(s.kind)?s.kind:'environment',subjectId=typeof s.subjectId==='string'?s.subjectId:'';
     const members=characterKinds.includes(kind)?cast:kind==='object'?props:null;
     if(members){
