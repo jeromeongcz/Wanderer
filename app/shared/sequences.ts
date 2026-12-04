@@ -38,13 +38,14 @@ export function trimSequence(s:Sequence,from:number,to:number,offset=0):Sequence
     positive:[active.pose,s.positive].filter(Boolean).join(', ').slice(0,650),loop:false};
   return {...clip,poses:retained.map(k=>`${k.at-offset}s - ${k.pose}`),frameHint:retained.length};
 }
-export function cutSequences(sequences:Sequence[]|undefined,start:number,end:number,copy=false){
+export function cutSequences(sequences:Sequence[]|undefined,start:number,end:number,copy=false,remapped?:Map<string,string>){
   return sequences?.filter(s=>s.start<end&&s.end>start).map(s=>{
     const clipped=trimSequence(s,start,end,start);
     if(!copy)return clipped;
     const sequenceId=crypto.randomUUID();
     if(clipped.actionSchemaVersion!==1||!clipped.actions)return {...clipped,id:sequenceId};
     const actionIds=new Map(clipped.actions.map(action=>[action.id,crypto.randomUUID()]));
+    for(const [before,after] of actionIds)remapped?.set(before,after);
     const actions=clipped.actions.map(action=>({...structuredClone(action),id:actionIds.get(action.id)!,dependencies:{
       previous:action.dependencies.previous.map(id=>actionIds.get(id)??id),next:action.dependencies.next.map(id=>actionIds.get(id)??id),
       concurrent:action.dependencies.concurrent.map(id=>actionIds.get(id)??id),requires:action.dependencies.requires.map(id=>actionIds.get(id)??id),

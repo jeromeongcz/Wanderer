@@ -51,6 +51,7 @@ export type StructuredAction = {
   productionMethod:'static'|'frames'|'procedural'|'layered'|'rig'|'audio'|'unsupported';
   keyStates:string[]; guidance:ActionGuidance; dependencies:ActionDependencies; details:ActionDetails;
   visualStates?:ActionVisualState[];
+  motionType?:import('./motion-intent.ts').MotionType;
 };
 
 export type ActionCycle = {

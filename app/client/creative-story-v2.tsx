@@ -1,3 +1,5 @@
+import {motionTypes} from '../shared/motion-intent.ts';
+import type {MotionIntent} from '../shared/motion-intent.ts';
 import { cutSequences } from '../shared/sequences.ts';
 import { SequencePlan } from './sequence-plan.tsx';
 import { useEffect, useRef, useState } from 'react';
@@ -36,7 +38,12 @@ function drag(from:number,move:(to:number)=>void,ref:{current:number|null},reado
     onDragOver:(e:React.DragEvent)=>{if(!readonly&&ref.current!=null)e.preventDefault();},
     onDragEnd:()=>{ref.current=null;},onDrop:(e:React.DragEvent)=>{if(readonly||ref.current==null)return;e.preventDefault();const i=ref.current;ref.current=null;move(i);}};
 }
-const cloneScene=(s:Shot):Shot=>({...structuredClone(s),title:s.title.slice(0,92)+' (copy)',production:s.production?{...structuredClone(s.production),id:newId(),shots:s.production.shots.map(q=>({...structuredClone(q),id:newId(),sequences:cutSequences(q.sequences,0,q.seconds,true)}))}:newScene(s.seconds)});
+function copyShot(q:ShotSpec):ShotSpec{
+  const actionMap=new Map<string,string>();
+  const sequences=cutSequences(q.sequences,0,q.seconds,true,actionMap);
+  return {...structuredClone(q),id:newId(),sequences,motionIntents:q.motionIntents?.map(intent=>({...intent,id:newId(),actionIds:intent.actionIds.map(id=>actionMap.get(id)??id)}))};
+}
+const cloneScene=(s:Shot):Shot=>({...structuredClone(s),title:s.title.slice(0,92)+' (copy)',production:s.production?{...structuredClone(s.production),id:newId(),shots:s.production.shots.map(copyShot)}:newScene(s.seconds)});
 const planCounts=(shots:ShotSpec[])=>{
   const sequences=shots.flatMap(shot=>shot.sequences??[]);
   const actions=sequences.flatMap(sequence=>sequence.actions??[]);
@@ -149,8 +156,8 @@ export function ShotEditor({quality,scene,draft,library,change,disabled,refine,d
         <header className="shot-head"><span className="shot-number" aria-hidden="true">{i+1}</span>
           <div className="shot-title"><strong><span className="visually-hidden">Shot {i+1} · </span>{q.title}</strong><small><Clock3 size={12}/> {start}s to {end}s · {q.camera} · {planCounts([q]).sequences} sequences · {planCounts([q]).actions} actions · {planCounts([q]).states} states</small></div>
           <div className="shot-tools"><Rank index={i} count={p.shots.length} move={j=>shots(reorder(p.shots,i,j))}/>
-          <button type="button" className="tool-button" aria-label="Duplicate shot" title="Duplicate shot" disabled={p.shots.length>=24} onClick={()=>{const copy={...structuredClone(q),id:newId(),sequences:cutSequences(q.sequences,0,q.seconds,true),title:q.title.slice(0,92)+' (copy)'};shots([...p.shots.slice(0,i+1),copy,...p.shots.slice(i+1)]);setOpen(copy.id);}}><Copy size={15}/></button>
-          <button type="button" className="tool-button" aria-label="Split shot" title="Split shot into two" disabled={q.seconds<2||p.shots.length>=24} onClick={()=>{
+          <button type="button" className="tool-button" aria-label="Duplicate shot" title="Duplicate shot" disabled={p.shots.length>=24} onClick={()=>{const copy={...copyShot(q),title:q.title.slice(0,92)+' (copy)'};shots([...p.shots.slice(0,i+1),copy,...p.shots.slice(i+1)]);setOpen(copy.id);}}><Copy size={15}/></button>
+          <button type="button" className="tool-button" aria-label="Split shot" title={q.motionIntents?.length?"Move the motion requirements manually before splitting":"Split shot into two"} disabled={q.seconds<2||p.shots.length>=24||!!q.motionIntents?.length} onClick={()=>{
             const a=Math.floor(q.seconds/2),b=q.seconds-a;
             shots([...p.shots.slice(0,i),{...q,seconds:a,motions:trimMotion(q,a),sequences:cutSequences(q.sequences,0,a)},{...structuredClone(q),id:newId(),title:q.title.slice(0,90)+' · part 2',seconds:b,dialogue:[],fields:{...q.fields,Narration:''},motions:trimMotion(q,b),sequences:cutSequences(q.sequences,a,q.seconds,true)},...p.shots.slice(i+1)]);
           }}><Scissors size={15}/></button>
@@ -172,7 +179,8 @@ export function ShotEditor({quality,scene,draft,library,change,disabled,refine,d
             <button type="button" onClick={()=>edit(q.id,{dialogue:q.dialogue.filter((_,k)=>k!==j)})}>Remove shot line</button></div>)}
           {dialogueOn&&q.characterIds.length>0&&<button type="button" disabled={q.dialogue.length>=12} onClick={()=>edit(q.id,{dialogue:[...q.dialogue,{speakerId:q.characterIds[0]!,line:'New dialogue'}]})}>Add shot dialogue</button>}
         </details>
-        <SequencePlan quality={quality} seconds={q.seconds} items={q.sequences??[]} subjects={[...subjects,...draft.environments.flatMap(x=>x.name===scene.environment&&x.identity?[{id:x.identity.id,name:x.name}]:[])]} change={sequences=>edit(q.id,{sequences})} refine={refine} sceneId={p.id} shotId={q.id} compatibility={q.actionCompatibility}/>
+        <MotionRequirements shot={q} subjects={[...subjects.filter(x=>q.characterIds.includes(x.id)||q.objectIds.includes(x.id)),...draft.environments.flatMap(x=>x.name===scene.environment&&x.identity?[{id:x.identity.id,name:x.name}]:[])]} change={motionIntents=>edit(q.id,{motionIntents})}/>
+        <SequencePlan quality={quality} seconds={q.seconds} items={q.sequences??[]} subjects={[...subjects,...draft.environments.flatMap(x=>x.name===scene.environment&&x.identity?[{id:x.identity.id,name:x.name}]:[])]} change={sequences=>edit(q.id,{sequences,motionIntents:q.motionIntents?.map(r=>({...r,coverage:'unresolved',reason:'Save the edited draft to recheck coverage.'}))})} refine={refine} sceneId={p.id} shotId={q.id} compatibility={q.actionCompatibility}/>
         <MotionForm shot={q} subjects={subjects} change={part=>edit(q.id,part)}/>
         <StyleOverrides label="Shot style" base={resolvedStyle(base,p.style,{})} value={q.style} onChange={style=>edit(q.id,{style})}/>
         <details className={'soft-details'+(missing.length?' blocked':'')}><summary><Box size={15}/> Shot-specific assets · {q.assets.length}{missing.length>0&&<span className="block-badge">{missing.length} unavailable</span>}</summary>
@@ -189,4 +197,30 @@ export function ShotEditor({quality,scene,draft,library,change,disabled,refine,d
     })}</ol>
     <button type="button" className="add-shot" disabled={p.shots.length>=24} onClick={()=>{const added=newShot(3);shots([...p.shots,added]);setOpen(added.id);}}><Plus size={16}/> Add shot</button>
   </fieldset>;
+}
+
+function MotionRequirements({shot,subjects,change}:{shot:ShotSpec;subjects:{id:string;name:string}[];change:(value:MotionIntent[])=>void}){
+  const items=shot.motionIntents??[];
+  const actions=shot.sequences?.flatMap(s=>s.actions??[])??[];
+  const patch=(id:string,part:Partial<MotionIntent>)=>change(items.map(r=>r.id===id?{...r,...part,coverage:'unresolved',reason:'Save the edited draft to recheck coverage.'}:r));
+  return <details className="soft-details">
+    <summary>Intended motion · {items.length}</summary>
+    <p className="muted">Describe what the viewer should see. Link actions that match the subject, motion type and timing. Saving checks coverage without AI.</p>
+    {items.map(r=><fieldset key={r.id} className="form">
+      <legend>{r.visible||'Motion requirement'}</legend>
+      <div className="direction-grid">
+        <label>Subject<select value={r.subjectId} onChange={e=>patch(r.id,{subjectId:e.target.value})}>{subjects.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
+        <label>Required motion type<select value={r.type} onChange={e=>patch(r.id,{type:e.target.value as MotionIntent['type']})}>{motionTypes.map(x=><option key={x}>{x}</option>)}</select></label>
+        <label>Visible movement<input value={r.visible} maxLength={500} onChange={e=>patch(r.id,{visible:e.target.value})}/></label>
+        <label>Supporting direction or dialogue<input value={r.evidence} maxLength={700} onChange={e=>patch(r.id,{evidence:e.target.value})}/></label>
+        <label>Start (s)<input type="number" min={0} max={shot.seconds} step=".001" value={r.start} onChange={e=>patch(r.id,{start:Number(e.target.value)})}/></label>
+        <label>End (s)<input type="number" min={0} max={shot.seconds} step=".001" value={r.end} onChange={e=>patch(r.id,{end:Number(e.target.value)})}/></label>
+        <label><input type="checkbox" checked={r.importance==='required'} onChange={e=>patch(r.id,{importance:e.target.checked?'required':'optional'})}/> Required for approval</label>
+      </div>
+      <Selection label="Linked actions" options={actions} value={r.actionIds} onChange={actionIds=>patch(r.id,{actionIds})}/>
+      <small>{r.coverage==='covered'?'Covered by planned actions, not yet visually verified.':r.reason}</small>
+      <button type="button" onClick={()=>change(items.filter(x=>x.id!==r.id))}>Remove motion requirement</button>
+    </fieldset>)}
+    <button type="button" disabled={!subjects.length||items.length>=32} onClick={()=>change([...items,{id:newId(),subjectId:subjects[0]!.id,type:'other',visible:'',start:0,end:shot.seconds,evidence:'',importance:'required',actionIds:[],coverage:'unresolved',reason:'Describe the movement and link applicable actions.'}])}>Add motion requirement</button>
+  </details>;
 }

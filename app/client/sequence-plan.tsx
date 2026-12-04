@@ -1,3 +1,4 @@
+import {motionTypes} from '../shared/motion-intent.ts';
 import { ComputeConfirmDialog } from './ai-confirm.tsx';
 import { Images, Layers } from 'lucide-react';
 import {useState} from 'react';
@@ -73,6 +74,8 @@ export function SequencePlan({seconds,items,subjects,change,quality,refine,scene
         <PoseList poses={s.poses} change={poses=>patch(s.id,{poses})}/>
       {!!s.actions?.length&&<details className="soft-details"><summary>Structured action phases · {s.actions.length}</summary><label>Action refinement instruction<input maxLength={500} value={actionInstruction} onChange={e=>setActionInstruction(e.target.value)} placeholder="Optional focused change"/></label>{s.actions.map((a:StructuredAction,i:number)=><fieldset className="form" key={a.id}><legend>{i+1}. {a.name} · {a.channel}</legend>
         <div className="direction-grid"><label>Action name<input value={a.name} onChange={e=>patch(s.id,{actions:s.actions!.map((x,j)=>j===i?{...x,name:e.target.value}:x)})}/></label>
+          <label>Motion type<select value={a.motionType??''} onChange={e=>patch(s.id,{actions:s.actions!.map((x,j)=>j===i?{...x,motionType:(e.target.value||undefined) as StructuredAction['motionType']}:x)})}>
+            <option value="">Not classified</option>{motionTypes.map(x=><option key={x}>{x}</option>)}</select></label>
           <label>Movement description<textarea value={a.description} onChange={e=>patch(s.id,{actions:s.actions!.map((x,j)=>j===i?{...x,description:e.target.value}:x)})}/></label>
           <label>Initial state<input value={a.initialState} onChange={e=>patch(s.id,{actions:s.actions!.map((x,j)=>j===i?{...x,initialState:e.target.value}:x)})}/></label>
           <label>Final state<input value={a.finalState} onChange={e=>patch(s.id,{actions:s.actions!.map((x,j)=>j===i?{...x,finalState:e.target.value}:x)})}/></label>

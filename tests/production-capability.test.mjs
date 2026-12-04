@@ -79,3 +79,40 @@ test('repair preview is read-only, apply requires exact revision and proposal, b
   try{assert.equal(backup.prepare('SELECT version FROM creative_plans WHERE project_id=?').get(created.body.id).version,version);}
   finally{backup.close();}
 });
+import {validateMotionIntents} from '../app/server/creative/motion-intent.mjs';
+test('explicit intent requires the same motion type, subject, distinct images and full time coverage',()=>{
+  const req={id:'stairs',subjectId:'actor',visible:'Step down several stair treads',type:'stair-descent',start:0,end:3,evidence:'Shot direction',importance:'required',actionIds:['steps']};
+  const action={id:'steps',subjectId:'actor',category:'character',motionType:'stair-descent',productionMethod:'frames',
+    timing:{type:'interval',start:0,end:3},visualStates:[{at:0,description:'Plant lead foot'},{at:2,description:'Transfer weight and pass'}]};
+  const seq={kind:'character',subjectId:'actor',start:0,end:3,speed:1,method:'frames',actionSchemaVersion:1,actions:[action]};
+  const evaluate=(s=seq,r=req,opts={})=>validateMotionIntents([r],{sequences:[s],seconds:3,subjects:['actor'],...opts})[0];
+  assert.equal(evaluate().coverage,'covered');
+  assert.equal(evaluate({...seq,actions:[{...action,motionType:'blink'}]}).coverage,'unresolved');
+  assert.equal(evaluate({...seq,method:'static'}).coverage,'unresolved');
+  assert.equal(evaluate({...seq,actions:[{...action,timing:{type:'interval',start:0,end:2}}]}).coverage,'unresolved');
+  assert.equal(evaluate({...seq,actions:[{...action,visualStates:[action.visualStates[0],action.visualStates[0]]}]}).coverage,'unresolved');
+  assert.equal(evaluate(seq,{...req,actionIds:['temp']},{ai:true,actionRefs:new Map([['temp','steps']])}).actionIds[0],'steps');
+  assert.throws(()=>evaluate(seq,{...req,end:4}),/Invalid motion intent/);
+});
+
+test('creative approval rejects mismatched intended motion but accepts matched poses with no image generation',async t=>{
+  const f=await app(t,{}),p=forestPlan({withActions:true}),shot=p.scenes[0].production.shots[0];
+  for(const q of p.scenes[0].production.shots)q.sequences=q.sequences.filter(s=>s.method!=='layered');
+  const walk=shot.sequences.find(s=>s.kind==='character'),a=walk.actions[0];
+  a.motionType='blink';
+  a.visualStates=[{id:'contact',at:0,description:'Left boot contacts ground',prompt:'Planted pose'},{id:'pass',at:.5,description:'Right foot passes while left bears weight',prompt:'Passing pose'}];
+  shot.motionIntents=[{id:'movement',subjectId:'traveler',type:'walk',visible:'Walk with weight transfer',evidence:'Shot direction',start:0,end:shot.seconds,importance:'required',actionIds:[a.id]}];
+  const project=await f.post('/projects',{title:'Motion approval fixture',kind:'Folklore',format:'16:9',premise:p.logline}),id=project.body.id;
+  const base='/projects/'+id+'/creative/';
+  const config=await f.post(base+'config',{version:0,config:{...configDefault,duration:8,details:{research:'disabled',fields:{'Production plan format':'Sequences'}}}});
+  const save=async version=>{const r=await f.post(base+'draft',{version,draft:p});assert.equal(r.status,200,JSON.stringify(r.body));return r.body;};
+  const wrong=await save(config.body.version);
+  assert.equal(wrong.draft.scenes[0].production.shots[0].motionIntents[0].coverage,'unresolved');
+  const denied=await f.post(base+'approve',{version:wrong.version});
+  assert.equal(denied.status,400,JSON.stringify(denied.body));assert.match(denied.body.error,/Walk with weight transfer/i);
+  a.motionType='walk';
+  const right=await save(wrong.version);
+  assert.equal(right.draft.scenes[0].production.shots[0].motionIntents[0].coverage,'covered');
+  const allowed=await f.post(base+'approve',{version:right.version});
+  assert.equal(allowed.status,200,JSON.stringify(allowed.body));
+});

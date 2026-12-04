@@ -1,3 +1,5 @@
+import {motionTypes} from '../../shared/motion-intent.ts';
+import {validateMotionIntents} from './motion-intent.mjs';
 import {sequenceCameraCapability} from '../../shared/production-capabilities.ts';
 import { repairLengths, repairShot, uniqueIds } from './repair.mjs';
 import { sequencesSchema, structuredActionSchema, validateSequences } from './sequences.mjs';
@@ -38,8 +40,9 @@ const choice=values=>({type:'string',enum:[...values]});
 const keyValues=keys=>array(shape({key:choice(keys),value:str}));
 const motionSchema=shape({subjectId:str,capability:choice(capabilities),action:choice(subjectActions),entranceSeconds:number,start:number,end:number,exitSeconds:number,intensity:number,speed:number,loop:boolean,fields:keyValues(motionFields)});
 export const shotSpecSchema=shape({id:str,title:str,seconds:integer,fields:keyValues(shotFields),characterIds:array(str),objectIds:array(str),camera:choice(cameraMoves),dialogue:array(shape({speakerId:str,line:str})),motions:array(motionSchema),assets:array(shape({kind:choice(assetKinds),name:str})),reuseIds:array(str),style:keyValues(artFields)});
+const motionIntentSchema=shape({id:str,subjectId:str,type:choice(motionTypes),visible:str,start:number,end:number,evidence:str,importance:choice(['required','optional']),actionIds:array(str)});
 export const productionSchema=shape({id:str,objective:str,emotion:str,style:keyValues(artFields),shots:array(shotSpecSchema)});
-export const sequenceProductionSchema=shape({...productionSchema.properties,shots:array(shape({...shotSpecSchema.properties,camera:choice(cameraMoves.filter(move=>sequenceCameraCapability(move).state==='supported')),sequences:sequencesSchema}))});
+export const sequenceProductionSchema=shape({...productionSchema.properties,shots:array(shape({...shotSpecSchema.properties,camera:choice(cameraMoves.filter(move=>sequenceCameraCapability(move).state==='supported')),sequences:sequencesSchema,motionIntents:array(motionIntentSchema)}))});
 const identitySchema=keys=>shape({id:str,fields:keyValues(keys),referenceUses:array(choice(referenceUses))});
 export const expandedProfile=(kind,base)=>shape({...base.properties,identity:identitySchema(identityFields[kind])});
 export const extendedPlan=base=>shape({...base,schemaVersion:{type:'integer',enum:[2]},script:keyValues(scriptFields),props:array(shape({id:str,name:str,description:str,fields:keyValues(identityFields.object),referenceUses:array(choice(referenceUses))})),artDirection:shape({fields:keyValues(artFields)}),continuity:str});
@@ -68,10 +71,12 @@ export function validateShot(raw,cast,props,options={}){
   const v=obj(options.ai?repairShot(raw,{cast,props,environment:options.environment,complete:options.complete,subjectAliases:options.subjectAliases}):raw,'shot'), seconds=num(v.seconds,1,600,'shot duration');
   if(!Number.isInteger(seconds))bad('Shot duration must be a whole number of seconds.');
   const characterIds=ids(v.characterIds??[],'shot character',cast),objectIds=ids(v.objectIds??[],'shot prop',props);
-  const sequences=validateSequences(v.sequences,{seconds,characters:characterIds,objects:objectIds,...options});
+  const actionRefs=new Map();
+  const sequences=validateSequences(v.sequences,{seconds,characters:characterIds,objects:objectIds,...options,actionRefs});
+  const motionIntents=validateMotionIntents(v.motionIntents,{sequences,seconds,subjects:[...characterIds,...objectIds,options.environment].filter(Boolean),actionRefs,aliases:options.subjectAliases,ai:options.ai});
   const actionCompatibility=sequences?analyzeActionCompatibility(sequences):[];
   if(actionCompatibility.some(x=>x.status==='conflicting'))bad('Overlapping actions conflict on the same movement channel.');
-  return {...(sequences===undefined?{}:{sequences}),id:ident(v.id,'shot'),title:text(v.title,100,'shot title',true),seconds,fields:asFields(v.fields,shotFields,'shot'),
+  return {...(sequences===undefined?{}:{sequences}),...(motionIntents===undefined?{}:{motionIntents}),id:ident(v.id,'shot'),title:text(v.title,100,'shot title',true),seconds,fields:asFields(v.fields,shotFields,'shot'),
     characterIds,objectIds,camera:pick(v.camera??'Static',cameraMoves,'camera movement'),
     dialogue:list(v.dialogue??[],12,'shot dialogue',x=>({speakerId:ids([obj(x,'dialogue').speakerId],'dialogue speaker',characterIds)[0],line:text(x.line,500,'shot dialogue',true)})),
     motions:list(v.motions??[],16,'motions',x=>motion(x,seconds,[...characterIds,...objectIds])),

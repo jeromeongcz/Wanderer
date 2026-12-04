@@ -34,7 +34,7 @@ export type VisualSpec={fields:DirectionFields;referenceIds:string[];approved:bo
 export type Identity=VisualSpec&{id:string;referenceUses:string[]};
 export type Prop=Identity&{name:string;description:string};
 export type SubjectMotion={subjectId:string;capability:typeof capabilities[number];action:typeof subjectActions[number];entranceSeconds:number;start:number;end:number;exitSeconds:number;intensity:number;speed:number;loop:boolean;fields:DirectionFields};
-export type ShotSpec={id:string;title:string;seconds:number;fields:DirectionFields;characterIds:string[];objectIds:string[];camera:typeof cameraMoves[number];dialogue:{speakerId:string;line:string}[];motions:SubjectMotion[];assets:{kind:typeof assetKinds[number];name:string}[];reuseIds:string[];style:DirectionFields;sequences?:Sequence[];actionCompatibility?:import('./actions.ts').ActionCompatibility[]};
+export type ShotSpec={id:string;title:string;seconds:number;fields:DirectionFields;characterIds:string[];objectIds:string[];camera:typeof cameraMoves[number];dialogue:{speakerId:string;line:string}[];motions:SubjectMotion[];assets:{kind:typeof assetKinds[number];name:string}[];reuseIds:string[];style:DirectionFields;sequences?:Sequence[];motionIntents?:import('./motion-intent.ts').MotionIntent[];actionCompatibility?:import('./actions.ts').ActionCompatibility[]};
 export type PlanScene={id:string;objective:string;emotion:string;style:DirectionFields;shots:ShotSpec[]};
 export type PlanHistory={version:number;created:number;approved:boolean};
 export const newId=()=>crypto.randomUUID();

@@ -1,3 +1,4 @@
+import {motionTypes} from '../../shared/motion-intent.ts';
 import {randomUUID} from 'node:crypto';
 import {actionCategories,actionChannels,actionEventKinds,actionSchemaVersion,roundHalfUpMilliseconds} from '../../shared/actions.ts';
 import {sequenceMethods} from '../../shared/sequences.ts';
@@ -144,6 +145,7 @@ function validateAction(raw,{sequence,cycle,ai,existingIdsByKey,actionsById}){
   if(category==='object'&&!subjectId)fail('Object actions require a subject.');
   if(category==='audio'&&!subjectId&&!details.sourceId&&!details.speakerId)fail('Audio actions require a speaker or source.');
   const method=v.productionMethod;
+  if(v.motionType!==undefined&&v.motionType!==null&&!motionTypes.includes(v.motionType))fail('Invalid motion type.');
   if(!sequenceMethods.includes(method))fail('Invalid structured action production method.');
   const speed=asNumber(v.speed??1,'action speed',0.1,8),intensity=asNumber(v.intensity??50,'action intensity',0,100);
   const finalState=asText(v.finalState??'','final action state',500);
@@ -165,7 +167,7 @@ function validateAction(raw,{sequence,cycle,ai,existingIdsByKey,actionsById}){
     transition:{duration:normalizeSeconds(asNumber(transition.duration??0,'transition duration',0,60),'transition duration'),easing:asText(transition.easing??'linear','action easing',80,true)},
     hold:v.hold===undefined?false:v.hold,productionMethod:method,keyStates:textList(v.keyStates??[],'action key states'),
     guidance:validateGuidance(v.guidance),dependencies:references,details,
-    ...(v.visualStates===undefined?{}:{visualStates})};
+    ...(v.visualStates===undefined?{}:{visualStates}),...(v.motionType?{motionType:v.motionType}:{})};
   if(typeof common.hold!=='boolean')fail('Invalid action hold behavior.');
   if(temporaryKey)common.key=temporaryKey;
   return common;

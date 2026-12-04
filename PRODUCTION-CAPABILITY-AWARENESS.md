@@ -21,7 +21,14 @@ warnings. No title, script, private assets or database contents are committed.
   sequence blocking findings decrease from 18 to 9; all original motion
   sequences remain byte-for-byte equivalent after JSON serialization.
 
-Remaining work: independent typed intended-motion intent and coverage; fuller
+New sequence plans can explicitly declare intended motion and link it to
+typed actions. Approval checks identity, motion type, full interval coverage and
+distinct frame-state descriptions. This is plan coverage, not artistic review.
+Old drafts stay readable. Manual requirement edits do not request AI.
+Legacy pose and expression notes no longer claim a known missing model simply
+because a special asset type exists; generation still checks the real local recipe.
+
+Remaining work: fuller
 local hardware-backed capability and readiness classifications; plan-level
 bounded AI repair; explicit consent for creative changes and selective
 invalidation; fresh live-provider and local image verification; real shot
