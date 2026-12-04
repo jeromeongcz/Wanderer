@@ -1,3 +1,4 @@
+import {motionTypes} from '../../shared/motion-intent.ts';
 import {randomUUID} from 'node:crypto';
 import {actionCategories,actionChannels,actionEventKinds,actionSchemaVersion,roundHalfUpMilliseconds} from '../../shared/actions.ts';
 import {sequenceMethods} from '../../shared/sequences.ts';
@@ -144,17 +145,33 @@ function validateAction(raw,{sequence,cycle,ai,existingIdsByKey,actionsById}){
   if(category==='object'&&!subjectId)fail('Object actions require a subject.');
   if(category==='audio'&&!subjectId&&!details.sourceId&&!details.speakerId)fail('Audio actions require a speaker or source.');
   const method=v.productionMethod;
+  if(v.motionType!==undefined&&v.motionType!==null&&!motionTypes.includes(v.motionType))fail('Invalid motion type.');
   if(!sequenceMethods.includes(method))fail('Invalid structured action production method.');
   const speed=asNumber(v.speed??1,'action speed',0.1,8),intensity=asNumber(v.intensity??50,'action intensity',0,100);
   const finalState=asText(v.finalState??'','final action state',500);
   const initialState=asText(v.initialState??'','initial action state',500);
   if(timing.type==='interval'&&(!initialState||!finalState))fail('Duration-based actions need initial and final states.');
+  const proposedStates=v.visualStates??[];
+  if(!Array.isArray(proposedStates)||proposedStates.length>48)fail('An action needs at most 48 visual states.');
+  const visualStates=proposedStates.map(state=>{
+    const entry=asObject(state,'visual state');
+    const at=normalizeSeconds(asNumber(entry.at,'visual state time',0,maximum),'visual state time');
+    return {id:entry.id===undefined?randomUUID():asId(entry.id,'visual state'),at,
+      description:asText(entry.description,'visual state description',500,true),prompt:asText(entry.prompt??'','visual state prompt',1200),
+      ...(entry.anchor==null?{}:{anchor:{x:asNumber(asObject(entry.anchor,'visual state anchor').x,'anchor x',0,1),
+        y:asNumber(entry.anchor.y,'anchor y',0,1),
+        ...(entry.anchor.contactX==null?{}:{contactX:asNumber(entry.anchor.contactX,'source contact x',0,1)}),
+        ...(entry.anchor.contactY==null?{}:{contactY:asNumber(entry.anchor.contactY,'source contact y',0,1)})}})};
+  });
+  if(new Set(visualStates.map(x=>x.id)).size!==visualStates.length||visualStates.some((x,i)=>i>0&&x.at<=visualStates[i-1].at))fail('Visual states need unique IDs and increasing times.');
+  if(method==='frames'&&v.visualStates!==undefined&&visualStates.length<2)fail('Frame-based actions need at least two visual states.');
   const common={id,name:asText(v.name,'action name',100,true),category,subjectId,channel,timing,
     objective:asText(v.objective,'action objective',500,true),description:asText(v.description,'action description',800,true),
     initialState,progression,finalState,direction:asText(v.direction??'','action direction',240),speed,intensity,
     transition:{duration:normalizeSeconds(asNumber(transition.duration??0,'transition duration',0,60),'transition duration'),easing:asText(transition.easing??'linear','action easing',80,true)},
     hold:v.hold===undefined?false:v.hold,productionMethod:method,keyStates:textList(v.keyStates??[],'action key states'),
-    guidance:validateGuidance(v.guidance),dependencies:references,details};
+    guidance:validateGuidance(v.guidance),dependencies:references,details,
+    ...(v.visualStates===undefined?{}:{visualStates}),...(v.motionType?{motionType:v.motionType}:{})};
   if(typeof common.hold!=='boolean')fail('Invalid action hold behavior.');
   if(temporaryKey)common.key=temporaryKey;
   return common;

@@ -1,3 +1,6 @@
+import {motionTypes} from '../../shared/motion-intent.ts';
+import {validateMotionIntents} from './motion-intent.mjs';
+import {sequenceCameraCapability} from '../../shared/production-capabilities.ts';
 import { repairLengths, repairShot, uniqueIds } from './repair.mjs';
 import { sequencesSchema, structuredActionSchema, validateSequences } from './sequences.mjs';
 import { analyzeActionCompatibility } from './actions.mjs';
@@ -37,8 +40,9 @@ const choice=values=>({type:'string',enum:[...values]});
 const keyValues=keys=>array(shape({key:choice(keys),value:str}));
 const motionSchema=shape({subjectId:str,capability:choice(capabilities),action:choice(subjectActions),entranceSeconds:number,start:number,end:number,exitSeconds:number,intensity:number,speed:number,loop:boolean,fields:keyValues(motionFields)});
 export const shotSpecSchema=shape({id:str,title:str,seconds:integer,fields:keyValues(shotFields),characterIds:array(str),objectIds:array(str),camera:choice(cameraMoves),dialogue:array(shape({speakerId:str,line:str})),motions:array(motionSchema),assets:array(shape({kind:choice(assetKinds),name:str})),reuseIds:array(str),style:keyValues(artFields)});
+const motionIntentSchema=shape({id:str,subjectId:str,type:choice(motionTypes),visible:str,start:number,end:number,evidence:str,importance:choice(['required','optional']),actionIds:array(str)});
 export const productionSchema=shape({id:str,objective:str,emotion:str,style:keyValues(artFields),shots:array(shotSpecSchema)});
-export const sequenceProductionSchema=shape({...productionSchema.properties,shots:array(shape({...shotSpecSchema.properties,sequences:sequencesSchema}))});
+export const sequenceProductionSchema=shape({...productionSchema.properties,shots:array(shape({...shotSpecSchema.properties,camera:choice(cameraMoves.filter(move=>sequenceCameraCapability(move).state==='supported')),sequences:sequencesSchema,motionIntents:array(motionIntentSchema)}))});
 const identitySchema=keys=>shape({id:str,fields:keyValues(keys),referenceUses:array(choice(referenceUses))});
 export const expandedProfile=(kind,base)=>shape({...base.properties,identity:identitySchema(identityFields[kind])});
 export const extendedPlan=base=>shape({...base,schemaVersion:{type:'integer',enum:[2]},script:keyValues(scriptFields),props:array(shape({id:str,name:str,description:str,fields:keyValues(identityFields.object),referenceUses:array(choice(referenceUses))})),artDirection:shape({fields:keyValues(artFields)}),continuity:str});
@@ -67,10 +71,12 @@ export function validateShot(raw,cast,props,options={}){
   const v=obj(options.ai?repairShot(raw,{cast,props,environment:options.environment,complete:options.complete,subjectAliases:options.subjectAliases}):raw,'shot'), seconds=num(v.seconds,1,600,'shot duration');
   if(!Number.isInteger(seconds))bad('Shot duration must be a whole number of seconds.');
   const characterIds=ids(v.characterIds??[],'shot character',cast),objectIds=ids(v.objectIds??[],'shot prop',props);
-  const sequences=validateSequences(v.sequences,{seconds,characters:characterIds,objects:objectIds,...options});
+  const actionRefs=new Map();
+  const sequences=validateSequences(v.sequences,{seconds,characters:characterIds,objects:objectIds,...options,actionRefs});
+  const motionIntents=validateMotionIntents(v.motionIntents,{sequences,seconds,subjects:[...characterIds,...objectIds,options.environment].filter(Boolean),actionRefs,aliases:options.subjectAliases,ai:options.ai});
   const actionCompatibility=sequences?analyzeActionCompatibility(sequences):[];
   if(actionCompatibility.some(x=>x.status==='conflicting'))bad('Overlapping actions conflict on the same movement channel.');
-  return {...(sequences===undefined?{}:{sequences}),id:ident(v.id,'shot'),title:text(v.title,100,'shot title',true),seconds,fields:asFields(v.fields,shotFields,'shot'),
+  return {...(sequences===undefined?{}:{sequences}),...(motionIntents===undefined?{}:{motionIntents}),id:ident(v.id,'shot'),title:text(v.title,100,'shot title',true),seconds,fields:asFields(v.fields,shotFields,'shot'),
     characterIds,objectIds,camera:pick(v.camera??'Static',cameraMoves,'camera movement'),
     dialogue:list(v.dialogue??[],12,'shot dialogue',x=>({speakerId:ids([obj(x,'dialogue').speakerId],'dialogue speaker',characterIds)[0],line:text(x.line,500,'shot dialogue',true)})),
     motions:list(v.motions??[],16,'motions',x=>motion(x,seconds,[...characterIds,...objectIds])),
@@ -79,7 +85,7 @@ export function validateShot(raw,cast,props,options={}){
     reuseIds:options.ai?[]:ids(v.reuseIds??[],'reusable asset'),style:asFields(v.style,artFields,'shot override'),actionCompatibility};
 }
 const distinct=(values,label)=>{if(new Set(values).size!==values.length)bad('Duplicate '+label+' IDs.');};
-export function validateProduction(raw,plan,{namespace='legacy',sceneLinks=[],baseline=null,ai=false,requireV2=false,allowTimingMismatch=false,requireSequences=false}={}){
+export function validateProduction(raw,plan,{namespace='legacy',sceneLinks=[],baseline=null,ai=false,requireV2=false,allowTimingMismatch=false,requireSequences=false,requireMovementCoverage=false}={}){
   if(raw.schemaVersion!==undefined&&raw.schemaVersion!==2)bad('Unsupported creative plan schema version.');
   if(requireV2&&raw.schemaVersion!==2)bad('The provider did not return a V2 production plan.');
   const upgrade=(profiles,source,kind)=>profiles.map((p,i)=>({...p,identity:source[i]?.identity?identity(source[i].identity,kind,ai):freshIdentity(kind,p.name,namespace)}));
@@ -117,6 +123,16 @@ export function validateProduction(raw,plan,{namespace='legacy',sceneLinks=[],ba
   distinct(scenes.flatMap(s=>s.production.shots.map(x=>x.id)),'shot');
   distinct(scenes.flatMap(s=>s.production.shots.flatMap(x=>x.sequences?.map(q=>q.id)??[])),'sequence');
   distinct(scenes.flatMap(s=>s.production.shots.flatMap(x=>x.sequences?.flatMap(q=>q.actions?.map(a=>a.id)??[])??[])),'action');
+  if(requireMovementCoverage){
+    const visibleMotion=/\b(walk(?:s|ing)?|steps?|descend(?:s|ing)?|climb(?:s|ing)?|turn(?:s|ing)?|lower(?:s|ing)?|crouch(?:es|ing)?|stand(?:s|ing)?|reach(?:es|ing)?|hold(?:s|ing)?|adjust(?:s|ing)?|inspect(?:s|ing)?|steady|steadies|lift(?:s|ing)?|open(?:s|ing)?|shield(?:s|ing)?)\b/i;
+    for(const scene of scenes)for(const shot of scene.production.shots){
+      const characterDirection=shot.fields.Poses??'';
+      if(shot.characterIds.length&&visibleMotion.test(characterDirection)&&
+        !shot.sequences?.some(sequence=>sequence.actions?.some(action=>action.category==='character'&&shot.characterIds.includes(action.subjectId)))){
+        bad('Shot “'+shot.title+'” describes character movement without a structured character action: '+characterDirection.slice(0,160));
+      }
+    }
+  }
   return {...plan,characters,environments,schemaVersion:2,script:asFields(raw.script,scriptFields,'script structure'),props,
     artDirection:raw.artDirection?spec(raw.artDirection,artFields,ai):blank(),continuity:text(raw.continuity??'',1800,'continuity'),scenes};
 }

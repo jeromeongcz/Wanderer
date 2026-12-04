@@ -93,6 +93,34 @@ test('action assets receive local requirements and isolated transparency guidanc
   assert.equal(planAssets(plan).sequences.find(x=>x.sequenceId===walk.id).actionRequirements[0].artworks,0);
 });
 
+test('editing one explicit visual state keeps other artwork requirements stable',()=>{
+  const plan=validatePlan(forestPlan({withActions:true}),{...configDefault,duration:8},'Folklore',true,{production:true,requireV2:true,requireSequences:true});
+  const walk=plan.scenes[0].production.shots[0].sequences.find(s=>s.id==='shot-0-0-walk');
+  const stateAction=action('gait',{type:'interval',start:0,end:.8},{visualStates:[
+    {at:0,description:'Right foot contacts ground',prompt:'Right foot planted'},
+    {at:.4,description:'Weight shifts forward',prompt:'Weight over forward leg'},
+    {at:.8,description:'Left foot contacts ground',prompt:'Left foot planted'},
+  ]});
+  walk.actions=validateActionCollection([stateAction],{sequence:walk,ai:true});
+  const before=planAssets(plan).sequences.find(x=>x.sequenceId===walk.id).actionRequirements[0].fingerprints;
+  walk.actions[0].visualStates[1].prompt='Weight over forward leg, left arm lifted';
+  const after=planAssets(plan).sequences.find(x=>x.sequenceId===walk.id).actionRequirements[0].fingerprints;
+  assert.equal(before.length,3);
+  assert.equal(before[0],after[0]);
+  assert.notEqual(before[1],after[1]);
+  assert.equal(before[2],after[2]);
+});
+
+test('plan readiness rejects a walking shot without a character action',()=>{
+  const input=forestPlan({withActions:true});
+  const shot=input.scenes[0].production.shots[0];
+  shot.fields.Poses='Traveler walks toward the trees.';
+  shot.sequences=shot.sequences.filter(sequence=>sequence.kind!=='character');
+  assert.throws(()=>validatePlan(input,{...configDefault,duration:8},'Folklore',true,
+    {production:true,requireV2:true,requireSequences:true,requireMovementCoverage:true}),
+  /walking shot|character movement/i);
+});
+
 test('compatible action states share artwork across action IDs while preserving action and frame scopes',()=>{
   const plan=validatePlan(forestPlan({withActions:true}),{...configDefault,duration:8},'Folklore',true,{production:true,requireV2:true,requireSequences:true});
   const walk=plan.scenes[0].production.shots[0].sequences.find(s=>s.id==='shot-0-0-walk');

@@ -115,17 +115,19 @@ function reportedModel(job:Job){
   return `Model used: ${model} · reasoning level: ${reasoning??`not reported by ${provider}`}.`;
 }
 function JobRow({job,scene,project,open,full,cancel,retry,manage}:{job:Job;scene:Scene|undefined;project:Project|undefined;open?:()=>void;full?:boolean;cancel:()=>void;retry:()=>void;manage:(action:string)=>void}) {
+  const proposalReady=job.state==='completed'&&job.stage==='Repair proposal ready';
+  const jobTitle=proposalReady?'AI motion repair':job.name;
   return <li className="job-row">
     <div className="job-icon">{job.route?<Sparkles size={16}/>:<Upload size={16}/>}</div>
     <div className="job-content">
-      <strong className="truncate" title={job.name}>{job.name}</strong>
+      <strong className="truncate" title={jobTitle}>{jobTitle}</strong>
       <small className="job-meta">{project?.title??scene?.title??'Scene'} · {job.route?.provider??(imageEngine(job)?['ComfyUI',imageEngine(job)!.model].filter(Boolean).join(' · '):'Local')} · <Elapsed job={job}/></small>
       {!full&&job.route&&<small>Requested: {job.route.model} · {job.route.reasoning}</small>}
       {job.state==='running'?<JobProgress job={job}/>:<span className={'tag '+job.state}>{job.stage}</span>}
       {full&&<div className="job-extra">
         <details><summary>Details</summary>
           {job.route&&<small>Requested: {job.route.model} · {job.route.reasoning}</small>}
-          <p>{job.detail??(job.state==='completed'?(job.route?'The creative draft was saved.':job.name.startsWith('Native')?'The verified MP4 was saved.':'The local asset was saved.'):'No additional diagnostics.')}</p>{job.route&&<p>{reportedModel(job)}</p>}
+          <p>{proposalReady?'This job saved a proposal, not a draft change. Review it in Creative Studio before applying.':job.detail??(job.state==='completed'?(job.route?'The creative draft was saved.':job.name.startsWith('Native')?'The verified MP4 was saved.':'The local asset was saved.'):'No additional diagnostics.')}</p>{job.route&&<p>{reportedModel(job)}</p>}
           {job.resultMeta?.usage&&<p>Tokens: input {job.resultMeta.usage.input??'unknown'} · output {job.resultMeta.usage.output??'unknown'} · reasoning {job.resultMeta.usage.reasoning??'unknown'}</p>}
           <small>{date(job.updated)}</small>
         </details>
@@ -448,7 +450,7 @@ export function Studio() {
         {project.step===0&&<div className="creative-studio">
           <div className="studio-col">
           <CreativePlanner key={project.id} project={project} document={state.creative[project.id]} routes={state.aiRoutes}
-            limits={state.aiLimits} active={activeAI?.project_id===project.id?activeAI:undefined}
+            limits={state.aiLimits} active={activeAI?.project_id===project.id?activeAI:undefined} jobs={state.jobs}
             newVideo={isNew?{config:draftConfig,generate:generateNewProject,save:saveNewPlan}:undefined}
             online={online&&(!isNew||!pending)} dirtyNotes={dirty} refresh={()=>refresh.current()} openAI={()=>{goto('Settings');setSetting('ai');}}
             work={work} library={state.library} requirements={state.imagegen.requirements.filter(x=>x.project_id===project.id)} images={state.imagegen.results} onApproved={()=>{refresh.current();}} setKind={kind=>isNew?setNewProject(p=>({...p,kind})):update({kind},'Saving content type')} setFormat={format=>isNew?setNewProject(p=>({...p,format})):update({format},'Saving aspect ratio')} onContinue={()=>{if(!pending)jump(1);}}

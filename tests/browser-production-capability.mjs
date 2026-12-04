@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {chromium} from 'playwright-core';
+import {configDefault} from '../app/server/creative/schema.mjs';
+import {forestPlan} from '../benchmarks/sequence-v3/plan.mjs';
+import {app} from './helpers/imagegen-fixtures.mjs';
+
+for(const [width,format] of [[390,'9:16'],[1440,'16:9']])test('reviewed background repair on '+format,async t=>{
+  const f=await app(t),draft=forestPlan(),shot=draft.scenes[0].production.shots[0];
+  shot.fields.Background='A forest clearing';
+  shot.sequences=shot.sequences.filter(s=>s.kind!=='background');
+  const p=await f.post('/projects',{title:'Repair fixture',kind:'Folklore',format,premise:draft.logline}),id=p.body.id;
+  const base='/projects/'+id+'/creative/';
+  const config=await f.post(base+'config',{version:0,config:{...configDefault,duration:draft.scenes.reduce((sum,s)=>sum+s.seconds,0),details:{research:'disabled',fields:{'Production plan format':'Sequences'}}}});
+  const saved=await f.post(base+'draft',{version:config.body.version,draft});
+  assert.equal(saved.status,200,JSON.stringify(saved.body));
+  const browser=await chromium.launch({executablePath:process.env.WANDERER_BROWSER,args:['--no-sandbox']});
+  t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width,height:900}});
+  await page.goto(f.url()+'/#project='+id);
+  await page.getByRole('tab',{name:/Review.*Approval/i}).click();
+  await page.getByRole('button',{name:'Preview safe background repairs'}).click();
+  const repair=page.getByRole('region',{name:'Safe background repairs'});
+  await repair.getByText(/A forest clearing/).waitFor();
+  assert.equal((await f.state()).creative[id].version,saved.body.version);
+  await repair.getByRole('button',{name:'Apply reviewed backgrounds'}).click();
+  await page.getByRole('status').getByText('Saved.',{exact:true}).waitFor();
+  const applied=(await f.state()).creative[id];
+  assert.equal(applied.version,saved.body.version+1);
+  assert.equal(applied.approved,null);
+  assert.equal(applied.draft.scenes[0].production.shots[0].sequences[0].kind,'background');
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+});

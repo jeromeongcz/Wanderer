@@ -27,26 +27,28 @@ test('AI motion timing is fitted into the shot instead of throwing the plan away
   assert.deepEqual([m.entranceSeconds,m.start,m.end,m.exitSeconds,m.intensity,m.speed],[1,1,3,1,100,0.1]);
   assert.throws(()=>validateShot(raw,['mara'],[]),/Invalid/);
 });
-test('AI sequences with unknown subjects, wrong methods or missing poses are repaired',()=>{
+test('AI resolves unknown subjects and audio methods without downgrading missing motion poses',()=>{
   const shot={...raw,motions:[],characterIds:['mara'],objectIds:[],sequences:[
     seq('Lamp flicker',{kind:'object',subjectId:'lamp_x',track:'a'}),
     seq('whip',{kind:'object',subjectId:'prop_whip',track:'b'}),
     seq('other',{subjectId:'nobody',track:'c'}),
-    seq('sound',{kind:'sound',subjectId:'x',track:'d'}),
-    seq('still',{poses:[],track:'e'})]};
+    seq('sound',{kind:'sound',subjectId:'x',track:'d'})]};
   const out=validateShot(shot,['mara'],['prop_whip','prop_lamp'],options);
   const by=Object.fromEntries(out.sequences.map(s=>[s.name,s]));
   assert.deepEqual([by['Lamp flicker'].kind,by['Lamp flicker'].subjectId],['foreground','hut'],'unknown object becomes a layer of the place');
   assert.ok(out.objectIds.includes('prop_whip'),'a real prop joins the shot');
   assert.equal(by.other.subjectId,'mara','the only character in the shot is meant');
-  assert.equal(by.sound.method,'audio');assert.equal(by.still.method,'static');
+  assert.equal(by.sound.method,'audio');
+  assert.throws(()=>validateShot({...shot,sequences:[...shot.sequences,seq('missing-poses',{poses:[],track:'e'})]},['mara'],['prop_whip'],options),/at least two states/);
   assert.match(by['Lamp flicker'].id,/^[\w-]+$/);
   assert.throws(()=>validateShot(shot,['mara'],['prop_whip'],{environment:'hut'}),/Invalid|Unknown/,'the same mistakes are refused when typed by hand');
 });
-test('AI sequences get valid times, collisions move to separate tracks, and an empty list gets a background',()=>{
+test('AI sequences get valid times, collisions move to separate tracks, and only authored backgrounds are added',()=>{
   const out=validateShot({...raw,motions:[],sequences:[seq('one',{start:0,end:9}),seq('two',{start:1,end:3})]},['mara'],[],options).sequences;
   assert.deepEqual(out.map(s=>[s.start,s.end]),[[0,4],[1,3]]);assert.notEqual(out[0].track,out[1].track);
-  assert.equal(validateShot({...raw,motions:[],sequences:[]},['mara'],[],options).sequences[0].kind,'background');
+  assert.throws(()=>validateShot({...raw,motions:[],sequences:[]},['mara'],[],options),/needs 1–32 sequences/);
+  const background=validateShot({...raw,motions:[],fields:{Background:'Wide view of the hut'},sequences:[]},['mara'],[],options).sequences[0];
+  assert.deepEqual([background.kind,background.start,background.end],['background',0,4]);
 });
 test('shot lengths are made to add up and duplicate IDs are separated',()=>{
   assert.deepEqual(repairLengths([{seconds:3},{seconds:6}],7).map(s=>s.seconds),[3,4]);

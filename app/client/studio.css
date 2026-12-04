@@ -1082,6 +1082,7 @@ div.shot-strip{flex-wrap:wrap;overflow:visible}
 div.shot-strip>button{flex:1 1 280px;min-width:0;grid-template-columns:auto minmax(0,1fr) auto;gap:10px}
 div.shot-strip>button strong{display:inline-flex;width:auto;height:26px;align-items:center;padding:0 9px;white-space:nowrap;font-size:12px}
 div.shot-strip>button small{display:inline-flex;align-items:center;gap:4px;justify-self:end;color:var(--muted);white-space:nowrap}
+@media(max-width:700px){div.shot-strip>button{grid-template-columns:auto minmax(0,1fr)}div.shot-strip>button small{grid-column:2;justify-self:start;white-space:normal}}
 
 /* planned image counts on sequences */
 .image-count{display:inline-flex;align-items:center;gap:5px;margin-left:auto;padding:2px 10px;border-radius:999px;background:var(--accent);color:#fff;font-size:11.5px;font-weight:750;white-space:nowrap}
@@ -1366,3 +1367,26 @@ section.panel.form.seq{max-width:none;margin-inline:0;width:100%}
 .cutout-eraser canvas{display:block;max-width:100%;max-height:min(51svh,480px);width:auto;height:auto;touch-action:none;cursor:crosshair;border-radius:8px}
 .cutout-eraser-tools{display:flex;align-items:end;gap:12px;margin-top:8px}.cutout-eraser-tools label{flex:1;min-width:0}
 .cutout-eraser-tools input{width:100%}
+
+/* Scoped motion repair: keep the review action above the optional rerun. */
+.repair-panel{display:grid;gap:14px}
+.repair-panel :is(p,h3,h4){margin:0}
+.repair-header,.repair-proposal>header,.repair-footer,.repair-toolbar{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.repair-header>div{display:grid;gap:4px;min-width:0}
+.repair-eyebrow{display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-size:.78rem;font-weight:700;letter-spacing:.025em}
+.repair-notice,.repair-proposal,.repair-scope{border:1px solid var(--border);border-radius:12px;padding:12px;min-width:0;background:var(--surface)}
+.repair-notice{display:flex;align-items:flex-start;gap:8px}
+.repair-notice svg{flex:none;color:var(--accent)}
+.repair-proposal{display:grid;gap:10px;border-color:color-mix(in srgb,var(--accent) 55%,var(--border));background:color-mix(in srgb,var(--accent) 8%,var(--surface))}
+.repair-proposal>button{justify-self:start}
+.repair-panel details>summary{cursor:pointer;overflow-wrap:anywhere}
+.repair-panel details>summary>.chip{margin-inline-start:8px}
+.repair-scope[open]>:not(summary){margin-top:10px}
+.repair-toolbar{justify-content:flex-start}
+.repair-shots{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(215px,100%),1fr));gap:7px}
+.repair-shot{display:flex;align-items:flex-start;gap:9px;min-width:0;border:1px solid var(--border);border-radius:9px;padding:8px;cursor:pointer;background:var(--surface-top)}
+.repair-shot:has(input:checked){border-color:var(--accent)}
+.repair-shot>input{flex:none;margin:3px 0 0}
+.repair-shot>span{display:grid;gap:2px;min-width:0;overflow-wrap:anywhere}
+.repair-shot>span>.muted{font-size:.84rem}
+.repair-footer>small{min-width:0;overflow-wrap:anywhere}

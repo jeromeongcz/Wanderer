@@ -41,13 +41,13 @@ async function overflowDiagnostics(page,context){
   },context);
 }
 async function assertCreativeLayout(page, stacked=false){
-  const title=await page.getByLabel('Project title').boundingBox();
+  const title=await page.locator('.project-title-field').filter({has:page.getByLabel('Project title')}).boundingBox();
   const concept=await page.getByText('Concept',{exact:true}).boundingBox();
-  const notes=await page.getByText('Describe the idea. Your notes feed the plan.',{exact:true}).boundingBox();
+  const notes=await page.locator('.project-title-field.story-notes').boundingBox();
   assert.ok(title&&concept&&notes);
   assert.ok(title.y+title.height<concept.y);
   assert.ok(stacked?notes.y>title.y+title.height:notes.x>title.x+title.width);
-  assert.ok(Math.abs(title.y-notes.y)<8);
+  if(!stacked)assert.ok(Math.abs(title.y-notes.y)<8);
 }
 const name='The Witch’s Awakening';
 const sceneName='The Balete Watcher';
@@ -89,10 +89,11 @@ try {
   }
   await phone.evaluate(()=>window.scrollTo(0,0));
   if(process.env.WANDERER_GALLERY_MOBILE_SCREENSHOT)await phone.screenshot({path:process.env.WANDERER_GALLERY_MOBILE_SCREENSHOT,fullPage:true});
-  await phone.getByLabel('Project title').fill('Discard on reload');
+  await phone.getByLabel('Project title').fill('Keep on this device');
   await phone.reload();
   await phone.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Create Video'}).tap();
-  assert.equal(await phone.getByLabel('Project title').inputValue(),'');
+  assert.equal(await phone.getByLabel('Project title').inputValue(),'Keep on this device');
+  assert.equal(await phone.evaluate(async()=> (await (await fetch('/api/state')).json()).projects.length),0);
   await phone.close();
 
   const createVideo=page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Create Video'});
@@ -250,8 +251,10 @@ try {
   await page.getByRole('button',{name:'Redo draft edit'}).click();
   assert.equal(await page.getByLabel('Shot title',{exact:true}).nth(1).inputValue(),'Following view');
   await page.getByRole('tab',{name:/^Shot 1:/}).click();
-  await page.getByText('Sequences & timing · 0',{exact:true}).filter({visible:true}).first().click();
-  const sequences=page.locator('details').filter({has:page.getByText('Sequences & timing · 0',{exact:true})}).filter({has:page.getByRole('button',{name:'Add sequence',exact:true})}).filter({visible:true}).last();
+  const sequenceSummary=page.getByText('0 sequences · 0 actions · 0 states',{exact:true}).filter({visible:true}).first();
+  await sequenceSummary.waitFor();
+  const sequences=sequenceSummary.locator('xpath=../..');
+  if(!await sequences.evaluate(el=>el.open))await sequenceSummary.click();
   await sequences.getByRole('button',{name:'Add sequence',exact:true}).click();
   await page.getByText('Background · background',{exact:true}).click();
   await page.getByLabel('Description',{exact:true}).fill('Ancient trees in blue dusk');

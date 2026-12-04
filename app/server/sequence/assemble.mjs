@@ -1,3 +1,4 @@
+import {hasBackgroundCoverage} from '../../shared/production-capabilities.ts';
 import {effectKind} from '../../shared/sequence-readiness.ts';
 import {poseDurations} from '../../shared/image-generation-v2.ts';
 import {assembleShots} from './playback.mjs';
@@ -24,7 +25,7 @@ export function compileShots(draft,plan,frames,{sceneId,shotId,allowAudio=false,
         const a=adjustments.get(s.id);
         return a?.start===undefined?s:{...s,start:a.start,end:a.end};
       }),ready=selected.has(shot.id);
-      if(ready&&!layers.some(l=>l.kind==='background'&&l.start===0&&l.end===shot.seconds&&!['unsupported','procedural','audio'].includes(l.method)))
+      if(ready&&!hasBackgroundCoverage(shot.seconds,layers))
         fail('Supply a background sequence covering the entire shot: '+shot.title+'.');
       const cast=layers.filter(entity).filter(s=>s.kind==='character'||s.kind==='object');
       const ids=[...new Set(cast.filter(s=>s.kind==='character').map(s=>s.subjectId))];
@@ -47,11 +48,12 @@ export function compileShots(draft,plan,frames,{sceneId,shotId,allowAudio=false,
           if(ready)effects.push(effect(s,intensity));
           return [s];
         }
-        if(r?.method==='unsupported'||!r?.assets.length){
+        const sequenceArtwork=r?.assets.length?r.assets:r?.actionRequirements?.flatMap(action=>action.fingerprints??[]).slice(0,1)??[];
+        if(r?.method==='unsupported'||!sequenceArtwork.length){
           if(ready)fail(r?.reason||'Unsupported sequence: '+s.name);
           return [];
         }
-        const ordered=r.assets.map(key=>frames.get(key));
+        const ordered=sequenceArtwork.map(key=>frames.get(key));
         if(ordered.some(x=>!x)){
           if(ready)fail('Approve missing artwork for '+s.name+'.');
           return [];
@@ -77,6 +79,8 @@ export function compileShots(draft,plan,frames,{sceneId,shotId,allowAudio=false,
           if(!['character','object'].includes(action.category)||(action.productionMethod??s.method)!=='frames')continue;
           if(!requirement?.fingerprints?.length)continue;
           const labels=actionStateLabels(action),stateAssets=requirement.fingerprints.map(key=>frames.get(key));
+          if(ready&&stateAssets.length>1&&stateAssets.every(Boolean)&&new Set(stateAssets.map(x=>x.digest)).size<2)
+            fail('All visual states are identical for '+action.name+'. Prepare distinct action artwork.');
           if(stateAssets.length!==labels.length||stateAssets.some(x=>!x)){
             if(ready)fail('Approve every action state for '+action.name+' before approving this shot.');
             continue;
@@ -92,7 +96,8 @@ export function compileShots(draft,plan,frames,{sceneId,shotId,allowAudio=false,
             for(const state of scheduled.states){
               const f=stateAssets[state.assetIndex];
               if(!f)continue;
-              const preparedFrame={src:f.assetId,crop:f.geometry,digest:f.digest,duration:Math.max(1/fps,(state.endFrame-state.startFrame)/fps)};
+              const anchor=action.visualStates?.[state.assetIndex]?.anchor;
+              const preparedFrame={src:f.assetId,crop:f.geometry,digest:f.digest,duration:Math.max(1/fps,(state.endFrame-state.startFrame)/fps),...(anchor?{anchor}:{})};
               // The base character frame index supplies a stable manual/landmark anchor for attached props.
               const anchorIndex=Math.min(ordered.length-1,Math.max(0,Math.floor((state.startFrame-scheduled.startFrame)/Math.max(1,scheduled.endFrame-scheduled.startFrame)*ordered.length)));
               actionStateFrames.push({startFrame:state.startFrame,endFrame:state.endFrame,frame:preparedFrame,anchorIndex,state:state.state,actionId:action.id});
@@ -102,8 +107,10 @@ export function compileShots(draft,plan,frames,{sceneId,shotId,allowAudio=false,
               if(!from||!to)continue;
               const sameCrop=(a,b)=>['x','y','width','height','w','h'].every(k=>Math.abs((a?.[k]??0)-(b?.[k]??0))<1e-6);
               // Missing alignment or changing crop bounds are ambiguous; use a cut to avoid ghosting.
-              const compatible=from.alpha===to.alpha&&!!action.guidance?.alignment&&sameCrop(from.geometry,to.geometry);
-              if(compatible)actionTransitions.push({startFrame:t.startFrame,frames:t.frames,from:{src:from.assetId,crop:from.geometry,digest:from.digest,duration:t.frames/fps},to:{src:to.assetId,crop:to.geometry,digest:to.digest,duration:t.frames/fps},easing:t.easing,fromAnchorIndex:0,toAnchorIndex:0,actionId:action.id});
+              const fa=action.visualStates?.[t.fromIndex]?.anchor,ta=action.visualStates?.[t.toIndex]?.anchor;
+              const compatible=from.alpha===to.alpha&&!!action.guidance?.alignment&&sameCrop(from.geometry,to.geometry)&&
+                fa?.x===ta?.x&&fa?.y===ta?.y&&fa?.contactX===ta?.contactX&&fa?.contactY===ta?.contactY;
+              if(compatible)actionTransitions.push({startFrame:t.startFrame,frames:t.frames,from:{src:from.assetId,crop:from.geometry,digest:from.digest,duration:t.frames/fps,...(fa?{anchor:fa}:{})},to:{src:to.assetId,crop:to.geometry,digest:to.digest,duration:t.frames/fps,...(ta?{anchor:ta}:{})},easing:t.easing,fromAnchorIndex:0,toAnchorIndex:0,actionId:action.id});
             }
           }
         }

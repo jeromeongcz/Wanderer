@@ -12,7 +12,7 @@ export function useProductionReview(draft:Draft|null,previous:Draft|null|undefin
 type Report=NonNullable<ReturnType<typeof useProductionReview>>;
 const minutes=(seconds:number)=>seconds?((Math.round(seconds/6)/10)+' min'):'0 min';
 const places:Record<string,string>={scenes:'scene planning',identity:'visual identity',script:'script'};
-const levels=[['Blocking','blocking',OctagonAlert,'Blocking'],['Warning','warning',AlertTriangle,'Warnings'],['Unsupported','unsupported',Ban,'Unsupported']] as const;
+const levels=[['Blocking','blocking',OctagonAlert,'Blocking'],['Warning','warning',AlertTriangle,'Warnings'],['Unsupported','unsupported',Ban,'Unsupported'],['Unverified','warning',AlertTriangle,'Capabilities not verified']] as const;
 export function ReviewV2({report,draft,go}:{report:Report;draft:Draft;go:(area:Area,sceneId?:string,shotId?:string)=>void}){
   const by=(severity:string)=>report.issues.filter(x=>x.severity===severity);
   const errors=by('Blocking').length;

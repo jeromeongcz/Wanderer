@@ -1,3 +1,4 @@
+import {sequenceLayerFrames} from '../../shared/sequence-frame.ts';
 import { spawn } from 'node:child_process';
 import { cp,link,writeFile,mkdir,stat } from 'node:fs/promises';
 import { join,dirname,resolve } from 'node:path';
@@ -118,7 +119,7 @@ export async function renderNative(snapshot,{dir,media,signal,progress}){
       mediaStart:s.mediaStart??0,motion:{...s.motion,seconds:s.seconds},sound:s.sound?structuredClone(s.sound):undefined};
     if(s.sequence){
       shot.kind='sequence';shot.sequence=structuredClone(s.sequence);
-      for(const [j,l] of shot.sequence.layers.entries())for(const [k,f] of l.frames.entries()){
+      for(const [j,l] of shot.sequence.layers.entries())for(const [k,f] of sequenceLayerFrames(l).entries()){
         f.src=await stage(f.asset,prefix+'-seq-'+j+'-'+k);delete f.asset;
       }
       for(const [j,t] of shot.sequence.audio.entries()){
@@ -171,7 +172,7 @@ export async function renderNative(snapshot,{dir,media,signal,progress}){
   progress('Packaging native HyperFrames');
   const {outputFiles}=await build({stdin:{resolveDir:root,loader:'ts',contents:`
     import {drawMotion} from './app/shared/draw-motion.ts';
-    import {drawSequence} from './app/shared/sequence-frame.ts';
+    import {drawSequence,sequenceLayerFrames} from './app/shared/sequence-frame.ts';
     import {drawEffects} from './app/shared/draw-effects.ts';
     import type {FrameAssets} from './app/shared/draw-motion.ts';
     const canvas=document.getElementById('preview') as HTMLCanvasElement;
@@ -192,7 +193,7 @@ export async function renderNative(snapshot,{dir,media,signal,progress}){
       return out;
     }));
     const sequenceImages=new Map<string,HTMLImageElement>();
-    await Promise.all(sceneData.flatMap(s=>(s.sequence?.layers??[]).flatMap(l=>l.frames.map(async f=>{sequenceImages.set(f.src,await read(f.src));}))));
+    await Promise.all(sceneData.flatMap(s=>(s.sequence?.layers??[]).flatMap(l=>sequenceLayerFrames(l).map(async f=>{sequenceImages.set(f.src,await read(f.src));}))));
     const clock={t:0};
     function frame(){
       const t=Math.max(0,Math.min(clock.t,${timed.duration}-1e-6));

@@ -92,13 +92,13 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
   async function status(){
     const s=settings();
     // Keep legacy built-in keys present even when ComfyUI is down or a model is absent.
-    let connection,installed={sdxl:null,animagine:null},system=[],registry=[],diskFreeBytes=null;
+    let connection,installed={sdxl:null,animagine:null},system=[],registry=[],diskFreeBytes=null,extras=null;
     try{
       const c=client();
       const h=await c.health(),found=await c.checkpoints();
       connection={ok:true,version:h.version,ramFree:h.ramFree,ramTotal:h.ramTotal,device:h.device};
       registry=decorateRegistry(found.registry);Object.assign(installed,Object.fromEntries(registry.filter(r=>r.compatible).map(r=>[r.id,r.filename])));
-      const x=await c.extras().catch(()=>null),lists=await c.folderLists();
+      const x=extras=await c.extras().catch(()=>null),lists=await c.folderLists();
       const folders=Object.fromEntries(Object.entries(lists).map(([k,v])=>[k,v[0]]));
       if(folders.checkpoints){const disk=await statfs(folders.checkpoints).catch(()=>null);if(disk)diskFreeBytes=disk.bavail*disk.bsize;}
       system=[
@@ -114,7 +114,17 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       ];
       system=await Promise.all(system.map(async item=>({...item,setup:item.ok?null:setupFor(item.id,folders),manage:await installer.describe(item.id,lists)})));
     }catch(e){connection={ok:false,error:e instanceof ImageGenError?e.message:'Could not check ComfyUI.'};}
-    return {settings:s,connection,installed,system,registry,diskFreeBytes,capabilities:{interpolation:{available:false,reason:'No evaluated local interpolation backend configured; native keyframe playback remains available.'},separateStyleReference:{available:null,reason:'Checked before dispatch against installed IPAdapterAdvanced style transfer support.'}},imageJobs:all(`SELECT job_id,COUNT(*) AS total,SUM(state='completed') AS completed,SUM(state='failed') AS failed,SUM(state='blocked') AS blocked,SUM(state NOT IN ('completed','failed','blocked')) AS remaining FROM imagegen_image_tasks GROUP BY job_id`),busy:lock.holder(),averages:averages(),models:Object.fromEntries(modelIds.map(id=>[id,{label:models[id].label,use:models[id].use}]))};
+    const item=(label,value,reason)=>({label,state:value===null?'unverified':value?'supported':'unsupported',
+      reason:value===null?'The local dependency could not be verified.':value?'Detected in this installation. The selected recipe is checked again before generation.':reason});
+    const localProduction=[
+      item('Compatible image checkpoint',connection.ok?registry.some(r=>r.compatible):null,'No compatible checkpoint was found.'),
+      item('Reference-conditioned artwork',connection.ok&&extras?!!(extras.referenceNodes&&extras.ipadapterModel&&extras.clipVision):null,'Requires IP-Adapter Advanced and matching SDXL ViT-H and CLIP Vision models.'),
+      item('OpenPose guide image',connection.ok&&extras?!!(extras.poseGraph&&extras.poseModel):null,'Requires a compatible SDXL pose ControlNet model and nodes.'),
+      item('Extract a pose from a photo',connection.ok&&extras?!!(extras.poseGraph&&extras.poseModel&&extras.poseNode):null,'Requires the compatible pose model and a pose preprocessor.'),
+      item('Image-to-image',connection.ok&&extras?!!extras.imageToImage:null,'Requires the local image loading, scaling, and VAE encoding nodes.'),
+      item('Inpainting',connection.ok&&extras?!!extras.inpaintGraph:null,'Requires the local inpainting graph and a compatible source mask.'),
+    ];
+    return {settings:s,connection,installed,system,registry,diskFreeBytes,localProduction,capabilities:{interpolation:{available:false,reason:'No evaluated local interpolation backend configured; native keyframe playback remains available.'},separateStyleReference:{available:null,reason:'Checked before dispatch against installed IPAdapterAdvanced style transfer support.'}},imageJobs:all(`SELECT job_id,COUNT(*) AS total,SUM(state='completed') AS completed,SUM(state='failed') AS failed,SUM(state='blocked') AS blocked,SUM(state NOT IN ('completed','failed','blocked')) AS remaining FROM imagegen_image_tasks GROUP BY job_id`),busy:lock.holder(),averages:averages(),models:Object.fromEntries(modelIds.map(id=>[id,{label:models[id].label,use:models[id].use}]))};
   }
   /** Install or remove one known model file, only on the user's confirmed request. */
   async function manageModel(id,action,body){

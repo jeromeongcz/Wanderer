@@ -321,3 +321,18 @@ test('subject-aware refinement preserves the source and approved cutout',async t
   assert.equal(tightDraft.meta.cutoutSource,original);
 
 });
+
+test('offline ComfyUI reports unverified capabilities and does not enqueue sequence image work',async t=>{
+  const mock=await mockComfy();
+  const f=await app(t,{mock});const {base,approve}=await project(f);
+  assert.equal((await approve()).status,200,'planning approval does not depend on generated artwork');
+  await mock.close();
+  const status=(await f.get('/imagegen/status')).body;
+  assert.equal(status.connection.ok,false);
+  assert.ok(status.localProduction.length>0&&status.localProduction.every(x=>x.state==='unverified'));
+  const before=(await f.state()).jobs.length;
+  const rejected=await f.post(base+'/sequences',{confirm:true});
+  assert.ok(rejected.status>=400,JSON.stringify(rejected.body));
+  assert.equal((await f.state()).jobs.length,before);
+  assert.equal(mock.state.submissions,0);
+});
