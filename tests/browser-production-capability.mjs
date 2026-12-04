@@ -116,3 +116,69 @@ test('mobile motion repair closes before confirmation and results open separatel
   assert.equal(starts,1);
   assert.equal((await f.state()).creative[id].version,saved.body.version);
 });
+
+test('bulk repair skips prior unusable shots and bulk approval applies only reviewed usable results',async t=>{
+  const f=await app(t),draft=forestPlan({withActions:true}),[wide,close]=draft.scenes[0].production.shots;
+  const first=wide.sequences.find(s=>s.kind==='character'),second=close.sequences.find(s=>s.kind==='character');
+  first.method='rig';first.actions[0].productionMethod='rig';
+  Object.assign(second,{method:'rig',actionSchemaVersion:1,actionCycle:structuredClone(first.actionCycle),actions:[{...structuredClone(first.actions[0]),id:'bulk-close-gait'}]});
+  wide.fields.Background='A clearing';
+  wide.sequences=wide.sequences.filter(s=>s.kind!=='background');
+  const id=(await f.post('/projects',{title:'Bulk repair fixture',kind:'Folklore',format:'9:16',premise:draft.logline})).body.id;
+  const base='/projects/'+id+'/creative/';
+  const config=await f.post(base+'config',{version:0,config:{...configDefault,duration:8,details:{research:'disabled',fields:{'Production plan format':'Sequences'}}}});
+  const saved=await f.post(base+'draft',{version:config.body.version,draft});
+  assert.equal(saved.status,200,JSON.stringify(saved.body));
+  const browser=await chromium.launch({executablePath:process.env.WANDERER_BROWSER,args:['--no-sandbox']});
+  t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:390,height:844}});
+  const route={provider:'Codex',model:'fixture',reasoning:'default'};
+  const rejected={sequenceId:first.id,index:0,title:first.name,method:'frames',effect:'',usable:false,reason:'Timing did not match',actions:[]};
+  const usable={sequenceId:second.id,index:1,title:second.name,method:'frames',effect:'',usable:true,actions:[]};
+  let starts=0, approvals=0;
+  await page.route('**/creative/scoped-production-repair',async request=>{
+    const body=request.request().postDataJSON();
+    if(body.operation==='start'){
+      assert.equal(body.confirm,true);assert.deepEqual(body.shotIds,[close.id]);starts++;
+      return request.fulfill({status:202,json:{id:'new-batch'}});
+    }
+    if(body.operation==='apply'){
+      assert.equal(body.confirm,true);assert.equal(body.jobId,'new-batch');assert.equal(body.sequenceId,undefined);approvals++;
+      const after=structuredClone(saved.body.draft);
+      const next=after.scenes[0].production.shots[1].sequences.find(s=>s.id===second.id);
+      next.method='frames';next.actions[0].productionMethod='frames';
+      const updated=await f.post(base+'draft',{version:body.version,draft:after});
+      assert.equal(updated.status,200,JSON.stringify(updated.body));
+      return request.fulfill({json:updated.body});
+    }
+    const candidates=[[wide,first],[close,second]].map(([shot,seq])=>({id:shot.id,title:shot.title,scene:draft.scenes[0].title,sequences:[{id:seq.id,name:seq.name,method:'rig'}]}));
+    return request.fulfill({json:{version:body.version,route,candidates,
+      attempt:starts?{jobId:'new-batch',proposal:[{sequenceId:second.id,title:second.name,from:'rig',to:'frames',before:'',after:'',actions:[]}],results:[rejected,usable]}:
+        {jobId:'prior',proposal:[],results:[rejected]}}});
+  });
+  await page.goto(f.url()+'/#project='+id);
+  await page.getByRole('tab',{name:/Scene & Shot Planning/i}).click();
+  await page.getByRole('button',{name:'Repair all',exact:true}).click();
+  const repair=page.getByRole('dialog',{name:'Repair all',exact:true});
+  await repair.getByText(/1 safe background repair/).waitFor();
+  await repair.getByText(/1 shot in this batch/).waitFor();
+  assert.equal(starts,0);
+  await repair.getByRole('button',{name:'Request repair proposals'}).click();
+  await repair.waitFor({state:'hidden'});
+  const confirm=page.getByRole('dialog',{name:'Request repair proposals for these shots?'});
+  await confirm.getByRole('button',{name:'Yes, use AI'}).click();
+  await confirm.waitFor({state:'hidden'});
+  await page.getByText(/Repair requested. Check Jobs/).first().waitFor();
+  await page.getByRole('button',{name:'Approve all',exact:true}).click();
+  const approve=page.getByRole('dialog',{name:'Approve all',exact:true});
+  await approve.getByText('Not usable · Cannot approve',{exact:true}).waitFor();
+  assert.equal(await approve.getByRole('button',{name:'Approve',exact:true}).count(),1);
+  await approve.getByRole('button',{name:'Approve all usable (2)',exact:true}).click();
+  await approve.waitFor({state:'hidden'});
+  const after=(await f.state()).creative[id];
+  assert.equal(after.version,saved.body.version+2);
+  assert.equal(after.draft.scenes[0].production.shots[0].sequences.find(s=>s.id===first.id).method,'rig');
+  assert.equal(after.draft.scenes[0].production.shots[0].sequences[0].kind,'background');
+  assert.equal(after.draft.scenes[0].production.shots[1].sequences.find(s=>s.id===second.id).method,'frames');
+  assert.equal(starts,1);assert.equal(approvals,1);
+});

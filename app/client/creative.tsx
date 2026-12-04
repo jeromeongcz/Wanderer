@@ -93,6 +93,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
   const [backgroundProposal,setBackgroundProposal]=useState<{version:number;proposal:string;shotId?:string;changes:{shotId:string;title:string;description:string;seconds:number}[]}|null>(null);
   const sceneRepairOpener=useRef<HTMLElement|null>(null);
   const [sceneRepair,setSceneRepair]=useState<{kind:'background'|'motion'|'results';shotId:string}|null>(null);
+  const [bulkRepair,setBulkRepair]=useState<'repair'|'approve'|null>(null);
   const [aiRepair,setAiRepair]=useState<{version:number;route:Routes['default'];candidates:{id:string;scene:string;title:string;sequences:{id:string;name:string;method:string}[]}[];
     attempt:{jobId:string;results?:RepairResult[];skipped?:{sequenceId:string;title:string;reason:string}[];recovered?:boolean;proposal:{sequenceId:string;title:string;from:string;to:string;before:string;after:string;actions:{title:string;type:string;states:{at:number;description:string}[]}[]}[]|null}|null}|null>(null);
   const [appliedRepairVersion,setAppliedRepairVersion]=useState<number|null>(null);
@@ -200,6 +201,13 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
   const shotPending=pending.filter(c=>shotSequenceIds.has(c.sequenceId)&&!shotResultIds.has(c.sequenceId));
   const shotSkipped=(viewRepair?.attempt?.skipped??[]).filter(c=>shotSequenceIds.has(c.sequenceId));
   const scopedBackground=sceneRepair?.kind==='background'&&backgroundProposal?.shotId===repairShot?.id&&backgroundProposal?.version===seenVersion?backgroundProposal:null;
+  const hasBackgroundBlocks=sceneBlocks.some(item=>item.repair==='background');
+  const hasMotionBlocks=sceneBlocks.some(item=>item.repair==='motion');
+  const bulkBackground=backgroundProposal?.version===seenVersion&&!backgroundProposal.shotId?backgroundProposal:null;
+  const testedRepairIds=new Set([...allResults.map(r=>r.sequenceId),...skipped.keys()]);
+  const freshMotion=(viewRepair?.candidates??[]).filter(q=>q.sequences.every(seq=>!testedRepairIds.has(seq.id)));
+  const motionBatch=freshMotion.slice(0,9);
+  const bulkTitle=bulkRepair==='repair'?'Repair all':'Approve all';
   const genDisabled=disabled||locked||configDirty||draftDirty||stale||dirtyNotes||config.mode==='Manual';
   const routeLimited=route&&limits.includes(route.provider);
   const suggestOff=!!newVideo||(config.details!==undefined&&config.details.research!=='automatic')||disabled||locked||stale||configDirty||dirtyNotes||!researchRoute||limits.includes(researchRoute.provider)||!project.premise.trim()||persisted.config.mode==='Manual'||config.sources.length>=8;
@@ -264,6 +272,68 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
     sceneRepairOpener.current=null;
     setSceneRepair(null);
     restoreRepairFocus(opener);
+  }
+  async function openBulkRepair(mode:'repair'|'approve',opener:HTMLElement){
+    if(repairUnavailable)return;
+    sceneRepairOpener.current=opener;
+    setBulkRepair(mode);setBusy('Checking repair scope');setError('');setFeedback('');setBackgroundProposal(null);
+    try{
+      const background=hasBackgroundBlocks?request<NonNullable<typeof backgroundProposal>>(
+        `/projects/${project.id}/creative/production-repair`,{version:seenVersion}):Promise.resolve(null);
+      const checks=await Promise.allSettled([background,hasMotionBlocks?scanRepair(seenVersion):Promise.resolve()] as const);
+      if(checks[0].status==='fulfilled')setBackgroundProposal(checks[0].value);
+      const failed=checks.find(r=>r.status==='rejected');
+      if(failed?.status==='rejected')setError(failed.reason instanceof Error?failed.reason.message:'Some repairs could not be checked.');
+    }finally{setBusy('');}
+  }
+  function closeBulkRepair(){
+    setBulkRepair(null);
+    const opener=sceneRepairOpener.current;
+    sceneRepairOpener.current=null;
+    restoreRepairFocus(opener);
+  }
+  function confirmBulkMotion(){
+    const route=viewRepair?.route;
+    if(!route||repairUnavailable||pending.length||!motionBatch.length)return;
+    const opener=sceneRepairOpener.current;
+    sceneRepairOpener.current=null;
+    setBulkRepair(null);
+    confirmAi(route,'Request repair proposals for these shots?',motionBatch.map(q=>`${q.scene} · ${q.title}`),
+      'Request proposals',()=>void startAiRepair(route,jobId??null,motionBatch.map(q=>q.id)),
+      allResults.length?'The new batch replaces the displayed batch. Your draft is unchanged.':undefined,opener);
+  }
+  async function approveBulkRepairs(){
+    const background=bulkBackground?.changes.length?bulkBackground:null;
+    const motionCount=pending.length;
+    if(repairUnavailable||(!background&&!motionCount))return;
+    const root=`/projects/${project.id}/creative/`;
+    let nextVersion=seenVersion,motionSaved=false;
+    setBusy('Applying reviewed repairs');setError('');setFeedback('');
+    try{
+      if(motionCount){
+        const saved=await request<Creative>(root+'scoped-production-repair',{operation:'apply',version:seenVersion,confirm:true,jobId});
+        reset(saved);nextVersion=saved.version;motionSaved=true;setAiRepair(null);setRepairShots([]);
+      }
+      if(background){
+        const reviewed=motionSaved?await request<NonNullable<typeof backgroundProposal>>(root+'production-repair',{version:nextVersion}):background;
+        if(JSON.stringify(reviewed.changes)!==JSON.stringify(background.changes)){
+          setBackgroundProposal(reviewed);
+          throw new Error('The safe background proposals changed. Review them before approving.');
+        }
+        const saved=await request<Creative>(root+'production-repair',{version:reviewed.version,proposal:reviewed.proposal});
+        reset(saved);setBackgroundProposal(null);
+      }
+      setFeedback('All reviewed, usable repairs were saved. Other issues were left unchanged.');
+      closeBulkRepair();
+    }catch(e){
+      if(motionSaved)setFeedback('Motion repairs were saved. Backgrounds have not changed.');
+      setError(e instanceof Error?e.message:'Could not approve repairs.');
+      if(motionSaved){
+        setBackgroundProposal(null);
+        try{setBackgroundProposal(await request<NonNullable<typeof backgroundProposal>>(root+'production-repair',{version:nextVersion}));}
+        catch{/* The user can close and reopen the review. */}
+      }
+    }finally{setBusy('');refresh();}
   }
   function confirmShotRepair(shotId:string,title:string){
     const route=viewRepair?.route;
@@ -436,6 +506,10 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
     <div hidden={tab!=='scenes'} className="form">
       {!draft?needDraft:<>
         {sceneBlocks.length>0&&draft&&<div className="ready-block scene-blocks" role="alert"><h4><OctagonAlert size={15}/> {sceneBlocks.length} blocking {sceneBlocks.length===1?'issue':'issues'} in scene planning</h4>
+          {repairVisible&&(hasBackgroundBlocks||hasMotionBlocks)&&<div className="inline ready-issue-actions" aria-label="Bulk repairs">
+            <button type="button" disabled={repairUnavailable} onClick={e=>void openBulkRepair('repair',e.currentTarget)}><Wrench size={14}/> Repair all</button>
+            <button type="button" disabled={repairUnavailable} onClick={e=>void openBulkRepair('approve',e.currentTarget)}>Approve all</button>
+          </div>}
           <ul className="ready-issues">{sceneBlocks.map((item,n)=>{const at=draft.scenes.findIndex(s=>s.production?.id===item.sceneId);return <li key={n} className="ready-issue blocking"><span className="ready-issue-n" aria-hidden="true">{n+1}</span><span className="ready-issue-text">{item.text}</span>
             <div className="inline ready-issue-actions">
               {at>=0&&<button type="button" onClick={()=>{setSelected(at);setChange('');showShot(item.shotId);}}>{item.shotId?'Show shot':'Show scene'} <ArrowRight size={14}/></button>}
@@ -444,6 +518,34 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
                 {item.repair==='motion'&&<button type="button" disabled={resultsUnavailable} onClick={e=>openRepair('results',item.shotId!,e.currentTarget)}>Repair results</button>}
               </>}
             </div></li>;})}</ul></div>}
+        {tab==='scenes'&&bulkRepair&&<ShotRepairDialog title={bulkRepair==='repair'?'Check repairs across all shots':'Review usable repairs'} label={bulkTitle} close={closeBulkRepair}>
+          {error&&<p className="error" role="alert">{error}</p>}
+          {feedback&&<p className="status-message" role="status">{feedback}</p>}
+          {busy&&<p role="status">{busy}…</p>}
+          {!!bulkBackground?.changes.length&&<>
+            <strong>{bulkBackground.changes.length} safe background {bulkBackground.changes.length===1?'repair':'repairs'} · No AI</strong>
+            <ul>{bulkBackground.changes.map(c=><li key={c.shotId}><b>{c.title}</b> · {c.seconds}s · {c.description}</li>)}</ul>
+            {bulkRepair==='repair'&&<p>Use Approve all to apply these after review.</p>}
+          </>}
+          {bulkRepair==='repair'&&hasMotionBlocks&&viewRepair&&<>
+            <strong>Motion repair · AI confirmation required</strong>
+            {pending.length>0?<p>Review the saved proposals in Approve all before requesting another batch.</p>:motionBatch.length>0?<>
+              <p>{motionBatch.length} {motionBatch.length===1?'shot in this batch':'shots in this batch'}.{freshMotion.length>9?' Only the first 9 can be requested at once. There is no automatic follow-up.':''}</p>
+              <ul>{motionBatch.map(q=><li key={q.id}>{q.scene} · {q.title}</li>)}</ul>
+              <button type="button" className="primary" disabled={repairUnavailable||!viewRepair.route||repairRouteLimited||config.mode==='Manual'} onClick={confirmBulkMotion}>Request repair proposals</button>
+            </>:<p>No untried eligible shots for this batch. Review earlier results or use Repair on a specific shot if you want to retry it.</p>}
+            {!!testedRepairIds.size&&<p>Shots with earlier results in the current batch are not automatically retried.</p>}
+          </>}
+          {bulkRepair==='approve'&&<>
+            {!!allResults.length&&<RepairResults results={allResults} approve={id=>proposals.get(id)?.button}/>}
+            {pending.filter(c=>!allResults.some(r=>r.sequenceId===c.sequenceId&&r.usable)).map(c=>
+              <div key={c.sequenceId}><strong>{c.title} · Usable</strong>{proposals.get(c.sequenceId)?.details}</div>)}
+            {pending.length>0||!!bulkBackground?.changes.length?<button type="button" className="primary" disabled={repairUnavailable}
+              onClick={()=>void approveBulkRepairs()}>Approve all usable ({pending.length+(bulkBackground?.changes.length??0)})</button>:
+              !busy&&<p>No usable repairs are awaiting approval.</p>}
+          </>}
+          {!hasMotionBlocks&&!bulkBackground?.changes.length&&!busy&&bulkRepair==='repair'&&<p>No safe automatic repairs were found. Other issues need manual review.</p>}
+        </ShotRepairDialog>}
         {tab==='scenes'&&sceneRepair&&repairShot&&<ShotRepairDialog title={repairShot.title} label={sceneRepair.kind==='results'?'Repair results':'Shot repair'} close={closeSceneRepair}>
           {error&&<p className="error" role="alert">{error}</p>}
           {feedback&&<p className="status-message" role="status">{feedback}</p>}
