@@ -35,9 +35,15 @@ for(const [width,format] of [[390,'9:16'],[1440,'16:9']])test('reviewed backgrou
   await sceneWarning.getByRole('button',{name:'Repair',exact:true}).click();
   await repair.getByText(/A forest clearing/).waitFor();
   assert.equal((await f.state()).creative[id].version,saved.body.version);
-  await repair.getByRole('button',{name:'Approve background repair'}).click();
-  await repair.getByText('Saved.',{exact:true}).waitFor();
-  await repair.getByRole('button',{name:'Close repair'}).click();
+  const approve=repair.getByRole('button',{name:'Approve background repair'});
+  const endpoint='**/creative/production-repair';
+  await page.route(endpoint,r=>r.fulfill({status:409,json:{error:'Background approval could not save.'}}),{times:1});
+  await approve.click();
+  await repair.getByRole('alert').filter({hasText:'Background approval could not save.'}).waitFor();
+  assert.equal((await f.state()).creative[id].version,saved.body.version);
+  await approve.click();
+  await repair.waitFor({state:'hidden'});
+  await page.getByRole('tab',{name:/Scene & Shot Planning/i}).and(page.locator(':focus')).waitFor();
   const applied=(await f.state()).creative[id];
   assert.equal(applied.version,saved.body.version+1);
   assert.equal(applied.approved,null);

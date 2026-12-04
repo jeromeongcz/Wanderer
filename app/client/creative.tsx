@@ -160,7 +160,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
   function shotPatch(value:Partial<Shot>,at=selected){
     if(draft&&draft.scenes[at])setDraft({...draft,scenes:draft.scenes.map((s,i)=>i===at?{...s,...value}:s)});
   }
-  async function send(action:string,label:string,body:unknown,updates=true){
+  async function send(action:string,label:string,body:unknown,updates=true,onSaved?:()=>void){
     if(newVideo)return;
     setBusy(label);setError('');setFeedback('');
     try {
@@ -169,6 +169,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
       if(action==='approve'&&(body as {continue?:boolean}).continue)onApproved?.();
       setFeedback(response.cached?'Reused a matching validated draft. No provider request.':
         action==='generate'?'Creative job started. See progress and Jobs.':action==='approve'?'Plan approved. Scenes are available in Visuals & Animation.':'Saved.');
+      onSaved?.();
     }catch(e){setError(e instanceof Error?e.message:'Creative Studio action failed.');}
     finally{setBusy('');refresh();}
   }
@@ -451,7 +452,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
             {scopedBackground?.changes.length?<><p>{scopedBackground.changes[0]?.description} · {scopedBackground.changes[0]?.seconds}s. No AI request.</p>
               <button type="button" className="primary" disabled={repairUnavailable} onClick={()=>{
                 const {version,proposal,shotId}=scopedBackground;
-                void send('production-repair','Applying the background repair',{version,proposal,shotId});
+                void send('production-repair','Applying the background repair',{version,proposal,shotId},true,closeSceneRepair);
               }}>Approve background repair</button></>:<p>{busy?'Checking the saved background…':'No background repair is needed for this shot.'}</p>}
           </>:sceneRepair.kind==='motion'?<>
             <p>Request a proposal for this shot. Your draft will not change until you approve a usable result.</p>
