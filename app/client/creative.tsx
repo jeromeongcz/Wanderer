@@ -96,6 +96,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
     return groups;
   },[]);
   const [backgroundProposal,setBackgroundProposal]=useState<{version:number;proposal:string;shotId?:string;changes:{shotId:string;title:string;description:string;seconds:number}[]}|null>(null);
+  const [safeReview,setSafeReview]=useState<{shotId?:string}|null>(null);
   const sceneRepairOpener=useRef<HTMLElement|null>(null);
   const [sceneRepair,setSceneRepair]=useState<{kind:'background'|'motion'|'results';shotId:string}|null>(null);
   const [bulkRepair,setBulkRepair]=useState<'repair'|'approve'|null>(null);
@@ -208,6 +209,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
   const scopedBackground=sceneRepair?.kind==='background'&&backgroundProposal?.shotId===repairShot?.id&&backgroundProposal?.version===seenVersion?backgroundProposal:null;
   const hasBackgroundBlocks=sceneBlocks.some(item=>item.repair==='background');
   const hasMotionBlocks=sceneBlocks.some(item=>item.repair==='motion');
+  const safeProposal=safeReview&&backgroundProposal?.version===seenVersion&&backgroundProposal.shotId===safeReview.shotId?backgroundProposal:null;
   const bulkBackground=backgroundProposal?.version===seenVersion&&!backgroundProposal.shotId?backgroundProposal:null;
   const testedRepairIds=new Set([...allResults.map(r=>r.sequenceId),...skipped.keys()]);
   const freshMotion=(viewRepair?.candidates??[]).filter(q=>q.sequences.every(seq=>!testedRepairIds.has(seq.id)));
@@ -251,15 +253,30 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
     setAiRepair(next);
     setRepairShots(ids=>(shotId?[shotId]:ids).filter(id=>next.candidates.some(shot=>shot.id===id)));
   }
+  function openSafeReview(opener?:HTMLElement,shotId?:string){
+    if(repairUnavailable)return;
+    sceneRepairOpener.current=opener??(window.document.activeElement instanceof HTMLElement?window.document.activeElement:null);
+    setSafeReview({shotId});setFeedback('');
+    void inspectBackgrounds(shotId);
+  }
+  function closeSafeReview(){
+    const opener=sceneRepairOpener.current;
+    sceneRepairOpener.current=null;
+    setSafeReview(null);
+    restoreRepairFocus(opener);
+  }
+  const safeRepairButton=repairVisible&&hasBackgroundBlocks?<button type="button" disabled={repairUnavailable}
+    onClick={e=>openSafeReview(e.currentTarget)}><Wrench size={14}/> Review safe fixes · No AI</button>:null;
   function openRepair(kind:'background'|'motion'|'results',shotId:string,opener?:HTMLElement){
     if(kind==='results'?resultsUnavailable:repairUnavailable)return;
     const inline=tab==='scenes';
+    if(!inline&&kind==='background'){openSafeReview(opener,shotId);return;}
     if(inline){
       sceneRepairOpener.current=opener??(window.document.activeElement instanceof HTMLElement?window.document.activeElement:null);
       setFeedback('');
       setSceneRepair({kind,shotId});
     }else window.requestAnimationFrame(()=>{
-      const panel=window.document.getElementById(kind==='background'?'safe-background-repair':'scoped-motion-repair');
+      const panel=window.document.getElementById('scoped-motion-repair');
       panel?.focus({preventScroll:true});
       panel?.scrollIntoView({block:'start'});
     });
@@ -513,6 +530,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
       {!draft?needDraft:<>
         {sceneBlocks.length>0&&draft&&<div className="ready-block scene-blocks" role="alert"><h4><OctagonAlert size={15}/> {sceneBlocks.length} blocking {sceneBlocks.length===1?'issue':'issues'} in scene planning</h4>
           {repairVisible&&(hasBackgroundBlocks||hasMotionBlocks)&&<div className="inline ready-issue-actions" aria-label="Bulk repairs">
+            {safeRepairButton}
             <button type="button" disabled={repairUnavailable} onClick={e=>void openBulkRepair('repair',e.currentTarget)}><Wrench size={14}/> Repair all</button>
             <button type="button" disabled={repairUnavailable} onClick={e=>void openBulkRepair('approve',e.currentTarget)}>Approve all</button>
           </div>}
@@ -651,19 +669,6 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
             {draft.environments.length>0&&<div><small className="muted">Places</small>{draft.environments.map(c=><span className="mini-tag" key={c.name} title={c.description}>{c.name}</span>)}</div>}
           </div>}
         </section>
-        {!locked&&!newVideo&&report?.issues.some(x=>x.text.includes('Supply a background sequence'))&&
-          <section id="safe-background-repair" tabIndex={-1} className="panel form" aria-label="Safe background repairs">
-            <button type="button" disabled={disabled||stale||draftDirty||configDirty} onClick={()=>void inspectBackgrounds()}>Preview safe background repairs</button>
-            {backgroundProposal&&!backgroundProposal.shotId&&backgroundProposal.version===seenVersion&&!draftDirty&&!configDirty&&<>
-              <p>{backgroundProposal.changes.length?'These shots have no background sequence. Add the described background for the full shot. Existing motion and artwork are not replaced.':'No unambiguous background can be added automatically. Review the affected shots.'}</p>
-              <ul>{backgroundProposal.changes.map(c=><li key={c.shotId}><strong>{c.title}</strong> · {c.seconds}s · {c.description}</li>)}</ul>
-              {!!backgroundProposal.changes.length&&<button type="button" disabled={disabled||stale} onClick={()=>{
-                const {version,proposal}=backgroundProposal;setBackgroundProposal(null);
-                void send('production-repair','Backing up and applying reviewed backgrounds',{version,proposal});
-              }}>Apply reviewed backgrounds</button>}
-              <button type="button" onClick={()=>setBackgroundProposal(null)}>Close repair preview</button>
-            </>}
-          </section>}
         {report&&<section className="panel form" aria-label="Image generation readiness">
           <button type="button" disabled={disabled} onClick={()=>void inspectLocalProduction()}>Check local image capabilities</button>
           <small>This check does not generate images or block the approval of an otherwise valid Creative Plan.</small>
@@ -672,7 +677,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
         {report&&<ReviewV2 draft={draft} report={report} repair={repairVisible?openRepair:undefined} repairDisabled={repairUnavailable}
           proposals={proposals} skipped={skipped} shotChecks={shotChecks}
           approveAll={pending.length>0&&<button type="button" className="primary" disabled={repairUnavailable} onClick={()=>void applyAiRepair(jobId!)}>Approve all ({pending.length})</button>}
-          repairToolbar={repairVisible&&report.issues.some(x=>x.repair==='motion')?<div id="scoped-motion-repair" tabIndex={-1} className="ready-repair-toolbar">
+          repairToolbar={<>{safeRepairButton}{repairVisible&&report.issues.some(x=>x.repair==='motion')?<div id="scoped-motion-repair" tabIndex={-1} className="ready-repair-toolbar">
             {!!allResults.length&&<details className="soft-details" open={!pending.length}><summary>Saved repair results ({allResults.length})</summary>
               <RepairResults results={allResults} approve={id=>proposals.get(id)?.button}/></details>}
             {repairJob?.stage==='No repair suggested'&&<p role="status">The provider returned no suggestions. Nothing changed.</p>}
@@ -691,7 +696,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
               </>}
             </div>
             {repairRouteLimited&&<small>The configured provider is paused after a usage limit. Check AI Settings.</small>}
-          </div>:undefined}
+          </div>:null}</>}
           go={(area,id,shotId)=>{setTab(area);if(id){const i=draft.scenes.findIndex(s=>s.production?.id===id);if(i>=0)setSelected(i);}showShot(shotId);}}/>}
         <ol className="review-timeline">{draft.scenes.map((s,i)=><li key={i}>
           <span className="num">{i+1}</span>
@@ -718,6 +723,20 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
         <ol>{persisted.history.map(v=><li key={v.version}><span>Version {v.version} · {new Date(v.created).toLocaleString()}{v.approved?' · approved snapshot':''}</span> <button type="button" disabled={disabled||stale||draftDirty||configDirty||v.version===seenVersion}
           onClick={()=>void send('restore','Restoring saved draft',{version:seenVersion,restoreVersion:v.version})}>Restore version {v.version}</button></li>)}</ol></details>}
     </section>}
+    {safeReview&&<ShotRepairDialog title="Review safe fixes" label="Safe fixes · No AI" close={closeSafeReview}>
+      <p>No AI request or image generation. This only adds missing backgrounds from your saved shot descriptions. Motion and existing artwork stay unchanged.</p>
+      {error&&<p className="error" role="alert">{error}</p>}
+      {busy&&<p role="status">{busy}…</p>}
+      {(draftDirty||configDirty||stale)&&<p role="status">Save or reload your draft, then open this preview again.</p>}
+      {safeProposal?.changes.length?<><ul>{safeProposal.changes.map(c=><li key={c.shotId}>
+        <strong>{c.title}</strong> · Add background for the full {c.seconds}s: {c.description}
+      </li>)}</ul>
+        <button type="button" className="primary" disabled={repairUnavailable} onClick={()=>{
+          const {version,proposal,shotId}=safeProposal;
+          void send('production-repair','Backing up and applying reviewed backgrounds',{version,proposal,shotId},true,closeSafeReview);
+        }}>Approve {safeProposal.changes.length} safe {safeProposal.changes.length===1?'fix':'fixes'}</button>
+      </>:safeProposal&&!busy&&<p>No unambiguous background can be added. Review the affected shots manually.</p>}
+    </ShotRepairDialog>}
     {asking&&<AiConfirmDialog ask={asking.ask} onCancel={()=>finishAiConfirm(false)} onConfirm={()=>finishAiConfirm(true)}/>}
     <div className={'plan-bar'+workProps(barWork).className} style={workProps(barWork).style} role="region" aria-label="Creative plan actions"
       title="Generate plan: one request returns the script, storyboard and scene specifications together. Matching drafts are reused locally. Free OpenRouter models run with no output cap from Wanderer; local CLI providers report usage only when available.">
