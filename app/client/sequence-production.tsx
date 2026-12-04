@@ -210,6 +210,8 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
     (selectedLayer.kind==='object'||s.subjectId===selectedLayer.subjectId)&&s.start<=selectedLayer.start&&s.end>=selectedLayer.end)??[];
   const attachment=sheet?.attachments[sequence];
   const missing=rows.filter(x=>!x.binding&&!x.candidates.length).length;
+  const satisfied=new Set(rows.filter(x=>!!x.binding||x.candidates.length>0).flatMap(x=>x.uses.filter(use=>(!scene||use.sceneId===scene)&&(!shot||use.shotId===shot)&&(!sequence||use.sequenceId===sequence)&&(!actionId||use.actionId===actionId)&&(actionFrame===''||use.actionFrame===actionFrame)).map(use=>[use.sceneId,use.shotId,use.sequenceId,use.actionId??'',use.actionFrame??use.frame].join(':')))).size;
+  const reused=new Set(rows.filter(x=>x.binding&&(x.uses.length>1||x.candidates.some(candidate=>candidate.id===x.binding?.original_id&&candidate.model==='local-import'))).map(x=>x.binding!.asset_id)).size;
   const prepared=rows.filter(x=>!x.binding&&x.candidates.some(c=>c.prepared)).length;
   const unprepared=rows.filter(x=>!x.binding&&x.candidates.length&&!x.candidates.some(c=>c.prepared)).length;
   const approved=rows.filter(x=>x.binding).length;
@@ -221,7 +223,8 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
     const use=row.uses.find(u=>(!scene||u.sceneId===scene)&&(!shot||u.shotId===shot)&&(!sequence||u.sequenceId===sequence)&&(!actionId||u.actionId===actionId)&&(actionFrame===''||u.actionFrame===actionFrame))!;
     const parent=scopedShots.find(q=>q.id===use.shotId);
     const parentSequence=parent?.sequences.find(s=>s.id===use.sequenceId),plannedAction=parentSequence?.actions?.find(a=>a.id===use.actionId);
-    const name=plannedAction?parentSequence!.name+' · '+plannedAction.name+' · state '+((use.actionFrame??0)+1):parentSequence?.name??row.role;
+    const stateDescription=plannedAction?.visualStates?.[use.actionFrame??0]?.description;
+    const name=plannedAction?parentSequence!.name+' · '+plannedAction.name+' · state '+((use.actionFrame??0)+1)+(stateDescription?' · '+stateDescription:''):parentSequence?.name??row.role;
     return frameVersions(row,history[row.fingerprint]?.items).map(candidate=>({
       row,use,parent,name,candidate,key:'gallery:'+row.fingerprint+':'+candidate.id,approved:candidate.id===row.binding?.original_id,
     }));
@@ -430,6 +433,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
             const run=()=>void act('Checking references and starting artwork','/production-assets',{...scope,...(model?{model}:{}),...(Object.keys(models).length?{models}:{}),confirm:true});
             setAsking({title:'Generate artwork for '+scopeTitle+'?',confirm:'Confirm generation',run,
               lines:[`${missing} missing artwork ${missing===1?'image':'images'}. Existing drafts and approved artwork are kept.`,
+                `${reused} reused assets; ${satisfied} states already have artwork.`,
                 artEstimate(missing),`Image model: ${model?modelLabel(model):'automatic by picture type'}; frame overrides are applied where set.`,
                 localImageUsage,localImageWork]});
           }}>Generate {scopeKind==='project'?'all scenes':scopeKind+' artwork'}</button>}
@@ -481,7 +485,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
         </div>}
         {selectedAction&&<div className="soft-details" role="region" aria-label="Selected action production">
           <strong>{selectedAction.name}</strong> · {selectedAction.productionMethod}
-          <p className="muted">Planned {selectedAction.visualStates?.length??selectedActionStatus?.artworks??0} · Generated {sheet.assets.filter(row=>row.uses.some(use=>use.actionId===selectedAction.id)&&row.candidates.length>0).length} · Approved {sheet.assets.filter(row=>row.uses.some(use=>use.actionId===selectedAction.id)&&!!row.binding).length}</p>
+          <p className="muted">Planned {selectedAction.visualStates?.length??selectedActionStatus?.artworks??0} · Generated {new Set(sheet.assets.flatMap(row=>row.candidates.length?row.uses.filter(use=>use.actionId===selectedAction.id).map(use=>use.actionFrame):[])).size} · Approved {new Set(sheet.assets.flatMap(row=>row.binding?row.uses.filter(use=>use.actionId===selectedAction.id).map(use=>use.actionFrame):[])).size}</p>
           {selectedAction.visualStates?.map((state,index)=><p key={state.id} className="muted">State {index+1} · {state.at}s · {state.description}</p>)}
           {selectedActionStatus?.reason&&<p className="warn-text" role="status">{selectedActionStatus.reason}</p>}
         </div>}
