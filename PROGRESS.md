@@ -243,6 +243,10 @@ The first two passes stabilize model installs, pre-approval timing, sequential f
 ## Direct entry to Creative Studio
 
 - Create Video opens an unsaved draft in the Creative Plan workspace. Confirming generation creates the project with its brief and notes. Project title and story notes are editable in the two-column brief, which stacks on narrow screens. The Series shortcut presets the draft to Original series.
+## Four independent workflow stages restored — December 4, 2026
+
+On `feature/ui-ux-enhancement`, removed the three-stage presentation mapping and Creative Studio workspace tabs. The main stepper now uses the shared four-stage definition directly, with saved stage indices and server gates unchanged. Visual production remains mounted exclusively at stage 1 (Step 2), with composition review at Step 3. Restored four columns on desktop and mobile and corrected Step 2 numbering. Focused browser navigation at 1440px and 390px plus workflow API tests passed (7 tests), covering unsaved Create Video, reload, stage gates, forward/back navigation and overflow. Typecheck and build passed. The broader legacy browser script stops at an unrelated project title/notes alignment assertion before workflow checks.
+
 ## Creative Plan validation repair — December 4, 2026
 
 AI action timing now scales an entire action collection to its authored cycle or playback window when the model supplies shot-relative times. Relative phase timing is preserved; manual edits remain strict. Seventeen focused action, dialogue and timing tests pass. Replaying the latest rejected response passes cycle validation but still fails because object actions reference a character or environment. Those subject/category errors now identify the action and subject; the saved response has not been recovered.

@@ -6,7 +6,7 @@ import type { MotionRecord } from './motion.ts';
 import type { AiMeta, Creative, Provider, Route, Routes } from './creative.ts';
 // Four workflow steps. Stored step values: 0 Creative Studio, 1 Visuals & Animation, 2 Compose and Refine, 3 Export & Publish.
 // (Schema version 2 migrated the former five-step values; see app/server/store.mjs.)
-export const steps = ['Creative Studio', 'Visuals & Animation', 'Compose and Refine', 'Export & Publish'] as const;
+export const steps = ['Creative Studio', 'Visuals & Animation', 'Compose & Refine', 'Export & Publish'] as const;
 export const formats = ['16:9', '9:16', '1:1'] as const;
 export const kinds = ['Original short story','Original series','Facts & discoveries','Mysteries','Folklore','History & documentary','Science & education','Custom'] as const;
 export type Project = { id:string; title:string; format:typeof formats[number]; kind:typeof kinds[number]; premise:string; step:number; updated:number; title_custom:number };

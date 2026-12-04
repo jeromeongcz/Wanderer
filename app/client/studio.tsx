@@ -244,11 +244,6 @@ export function Studio() {
     state.exports.some(e=>e.project_id===project.id&&e.state==='completed'&&!e.options.sceneId&&!e.sequenceStale)]:[false,false,false,false];
   // A step opens only when every earlier step is approved; going back is always allowed.
   const canOpen=(i:number)=>!!project&&i<=gate.max;
-  // The stored plan and visual steps remain separate so existing gates and saved projects
-  // keep their meaning. In the product UI they are two panes in one Creative Studio workspace.
-  const workspaceSteps=['Creative Studio','Compose and Refine','Export & Publish'] as const;
-  const workspaceDone=[stepDone[1],stepDone[2],stepDone[3]];
-  const workspaceIndex=project?(project.step<=1?0:project.step-1):0;
   const sequenceWorkspace=wantsSequences(state.creative[project?.id??'']?.config.details?.fields);
   const readyScenes=scenes.filter(s=>{const m=state.motion[s.id];return !!byScene(s)&&!!m&&m.approved!=null&&!m.stale;}).length;
   const composeApprove=(on:boolean)=>{if(project)void action(on?'Approving composition':'Withdrawing approval',()=>request('/projects/'+project.id+'/compose/'+(on?'approve':'revoke'),{version:state.timelines[project.id]?.version??0}));};
@@ -309,10 +304,6 @@ export function Studio() {
     if(project&&!isNew)void action(label,()=>request('/projects/'+project.id,data),()=>onSaved?.(),label==='Saving project'?'Project saved.':undefined);
   };
   const jump=(n:number)=>{if(project&&!canOpen(n)){setError(gateMessages[Math.min(n,3)-1]??'');return;}if(savedProject?.step!==n)update({step:n,...(dirty?{premise:draft}:{})},'Opening '+steps[n]);};
-  const jumpWorkspace=(n:number)=>{
-    if(n===0){jump(0);return;}
-    jump(n+1);
-  };
   function choose(s:Scene|undefined,retry?:string) {
     if(!s||!online||transfer||running.some(j=>j.scene_id===s.id)) return;
     target.current={scene:s.id,retry};
@@ -451,12 +442,8 @@ export function Studio() {
           <div className="project-info">{isNew?<h1>New video</h1>:<button className="title-button" title="Rename project" onClick={()=>setDialog('rename')}><h1>{project.title}</h1></button>}<small>{project.kind} · {project.format}</small></div>
           <span className={'saved'+(dirty?' unsaved':'')}>{!dirty&&!isNew&&<Check size={14}/>} {pending?'Saving…':isNew?'Unsaved video':dirty?'Unsaved notes':'Saved locally'}</span>
         </div>
-        <nav className="stepper" aria-label="Production steps">{workspaceSteps.map((name,i)=><button key={name} aria-current={i===workspaceIndex?'step':undefined} data-done={workspaceDone[i]||undefined}
-          disabled={!!pending||!online||!canOpen(i===0?(project.step<2?project.step:1):i+1)} title={canOpen(i===0?(project.step<2?project.step:1):i+1)?undefined:gateMessages[i]} onClick={()=>jumpWorkspace(i)}><b>{workspaceDone[i]?<Check size={14}/>:i+1}</b><span>{name}</span>{workspaceDone[i]&&<span className="visually-hidden"> completed</span>}</button>)}</nav>
-        {project.step<=1&&<nav className="studio-panes" aria-label="Creative Studio workspaces" role="tablist">
-          <button type="button" role="tab" aria-selected={project.step===0} onClick={()=>jump(0)} disabled={!!pending||!online}>Creative Plan</button>
-          <button type="button" role="tab" aria-selected={project.step===1} onClick={()=>jump(1)} disabled={!!pending||!online||!canOpen(1)} title={canOpen(1)?'Open visuals and animation':'Approve the creative plan first.'}>Visuals &amp; Animation</button>
-        </nav>}
+        <nav className="stepper" aria-label="Production steps">{steps.map((name,i)=><button key={name} aria-current={i===project.step?'step':undefined} data-done={stepDone[i]||undefined}
+          disabled={!!pending||!online||!canOpen(i)} title={canOpen(i)?undefined:gateMessages[i-1]} onClick={()=>jump(i)}><b>{stepDone[i]?<Check size={14}/>:i+1}</b><span>{name}</span>{stepDone[i]&&<span className="visually-hidden"> completed</span>}</button>)}</nav>
         {(gate.issue||stageOutdated)&&<p role="status" className="muted">{gate.issue??gateMessages[gate.max]} Saved assets and earlier renders are kept.</p>}
         {project.step===0&&<div className="creative-studio">
           <div className="studio-col">
@@ -522,12 +509,12 @@ export function Studio() {
             globalBusy={!online} refresh={()=>refresh.current()} timelineVersion={state.timelines[project.id]?.version} previewOnly={project.step===2} sequenceProduction={sequenceWorkspace} onWorkChange={setSequenceWork}/>}
           {project.step===3&&<PublishKitPanel key={project.id} project={project} scenes={scenes} assets={state.assets} saved={state.publish[project.id]}
             plan={state.creative[project.id]} exports={state.exports} refresh={()=>refresh.current()}/>}
-          {project.step===1&&<StepBar icon={Film} step={1} title="Creative Studio · Visuals & Animation" work={sequenceWork??work}
+          {project.step===1&&<StepBar icon={Film} step={2} title="Visuals & Animation" work={sequenceWork??work}
             status={sequenceWorkspace?(gate.visuals?'Sequence shots approved':'Review sequence artwork and shots'):scenes.length?`${readyScenes} of ${scenes.length} scene${scenes.length===1?'':'s'} ready`:'No scenes yet'}
             back={{label:'Creative Studio',onClick:()=>jump(0)}}
             actions={!sequenceWorkspace&&<button type="button" className="plan-bar-save" disabled={!scene||!!busyScene||!!transfer||!online} title={scene?'Import a picture or clip for the selected scene':'Select a scene first'} onClick={()=>choose(scene)}><Upload size={15}/> Import Preview</button>}
             next={{label:'Continue to Compose and Refine',onClick:()=>jump(2),disabled:!!pending||!online||!canOpen(2),title:canOpen(2)?undefined:gateMessages[1]}}/>}
-          {project.step===2&&<StepBar icon={Layers} step={3} title="Compose and Refine" work={sequenceWork??work}
+          {project.step===2&&<StepBar icon={Layers} step={3} title="Compose & Refine" work={sequenceWork??work}
             status={gate.compose?'Composition approved':`${scenes.length} scene${scenes.length===1?'':'s'} · not approved yet`}
             back={{label:'Visuals & Animation',onClick:()=>jump(1)}}
             next={{label:'Continue to Export & Publish',onClick:()=>jump(3),disabled:!!pending||!online||!canOpen(3),title:canOpen(3)?undefined:gateMessages[2]}}>
