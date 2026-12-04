@@ -18,6 +18,24 @@ export function repairCandidates(draft){
     return eligible.length?[{id:q.id,scene:s.title,title:q.title,sequences:eligible.map(x=>({id:x.id,name:x.name,method:x.method}))}]:[];
   }));
 }
+// Display data only. Never feed it to the approval path.
+const label=(value,max)=>typeof value==='string'?value.trim().slice(0,max):'';
+export function reviewRepairResults(raw,candidates,reasonFor,allowed=new Set()){
+  const titles=new Map(candidates.flatMap(shot=>shot.sequences.map(seq=>[seq.id,seq.name])));
+  if(!Array.isArray(raw?.replacements))return [];
+  return raw.replacements.slice(0,288).map((row,index)=>{
+    const sequenceId=label(row?.sequenceId,200);
+    const usable=allowed.has(sequenceId);
+    return {sequenceId,index,title:titles.get(sequenceId)??(sequenceId||'Unidentified sequence'),
+      method:label(row?.method,80),effect:label(row?.effect,1000),usable,
+      reason:usable?null:reasonFor(sequenceId),actions:Array.isArray(row?.actions)?row.actions.slice(0,64).map(a=>({
+        id:label(a?.actionId,200),type:label(a?.motionType,80),
+        states:Array.isArray(a?.visualStates)?a.visualStates.slice(0,32).map(v=>({
+          at:Number.isFinite(v?.at)?v.at:null,description:label(v?.description,1000),prompt:label(v?.prompt,2000),
+        })):[],
+      })):[]};
+  });
+}
 export function scopedRepair(draft,ids){
   if(!Array.isArray(ids)||!ids.length||ids.length>9||new Set(ids).size!==ids.length||ids.some(x=>typeof x!=='string'))fail(400,'Select 1–9 affected shots.');
   const candidates=repairCandidates(draft),selected=new Set(ids);
@@ -43,7 +61,7 @@ export function scopedRepair(draft,ids){
     'Do not output static substitutes, change the story, or invent identity references. Omit sequences you cannot preserve faithfully. Return the requested JSON only. '+JSON.stringify({shots:scopes,identities});
   const map=new Map(targets.map(s=>[s.id,s]));
   return {prompt, schema:repairResponseSchema, process:'shot', apply(raw){
-    if(!raw||!Array.isArray(raw.replacements)||!raw.replacements.length||raw.replacements.length>288)fail(422,'The provider supplied no usable scoped repair.');
+    if(!Array.isArray(raw?.replacements)||raw.replacements.length>288)fail(422,'The provider did not return a readable repair result.');
     const out=structuredClone(draft),patches=new Map(),changes=[],skipped=[];
     const byId=new Map();
     for(const row of raw.replacements){
@@ -92,9 +110,10 @@ export function scopedRepair(draft,ids){
         skip(error.message);
       }
     }
-    if(!changes.length)fail(422,'No repair passed validation. '+(skipped[0]?.reason??'The draft was preserved.'));
+    const reasons=new Map(skipped.map(item=>[item.sequenceId,item.reason]));
+    const results=reviewRepairResults(raw,candidates,id=>reasons.get(id)??'This result is outside the selected repair scope.',new Set(patches.keys()));
     for(const scene of out.scenes)for(const shot of scene.production.shots)
       if(selected.has(shot.id))shot.sequences=shot.sequences.map(s=>patches.get(s.id)??s);
-    return {draft:out,changes,skipped};
+    return {draft:out,changes,skipped,results};
   }};
 }

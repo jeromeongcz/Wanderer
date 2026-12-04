@@ -322,5 +322,49 @@ test('a partial repair keeps valid changes but leaves incomplete, duplicated and
   assert.match(partial.skipped[0].reason,/omitted authored actions/);
   assert.deepEqual(partial.draft.scenes[0].production.shots[1],initial.scenes[0].production.shots[1]);
   assert.deepEqual(draft,initial);
-  assert.throws(()=>repair.apply({replacements:[replacement,replacement,invalid]}),/No repair passed/);
+  const rejected=repair.apply({replacements:[replacement,replacement,invalid]});
+  assert.deepEqual(rejected.changes,[]);
+  assert.deepEqual(rejected.draft,initial);
+  assert.equal(rejected.results.length,3);
+  assert.ok(rejected.results.every(r=>!r.usable));
+  assert.equal(rejected.results[0].actions[0].states[0].description,'Heel lands');
+  assert.equal(partial.results.at(-1).reason,'This result is outside the selected repair scope.');
+});
+
+test('unusable scoped results are saved, reviewable after restart and impossible to approve',async t=>{
+  const {forestPlan}=await import('../benchmarks/sequence-v3/plan.mjs');
+  const draft=forestPlan({withActions:true}), shot=draft.scenes[0].production.shots[0];
+  const walk=shot.sequences.find(s=>s.kind==='character');
+  walk.method='rig';walk.actions[0].productionMethod='rig';
+  let spend=0;
+  const states=[{at:0,description:'Left foot plants',prompt:'Left boot touches ground'},
+    {at:.5,description:'Right foot passes',prompt:'Right boot passes the left'},
+    {at:1,description:'Right foot lands',prompt:'Right boot touches ground'}];
+  const f=await setup(t,async()=>{
+    spend++;
+    return {result:{replacements:[{sequenceId:walk.id,method:'procedural',effect:'rain',actions:walk.actions.map(a=>({
+      actionId:a.id,motionType:a.motionType??'walk',visualStates:states,
+    }))}]}};
+  });
+  const id=(await f.project()).body.id, op='scoped-production-repair';
+  assert.equal((await f.call('/ai/routes',routes)).status,200);
+  const configured=await f.doc(id,'config',{version:0,config:{...configDefault,duration:8,details:{research:'disabled',fields:{'Production plan format':'Sequences'}}}});
+  const saved=await f.doc(id,'draft',{version:configured.body.version,draft});
+  assert.equal(saved.status,200,JSON.stringify(saved.body));
+  const version=saved.body.version;
+  const preview=await f.doc(id,op,{version,operation:'review'});
+  const start=await f.doc(id,op,{version,operation:'start',route:preview.body.route,confirm:true,shotIds:[shot.id]});
+  assert.equal(start.status,202);
+  assert.equal((await f.wait(start.body.id,'completed')).stage,'Repair results saved');
+  await f.restart();
+  const review=await f.doc(id,op,{version,operation:'review'});
+  assert.deepEqual(review.body.attempt.proposal,[]);
+  assert.equal(review.body.attempt.results[0].usable,false);
+  assert.match(review.body.attempt.results[0].reason,/original category/);
+  assert.deepEqual(review.body.attempt.results[0].actions[0].states,states);
+  for(const sequenceId of [undefined,walk.id]){
+    assert.equal((await f.doc(id,op,{version,operation:'apply',jobId:start.body.id,confirm:true,sequenceId})).status,409);
+  }
+  assert.deepEqual((await f.state()).creative[id].draft,saved.body.draft);
+  assert.equal(spend,1);
 });
