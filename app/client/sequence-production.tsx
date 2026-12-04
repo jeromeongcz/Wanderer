@@ -395,9 +395,9 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
           {sheet.shots.filter(q=>!scene||q.sceneId===scene).map(q=><option key={q.id} value={q.id}>{q.title} ({q.seconds}s)</option>)}</select></label>
         {!reviewOnly&&<label>Sequence<select aria-label="Sequence" disabled={!!work} value={sequence} onChange={e=>{setSequence(e.target.value);setActionId('');setActionFrame('');setSelectedCandidates({});resetScopeFeedback();}}><option value="">All sequences</option>
           {scopedShots.flatMap(q=>q.sequences).map(s=><option key={s.id} value={s.id}>{s.name} · {s.kind}</option>)}</select></label>}
-        {!reviewOnly&&isSceneAssets&&!!sequence&&<label>Action<select aria-label="Action" disabled={!!work} value={actionId} onChange={e=>{setActionId(e.target.value);setActionFrame('');setSelectedCandidates({});setViewing('');setContactSheet(false);}}>
+        {!reviewOnly&&!!sequence&&<label>Action<select aria-label="Action" disabled={!!work} value={actionId} onChange={e=>{setActionId(e.target.value);setActionFrame('');setSelectedCandidates({});setViewing('');setContactSheet(false);}}>
           <option value="">All actions</option>{(scopedShots.flatMap(q=>q.sequences).find(s=>s.id===sequence)?.actions??[]).map(a=><option key={a.id} value={a.id}>{a.name} · {a.channel}</option>)}</select></label>}
-        {!reviewOnly&&isSceneAssets&&!!actionId&&<label>Action frame<select aria-label="Action frame" disabled={!!work} value={actionFrame} onChange={e=>{setActionFrame(e.target.value===''?'':Number(e.target.value));setSelectedCandidates({});}}>
+        {!reviewOnly&&!!actionId&&<label>Action frame<select aria-label="Action frame" disabled={!!work} value={actionFrame} onChange={e=>{setActionFrame(e.target.value===''?'':Number(e.target.value));setSelectedCandidates({});}}>
           <option value="">All states</option>{[...new Set(rows.flatMap(row=>row.uses.filter(u=>u.actionId===actionId).map(u=>u.actionFrame)).filter((x):x is number=>typeof x==='number'))].sort((a,b)=>a-b).map(i=><option key={i} value={i}>State {i+1}</option>)}</select></label>}
         {!reviewOnly&&(isSceneAssets?<label>Image model<select aria-label="Image model" value={assetModel} disabled={!!work} onChange={e=>{setAssetModel(e.target.value);setViewing('');}}>
           <option value="">All image models</option>{assetModels.map(id=><option key={id} value={id}>{modelLabel(id)}</option>)}</select></label>:
@@ -479,10 +479,12 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
             <figcaption>{i+1}. {name}{c.prepared?' · Prepared':''}</figcaption>
           </figure>)}
         </div>}
-        {selectedAction&&<p className={selectedActionStatus?.capabilityStatus==='unsupported'?'warn-text':'muted'} role="status">
-          Action production: {selectedActionStatus?.capabilityStatus??'not planned'} · {selectedActionStatus?.method??selectedAction.productionMethod} · {selectedActionStatus?.artworks??0} artwork states.
-          {selectedActionStatus?.reason?' '+selectedActionStatus.reason:selectedActionStatus?.capabilityStatus==='available-but-unverified'?' Execution capability is not established by fixture or schema checks.':''}
-        </p>}
+        {selectedAction&&<div className="soft-details" role="region" aria-label="Selected action production">
+          <strong>{selectedAction.name}</strong> · {selectedAction.productionMethod}
+          <p className="muted">Planned {selectedAction.visualStates?.length??selectedActionStatus?.artworks??0} · Generated {sheet.assets.filter(row=>row.uses.some(use=>use.actionId===selectedAction.id)&&row.candidates.length>0).length} · Approved {sheet.assets.filter(row=>row.uses.some(use=>use.actionId===selectedAction.id)&&!!row.binding).length}</p>
+          {selectedAction.visualStates?.map((state,index)=><p key={state.id} className="muted">State {index+1} · {state.at}s · {state.description}</p>)}
+          {selectedActionStatus?.reason&&<p className="warn-text" role="status">{selectedActionStatus.reason}</p>}
+        </div>}
         {sheet.preparationResults&&<p className="muted" role="status">
           Latest preparation batch: {sheet.preparationResults.items.filter(x=>x.state==='completed').length}/{sheet.preparationResults.items.length} prepared, {sheet.preparationResults.items.filter(x=>x.state==='failed').length} failed.
           {sheet.preparationResults.items.find(x=>x.state==='failed')?.detail?' '+sheet.preparationResults.items.find(x=>x.state==='failed')?.detail:''}

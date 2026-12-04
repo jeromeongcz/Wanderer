@@ -23,6 +23,7 @@ export type ActionGuidance = {
   generationBackground:string; alignment:string;
 };
 export type ActionProgression = {at:number;state:string;note:string};
+export type ActionVisualState = {id:string;at:number;description:string;prompt:string};
 export type ActionDependencies = {previous:string[];next:string[];concurrent:string[];requires:string[];conflicts:string[]};
 export type CharacterActionDetails = {
   bodyPosture:string;limbPositions:string;headOrientation:string;eyeDirection:string;facialExpression:string;
@@ -49,6 +50,7 @@ export type StructuredAction = {
   intensity:number; transition:{duration:number;easing:string}; hold:boolean;
   productionMethod:'static'|'frames'|'procedural'|'layered'|'rig'|'audio'|'unsupported';
   keyStates:string[]; guidance:ActionGuidance; dependencies:ActionDependencies; details:ActionDetails;
+  visualStates?:ActionVisualState[];
 };
 
 export type ActionCycle = {

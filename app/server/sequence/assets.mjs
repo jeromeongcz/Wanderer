@@ -27,7 +27,7 @@ export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSe
         if(s.method==='unsupported'||(s.method==='rig'&&!rig)||(s.method==='layered'&&!layered)){
           row.method='unsupported';row.reason='Requires an unavailable '+s.method+' capability';
         }
-        if(['frames','static'].includes(s.method)){
+        if(['frames','static'].includes(s.method)&&!(s.method==='frames'&&s.actions?.some(action=>action.productionMethod==='frames'))){
         const states=[...new Set(s.poses)];
         const count=plannedFrames(s,quality).count;
         let durations;try{durations=poseDurations(states,count,s.start,s.end);}catch(e){throw new CreativeError(409,s.name+': '+e.message);}
@@ -76,10 +76,10 @@ export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSe
             continue;
           }
           const states=[...new Set([action.initialState,...(action.progression??[]).map(x=>x.state),...(action.keyStates??[]),action.finalState].filter(Boolean))];
-          const requiredStates=states.length?states:[action.initialState,action.finalState].filter(Boolean);
+          const requiredStates=action.visualStates?.length?action.visualStates:states.map(description=>({description,prompt:''}));
           const fingerprints=[],requirementIds=[];
           for(let stateIndex=0;stateIndex<requiredStates.length;stateIndex++){
-            const state=requiredStates[stateIndex],isolated=Boolean(action.guidance?.generationBackground||transparency==='transparent');
+            const visualState=requiredStates[stateIndex],state=visualState.description,isolated=Boolean(action.guidance?.generationBackground||transparency==='transparent');
             const identityGuidance=Object.entries(spec?.fields??{}).sort().map(([k,v])=>k+': '+v).join('; ');
             const environment=draft.environments?.find(x=>x.name===scene.environment);
             const projectGuidance=compact(draft.title,draft.topic,draft.premise,draft.visualDirection);
@@ -88,7 +88,7 @@ export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSe
             const actionGuidance=compact(action.objective,action.description,action.direction,
               Object.entries(action.details??{}).sort().map(([k,v])=>k+': '+v).join('; '));
             const prompt=compact(projectGuidance,identityGuidance,subject?.name,subject?.description,sceneGuidance,shotGuidance,
-              visualStyle,s.perspective,s.description,actionGuidance,action.initialState,state,action.finalState,
+              visualStyle,s.perspective,s.description,actionGuidance,state,visualState.prompt,
               action.guidance?.framing,action.guidance?.perspective,action.guidance?.lighting,action.guidance?.positive,
               isolated?'isolated complete required subject on a solid '+(action.guidance?.generationBackground||'white')+' background':'',
               action.guidance?.alignment?'Alignment: '+action.guidance.alignment:'').slice(0,3900);

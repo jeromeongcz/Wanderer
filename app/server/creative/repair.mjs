@@ -85,7 +85,7 @@ export function repairShot(raw,{cast=[],props=[],environment='',complete=false,s
       else if(method==='audio')method='static';
     }
     const poses=(Array.isArray(s.poses)?s.poses:[]).map(p=>clip(p,200).trim()).filter(Boolean).slice(0,24);
-    if(method==='frames'&&poses.length<2)method='static';
+    if(method==='frames'&&poses.length<2&&!s.actions?.some(a=>a.productionMethod==='frames'))method='static';
     const name=clip(s.name,100).trim()||kind;
     let start=fit(s.start,0,seconds),end=fit(s.end,start,seconds,seconds);
     if(end<=start){start=0;end=seconds;}

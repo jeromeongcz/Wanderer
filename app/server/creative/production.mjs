@@ -79,7 +79,7 @@ export function validateShot(raw,cast,props,options={}){
     reuseIds:options.ai?[]:ids(v.reuseIds??[],'reusable asset'),style:asFields(v.style,artFields,'shot override'),actionCompatibility};
 }
 const distinct=(values,label)=>{if(new Set(values).size!==values.length)bad('Duplicate '+label+' IDs.');};
-export function validateProduction(raw,plan,{namespace='legacy',sceneLinks=[],baseline=null,ai=false,requireV2=false,allowTimingMismatch=false,requireSequences=false}={}){
+export function validateProduction(raw,plan,{namespace='legacy',sceneLinks=[],baseline=null,ai=false,requireV2=false,allowTimingMismatch=false,requireSequences=false,requireMovementCoverage=false}={}){
   if(raw.schemaVersion!==undefined&&raw.schemaVersion!==2)bad('Unsupported creative plan schema version.');
   if(requireV2&&raw.schemaVersion!==2)bad('The provider did not return a V2 production plan.');
   const upgrade=(profiles,source,kind)=>profiles.map((p,i)=>({...p,identity:source[i]?.identity?identity(source[i].identity,kind,ai):freshIdentity(kind,p.name,namespace)}));
@@ -117,6 +117,16 @@ export function validateProduction(raw,plan,{namespace='legacy',sceneLinks=[],ba
   distinct(scenes.flatMap(s=>s.production.shots.map(x=>x.id)),'shot');
   distinct(scenes.flatMap(s=>s.production.shots.flatMap(x=>x.sequences?.map(q=>q.id)??[])),'sequence');
   distinct(scenes.flatMap(s=>s.production.shots.flatMap(x=>x.sequences?.flatMap(q=>q.actions?.map(a=>a.id)??[])??[])),'action');
+  if(requireMovementCoverage){
+    const visibleMotion=/\b(walk(?:s|ing)?|steps?|descend(?:s|ing)?|climb(?:s|ing)?|turn(?:s|ing)?|lower(?:s|ing)?|crouch(?:es|ing)?|stand(?:s|ing)?|reach(?:es|ing)?|hold(?:s|ing)?|adjust(?:s|ing)?|inspect(?:s|ing)?|steady|steadies|lift(?:s|ing)?|open(?:s|ing)?|shield(?:s|ing)?)\b/i;
+    for(const scene of scenes)for(const shot of scene.production.shots){
+      const characterDirection=shot.fields.Poses??'';
+      if(shot.characterIds.length&&visibleMotion.test(characterDirection)&&
+        !shot.sequences?.some(sequence=>sequence.actions?.some(action=>action.category==='character'&&shot.characterIds.includes(action.subjectId)))){
+        bad('Shot “'+shot.title+'” describes character movement without a structured character action: '+characterDirection.slice(0,160));
+      }
+    }
+  }
   return {...plan,characters,environments,schemaVersion:2,script:asFields(raw.script,scriptFields,'script structure'),props,
     artDirection:raw.artDirection?spec(raw.artDirection,artFields,ai):blank(),continuity:text(raw.continuity??'',1800,'continuity'),scenes};
 }
