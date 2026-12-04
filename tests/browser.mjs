@@ -277,12 +277,10 @@ try {
   await page.getByRole('button',{name:'Redo draft edit'}).click();
   assert.equal(await page.getByLabel('Shot title',{exact:true}).nth(1).inputValue(),'Following view');
   await page.getByRole('tab',{name:/^Shot 1:/}).click();
-  const sequenceSummary=page.getByText('0 sequences · 0 actions · 0 states',{exact:true}).filter({visible:true}).first();
-  await sequenceSummary.waitFor();
-  const sequences=sequenceSummary.locator('xpath=../..');
-  if(!await sequences.evaluate(el=>el.open))await sequenceSummary.click();
+  const sequences=page.getByRole('region',{name:'Shot production plan'}).filter({visible:true});
+  await sequences.getByText('0 sequences · 0 actions · 0 visual states',{exact:true}).waitFor();
   await sequences.getByRole('button',{name:'Add sequence',exact:true}).click();
-  await page.getByText('Background · background',{exact:true}).click();
+  await sequences.getByRole('button',{name:'Edit',exact:true}).click();
   await page.getByLabel('Description',{exact:true}).fill('Ancient trees in blue dusk');
   const poses=page.getByLabel('Ordered pose or state per line');
   await poses.fill('First state\nSecond state');

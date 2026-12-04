@@ -90,6 +90,11 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
   const visual=migrateVisualConfig(config,(persisted.approved||draft?.artDirection?.approved?draft?.artDirection:persisted.previousApproved?.artDirection)?.fields);
   const blocked=report?.issues.some(x=>x.severity==='Blocking');
   const sceneBlocks=report?.issues.filter(x=>x.severity==='Blocking'&&x.area==='scenes')??[];
+  const sceneBlockGroups=sceneBlocks.reduce<{sceneId?:string;shotId?:string;issues:typeof sceneBlocks}[]>((groups,item)=>{
+    const group=groups.find(x=>x.sceneId===item.sceneId&&x.shotId===item.shotId);
+    if(group)group.issues.push(item);else groups.push({sceneId:item.sceneId,shotId:item.shotId,issues:[item]});
+    return groups;
+  },[]);
   const [backgroundProposal,setBackgroundProposal]=useState<{version:number;proposal:string;shotId?:string;changes:{shotId:string;title:string;description:string;seconds:number}[]}|null>(null);
   const sceneRepairOpener=useRef<HTMLElement|null>(null);
   const [sceneRepair,setSceneRepair]=useState<{kind:'background'|'motion'|'results';shotId:string}|null>(null);
@@ -511,14 +516,26 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
             <button type="button" disabled={repairUnavailable} onClick={e=>void openBulkRepair('repair',e.currentTarget)}><Wrench size={14}/> Repair all</button>
             <button type="button" disabled={repairUnavailable} onClick={e=>void openBulkRepair('approve',e.currentTarget)}>Approve all</button>
           </div>}
-          <ul className="ready-issues">{sceneBlocks.map((item,n)=>{const at=draft.scenes.findIndex(s=>s.production?.id===item.sceneId);return <li key={n} className="ready-issue blocking"><span className="ready-issue-n" aria-hidden="true">{n+1}</span><span className="ready-issue-text">{item.text}</span>
-            <div className="inline ready-issue-actions">
-              {at>=0&&<button type="button" onClick={()=>{setSelected(at);setChange('');showShot(item.shotId);}}>{item.shotId?'Show shot':'Show scene'} <ArrowRight size={14}/></button>}
-              {repairVisible&&item.repair&&item.shotId&&<>
-                <button type="button" disabled={repairUnavailable} onClick={e=>openRepair(item.repair!,item.shotId!,e.currentTarget)}><Wrench size={14}/> Repair</button>
-                {item.repair==='motion'&&<button type="button" disabled={resultsUnavailable} onClick={e=>openRepair('results',item.shotId!,e.currentTarget)}>Repair results</button>}
-              </>}
-            </div></li>;})}</ul></div>}
+          <ul className="scene-block-list">{sceneBlockGroups.map((group,n)=>{
+            const at=draft.scenes.findIndex(s=>s.production?.id===group.sceneId);
+            const scene=draft.scenes[at];
+            const shotIndex=scene?.production?.shots.findIndex(s=>s.id===group.shotId)??-1;
+            const shot=scene?.production?.shots[shotIndex];
+            const repairs=[...new Set(group.issues.flatMap(issue=>issue.repair?[issue.repair]:[]))];
+            const shotId=group.shotId;
+            return <li key={n} className="scene-block-row">
+              <div className="scene-block-row-main">
+                {at>=0&&<span className="scene-block-location">Scene {at+1}{shotIndex>=0?' · Shot '+(shotIndex+1):''}</span>}
+                <strong>{shot?.title??scene?.title??'Scene planning'}</strong>
+                <ul>{group.issues.map((issue,i)=><li key={i}>{issue.text}</li>)}</ul>
+              </div>
+              <div className="inline ready-issue-actions">
+                {at>=0&&<button type="button" onClick={()=>{setSelected(at);setChange('');showShot(shotId);}}>{shotId?'Show shot':'Show scene'} <ArrowRight size={14}/></button>}
+                {repairVisible&&shotId&&repairs.map(kind=><button type="button" key={kind} disabled={repairUnavailable} onClick={e=>openRepair(kind,shotId,e.currentTarget)}><Wrench size={14}/> {repairs.length===1?'Repair':kind==='motion'?'Repair motion':'Repair background'}</button>)}
+                {repairVisible&&shotId&&repairs.includes('motion')&&<button type="button" disabled={resultsUnavailable} onClick={e=>openRepair('results',shotId,e.currentTarget)}>Repair results</button>}
+              </div>
+            </li>;
+          })}</ul></div>}
         {tab==='scenes'&&bulkRepair&&<ShotRepairDialog title={bulkRepair==='repair'?'Check repairs across all shots':'Review usable repairs'} label={bulkTitle} close={closeBulkRepair}>
           {error&&<p className="error" role="alert">{error}</p>}
           {feedback&&<p className="status-message" role="status">{feedback}</p>}
@@ -578,7 +595,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
         </ShotRepairDialog>}
         <div className="scene-picker" role="group" aria-label="Storyboard scene">{draft.scenes.map((s,i)=>
           <button type="button" key={i} aria-pressed={i===selected} className={sceneBlocks.some(x=>x.sceneId===s.production?.id)?'has-block':undefined} onClick={()=>{setSelected(i);setChange('');}}>
-            <span className="num">{i+1}</span><span className="scene-picker-text"><b>{s.title}</b><small>{s.seconds}s · {s.environment}</small></span>{(()=>{const n=sceneBlocks.filter(x=>x.sceneId===s.production?.id).length;return n?<span className="block-badge" title={`${n} blocking ${n===1?'issue':'issues'}`}><OctagonAlert size={12}/> {n}</span>:null;})()}</button>)}</div>
+            <span className="num">{i+1}</span><span className="scene-picker-text"><b>{s.title}</b><small>{s.seconds}s · {s.production?.shots.length??0} shots · {s.production?.shots.reduce((total,shot)=>total+(shot.sequences??[]).reduce((count,sequence)=>count+(sequence.actions?.length??0),0),0)??0} actions</small></span>{(()=>{const n=sceneBlocks.filter(x=>x.sceneId===s.production?.id).length;return n?<span className="block-badge" title={`${n} blocking ${n===1?'issue':'issues'}`}><OctagonAlert size={12}/> {n}</span>:null;})()}</button>)}</div>
         <fieldset className="scene-detail" disabled={disabled||locked||stale}>
           {shot&&<>
             <div className="scene-detail-head">
