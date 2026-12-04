@@ -4,7 +4,7 @@ import { AiConfirmDialog } from './ai-confirm.tsx';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, Bell, Check, ChevronRight, CircleAlert, Clapperboard, Film, Folder, House,
-  Cpu, Image, Layers, Menu, Palette, Plus, Settings as Gear, Sparkles, Upload, X } from 'lucide-react';
+  Cpu, Image, Layers, Menu, Palette, Plus, Settings as Gear, Sparkles, Upload, X, Trash2 } from 'lucide-react';
 import { accepted, request, upload } from './api.ts';
 import { Elapsed, JobProgress, Progress, workOf, type Work } from './progress.tsx';
 import { SeriesStudio } from './series.tsx';
@@ -157,6 +157,7 @@ export function Studio() {
   const [notes,setNotes]=useState<{project:string;value:string}|null>(null);
   const [creativeRetry,setCreativeRetry]=useState<Job|null>(null);
   const [dialog,setDialog]=useState<DialogType>(null);
+  const [deleteTarget,setDeleteTarget]=useState<{type:'project'|'asset';id:string;name:string}|null>(null);
   const [focusedJob,setFocusedJob]=useState('');
   const [jobFilter,setJobFilter]=useState('all');
   const [vtab,setVtab]=useRemembered<VTab>('visualsTab','visuals',oneOf(...vtabs.map(t=>t[0])));
@@ -427,15 +428,16 @@ export function Studio() {
           const projectScenes=state.scenes.filter(scene=>scene.project_id===p.id);
           const completed=projectScenes.filter(scene=>!!scene.asset_id).length;
           const current=p.step<=0?'Creative Studio':p.step===1?'Visuals & Animation':p.step===2?'Compose & Refine':'Export & Publish';
-          return <button className="project-tile" key={p.id} onClick={()=>open(p)}>
+          return <article className="project-tile" key={p.id}>
             <span className="project-tile-art"><Clapperboard size={25}/><span>{p.format}</span></span>
             <span className="project-tile-body"><span className="project-tile-status">{current}</span><strong>{p.title}</strong><span className="project-tile-meta">{p.kind}</span>
               <span className="project-tile-footer"><small>{projectScenes.length?`${completed} of ${projectScenes.length} scenes with visuals`:'No scenes yet'}</small><small>Updated {date(p.updated)}</small></span>
-            </span><span className="project-tile-open"><ArrowRight size={18}/></span>
-          </button>;
+            </span><button className="project-tile-open" aria-label={'Open '+p.title} onClick={()=>open(p)}><ArrowRight size={18}/></button>
+            <button className="project-tile-delete" aria-label={'Delete '+p.title} title="Delete project" onClick={()=>setDeleteTarget({type:'project',id:p.id,name:p.title})}><Trash2 size={16}/></button>
+          </article>;
         })}</div>:<div className="projects-empty"><span><Clapperboard size={24}/></span><h2>No projects yet</h2><p>Create a video project to start planning your story.</p><button className="primary" disabled={!!pending} onClick={()=>create()}><Plus size={17}/> Create Video</button></div>}</section>}
-      {page==='Assets'&&<section><h1>Assets</h1><ArtworkLibrary entries={state.library} refresh={()=>refresh.current()}/><p className="muted">Local preview files you’ve imported into scenes.</p>
-        <div className="cards">{state.assets.map(a=><button className="panel project-card" key={a.id} onClick={()=>openScene(state.scenes.find(s=>s.id===a.scene_id))}><Image size={21}/><strong>{a.name}</strong><small>{Math.ceil(a.bytes/1024)} KB</small></button>)}</div>
+      {page==='Assets'&&<section><h1>Assets</h1><ArtworkLibrary entries={state.library} refresh={()=>refresh.current()} onDelete={entry=>setDeleteTarget({type:'asset',id:entry.asset_id,name:entry.title})}/><p className="muted">Local preview files you’ve imported into scenes.</p>
+        <div className="cards">{state.assets.map(a=><article className="panel project-card asset-card" key={a.id}><button className="asset-open" disabled={!a.scene_id} onClick={()=>openScene(state.scenes.find(s=>s.id===a.scene_id))}><Image size={21}/><strong>{a.name}</strong><small>{Math.ceil(a.bytes/1024)} KB{!a.scene_id?' · Kept from deleted project':''}</small></button><button className="icon asset-delete" aria-label={'Delete '+a.name} onClick={()=>setDeleteTarget({type:'asset',id:a.id,name:a.name})}><Trash2 size={16}/></button></article>)}</div>
         {!state.assets.length&&<p className="muted">Import a preview under Visuals &amp; Animation to add your first asset.</p>}</section>}
       {page==='Series'&&<SeriesStudio shows={state.series} projects={state.projects} library={state.library}
         refresh={()=>refresh.current()} openProject={open} createProject={()=>create('Original series')} canCreateProject={!pending}/>}
@@ -559,6 +561,12 @@ export function Studio() {
           <button className="text-button" onClick={()=>void action('Opening notification',()=>request('/notices/read',{id:n.id}),()=>{setFocusedJob(n.job_id);setJobFilter('all');setDialog('jobs');})}>View job <ChevronRight size={14}/></button>
         </li>)}</ul>
       </Dropdown>}
+      {deleteTarget&&<Dialog title={deleteTarget.type==='project'?'Delete project?':'Delete asset?'} close={()=>setDeleteTarget(null)}>
+        <div className="form dialog-form"><p>{deleteTarget.type==='project'?<>Delete <strong>{deleteTarget.name}</strong> and its project data? Its assets will remain in the Assets library. Projects linked to a Series or with active jobs cannot be deleted.</>:<>Delete <strong>{deleteTarget.name}</strong> and its stored file? Scene references to this asset will be cleared.</>}</p>
+          <div className="inline"><button type="button" onClick={()=>setDeleteTarget(null)}>Cancel</button><button type="button" className="danger" disabled={!!pending} onClick={()=>void action(deleteTarget.type==='project'?'Deleting project':'Deleting asset',()=>request('/'+(deleteTarget.type==='project'?'projects/':'assets/')+deleteTarget.id,undefined,'DELETE'),()=>{if(deleteTarget.type==='project'&&selected===deleteTarget.id)goto('Projects');setDeleteTarget(null);},deleteTarget.type==='project'?'Project deleted.':'Asset deleted.')}> <Trash2 size={16}/> Delete</button></div>
+          {error&&<p className="error" role="alert">{error}</p>}
+        </div>
+      </Dialog>}
       {(dialog==='scene'||dialog==='rename')&&project&&<Dialog title={dialog==='scene'?'Add Scene':'Rename project'} close={()=>setDialog(null)}>
         <form className="form dialog-form" onSubmit={e=>{
           e.preventDefault();const title=new FormData(e.currentTarget).get('title');

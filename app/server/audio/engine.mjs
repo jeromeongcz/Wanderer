@@ -143,7 +143,7 @@ export function createSound({store,media,publish}){
         await rename(tmp,path);
         controller.signal.throwIfAborted();
         tx(()=>{
-          run('INSERT INTO assets VALUES (?,?,?,?,?,?)',id,scene,name,'audio/wav',data.bytes.length,Date.now());
+          run('INSERT INTO assets (id,scene_id,name,mime,bytes,created) VALUES (?,?,?,?,?,?)',id,scene,name,'audio/wav',data.bytes.length,Date.now());
           writeTrack(scene,b.slot,id,{...data,cacheKey});
           run("UPDATE jobs SET state='completed',stage='Saved',updated=? WHERE id=?",Date.now(),job);
           note(job,'Sound ready',name+' is ready to audition.');

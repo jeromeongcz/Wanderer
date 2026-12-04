@@ -44,6 +44,22 @@ export function createStore(file) {
       db.exec('COMMIT');
     } catch (err) { db.exec('ROLLBACK'); throw err; }
   }
+  // Assets are retained independently when a project is removed. Existing assets stay scene-linked.
+  const assetsInfo=db.prepare('PRAGMA table_info(assets)').all();
+  if(!assetsInfo.some(column=>column.name==='project_id'))db.exec('ALTER TABLE assets ADD COLUMN project_id TEXT REFERENCES projects(id)');
+  if(db.prepare('PRAGMA user_version').get().user_version<3){
+    db.exec('PRAGMA foreign_keys=OFF');
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      db.exec(`CREATE TABLE assets_new(id TEXT PRIMARY KEY,scene_id TEXT REFERENCES scenes(id),project_id TEXT REFERENCES projects(id),name TEXT NOT NULL,mime TEXT NOT NULL,bytes INTEGER NOT NULL,created INTEGER NOT NULL);
+        INSERT INTO assets_new(id,scene_id,name,mime,bytes,created) SELECT id,scene_id,name,mime,bytes,created FROM assets;
+        DROP TABLE assets;
+        ALTER TABLE assets_new RENAME TO assets;
+        PRAGMA user_version=3;`);
+      db.exec('COMMIT');
+    }catch(error){db.exec('ROLLBACK');db.exec('PRAGMA foreign_keys=ON');throw error;}
+    db.exec('PRAGMA foreign_keys=ON');
+  }
   const get = (sql, ...params) => db.prepare(sql).get(...params);
   const all = (sql, ...params) => db.prepare(sql).all(...params);
   const run = (sql, ...params) => db.prepare(sql).run(...params);

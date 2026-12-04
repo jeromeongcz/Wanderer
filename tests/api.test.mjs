@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { request as http } from 'node:http';
 import { randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import { start } from '../app/server/index.mjs';
 import { createStore } from '../app/server/store.mjs';
 
@@ -20,6 +21,7 @@ async function fixture(t) {
     restart:async()=>{server=await start({port:0,dir});},
     state:async()=>await fetch(api()+'/state').then(r=>r.json()),
     post:(path,b,more)=>fetch(api()+path,{method:'POST',headers:{'x-wanderer':'1','content-type':'application/json',...more},body:JSON.stringify(b)}),
+    delete:(path)=>fetch(api()+path,{method:'DELETE',headers:{'x-wanderer':'1'}}),
     import:(scene,bytes=png,retry='')=>fetch(api()+`/scenes/${scene}/import`+(retry?'?retry='+retry:''),{
       method:'POST',headers:{'x-wanderer':'1','content-type':'image/png','x-file-name':'fixture.png'},body:bytes})};
 }
@@ -138,4 +140,59 @@ test('rejects invalid metadata and foreign write origins',async t=>{
   assert.equal((await f.post('/projects',payload,{'x-wanderer':'0'})).status,403);
   assert.equal((await f.post('/projects',{...payload,title:'x'.repeat(17_000)})).status,413);
   assert.equal((await f.state()).projects.length,0);
+});
+
+
+test('project deletion retains detached assets and standalone asset deletion removes their files',async t=>{
+  const f=await fixture(t);
+  const {id,scene}=await project(f);
+  const imported=await f.import(scene);assert.equal(imported.status,201);const {id:asset}=await imported.json();
+  const promoted=await f.post('/assets/'+asset+'/library',{title:'Reusable image',role:'Background',license:'Original artwork',tags:[]});
+  assert.equal(promoted.status,200);const {id:libraryEntry}=await promoted.json();
+  const removed=await f.delete('/projects/'+id);assert.equal(removed.status,200,await removed.text());
+  let state=await f.state();assert.equal(state.projects.length,0);assert.equal(state.scenes.length,0);
+  assert.equal(state.assets.length,1);assert.equal(state.assets[0].id,asset);assert.equal(state.assets[0].scene_id,null);
+  assert.equal(state.library[0].id,libraryEntry);
+  assert.equal((await fetch(f.api()+'/assets/'+asset)).status,200);
+  await f.stop();await f.restart();state=await f.state();
+  assert.equal(state.assets[0].id,asset);assert.equal(state.library[0].id,libraryEntry);
+  const assetDelete=await f.delete('/assets/'+asset);assert.equal(assetDelete.status,200,await assetDelete.text());
+  state=await f.state();assert.equal(state.assets.length,0);assert.equal(state.library.length,0);
+  assert.equal((await fetch(f.api()+'/assets/'+asset)).status,404);
+});
+
+test('project deletion refuses active jobs and Series-linked projects',async t=>{
+  const f=await fixture(t);const {id,scene}=await project(f);
+  let store=createStore(join(f.dir,'wanderer.sqlite'));
+  store.run("INSERT INTO jobs(id,scene_id,name,state,stage,created,updated) VALUES ('job-running',?,'Import','running','Importing',1,1)",scene);
+  store.close();
+  let response=await f.delete('/projects/'+id);assert.equal(response.status,409);
+  assert.equal((await f.state()).projects.length,1);
+  store=createStore(join(f.dir,'wanderer.sqlite'));
+  store.run("UPDATE jobs SET state='completed' WHERE id='job-running'");
+  store.run("INSERT INTO series(id,title,bible,version,updated) VALUES ('series-test','Test','{}',1,1)");
+  store.run("INSERT INTO episodes(id,series_id,project_id,season,number,title,outline,proposed,version,created) VALUES ('episode-test','series-test',?,1,1,'Test','','{}',1,1)",id);
+  store.close();
+  response=await f.delete('/projects/'+id);assert.equal(response.status,409);
+  const linkedState=await f.state();assert.equal(linkedState.projects.length,1);
+});
+
+test('asset migration preserves legacy scene references and valid foreign keys',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'wanderer-legacy-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const file=join(dir,'legacy.sqlite'),legacy=new DatabaseSync(file);
+  legacy.exec(`PRAGMA foreign_keys=ON;
+    CREATE TABLE projects(id TEXT PRIMARY KEY,title TEXT NOT NULL,format TEXT NOT NULL,kind TEXT NOT NULL,premise TEXT NOT NULL DEFAULT '',step INTEGER NOT NULL DEFAULT 0,updated INTEGER NOT NULL);
+    CREATE TABLE scenes(id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id),title TEXT NOT NULL,asset_id TEXT,created INTEGER NOT NULL);
+    CREATE TABLE assets(id TEXT PRIMARY KEY,scene_id TEXT NOT NULL REFERENCES scenes(id),name TEXT NOT NULL,mime TEXT NOT NULL,bytes INTEGER NOT NULL,created INTEGER NOT NULL);
+    INSERT INTO projects VALUES ('legacy-project','Legacy','16:9','Story','',0,1);
+    INSERT INTO scenes VALUES ('legacy-scene','legacy-project','Scene',NULL,1);
+    INSERT INTO assets VALUES ('legacy-asset','legacy-scene','image.png','image/png',8,1);
+    PRAGMA user_version=2;`);
+  legacy.close();
+  const migrated=createStore(file);
+  const asset=migrated.get('SELECT scene_id,project_id FROM assets WHERE id=?','legacy-asset');
+  assert.equal(asset.scene_id,'legacy-scene');assert.equal(asset.project_id,null);
+  assert.deepEqual(migrated.all('PRAGMA foreign_key_check'),[]);
+  migrated.close();
 });

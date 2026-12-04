@@ -1,7 +1,5 @@
-export async function request<T>(path:string, body?:unknown):Promise<T> {
-  const response = await fetch('/api'+path, body===undefined?{}:{
-    method:'POST', headers:{'Content-Type':'application/json','X-Wanderer':'1'}, body:JSON.stringify(body),
-  });
+export async function request<T>(path:string, body?:unknown, method=body===undefined?'GET':'POST'):Promise<T> {
+  const response = await fetch('/api'+path, {method,headers:{'X-Wanderer':'1',...(body===undefined?{}:{'Content-Type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)})});
   const value=await response.json();
   if (!response.ok) throw new Error(value.error || 'Wanderer could not complete the request.');
   return value as T;
