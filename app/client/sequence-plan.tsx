@@ -31,8 +31,13 @@ export function SequencePlan({seconds,items,subjects,change,quality,refine,scene
   const [actionInstruction,setActionInstruction]=useState('');
   const patch=(id:string,p:Partial<Sequence>)=>change(items.map(s=>s.id===id?{...s,...p}:s));
   const images=(n:number)=>`${n} image${n===1?'':'s'}`;
-  const total=items.reduce((sum,s)=>sum+plannedFrames(s,quality).count,0);
-  return <details className="soft-details"><summary><Layers size={15}/> <span>Sequences & timing · {items.length}</span>{items.length>0&&<span className="image-count"><Images size={12}/> {images(total)}</span>}</summary>
+  const actionCount=items.reduce((sum,s)=>sum+(s.actions?.length??0),0);
+  const stateCount=items.reduce((sum,s)=>sum+(s.actions??[]).reduce((n,a)=>n+(a.visualStates?.length??0),0),0);
+  const imageCount=(s:Sequence)=>s.method==='frames'&&s.actions?.some(a=>a.productionMethod==='frames'&&a.visualStates?.length)
+    ?s.actions.reduce((sum,a)=>sum+(a.productionMethod==='frames'?a.visualStates?.length??0:0),0)
+    :plannedFrames(s,quality).count;
+  const total=items.reduce((sum,s)=>sum+imageCount(s),0);
+  return <details className="soft-details" open><summary><Layers size={15}/> <span>{items.length} sequences · {actionCount} actions · {stateCount} states</span>{total>0&&<span className="image-count"><Images size={12}/> {images(total)} planned</span>}</summary>
     <p>Sequences on different tracks can play together. Times are relative to this shot.</p>
     <div aria-label="Planning timeline" className="form">
       {[...new Set(items.map(s=>s.track))].map(track=><div key={track}>
@@ -51,8 +56,9 @@ export function SequencePlan({seconds,items,subjects,change,quality,refine,scene
       </div>)}
       <small>0s to {seconds}s. Select a clip, then adjust its start and end below.</small>
     </div>
-    {items.map(s=>{const plan=plannedFrames(s,quality),actionStatus=actionPlanningStatus(s);return <details className="soft-details" key={s.id} open={selected===s.id}><summary><span>{s.name||'Untitled sequence'} · {s.kind}</span><span className={'image-count'+(plan.count?'':' none')}><Images size={12}/> {plan.count?images(plan.count):'No images'} · {s.actions?.length??0} actions · {actionStatus}</span></summary>
-      <p className="frame-note" role="status"><strong>{plan.count?images(plan.count)+' will be planned.':'No new images.'}</strong> {plan.why}</p>
+    {items.map(s=>{const plan=plannedFrames(s,quality),actionStatus=actionPlanningStatus(s),count=imageCount(s);return <details className="soft-details" key={s.id} open={selected===s.id}><summary><span>{s.name||'Untitled sequence'} · {s.kind}</span><span className={'image-count'+(count?'':' none')}><Images size={12}/> {count?images(count):'No images'} · {s.actions?.length??0} actions · {(s.actions??[]).reduce((sum,a)=>sum+(a.visualStates?.length??0),0)} states</span></summary>
+      <p className="frame-note" role="status"><strong>{count?images(count)+' planned.':'No generated image requirements.'}</strong> {count&&s.actions?.some(a=>a.visualStates?.length)?'Each frame action uses its ordered states.':plan.why}</p>
+      {(s.method==='rig'||s.method==='layered'||s.actions?.some(a=>a.productionMethod==='rig'||a.productionMethod==='layered'))&&<p className="warn-text" role="status">Rigged and layered production need a supported capability before this sequence can generate artwork or play.</p>}
       {compatibility.filter(x=>x.firstSequenceId===s.id||x.secondSequenceId===s.id).map(x=><p className="frame-note" role="status" key={x.firstActionId+x.secondActionId}>Movement compatibility: {x.status.replaceAll('-',' ')}. Tracks do not establish composition compatibility.</p>)}
       <div className="direction-grid">
         <label>Name<input value={s.name} maxLength={100} onChange={e=>patch(s.id,{name:e.target.value})}/></label>

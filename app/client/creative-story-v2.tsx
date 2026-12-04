@@ -1,4 +1,4 @@
-import { cutSequences, plannedFrames } from '../shared/sequences.ts';
+import { cutSequences } from '../shared/sequences.ts';
 import { SequencePlan } from './sequence-plan.tsx';
 import { useEffect, useRef, useState } from 'react';
 import { useRemembered } from './remember.ts';
@@ -6,7 +6,7 @@ import type { Draft, Shot } from '../shared/creative.ts';
 import { artFields, assetKinds, cameraMoves, capabilities, motionFields, newId, newScene, newShot, resolvedStyle, scriptFields, shotFields, speakingSeconds, subjectActions, timedShots, wordCount } from '../shared/creative-v2.ts';
 import type { DirectionFields, PlanScene, ShotSpec, SubjectMotion } from '../shared/creative-v2.ts';
 import type { LibraryEntry } from '../shared/model.ts';
-import { Box, Camera, ChevronDown, ChevronUp, Clock3, Copy, Images, Move, Palette, Plus, Scissors, Sparkles, Trash2, OctagonAlert } from 'lucide-react';
+import { Box, Camera, ChevronDown, ChevronUp, Clock3, Copy, Move, Palette, Plus, Scissors, Sparkles, Trash2, OctagonAlert } from 'lucide-react';
 import { brokenLink } from '../shared/creative-review.ts';
 import type { Issue } from '../shared/creative-review.ts';
 
@@ -37,6 +37,11 @@ function drag(from:number,move:(to:number)=>void,ref:{current:number|null},reado
     onDragEnd:()=>{ref.current=null;},onDrop:(e:React.DragEvent)=>{if(readonly||ref.current==null)return;e.preventDefault();const i=ref.current;ref.current=null;move(i);}};
 }
 const cloneScene=(s:Shot):Shot=>({...structuredClone(s),title:s.title.slice(0,92)+' (copy)',production:s.production?{...structuredClone(s.production),id:newId(),shots:s.production.shots.map(q=>({...structuredClone(q),id:newId(),sequences:cutSequences(q.sequences,0,q.seconds,true)}))}:newScene(s.seconds)});
+const planCounts=(shots:ShotSpec[])=>{
+  const sequences=shots.flatMap(shot=>shot.sequences??[]);
+  const actions=sequences.flatMap(sequence=>sequence.actions??[]);
+  return {sequences:sequences.length,actions:actions.length,states:actions.reduce((sum,action)=>sum+(action.visualStates?.length??0),0)};
+};
 export function ScriptDetails({draft,change,disabled,dialogueOn,refine}:{draft:Draft;change:Edit;disabled:boolean;dialogueOn:boolean;refine?:(t:RefineTarget)=>void}){
   const dragging=useRef<number|null>(null);
   const [selection,setSelection]=useState<{sceneId:string;start:number;end:number;text:string}|null>(null);
@@ -52,9 +57,10 @@ export function ScriptDetails({draft,change,disabled,dialogueOn,refine}:{draft:D
       {title:'New scene',seconds:3,beat:'',narration:'',dialogue:[],characters:[],environment:draft.environments[0]!.name,shot:'',art:'',motion:'',transition:'Cut',audio:'',sourceIds:[],production:newScene(3)}]})}>Add script scene</button></div>
     <ol className="script-cards">{draft.scenes.map((s,i)=>{
       const data=s.production;
+      const planned=data?planCounts(data.shots):null;
       const move=(from:number)=>change({...draft,scenes:reorder(draft.scenes,from,i)});
       return <li key={data?.id??i} className="script-card" {...drag(i,move,dragging,disabled)}>
-        <div className="line"><strong>{i+1}. {s.title}</strong><small>{wordCount(s.narration)} narration words · ~{speakingSeconds(s.narration)}s</small></div>
+        <div className="line"><strong>{i+1}. {s.title}</strong><small>{planned?`${data!.shots.length} shots · ${planned.actions} actions · ${planned.states} states · `:''}{wordCount(s.narration)} narration words</small></div>
         <div className="inline"><Rank index={i} count={draft.scenes.length} move={j=>change({...draft,scenes:reorder(draft.scenes,i,j)})}/>
           <button type="button" disabled={draft.scenes.length>=24} onClick={()=>change({...draft,scenes:[...draft.scenes.slice(0,i+1),cloneScene(s),...draft.scenes.slice(i+1)]})}>Duplicate script scene</button>
           <button type="button" disabled={draft.scenes.length===1} onClick={()=>setConfirm(i)}>Remove script scene</button>
@@ -128,7 +134,7 @@ export function ShotEditor({quality,scene,draft,library,change,disabled,refine,d
     <div className="shots-head"><span className="shots-head-icon" aria-hidden="true"><Camera size={18}/></span><div><h3>Shots and timing</h3><small>{p.shots.length} shot{p.shots.length===1?'':'s'} · {total}s in this scene</small></div></div>
     <div className="shot-strip" role="tablist" aria-label="Shots">{timedShots(p.shots).map(({shot:q,start,end},i)=>
       <button type="button" key={q.id} role="tab" aria-selected={q.id===current} aria-label={`Shot ${i+1}: ${q.title}`} title={`${q.title} · ${start}s to ${end}s`} 
-        className={blocks.some(x=>x.shotId===q.id)?'blocked':undefined} onClick={()=>setOpen(q.id)}><strong>Shot {i+1}</strong><span>{q.title}</span><small>{(()=>{const n=(q.sequences??[]).reduce((sum,x)=>sum+plannedFrames(x,quality).count,0);return n?<em className="image-count"><Images size={11}/> {n} image{n===1?'':'s'}</em>:null;})()}<Clock3 size={12}/> {q.seconds}s</small></button>)}</div>
+        className={blocks.some(x=>x.shotId===q.id)?'blocked':undefined} onClick={()=>setOpen(q.id)}><strong>Shot {i+1}</strong><span>{q.title}</span><small>{planCounts([q]).actions} actions · {planCounts([q]).states} states · <Clock3 size={12}/> {q.seconds}s</small></button>)}</div>
     <Selection options={cast} value={cast.filter(c=>scene.characters.includes(c.name)).map(c=>c.id)} label="Scene cast" onChange={ids=>{
       const names=cast.filter(c=>ids.includes(c.id)).map(c=>c.name);
       change({characters:names,dialogue:scene.dialogue.filter(x=>names.includes(x.speaker)),production:{...p,shots:p.shots.map(q=>({...q,characterIds:q.characterIds.filter(x=>ids.includes(x)),
@@ -141,7 +147,7 @@ export function ShotEditor({quality,scene,draft,library,change,disabled,refine,d
       const missing=q.reuseIds.filter(id=>brokenLink(id,library));
       return <li hidden={q.id!==current} className={'script-card shot-card'+(problems.length?' blocked':'')} data-shot={q.id} key={q.id} {...drag(i,from=>shots(reorder(p.shots,from,i)),dragging,disabled)}>
         <header className="shot-head"><span className="shot-number" aria-hidden="true">{i+1}</span>
-          <div className="shot-title"><strong><span className="visually-hidden">Shot {i+1} · </span>{q.title}</strong><small><Clock3 size={12}/> {start}s to {end}s · {q.camera}</small></div>
+          <div className="shot-title"><strong><span className="visually-hidden">Shot {i+1} · </span>{q.title}</strong><small><Clock3 size={12}/> {start}s to {end}s · {q.camera} · {planCounts([q]).sequences} sequences · {planCounts([q]).actions} actions · {planCounts([q]).states} states</small></div>
           <div className="shot-tools"><Rank index={i} count={p.shots.length} move={j=>shots(reorder(p.shots,i,j))}/>
           <button type="button" className="tool-button" aria-label="Duplicate shot" title="Duplicate shot" disabled={p.shots.length>=24} onClick={()=>{const copy={...structuredClone(q),id:newId(),sequences:cutSequences(q.sequences,0,q.seconds,true),title:q.title.slice(0,92)+' (copy)'};shots([...p.shots.slice(0,i+1),copy,...p.shots.slice(i+1)]);setOpen(copy.id);}}><Copy size={15}/></button>
           <button type="button" className="tool-button" aria-label="Split shot" title="Split shot into two" disabled={q.seconds<2||p.shots.length>=24} onClick={()=>{
