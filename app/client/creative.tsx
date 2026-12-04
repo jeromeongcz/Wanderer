@@ -381,6 +381,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
   const tabIndex=tabs.findIndex(x=>x[0]===tab);
   const nextTab=tabs[tabIndex+1];
   const prevTab=tabIndex>0?tabs[tabIndex-1]:undefined;
+  const barWork=work??(busy?{label:busy}:null);
   return <section className="panel form creative-planner" aria-label="Creative plan">
     <header className="plan-head">
       <span className="plan-mark" aria-hidden="true"><Sparkles size={22}/></span>
@@ -701,11 +702,11 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
           onClick={()=>void send('restore','Restoring saved draft',{version:seenVersion,restoreVersion:v.version})}>Restore version {v.version}</button></li>)}</ol></details>}
     </section>}
     {asking&&<AiConfirmDialog ask={asking.ask} onCancel={()=>finishAiConfirm(false)} onConfirm={()=>finishAiConfirm(true)}/>}
-    <div className={'plan-bar'+workProps(work??null).className} style={workProps(work??null).style} role="region" aria-label="Creative plan actions"
+    <div className={'plan-bar'+workProps(barWork).className} style={workProps(barWork).style} role="region" aria-label="Creative plan actions"
       title="Generate plan: one request returns the script, storyboard and scene specifications together. Matching drafts are reused locally. Free OpenRouter models run with no output cap from Wanderer; local CLI providers report usage only when available.">
-      <span className="plan-action-icon" aria-hidden="true">{tab==='research'?<Wand2 size={18}/>:(()=>{const Icon=tabs[tabIndex]?.[2]??Wand2;return <Icon size={18}/>;})()}</span>
-      <span className="plan-bar-titlebox"><small>Step {tabIndex+1}</small><strong className="plan-bar-title">{tab==='research'?'Creative Plan':tabs[tabIndex]?.[1]??'Creative Plan'}</strong></span>
-      {work&&<span className="plan-bar-status work-status">{work.label}{work.value!==undefined&&<strong> {work.value}%</strong>}</span>}
+      <div className="plan-bar-heading"><span className="plan-action-icon" aria-hidden="true">{tab==='research'?<Wand2 size={18}/>:(()=>{const Icon=tabs[tabIndex]?.[2]??Wand2;return <Icon size={18}/>;})()}</span>
+      <span className="plan-bar-titlebox"><small>Step {tabIndex+1}</small><strong className="plan-bar-title">{tab==='research'?'Creative Plan':tabs[tabIndex]?.[1]??'Creative Plan'}</strong></span></div>
+      {barWork&&<span className="plan-bar-status work-status" role="status">{barWork.label}{barWork.value!==undefined&&<strong> {barWork.value}%</strong>}</span>}
       {tab==='research'&&locked&&<><span className="plan-bar-spacer"/><span className="plan-bar-status">Plan approved and locked</span></>}
       {tab==='research'&&!locked&&<><span className="plan-bar-spacer"/><span className="plan-bar-center">
         <span className={'plan-bar-route'+(route?'':' warn')} title="Provider · model · reasoning">{route?`${route.provider} · ${route.model} · ${route.reasoning==='default'?'default':route.reasoning}`:'No route configured'}</span>
@@ -719,6 +720,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
       {tab==='review'&&draft&&!locked&&<><span className="plan-bar-spacer"/><span className="plan-bar-note" title="Review the plan above, then approve it. Approving saves it and unlocks Visuals & Animation. Edits after approval need an explicit unlock. Refine a single scene from Scene & Shot Planning to avoid resending the whole plan.">
         <strong>Approve this plan</strong> Review the plan above, then approve it. Approving saves it and unlocks Visuals & Animation.</span></>}
       <span className="plan-bar-spacer"/>
+      <div className="plan-bar-actions">
       {prevTab&&<button type="button" className="plan-bar-back" aria-label={`Back to ${prevTab[1]}`} title={`Back to ${prevTab[1]}`} onClick={()=>setTab(prevTab[0])}><ArrowLeft size={15}/> Back</button>}
       {tab==='script'&&draft&&!locked&&<button type="button" className="plan-bar-save" disabled={saveDraftOff} onClick={doSaveDraft}><Check size={15}/> Save Script Draft</button>}
       {tab==='scenes'&&draft&&!locked&&<>
@@ -730,7 +732,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
         ?<button type="button" className="plan-bar-save" disabled={disabled||stale} onClick={()=>void send('unlock','Unlocking draft',{version:seenVersion})}>Unlock draft for editing</button>
         :<button type="button" className="primary approve-button plan-bar-approve" disabled={disabled||stale||configDirty||draftDirty||!persisted.draft||!!blocked||(fact&&!confirmed)}
           onClick={()=>void send('approve','Approving plan',{version:seenVersion,confirmSources:confirmed})}><Check size={16}/> Approve plan</button>)}
-      {tab==='review'&&draft&&!locked&&<button type="button" className="primary" disabled={disabled||stale||configDirty||draftDirty||!persisted.draft||!!blocked||(fact&&!confirmed)}
+      {tab==='review'&&draft&&!locked&&<button type="button" className="primary plan-bar-forward" disabled={disabled||stale||configDirty||draftDirty||!persisted.draft||!!blocked||(fact&&!confirmed)}
         onClick={()=>void send('approve','Approving plan',{version:seenVersion,confirmSources:confirmed,continue:true})}>Approve &amp; Continue to Visuals</button>}
       {tab==='research'&&<>
         <button type="button" className="plan-bar-icon" aria-label="AI settings" title="AI settings" onClick={openAI}><Settings2 size={16}/></button>
@@ -743,6 +745,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
       </>}
       {locked?(onContinue&&<button type="button" className="plan-bar-continue primary" disabled={!online||!!busy} onClick={onContinue}>Continue to Visuals &amp; Animation <ArrowRight size={16}/></button>)
         :nextTab&&<button type="button" className="plan-bar-continue primary" onClick={()=>setTab(nextTab[0])}>Next: {nextTab[1]} <ArrowRight size={16}/></button>}
+      </div>
     </div>
   </section>;
 }

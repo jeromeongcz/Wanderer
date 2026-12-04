@@ -524,6 +524,7 @@ details{color:var(--muted);font-size:12px}summary{cursor:pointer;padding:3px 0;c
   border:1px solid color-mix(in srgb,var(--accent) 55%,var(--border));border-radius:16px;background:color-mix(in srgb,var(--surface) 88%,var(--accent));
   box-shadow:0 14px 40px rgba(0,0,0,.45),0 0 0 1px color-mix(in srgb,var(--accent) 18%,transparent);backdrop-filter:blur(10px);overflow-x:auto;scrollbar-width:none}
 .plan-bar::-webkit-scrollbar{display:none}
+.plan-bar-heading,.plan-bar-actions{display:contents}
 .plan-bar .plan-action-icon{width:34px;height:34px;border-radius:10px}
 .plan-bar-title{white-space:nowrap;font-size:14px}
 .plan-bar-route{white-space:nowrap;font-size:12px;color:var(--muted);padding:4px 10px;border:1px solid var(--border);border-radius:999px;max-width:260px;overflow:hidden;text-overflow:ellipsis}
@@ -1424,15 +1425,35 @@ section.panel.form.seq{max-width:none;margin-inline:0;width:100%}
   .creative-planner .plan-tab-text{overflow-wrap:anywhere}
   .creative-planner .ready-stats{grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr))}
   .creative-planner .plan-bar{
-    position:static;flex-wrap:wrap;gap:8px;overflow:visible
+    position:relative;bottom:auto;display:grid;grid-template-columns:minmax(0,1fr);gap:8px;
+    margin:4px 10px 12px;padding:10px;overflow:visible;
+    box-shadow:0 4px 16px #0003
   }
   .creative-planner .plan-bar-spacer{display:none}
+  .creative-planner .plan-bar-heading{display:flex;align-items:center;gap:8px;min-width:0}
+  .creative-planner .plan-bar-titlebox{display:grid;min-width:0}
+  .creative-planner .plan-bar-title{display:block;white-space:normal;overflow-wrap:anywhere}
   .creative-planner .plan-bar :is(.plan-bar-note,.plan-bar-status,.plan-bar-center){
-    flex:1 1 100%;min-width:0;white-space:normal;overflow-wrap:anywhere
+    min-width:0;white-space:normal;overflow-wrap:anywhere;text-align:start
   }
-  .creative-planner .plan-bar-ready{flex-wrap:wrap}
-  .creative-planner .plan-bar button{max-width:100%;white-space:normal;overflow-wrap:anywhere}
-  .creative-planner .plan-bar button svg{flex:none}
+  .creative-planner .plan-bar .work-status{font-weight:650}
+  .creative-planner .plan-bar-center{display:grid;grid-template-columns:minmax(0,1fr);justify-content:stretch;gap:6px}
+  .creative-planner .plan-bar-center .plan-bar-route{
+    display:block;max-width:none;width:fit-content;border-radius:9px;white-space:normal;overflow-wrap:anywhere
+  }
+  .creative-planner .plan-bar-ready{flex-wrap:wrap;gap:5px 9px}
+  .creative-planner .plan-bar-ready li{min-width:0;white-space:normal}
+  .creative-planner .plan-bar-center .plan-bar-ready li.ok span{display:inline}
+  .creative-planner .plan-bar-actions{
+    display:flex;align-items:stretch;flex-wrap:wrap;gap:6px;min-width:0
+  }
+  .creative-planner .plan-bar-actions button{
+    flex:1 1 min(42%,132px);min-width:0;max-width:100%;min-height:44px;
+    padding:6px 8px;font-size:13px;line-height:1.2;gap:5px;white-space:normal;overflow-wrap:anywhere
+  }
+  .creative-planner .plan-bar-actions :is(.generate-button,.plan-bar-continue,.plan-bar-forward){flex-basis:100%}
+  .creative-planner .plan-bar-actions .plan-bar-icon{flex:0 0 44px}
+  .creative-planner .plan-bar-actions button svg{flex:none}
 }
 
 dialog.shot-repair-dialog[open]{
