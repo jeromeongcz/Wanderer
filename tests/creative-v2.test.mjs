@@ -293,3 +293,24 @@ test('scoped repairs can be requested again; duplicate starts and superseded pro
   assert.equal((await f.doc(id,op,{version,operation:'apply',jobId:started.body.id,confirm:true})).status,409);
   assert.equal(spend,3);
 });
+
+test('a partial repair keeps valid changes but leaves incomplete, duplicated and out-of-scope actions untouched',async()=>{
+  const {forestPlan}=await import('../benchmarks/sequence-v3/plan.mjs');
+  const {scopedRepair}=await import('../app/server/creative/scoped-repair.mjs');
+  const draft=forestPlan({withActions:true}),[wide,close]=draft.scenes[0].production.shots;
+  const first=wide.sequences.find(s=>s.kind==='character'),second=close.sequences.find(s=>s.kind==='character');
+  first.method='rig';first.actions[0].productionMethod='rig';
+  Object.assign(second,{method:'rig',actionSchemaVersion:1,actionCycle:structuredClone(first.actionCycle),actions:[{...structuredClone(first.actions[0]),id:'close-gait'}]});
+  const initial=structuredClone(draft);
+  const replacement={sequenceId:first.id,method:'frames',effect:'',actions:[{actionId:first.actions[0].id,motionType:'walk',
+    visualStates:[{at:0,description:'Heel lands',prompt:'Front foot makes contact'},{at:.5,description:'Opposite boot passes',prompt:'Weight transfers'}]}]};
+  const invalid={...replacement,sequenceId:second.id,actions:[]};
+  const repair=scopedRepair(draft,[wide.id,close.id]);
+  const partial=repair.apply({replacements:[replacement,invalid,{...replacement,sequenceId:'unknown'}]});
+  assert.deepEqual(partial.changes.map(c=>c.sequenceId),[first.id]);
+  assert.deepEqual(partial.skipped.map(c=>c.sequenceId),[second.id]);
+  assert.match(partial.skipped[0].reason,/omitted authored actions/);
+  assert.deepEqual(partial.draft.scenes[0].production.shots[1],initial.scenes[0].production.shots[1]);
+  assert.deepEqual(draft,initial);
+  assert.throws(()=>repair.apply({replacements:[replacement,replacement,invalid]}),/No repair passed/);
+});

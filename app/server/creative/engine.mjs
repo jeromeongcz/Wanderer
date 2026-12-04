@@ -207,8 +207,11 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     const p=projectBy(id),c=read(id);requireVersion(body,c);
     if(c.approved||!c.draft||!wantsSequences(c.config.details?.fields))throw error(409,'Choose an unapproved sequence draft.');
     const current=get('SELECT job_id,proposal FROM creative_repair_attempts WHERE project_id=? AND version=?',id,c.version);
-    if(body.operation==='review')return {version:c.version,candidates:repairCandidates(c.draft),
-      route:routeFor(routes(),'shot')??null,attempt:current?{jobId:current.job_id,proposal:parse(current.proposal)?.changes??null}:null};
+    if(body.operation==='review'){
+      const saved=parse(current?.proposal);
+      return {version:c.version,candidates:repairCandidates(c.draft),route:routeFor(routes(),'shot')??null,
+        attempt:current?{jobId:current.job_id,proposal:saved?.changes??null,skipped:saved?.skipped??[],recovered:saved?.recovered===true}:null};
+    }
     if(body.operation==='apply'){
       if(body.confirm!==true||!current?.proposal||body.jobId!==current.job_id)throw error(409,'Review the saved proposal before applying.');
       const candidate=parse(current.proposal);
@@ -399,9 +402,9 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
           const ctx=project=>hash([project.premise,project.format,project.kind]);
           if(latest.version!==c.version||latest.approved||ctx(current)!==ctx(p))throw conflict();
           tx(()=>{
-            run('UPDATE creative_repair_attempts SET proposal=? WHERE job_id=?',stringify({draft:proposed,changes:candidate.changes,context:ctx(p)}),job);
+            run('UPDATE creative_repair_attempts SET proposal=? WHERE job_id=?',stringify({draft:proposed,changes:candidate.changes,skipped:candidate.skipped,context:ctx(p)}),job);
             run("UPDATE creative_jobs SET state='completed',stage='Repair proposal ready',result_meta=?,updated=? WHERE id=?",stringify(resultMeta),now(),job);
-            notice(job,'Repair proposal ready','Review specific motion changes in Creative Studio before applying them. The saved draft is unchanged.');
+            notice(job,'Repair proposal ready',candidate.skipped.length?`${candidate.changes.length} valid changes need approval. ${candidate.skipped.length} items were left unchanged.`:'Review the proposed motion changes in Creative Studio. The saved draft is unchanged.');
           });
           return;
         }

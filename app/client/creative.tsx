@@ -58,7 +58,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
   const sceneBlocks=report?.issues.filter(x=>x.severity==='Blocking'&&x.area==='scenes')??[];
   const [backgroundProposal,setBackgroundProposal]=useState<{version:number;proposal:string;changes:{shotId:string;title:string;description:string;seconds:number}[]}|null>(null);
   const [aiRepair,setAiRepair]=useState<{version:number;route:Routes['default'];candidates:{id:string;scene:string;title:string;sequences:{id:string;name:string;method:string}[]}[];
-    attempt:{jobId:string;proposal:{sequenceId:string;title:string;from:string;to:string;before:string;after:string;actions:{title:string;type:string;states:{at:number;description:string}[]}[]}[]|null}|null}|null>(null);
+    attempt:{jobId:string;skipped?:{sequenceId:string;title:string;reason:string}[];recovered?:boolean;proposal:{sequenceId:string;title:string;from:string;to:string;before:string;after:string;actions:{title:string;type:string;states:{at:number;description:string}[]}[]}[]|null}|null}|null>(null);
   const [appliedRepairVersion,setAppliedRepairVersion]=useState<number|null>(null);
   const repairJob=aiRepair?.attempt?jobs.find(job=>job.id===aiRepair.attempt?.jobId):undefined;
   const repairRouteLimited=!!aiRepair?.route&&limits.includes(aiRepair.route.provider);
@@ -402,12 +402,16 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
             {aiRepair&&aiRepair.version===seenVersion&&!draftDirty&&!configDirty&&<>
               {!!aiRepair.attempt?.proposal?.length&&<section className="repair-proposal" aria-label="Motion proposal">
                 <header><div><span className="repair-eyebrow">Ready to review</span><h4>Review proposed changes</h4></div><span className="chip">{aiRepair.attempt.proposal.length} proposed</span></header>
-                <p>Your draft is unchanged. Check the motion and poses before applying.</p>
+                <p>{aiRepair.attempt.recovered?'Recovered from earlier saved responses without an AI request. ':''}Your draft is unchanged. Check the motion and poses before applying.</p>
                 {aiRepair.attempt.proposal.map(c=><details className="soft-details" key={c.sequenceId}>
                   <summary><strong>{c.title}</strong><span className="chip">{c.from} → {c.to}</span></summary>
                   {c.before!==c.after&&<p>{c.before} → {c.after}</p>}
                   <ul>{c.actions.map((a,i)=><li key={i}>{a.title}{a.type?' · '+a.type:''}{a.states.length>0&&<ol>{a.states.map(s=><li key={s.at}>{s.at}s · {s.description}</li>)}</ol>}</li>)}</ul>
                 </details>)}
+                {!!aiRepair.attempt.skipped?.length&&<details className="soft-details">
+                  <summary><strong>Left unchanged · {aiRepair.attempt.skipped.length}</strong></summary>
+                  <ul>{aiRepair.attempt.skipped.map(item=><li key={item.sequenceId}><strong>{item.title}:</strong> {item.reason}</li>)}</ul>
+                </details>}
                 <button type="button" className="primary" disabled={disabled||stale} onClick={()=>void applyAiRepair(aiRepair.attempt!.jobId)}>Apply reviewed motion proposal</button>
               </section>}
               {aiRepair.attempt&&!aiRepair.attempt.proposal&&<div className="repair-notice" role="status"><AlertTriangle size={17}/><div>
