@@ -57,6 +57,10 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
   const blocked=report?.issues.some(x=>x.severity==='Blocking');
   const sceneBlocks=report?.issues.filter(x=>x.severity==='Blocking'&&x.area==='scenes')??[];
   const [backgroundProposal,setBackgroundProposal]=useState<{version:number;proposal:string;changes:{shotId:string;title:string;description:string;seconds:number}[]}|null>(null);
+  const [aiRepair,setAiRepair]=useState<{version:number;route:Routes['default'];candidates:{id:string;scene:string;title:string;sequences:{id:string;name:string;method:string}[]}[];
+    attempt:{jobId:string;proposal:{sequenceId:string;title:string;from:string;to:string;before:string;after:string;actions:{title:string;type:string;states:{at:number;description:string}[]}[]}[]|null}|null}|null>(null);
+  const [repairShots,setRepairShots]=useState<string[]>([]);
+  const [localProduction,setLocalProduction]=useState<{label:string;state:'supported'|'unsupported'|'unverified';reason:string}[]|null>(null);
   const [seenVersion,setSeenVersion]=useState(persisted.version);
   const [baseline,setBaseline]=useState(persisted);
   const [busy,setBusy]=useState('');
@@ -138,6 +142,26 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
       `/projects/${project.id}/creative/production-repair`,{version:seenVersion}));}
     catch(e){setError(e instanceof Error?e.message:'Could not check background repairs.');}
     finally{setBusy('');}
+  }
+  async function inspectLocalProduction(){
+    setBusy('Checking local image capabilities');setError('');
+    try{const report=await request<{localProduction?:NonNullable<typeof localProduction>}>('/imagegen/status');setLocalProduction(report.localProduction??[]);}
+    catch(e){setLocalProduction([{label:'Local image generation',state:'unverified',reason:e instanceof Error?e.message:'Detection could not run.'}]);}
+    finally{setBusy('');}
+  }
+  async function inspectAiRepair(){
+    setBusy('Checking repair scope');setError('');
+    try{setAiRepair(await request<NonNullable<typeof aiRepair>>(`/projects/${project.id}/creative/scoped-production-repair`,{operation:'review',version:seenVersion}));}
+    catch(e){setError(e instanceof Error?e.message:'Could not check the repair scope.');}
+    finally{setBusy('');}
+  }
+  async function startAiRepair(route:Routes['default']){
+    setBusy('Starting scoped repair');setError('');
+    try{
+      await request(`/projects/${project.id}/creative/scoped-production-repair`,{operation:'start',version:seenVersion,shotIds:repairShots,route,confirm:true});
+      setAiRepair(null);setRepairShots([]);setFeedback('One repair request started. Check Jobs, then reopen the repair scope to review its proposal.');
+    }catch(e){setError(e instanceof Error?e.message:'Could not start repair.');}
+    finally{setBusy('');refresh();}
   }
   function doSaveDraft(){
     let result:Draft|string=draft as Draft;
@@ -348,6 +372,36 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
               <button type="button" onClick={()=>setBackgroundProposal(null)}>Close repair preview</button>
             </>}
           </section>}
+        {!locked&&!newVideo&&report?.issues.some(x=>x.severity==='Blocking')&&
+          <section className="panel form" aria-label="Scoped AI repair">
+            <button type="button" disabled={disabled||stale||draftDirty||configDirty} onClick={()=>void inspectAiRepair()}>Review AI repair scope</button>
+            {aiRepair&&aiRepair.version===seenVersion&&!draftDirty&&!configDirty&&<>
+              {!aiRepair.candidates.length&&<p>No unsupported structured sequences can be repaired automatically. Review the blocking requirements in Scene Planning.</p>}
+              {!aiRepair.attempt&&!!aiRepair.candidates.length&&<>
+                <p>One provider request previews changes for the selected shots. It does not apply them or generate images.</p>
+                {aiRepair.candidates.map(s=><label key={s.id} className="checkline"><input type="checkbox" checked={repairShots.includes(s.id)} onChange={e=>setRepairShots(ids=>e.target.checked?[...ids,s.id]:ids.filter(id=>id!==s.id))}/>
+                  {s.scene} · {s.title}: {s.sequences.map(x=>x.name).join(', ')}</label>)}
+                {aiRepair.route&&<small>Configured route: {showRoute(aiRepair.route)}</small>}
+                <button type="button" disabled={disabled||stale||!repairShots.length||repairShots.length>9||!aiRepair.route||config.mode==='Manual'}
+                  onClick={()=>{const route=aiRepair.route;confirmAi(route,'Request one repair proposal?',aiRepair.candidates.filter(s=>repairShots.includes(s.id)).map(s=>s.title+': '+s.sequences.map(x=>x.name).join(', ')),
+                    'Request proposal',()=>void startAiRepair(route));}}>Request one repair proposal</button>
+              </>}
+              {aiRepair.attempt&&!aiRepair.attempt.proposal&&<p>This revision has used its repair request. Check Jobs for progress or failure, then reopen this review. It will not retry automatically.</p>}
+              {!!aiRepair.attempt?.proposal?.length&&<>
+                <p>Review the proposed changes before applying. Preview and artwork have not been visually verified.</p>
+                <ul>{aiRepair.attempt.proposal.map(c=><li key={c.sequenceId}><strong>{c.title}</strong> · {c.from} → {c.to}
+                  {c.before!==c.after&&<p>{c.before} → {c.after}</p>}
+                  <ul>{c.actions.map((a,i)=><li key={i}>{a.title}{a.type?' · '+a.type:''}{a.states.length>0&&<ol>{a.states.map(s=><li key={s.at}>{s.at}s · {s.description}</li>)}</ol>}</li>)}</ul>
+                </li>)}</ul>
+                <button type="button" disabled={disabled||stale} onClick={()=>{const jobId=aiRepair.attempt?.jobId;setAiRepair(null);void send('scoped-production-repair','Backing up and applying reviewed repair',{version:seenVersion,operation:'apply',confirm:true,jobId});}}>Apply reviewed motion proposal</button>
+              </>}
+            </>}
+          </section>}
+        {report&&<section className="panel form" aria-label="Image generation readiness">
+          <button type="button" disabled={disabled} onClick={()=>void inspectLocalProduction()}>Check local image capabilities</button>
+          <small>This check does not generate images or block the approval of an otherwise valid Creative Plan.</small>
+          {localProduction&&<ul>{localProduction.map(c=><li key={c.label}><strong>{c.label}</strong> · {c.state}: {c.reason}</li>)}</ul>}
+        </section>}
         {report&&<ReviewV2 draft={draft} report={report} go={(area,id,shotId)=>{setTab(area);if(id){const i=draft.scenes.findIndex(s=>s.production?.id===id);if(i>=0)setSelected(i);}showShot(shotId);}}/>}
         <ol className="review-timeline">{draft.scenes.map((s,i)=><li key={i}>
           <span className="num">{i+1}</span>

@@ -1,5 +1,5 @@
 export type Crop={x:number;y:number;width:number;height:number;w:number;h:number};
-export type PreparedFrame={src:string;duration:number;crop:Crop;digest:string};
+export type PreparedFrame={src:string;duration:number;crop:Crop;digest:string;anchor?:{x:number;y:number;contactX?:number;contactY?:number}};
 export type ActionFrameState={startFrame:number;endFrame:number;frame:PreparedFrame;anchorIndex:number;state:string;priority?:number};
 export type ActionFrameTransition={startFrame:number;frames:number;from:PreparedFrame;to:PreparedFrame;easing:string;fromAnchorIndex:number;toAnchorIndex:number};
 export type ActionFrameSchedule={fps:number;states:ActionFrameState[];transitions:ActionFrameTransition[]};
@@ -8,6 +8,20 @@ type Cue={start:number;end:number;frame:number};
 type MouthPatch={mouth:[number,number];width:number;opening:number;angle:number;skin:[number,number,number];lip:[number,number,number]};
 export type Attachment={parent:string;track?:'face'|'mouth'|'left-hand'|'right-hand';x:number;y:number;scale:number;poses:({x:number;y:number}|null)[]};
 export type Layer={id:string;kind:string;subjectId:string;start:number;end:number;speed:number;phase:number;loop:boolean;hold:boolean;frames:PreparedFrame[];z:number;index:number;count:number;zoom:number;scroll:number;travel:number;fit:'cover'|'subject'|'close-up'|'overlay';attach?:Attachment;actionSchedule?:ActionFrameSchedule;mouthCues?:Cue[];autoMouthFrames?:(MouthPatch|null)[];autoMouthExcluded?:[number,number][];autoMouthCues?:Cue[]};
+// All image references, including poses visible only inside the action schedule.
+export function sequenceLayerFrames(layer:Layer):PreparedFrame[]{
+  const schedule=layer.actionSchedule;
+  return [...new Set([...layer.frames,...(schedule?.states.map(s=>s.frame)??[]),
+    ...(schedule?.transitions.flatMap(t=>[t.from,t.to])??[])])];
+}
+export function mapSequenceLayerFrames(layer:Layer,map:(frame:PreparedFrame)=>PreparedFrame):Layer{
+  const memo=new Map<PreparedFrame,PreparedFrame>();
+  const convert=(f:PreparedFrame)=>{const value=memo.get(f)??map(f);memo.set(f,value);return value;};
+  return {...layer,frames:layer.frames.map(convert),...(layer.actionSchedule?{actionSchedule:{...layer.actionSchedule,
+    states:layer.actionSchedule.states.map(s=>({...s,frame:convert(s.frame)})),
+    transitions:layer.actionSchedule.transitions.map(t=>({...t,from:convert(t.from),to:convert(t.to)}))
+  }}:{})};
+}
 export type Effect={start:number;end:number;kind:'fog'|'rain'|'snow'|'embers'|'wind'|'water'|'fire'|'shadow'|'light';intensity:number};
 export type SequenceShot={id:string;seconds:number;start:number;end:number;fps?:number;sourceOffset?:number;layers:Layer[];camera:{pan:number;tilt:number;zoom:number;shake:number;focus?:number;start:number;end:number};effects:Effect[];actionEvents?:ActionEventCue[];actionWarnings?:{actionId:string;state:string;fps:number;detail:string}[]};
 export type DisplayFrame={frame:PreparedFrame;alpha:number;index:number};
@@ -100,8 +114,11 @@ export function drawSequence(ctx:CanvasRenderingContext2D,w:number,h:number,shot
       const height=Math.min(h*l.zoom*scale,w*.86*g.height/g.width);
       const width=height*g.width/g.height;
       const slot=(l.index+1)/(l.count+1);
-      const x=w*slot-width/2+(progress-.5)*w*l.travel-limit(pan,-w*.12,w*.12);
-      const anchor=l.fit==='close-up'?h*.07:(l.fit==='overlay'?h*.70:h*.88)-height;
+      // Anchor the authored contact point in original image coordinates, not the crop center.
+      const contactX=f.anchor?.contactX==null?.5:(f.anchor.contactX*g.w-g.x)/g.width;
+      const contactY=f.anchor?.contactY==null?1:(f.anchor.contactY*g.h-g.y)/g.height;
+      const x=w*(f.anchor?.x??slot)-width*contactX+(f.anchor?0:(progress-.5)*w*l.travel)-limit(pan,-w*.12,w*.12);
+      const anchor=f.anchor?h*f.anchor.y-height*contactY:l.fit==='close-up'?h*.07:(l.fit==='overlay'?h*.70:h*.88)-height;
       const y=anchor-limit(tilt,-h*.07,h*.07);
       const index=display.index;
       placements.set(l.id,{x,y,width,height,index});

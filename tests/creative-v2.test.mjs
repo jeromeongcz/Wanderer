@@ -227,3 +227,46 @@ test('review flags independently authored timed speech without modifying legacy 
   shot.dialogue[0].line='Recorded dialogue';
   assert.equal(inspect().filter(x=>/timed (narration|dialogue).*differs?/.test(x.text)).length,0);
 });
+
+test('one scoped repair per revision; review does not call AI and apply is explicit and versioned',async t=>{
+  const {forestPlan}=await import('../benchmarks/sequence-v3/plan.mjs');
+  const draft=forestPlan({withActions:true}), shot=draft.scenes[0].production.shots[0];
+  const walk=shot.sequences.find(s=>s.kind==='character'), a=walk.actions[0];
+  walk.method='rig';a.productionMethod='rig';
+  let spend=0;
+  const f=await setup(t,async(route,prompt)=>{
+    spend++;assert.equal(route.provider,'Codex');
+    assert.match(prompt,/scope|targeted/);assert.ok(!prompt.includes('Concerned close-up'));
+    return {result:{replacements:[{sequenceId:walk.id,method:'frames',effect:'',actions:[{actionId:a.id,motionType:'walk',
+      visualStates:[{at:0,description:'Plant left heel',prompt:'Left heel contacts ground'},{at:.5,description:'Pass right foot during weight transfer',prompt:'Right boot passes'}]}]}]},
+      actualModel:'fixture',usage:{inputTokens:100,outputTokens:80}};
+  });
+  const id=(await f.project()).body.id;
+  assert.equal((await f.call('/ai/routes',routes)).status,200);
+  const config={...configDefault,duration:8,details:{research:'disabled',fields:{'Production plan format':'Sequences'}}};
+  const configured=await f.doc(id,'config',{version:0,config});
+  assert.equal(configured.status,200,JSON.stringify(configured.body));
+  const saved=await f.doc(id,'draft',{version:configured.body.version,draft});
+  assert.equal(saved.status,200,JSON.stringify(saved.body));
+  const version=saved.body.version, op='scoped-production-repair';
+  const preview=await f.doc(id,op,{version,operation:'review'});
+  assert.equal(preview.status,200,JSON.stringify(preview.body));assert.equal(spend,0);
+  const request={version,operation:'start',shotIds:[shot.id],route:preview.body.route};
+  assert.equal((await f.doc(id,op,request)).status,400);
+  assert.equal((await f.doc(id,op,{...request,confirm:true,route:{...request.route,model:'changed'}})).status,409);
+  const started=await f.doc(id,op,{...request,confirm:true});
+  assert.equal(started.status,202,JSON.stringify(started.body));
+  const job=await f.wait(started.body.id,'completed');assert.equal(job.stage,'Repair proposal ready');assert.equal(spend,1);
+  await f.restart();
+  const review=await f.doc(id,op,{version,operation:'review'});
+  assert.equal(review.body.attempt.proposal.length,1);
+  assert.deepEqual((await f.state()).creative[id].draft,saved.body.draft);
+  assert.equal((await f.doc(id,op,{...request,confirm:true})).status,409);
+  assert.equal((await f.doc(id,op,{version,operation:'apply',jobId:started.body.id})).status,409);
+  const applied=await f.doc(id,op,{version,operation:'apply',jobId:started.body.id,confirm:true});
+  assert.equal(applied.status,200,JSON.stringify(applied.body));assert.equal(applied.body.approved,null);
+  assert.equal(applied.body.draft.scenes[0].production.shots[0].sequences.find(s=>s.id===walk.id).method,'frames');
+  assert.deepEqual(applied.body.draft.scenes[0].production.shots[1],saved.body.draft.scenes[0].production.shots[1]);
+  assert.equal((await f.doc(id,op,{version,operation:'apply',jobId:started.body.id,confirm:true})).status,409);
+  assert.equal(spend,1);
+});

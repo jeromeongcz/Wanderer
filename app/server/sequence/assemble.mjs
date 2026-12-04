@@ -96,7 +96,8 @@ export function compileShots(draft,plan,frames,{sceneId,shotId,allowAudio=false,
             for(const state of scheduled.states){
               const f=stateAssets[state.assetIndex];
               if(!f)continue;
-              const preparedFrame={src:f.assetId,crop:f.geometry,digest:f.digest,duration:Math.max(1/fps,(state.endFrame-state.startFrame)/fps)};
+              const anchor=action.visualStates?.[state.assetIndex]?.anchor;
+              const preparedFrame={src:f.assetId,crop:f.geometry,digest:f.digest,duration:Math.max(1/fps,(state.endFrame-state.startFrame)/fps),...(anchor?{anchor}:{})};
               // The base character frame index supplies a stable manual/landmark anchor for attached props.
               const anchorIndex=Math.min(ordered.length-1,Math.max(0,Math.floor((state.startFrame-scheduled.startFrame)/Math.max(1,scheduled.endFrame-scheduled.startFrame)*ordered.length)));
               actionStateFrames.push({startFrame:state.startFrame,endFrame:state.endFrame,frame:preparedFrame,anchorIndex,state:state.state,actionId:action.id});
@@ -106,8 +107,10 @@ export function compileShots(draft,plan,frames,{sceneId,shotId,allowAudio=false,
               if(!from||!to)continue;
               const sameCrop=(a,b)=>['x','y','width','height','w','h'].every(k=>Math.abs((a?.[k]??0)-(b?.[k]??0))<1e-6);
               // Missing alignment or changing crop bounds are ambiguous; use a cut to avoid ghosting.
-              const compatible=from.alpha===to.alpha&&!!action.guidance?.alignment&&sameCrop(from.geometry,to.geometry);
-              if(compatible)actionTransitions.push({startFrame:t.startFrame,frames:t.frames,from:{src:from.assetId,crop:from.geometry,digest:from.digest,duration:t.frames/fps},to:{src:to.assetId,crop:to.geometry,digest:to.digest,duration:t.frames/fps},easing:t.easing,fromAnchorIndex:0,toAnchorIndex:0,actionId:action.id});
+              const fa=action.visualStates?.[t.fromIndex]?.anchor,ta=action.visualStates?.[t.toIndex]?.anchor;
+              const compatible=from.alpha===to.alpha&&!!action.guidance?.alignment&&sameCrop(from.geometry,to.geometry)&&
+                fa?.x===ta?.x&&fa?.y===ta?.y&&fa?.contactX===ta?.contactX&&fa?.contactY===ta?.contactY;
+              if(compatible)actionTransitions.push({startFrame:t.startFrame,frames:t.frames,from:{src:from.assetId,crop:from.geometry,digest:from.digest,duration:t.frames/fps,...(fa?{anchor:fa}:{})},to:{src:to.assetId,crop:to.geometry,digest:to.digest,duration:t.frames/fps,...(ta?{anchor:ta}:{})},easing:t.easing,fromAnchorIndex:0,toAnchorIndex:0,actionId:action.id});
             }
           }
         }

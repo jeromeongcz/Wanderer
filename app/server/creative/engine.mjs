@@ -1,3 +1,4 @@
+import {repairCandidates,scopedRepair} from './scoped-repair.mjs';
 import { proposeSafeBackgrounds } from '../../shared/scene-plan-repair.ts';
 import {effectiveGenerationQuality} from '../../shared/image-generation-v2.ts';
 import {synchronizeSpeech} from './speech-sync.mjs';
@@ -63,6 +64,11 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
       job_id TEXT PRIMARY KEY REFERENCES creative_jobs(id), spec TEXT NOT NULL, fingerprint TEXT NOT NULL
     );
     CREATE UNIQUE INDEX IF NOT EXISTS one_creative_job ON creative_jobs(state) WHERE state='running';
+    CREATE TABLE IF NOT EXISTS creative_repair_attempts (
+      project_id TEXT NOT NULL REFERENCES projects(id), version INTEGER NOT NULL,
+      job_id TEXT NOT NULL UNIQUE REFERENCES creative_jobs(id), proposal TEXT,
+      PRIMARY KEY(project_id,version)
+    );
     CREATE TABLE IF NOT EXISTS creative_rejected (job TEXT PRIMARY KEY, result TEXT NOT NULL, created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS creative_notices (
       id TEXT PRIMARY KEY, job_id TEXT NOT NULL REFERENCES creative_jobs(id),
@@ -197,6 +203,27 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     // saveDraft rechecks the reviewed revision after the online backup completes.
     return saveDraft(id,{version:c.version,draft});
   }
+  async function scopedProductionRepair(id,body){
+    const p=projectBy(id),c=read(id);requireVersion(body,c);
+    if(c.approved||!c.draft||!wantsSequences(c.config.details?.fields))throw error(409,'Choose an unapproved sequence draft.');
+    const current=get('SELECT job_id,proposal FROM creative_repair_attempts WHERE project_id=? AND version=?',id,c.version);
+    if(body.operation==='review')return {version:c.version,candidates:repairCandidates(c.draft),
+      route:routeFor(routes(),'shot')??null,attempt:current?{jobId:current.job_id,proposal:parse(current.proposal)?.changes??null}:null};
+    if(body.operation==='apply'){
+      if(body.confirm!==true||!current?.proposal||body.jobId!==current.job_id)throw error(409,'Review the saved proposal before applying.');
+      const candidate=parse(current.proposal);
+      if(!backupRepair)throw error(503,'The plan could not be backed up; no repairs were applied.');
+      await backupRepair();
+      const latestProject=projectBy(id);
+      if(hash([latestProject.premise,latestProject.format,latestProject.kind])!==candidate.context)throw conflict();
+      return saveDraft(id,{version:c.version,draft:candidate.draft});
+    }
+    if(body.operation!=='start'||body.confirm!==true)throw error(400,'Confirm the selected repair scope before using the AI provider.');
+    if(!Array.isArray(body.shotIds))throw error(400,'Select affected shots to repair.');
+    if(current)throw error(409,'This revision already had a repair request. Any remaining changes need explicit individual refinement or a new reviewed revision.');
+    if(hash(body.route??null)!==hash(routeFor(routes(),'shot')??null))throw error(409,'The configured repair provider changed. Review the route again.');
+    return generate(id,{version:c.version},null,body.shotIds);
+  }
   function restore(id,body){
     const p=projectBy(id),c=read(id);requireVersion(body,c);
     if(c.approved)throw error(409,'Unlock the approved plan before restoring an older draft.');
@@ -227,6 +254,10 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     if(c.approved)return c;
     if(!c.draft)throw error(400,'Save a valid draft before approval.');
     const draft=validatePlan(c.draft,c.config,p.kind,false,validation(id,{requireSequences:wantsSequences(c.config.details?.fields),requireMovementCoverage:wantsSequences(c.config.details?.fields)}));
+    const library=all(`SELECT l.*, a.mime,a.bytes FROM library_entries l JOIN assets a ON a.id=l.asset_id WHERE l.approved IS NOT NULL`);
+    const review=inspectProduction({draft,previous:c.previousApproved,config:c.config,kind:p.kind,concept:p.premise,library,existingSceneAssets:c.existingSceneAssets});
+    const blocking=review.issues.find(issue=>issue.severity==='Blocking');
+    if(blocking)throw error(400,blocking.text);
     // Use the same frame planning rules before committing approval as Visuals uses afterwards.
     if(wantsSequences(c.config.details?.fields)) {
       try{
@@ -239,10 +270,6 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
       }
       catch(e){if(e instanceof CreativeError)throw error(400,e.message);throw e;}
     }
-    const library=all(`SELECT l.*, a.mime,a.bytes FROM library_entries l JOIN assets a ON a.id=l.asset_id WHERE l.approved IS NOT NULL`);
-    const review=inspectProduction({draft,previous:c.previousApproved,config:c.config,kind:p.kind,concept:p.premise,library,existingSceneAssets:c.existingSceneAssets});
-    const blocking=review.issues.find(issue=>issue.severity==='Blocking');
-    if(blocking)throw error(400,blocking.text);
     if(factualKinds.has(p.kind)&&body.confirmSources!==true)
       throw error(400,'Confirm that the script and storyboard are supported by the cited research.');
     tx(()=>{
@@ -280,7 +307,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     if(!row||!['failed','cancelled','interrupted','limit'].includes(row.state))throw error(409,'This creative job cannot be retried.');
     return generate(row.project_id,{...parse(row.spec),force:true},row.fingerprint);
   }
-  async function generate(id,body,expectedFingerprint=null){
+  async function generate(id,body,expectedFingerprint=null,repairShotIds=null){
     const p=projectBy(id),c=read(id);requireVersion(body,c);
     if(c.approved)throw error(409,'Unlock the approved plan before making a new draft.');
     if(c.config.mode==='Manual')throw error(409,'Manual mode does not call an AI provider. Edit or import a draft locally.');
@@ -291,7 +318,8 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     const requireSequences=wantsSequences(c.config.details?.fields);
     if(sourcesMode&&c.config.details&&c.config.details.research!=='automatic')throw error(400,'Choose automatic source suggestions in the production brief.');
     if(sourcesMode&&(body.target||body.scene!=null))throw error(400,'Choose one creative operation.');
-    const target=body.target?targetedRefinement(body.target,c.draft??{scenes:[],characters:[],environments:[],props:[]},c.config):null;
+    const repair=repairShotIds!==null?scopedRepair(c.draft,repairShotIds):null;
+    const target=repair??(body.target?targetedRefinement(body.target,c.draft??{scenes:[],characters:[],environments:[],props:[]},c.config):null);
     const scene=sourcesMode||target?null:body.scene??null;
     if(scene!==null&&(!Number.isSafeInteger(scene)||scene<0||!c.draft?.scenes[scene]))throw error(400,'Choose a scene to refine.');
     if(scene!==null)validatePlan(c.draft,c.config,p.kind,false,validation(id));
@@ -309,7 +337,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     const key=hash([continued?'creative-production-v3-batches':'creative-production-v2',id,route,prompt]);
     if(expectedFingerprint&&expectedFingerprint!==key)throw error(409,'The brief, provider route or target changed. Start a new request from Creative Studio.');
     const cached=get('SELECT result FROM creative_cache WHERE key=?',key);
-    if(!sourcesMode&&cached&&body.force!==true){
+    if(!repair&&!sourcesMode&&cached&&body.force!==true){
       const raw=parse(cached.result);
       const draft=target?guardVisual(c.draft,target.apply(raw),true):scene===null?guardVisual(c.draft,validatePlan(raw,c.config,p.kind,true,validation(id,{requireSequences})),true):validateScene(raw,c.draft,scene,c.config,p.kind);
       tx(()=>persist(id,{...c,draft,version:c.version+1}));publish();return {cached:true};
@@ -321,7 +349,8 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
       if(locked)run('DELETE FROM creative_limits WHERE provider=?',route.provider);
       run('INSERT INTO creative_jobs VALUES (?,?,?,?,?,?,?,?,?,?,?)',job,id,process,scene,'running','Checking provider',
         stringify(route),null,now(),now(),null);
-      run('INSERT INTO creative_job_inputs VALUES (?,?,?)',job,stringify({version:c.version,includeExisting:referToExisting,...(target?{target:target.payload}:sourcesMode?{sources:true}:scene!==null?{scene,change}:{})}),key);
+      if(repair)run('INSERT INTO creative_repair_attempts (project_id,version,job_id,proposal) VALUES (?,?,?,NULL)',id,c.version,job);
+      else run('INSERT INTO creative_job_inputs VALUES (?,?,?)',job,stringify({version:c.version,includeExisting:referToExisting,...(target?{target:target.payload}:sourcesMode?{sources:true}:scene!==null?{scene,change}:{})}),key);
     });
     const state={controller,promise:null};
     active.set(job,state);publish();
@@ -360,6 +389,19 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
         if(typeof parsed==='string'&&target){
           if(parsed.length>100_000)throw error(400,'The refinement is too large.');
           try{parsed=parse(parsed);}catch{throw error(400,'The provider did not return a structured refinement.');}
+        }
+        if(repair){
+          const candidate=repair.apply(parsed);
+          const proposed=validatePlan(candidate.draft,c.config,p.kind,false,validation(id,{workInProgress:true}));
+          const latest=read(id),current=projectBy(id);
+          const ctx=project=>hash([project.premise,project.format,project.kind]);
+          if(latest.version!==c.version||latest.approved||ctx(current)!==ctx(p))throw conflict();
+          tx(()=>{
+            run('UPDATE creative_repair_attempts SET proposal=? WHERE job_id=?',stringify({draft:proposed,changes:candidate.changes,context:ctx(p)}),job);
+            run("UPDATE creative_jobs SET state='completed',stage='Repair proposal ready',result_meta=?,updated=? WHERE id=?",stringify(resultMeta),now(),job);
+            notice(job,'Repair proposal ready','Review specific motion changes in Creative Studio before applying them. The saved draft is unchanged.');
+          });
+          return;
         }
         const rawPlan=scene===null&&!target?decodePlan(parsed):null;
         const partial=!!rawPlan&&rawPlan.schemaVersion===undefined;
@@ -402,7 +444,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
       }
     });
   }
-  return {stats,read,catalog,verifyOpenRouterKey,signIn,saveRoutes,saveConfig,saveDraft,productionRepair,generate,approve,unlock,restore,recover,retry,
+  return {stats,read,catalog,verifyOpenRouterKey,signIn,saveRoutes,saveConfig,saveDraft,productionRepair,scopedProductionRepair,generate,approve,unlock,restore,recover,retry,
     clearLimit(provider){if(!providers.includes(provider))throw error(400,'Unknown provider.');run('DELETE FROM creative_limits WHERE provider=?',provider);publish();},
     mark(id){if(id)run('UPDATE creative_notices SET seen=1 WHERE id=?',id);else run('UPDATE creative_notices SET seen=1');},
     cancel(job){const s=active.get(job);if(!s)return false;s.controller.abort();return true;},

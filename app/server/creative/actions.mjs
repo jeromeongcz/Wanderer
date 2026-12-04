@@ -157,7 +157,11 @@ function validateAction(raw,{sequence,cycle,ai,existingIdsByKey,actionsById}){
     const entry=asObject(state,'visual state');
     const at=normalizeSeconds(asNumber(entry.at,'visual state time',0,maximum),'visual state time');
     return {id:entry.id===undefined?randomUUID():asId(entry.id,'visual state'),at,
-      description:asText(entry.description,'visual state description',500,true),prompt:asText(entry.prompt??'','visual state prompt',1200)};
+      description:asText(entry.description,'visual state description',500,true),prompt:asText(entry.prompt??'','visual state prompt',1200),
+      ...(entry.anchor==null?{}:{anchor:{x:asNumber(asObject(entry.anchor,'visual state anchor').x,'anchor x',0,1),
+        y:asNumber(entry.anchor.y,'anchor y',0,1),
+        ...(entry.anchor.contactX==null?{}:{contactX:asNumber(entry.anchor.contactX,'source contact x',0,1)}),
+        ...(entry.anchor.contactY==null?{}:{contactY:asNumber(entry.anchor.contactY,'source contact y',0,1)})}})};
   });
   if(new Set(visualStates.map(x=>x.id)).size!==visualStates.length||visualStates.some((x,i)=>i>0&&x.at<=visualStates[i-1].at))fail('Visual states need unique IDs and increasing times.');
   if(method==='frames'&&v.visualStates!==undefined&&visualStates.length<2)fail('Frame-based actions need at least two visual states.');

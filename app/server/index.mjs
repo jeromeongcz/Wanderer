@@ -448,6 +448,11 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       return seqAction[2]==='prepare'?reply(res,202,sequences.prepare(seqAction[1],body)):reply(res,200,sequences.approveFrames(seqAction[1],body));
     }
 
+    const scopedRepairRoute=idRoute('projects','/creative/scoped-production-repair').exec(p);
+    if(method==='POST'&&scopedRepairRoute){
+      const body=await jsonBody(req,16_000);
+      return reply(res,body.operation==='start'?202:200,await creative.scopedProductionRepair(scopedRepairRoute[1],body));
+    }
     const planning=idRoute('projects','/creative/(config|draft|generate|approve|unlock|restore|production-repair)').exec(p);
     if(method==='POST'&&planning){
       const [,id,op]=planning;const b=await jsonBody(req,op==='draft'?650_000:40_000);

@@ -28,9 +28,39 @@ Old drafts stay readable. Manual requirement edits do not request AI.
 Legacy pose and expression notes no longer claim a known missing model simply
 because a special asset type exists; generation still checks the real local recipe.
 
-Remaining work: fuller
-local hardware-backed capability and readiness classifications; plan-level
-bounded AI repair; explicit consent for creative changes and selective
-invalidation; fresh live-provider and local image verification; real shot
-artwork, preview/scrub comparison and native MP4 acceptance. The stair descent
+Scoped creative repairs are now one explicitly confirmed provider request per
+saved plan revision, recorded before submission and added to the existing Jobs
+queue. Review never calls the provider. The provider cannot replace unselected
+shots, rewrite authored action timing, silently downgrade to a static still, or
+apply its own proposal. Applying an accepted result requires the same plan
+revision and a consistent backup. Failed, interrupted or incomplete requests
+never automatically retry, and repair jobs cannot be retried from the general
+Jobs queue. Remaining requirements stay open in Review & Approval.
+
+Remaining work: richer capability discovery in planning; live-provider and
+local pose-art verification; real stair artwork, preview/scrub comparison and
+native MP4 acceptance. The stair descent
 remains unresolved. No live draft or approvals were altered.
+
+
+## Technical stair acceptance fixture
+
+`tests/browser-action-render.mjs` imports a locally authored 3-pose character
+fixture and a staircase plate into an isolated 9:16 project. The test checks
+the image sequence in Wanderer’s browser at 0, 0.5, 1, 1.5, 2 and 2.5 seconds,
+then compares the same foot-contact marker in the actual native 720×1280
+HyperFrames H.264 output (90 frames, 30 fps). Placement tolerance is 2% of
+frame dimensions. The renderer stages action-only frames as well as base
+frames and transitions, so native export no longer drops the action artwork.
+Pose anchors optionally use the source contact pixel and the destination tread
+position without changing the approved artwork’s generation fingerprint.
+
+Read-only replay of the current project’s revision 2 found nine background
+proposals. One proposed staircase frame action preserved the authored braced,
+passing and settled visual states and the three-second shot. It passed
+planning coverage in memory; eight other sequence blockers remain after this
+hypothetical change. The live draft is unchanged. The technical fixture is
+not Mara’s final shot. ComfyUI was reachable on the Mac, but reported no
+ControlNet models or OpenPose preprocessor. There are no saved Mara references
+or prepared staircase frames in that project. Cinematic visual acceptance and
+live image-generation consistency remain unverified.
