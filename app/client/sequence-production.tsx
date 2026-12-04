@@ -426,15 +426,6 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
           </div>
         </div>
         <div className="sequence-scope-actions">
-          <button type="button" className="primary" aria-describedby="sequence-generation-help" disabled={busy||!missing||overBudget||!!refNeeds.length} onClick={()=>{
-            const models=Object.fromEntries(rows.flatMap(a=>frameModels[a.fingerprint]?[[a.fingerprint,frameModels[a.fingerprint]]]:[]));
-            const run=()=>void act('Checking references and starting artwork','/production-assets',{...scope,...(model?{model}:{}),...(Object.keys(models).length?{models}:{}),confirm:true});
-            setAsking({title:'Generate artwork for '+scopeTitle+'?',confirm:'Confirm generation',run,
-              lines:[`${missing} missing artwork ${missing===1?'image':'images'}. Existing drafts and approved artwork are kept.`,
-                `${reused} reused assets; ${satisfied} states already have artwork.`,
-                artEstimate(missing),`Image model: ${model?modelLabel(model):'automatic by picture type'}; frame overrides are applied where set.`,
-                localImageUsage,localImageWork]});
-          }}>Generate {scopeKind==='project'?'all scenes':scopeKind+' artwork'}</button>
           {!!refNeeds.length&&<button type="button" className="primary" aria-describedby="sequence-generation-help" disabled={busy} onClick={()=>{
             if(refNeeds.every(r=>r.id)){setReferenceFocus(refNeeds.flatMap(r=>r.id?[r.id]:[]));setTab('References');setError('');setStatus('');}
             else void act('Finding required references','/production-assets',{...scope,reviewFirst:true});
@@ -442,6 +433,15 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
           <button type="button" disabled={busy} onClick={generateMissingReferences}>
             Generate missing references{missingReferences.length?' ('+missingReferences.length+')':''}
           </button>
+          <button type="button" className="primary" aria-describedby="sequence-generation-help" disabled={busy||!missing||overBudget||!!refNeeds.length} onClick={()=>{
+            const models=Object.fromEntries(rows.flatMap(a=>frameModels[a.fingerprint]?[[a.fingerprint,frameModels[a.fingerprint]]]:[]));
+            const run=()=>void act('Checking references and starting artwork','/production-assets',{...scope,...(model?{model}:{}),...(Object.keys(models).length?{models}:{}),confirm:true});
+            setAsking({title:'Generate missing artwork for '+scopeTitle+'?',confirm:'Confirm generation',run,
+              lines:[`${missing} missing artwork ${missing===1?'image':'images'}. Existing drafts and approved artwork are kept.`,
+                `${reused} reused assets; ${satisfied} states already have artwork.`,
+                artEstimate(missing),`Image model: ${model?modelLabel(model):'automatic by picture type'}; frame overrides are applied where set.`,
+                localImageUsage,localImageWork]});
+          }}>Generate missing artwork</button>
           {!missing&&!!(unprepared||prepared)&&<button type="button" onClick={()=>setTab(unprepared?'Prepare Assets':'Review Artwork')}>{unprepared?'Prepare existing artwork':'Review existing artwork'}</button>}
         </div>
       </section>}

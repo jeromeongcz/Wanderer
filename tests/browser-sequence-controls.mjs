@@ -101,7 +101,10 @@ for(const viewport of [{width:1280,height:900},{width:390,height:844}]){
       await page.goto(f.url()+'/#project='+setup.id,{waitUntil:'domcontentloaded'});
       const panel=page.getByRole('region',{name:'Automatic sequence production'});
       const card=panel.getByRole('region',{name:'Generate artwork for selection'});
-      const generateAll=card.getByRole('button',{name:'Generate all scenes',exact:true});
+      const generateAll=card.getByRole('button',{name:'Generate missing artwork',exact:true});
+      const references=card.getByRole('button',{name:/^Generate missing references/});
+      const [refBox,artBox]=await Promise.all([references.boundingBox(),generateAll.boundingBox()]);
+      assert.ok(refBox&&artBox&&refBox.y+refBox.height<=artBox.y);
       await generateAll.click();
       const allDialog=await generationDialog(page);
       await allDialog.getByText(/2 missing artwork images/).waitFor();
@@ -110,16 +113,16 @@ for(const viewport of [{width:1280,height:900},{width:390,height:844}]){
       assert.equal(mock.state.submissions,0);
       assert.equal(await page.getByLabel('Scene strip').count(),0);
       await panel.getByLabel('Scene',{exact:true}).selectOption(setup.sceneId);
-      await card.getByRole('button',{name:'Generate scene artwork',exact:true}).waitFor();
+      await card.getByText('SCENE SELECTION',{exact:true}).waitFor();
       await panel.getByLabel('Shot',{exact:true}).selectOption(setup.shot.id);
       await card.getByRole('heading',{name:setup.shot.title,exact:true}).waitFor();
       await panel.getByLabel('Sequence',{exact:true}).selectOption(setup.camera);
-      assert.equal(await card.getByRole('button',{name:'Generate sequence artwork',exact:true}).isEnabled(),false);
+      assert.equal(await card.getByRole('button',{name:'Generate missing artwork',exact:true}).isEnabled(),false);
       await card.getByText(/No images are required/).waitFor();
       await panel.getByLabel('Sequence',{exact:true}).selectOption('');
       const endpoint='/api'+setup.scope+'/production-assets';
       const shotResponse=page.waitForResponse(r=>r.url().endsWith(endpoint)&&r.request().method()==='POST');
-      await card.getByRole('button',{name:'Generate shot artwork',exact:true}).click();
+      await card.getByRole('button',{name:'Generate missing artwork',exact:true}).click();
       const shotDialog=await generationDialog(page);
       await shotDialog.getByText(/1 missing artwork image/).waitFor();
       assert.equal(mock.state.submissions,0);
@@ -144,7 +147,7 @@ for(const viewport of [{width:1280,height:900},{width:390,height:844}]){
       assert.ok(other.length>0&&other.every(a=>!a.candidates.length));
       await panel.getByLabel('Shot',{exact:true}).selectOption('');
       const sceneResponse=page.waitForResponse(r=>r.url().endsWith(endpoint)&&r.request().method()==='POST');
-      await card.getByRole('button',{name:'Generate scene artwork',exact:true}).click();
+      await card.getByRole('button',{name:'Generate missing artwork',exact:true}).click();
       await (await generationDialog(page)).getByRole('button',{name:'Confirm generation'}).click();
       const sceneRun=await sceneResponse;
       assert.equal(sceneRun.status(),202,await sceneRun.text());
@@ -182,7 +185,7 @@ test('required references send the user directly to review without losing shot s
     const counts=panel.getByRole('group',{name:'Artwork and reference progress'});
     await counts.getByText('1 missing artwork image',{exact:true}).waitFor();
     await counts.getByText('1 missing reference',{exact:true}).waitFor();
-    const blockedGenerate=panel.getByRole('button',{name:'Generate shot artwork',exact:true});
+    const blockedGenerate=panel.getByRole('button',{name:'Generate missing artwork',exact:true});
     await blockedGenerate.waitFor();
     assert.equal(await blockedGenerate.isDisabled(),true);
     assert.equal(await blockedGenerate.getAttribute('aria-describedby'),'sequence-generation-help');
@@ -389,7 +392,7 @@ test('budget blocker is visible before generation or reference preparation',asyn
     await page.goto(f.url()+'/#project='+setup.id,{waitUntil:'domcontentloaded'});
     const panel=page.getByRole('region',{name:'Automatic sequence production'});
     await panel.getByText(/selection exceeds the saved image budget/).waitFor();
-    const generate=panel.getByRole('button',{name:'Generate all scenes',exact:true});
+    const generate=panel.getByRole('button',{name:'Generate missing artwork',exact:true});
     await generate.waitFor();
     assert.equal(await generate.isDisabled(),true);
     assert.equal(await panel.getByRole('button',{name:'Review required references',exact:true}).isEnabled(),true);
