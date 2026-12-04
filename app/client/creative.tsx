@@ -35,9 +35,9 @@ function starter(p:Project,c:CreativeConfig):Draft{
       shot:'',art:'',motion:'',transition:'Cut',audio:'',sourceIds:[],production:newScene(c.duration)}]};
 }
 
-export function CreativePlanner({project,document,routes,limits,active,online,dirtyNotes,refresh,openAI,titleField,notes,setFormat,setKind,onContinue,onApproved,work,newVideo,library=[],requirements=[],images=[]}:{
+export function CreativePlanner({project,document,routes,limits,active,jobs=[],online,dirtyNotes,refresh,openAI,titleField,notes,setFormat,setKind,onContinue,onApproved,work,newVideo,library=[],requirements=[],images=[]}:{
   newVideo?:{config:[CreativeConfig,Dispatch<SetStateAction<CreativeConfig>>];generate:(config:CreativeConfig)=>void;save:()=>void};
-  project:Project;document:Creative|undefined;routes:Routes;limits:Provider[];active:Job|undefined;
+  project:Project;document:Creative|undefined;routes:Routes;limits:Provider[];active:Job|undefined;jobs?:readonly Job[];
   online:boolean;dirtyNotes:boolean;refresh:()=>void;openAI:()=>void;titleField?:ReactNode;notes?:ReactNode;setFormat?:(format:Project['format'])=>void;setKind?:(kind:Project['kind'])=>void;onContinue?:()=>void;onApproved?:()=>void;work?:Work;library?:LibraryEntry[];requirements?:ImageGenRequirement[];images?:ImageGenResult[];
 }){
   const persisted=document??empty;
@@ -59,6 +59,7 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
   const [backgroundProposal,setBackgroundProposal]=useState<{version:number;proposal:string;changes:{shotId:string;title:string;description:string;seconds:number}[]}|null>(null);
   const [aiRepair,setAiRepair]=useState<{version:number;route:Routes['default'];candidates:{id:string;scene:string;title:string;sequences:{id:string;name:string;method:string}[]}[];
     attempt:{jobId:string;proposal:{sequenceId:string;title:string;from:string;to:string;before:string;after:string;actions:{title:string;type:string;states:{at:number;description:string}[]}[]}[]|null}|null}|null>(null);
+  const repairJob=aiRepair?.attempt?jobs.find(job=>job.id===aiRepair.attempt?.jobId):undefined;
   const [repairShots,setRepairShots]=useState<string[]>([]);
   const [localProduction,setLocalProduction]=useState<{label:string;state:'supported'|'unsupported'|'unverified';reason:string}[]|null>(null);
   const [seenVersion,setSeenVersion]=useState(persisted.version);
@@ -377,21 +378,21 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
             <button type="button" disabled={disabled||stale||draftDirty||configDirty} onClick={()=>void inspectAiRepair()}>Review AI repair scope</button>
             {aiRepair&&aiRepair.version===seenVersion&&!draftDirty&&!configDirty&&<>
               {!aiRepair.candidates.length&&<p>No unsupported structured sequences can be repaired automatically. Review the blocking requirements in Scene Planning.</p>}
-              {!aiRepair.attempt&&!!aiRepair.candidates.length&&<>
-                <p>One provider request previews changes for the selected shots. It does not apply them or generate images.</p>
-                {aiRepair.candidates.map(s=><label key={s.id} className="checkline"><input type="checkbox" checked={repairShots.includes(s.id)} onChange={e=>setRepairShots(ids=>e.target.checked?[...ids,s.id]:ids.filter(id=>id!==s.id))}/>
+              {!aiRepair.attempt?.proposal&&!!aiRepair.candidates.length&&<>
+                {!aiRepair.attempt&&<p>One provider request previews changes for the selected shots. It does not apply them or generate images.</p>}
+                {aiRepair.candidates.map(s=><label key={s.id} className="checkline"><input type="checkbox" disabled={disabled||stale||!!aiRepair.attempt} checked={repairShots.includes(s.id)} onChange={e=>setRepairShots(ids=>e.target.checked?[...ids,s.id]:ids.filter(id=>id!==s.id))}/>
                   {s.scene} · {s.title}: {s.sequences.map(x=>x.name).join(', ')}</label>)}
                 {aiRepair.route&&<small>Configured route: {showRoute(aiRepair.route)}</small>}
-                <button type="button" disabled={disabled||stale||!repairShots.length||repairShots.length>9||!aiRepair.route||config.mode==='Manual'}
+                <button type="button" disabled={disabled||stale||!!aiRepair.attempt||!repairShots.length||repairShots.length>9||!aiRepair.route||config.mode==='Manual'}
                   onClick={()=>{const route=aiRepair.route;confirmAi(route,'Request one repair proposal?',aiRepair.candidates.filter(s=>repairShots.includes(s.id)).map(s=>s.title+': '+s.sequences.map(x=>x.name).join(', ')),
                     'Request proposal',()=>void startAiRepair(route));}}>Request one repair proposal</button>
               </>}
-              {aiRepair.attempt&&!aiRepair.attempt.proposal&&<>
-                <p>No proposal is available yet. Check Jobs for progress or failure. This revision cannot send another AI repair request, but you can still edit these shots in Scene &amp; Shot Planning.</p>
-                {!!aiRepair.candidates.length&&<ul aria-label="Shots still eligible for manual repair">
-                  {aiRepair.candidates.map(s=><li key={s.id}>{s.scene} · {s.title}: {s.sequences.map(x=>x.name).join(', ')}</li>)}
-                </ul>}
-              </>}
+              {aiRepair.attempt&&!aiRepair.attempt.proposal&&<div role="status">
+                <p>{repairJob?.state==='limit'?<>{repairJob.route?.provider??'The provider'} reached its usage limit. No proposal was saved.</>
+                  :repairJob&&['failed','cancelled','interrupted'].includes(repairJob.state)?<>No proposal was saved. {repairJob.detail??repairJob.stage}</>
+                  :<>No proposal is available yet. Check Jobs for progress and reopen this review.</>}</p>
+                <p>This revision cannot send another AI repair request. You can still edit the listed shots in Scene &amp; Shot Planning.</p>
+              </div>}
               {!!aiRepair.attempt?.proposal?.length&&<>
                 <p>Review the proposed changes before applying. Preview and artwork have not been visually verified.</p>
                 <ul>{aiRepair.attempt.proposal.map(c=><li key={c.sequenceId}><strong>{c.title}</strong> · {c.from} → {c.to}
