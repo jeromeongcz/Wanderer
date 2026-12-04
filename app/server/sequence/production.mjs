@@ -432,7 +432,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
         signal.throwIfAborted();
         assetId=randomUUID();
         await writeFile(join(media,assetId),bytes,{mode:0o600,flag:'wx'});
-        try{run('INSERT INTO assets VALUES (?,?,?,?,?,?)',assetId,candidate.sceneId,'Segmented frame.png','image/png',bytes.length,Date.now());}
+        try{run('INSERT INTO assets (id,scene_id,name,mime,bytes,created) VALUES (?,?,?,?,?,?)',assetId,candidate.sceneId,'Segmented frame.png','image/png',bytes.length,Date.now());}
         catch(e){await rm(join(media,assetId),{force:true});throw e;}
       }else{
         if(candidate.alpha)throw e;
@@ -626,7 +626,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
             const sceneId=get('SELECT scene_id FROM creative_scene_keys WHERE project_id=? AND plan_id=? AND present=1',id,shot.sceneId)?.scene_id;
             try{
               tx(()=>{
-                if(result.bytes)run('INSERT INTO assets VALUES (?,?,?,?,?,?)',assetId,sceneId,seq.name+'.wav','audio/wav',result.bytes.length,Date.now());
+                if(result.bytes)run('INSERT INTO assets (id,scene_id,name,mime,bytes,created) VALUES (?,?,?,?,?,?)',assetId,sceneId,seq.name+'.wav','audio/wav',result.bytes.length,Date.now());
                 storeAudio(id,seq.id,key,assetId,result.duration,JSON.stringify({
                   source:source?'imported recording':result.engine??'local synthesis',transcript:transcript?.trim()??null,phones:result.phones??[],visemes:result.visemes??[],captions:result.captions??[],
                 }));

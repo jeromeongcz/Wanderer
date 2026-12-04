@@ -196,7 +196,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       }
       tx(() => {
         const now = Date.now();
-        run('INSERT INTO assets VALUES (?,?,?,?,?,?)',asset,scene.id,name,mime,size,now);
+        run('INSERT INTO assets (id,scene_id,name,mime,bytes,created) VALUES (?,?,?,?,?,?)',asset,scene.id,name,mime,size,now);
         if(frame)run("INSERT INTO imagegen_results (id,job_id,scene_id,project_id,state,meta,created,requirement_id) VALUES (?,?,?,?,'candidate',?,?,NULL)",
           asset,job,scene.id,scene.project_id,JSON.stringify({model:'local-import',sequenceKey:frame,seconds:0,alpha:image.alpha,
             width:image.width,height:image.height,name,flags:[],rights:'Imported local production artwork. Review its license before publishing.'}),now);
@@ -264,6 +264,77 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     const url=new URL(req.url,'http://127.0.0.1');
     const p=url.pathname;
     const method=req.method;
+    let deleteProject=idRoute('projects').exec(p);
+    if(method==='DELETE'&&deleteProject){
+      const id=deleteProject[1],project=expect(get('SELECT id FROM projects WHERE id=?',id),'Project');
+      if(get('SELECT id FROM episodes WHERE project_id=?',id))throw new Fault(409,'Remove this episode from its Series before deleting the project.');
+      const tables=all("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").map(row=>row.name);
+      const activeProjectJob=tables.some(table=>{
+        const columns=all('PRAGMA table_info("'+table.replaceAll('"','""')+'")').map(column=>column.name);
+        if(!columns.includes('project_id')||!columns.includes('state'))return false;
+        return !!get(`SELECT 1 FROM "${table.replaceAll('\"','\"\"')}" WHERE project_id=? AND state IN ('running','queued','paused') LIMIT 1`,id);
+      });
+      if(activeProjectJob||get("SELECT id FROM jobs WHERE state='running' AND scene_id IN (SELECT id FROM scenes WHERE project_id=?) LIMIT 1",id))throw new Fault(409,'Wait for active project jobs to finish before deleting this project.');
+      const references=new Map(tables.map(table=>[table,all('PRAGMA foreign_key_list("'+table.replaceAll('"','""')+'")')]));
+      tx(()=>{
+        store.exec('PRAGMA defer_foreign_keys=ON');
+        run('UPDATE assets SET scene_id=NULL,project_id=NULL WHERE scene_id IN (SELECT id FROM scenes WHERE project_id=?)',id);
+        const removed=new Map();
+        const processed=new Map();
+        const pending=[{table:'projects',values:[id]}];
+        while(pending.length){
+          const parent=pending.shift();
+          const seen=processed.get(parent.table)??new Set();
+          const freshParent=parent.values.filter(value=>!seen.has(value));
+          for(const value of freshParent)seen.add(value);processed.set(parent.table,seen);
+          parent.values=freshParent;
+          for(const child of tables){
+            if(child==='assets')continue;
+            for(const fk of references.get(child)??[]){
+              if(fk.table!==parent.table||!parent.values.length)continue;
+              const placeholders=parent.values.map(()=>'?').join(',');
+              const childKey=all('PRAGMA table_info("'+child+'")').find(column=>column.pk)?.name||'rowid';
+              const rows=all('SELECT rowid,"'+childKey+'" AS value FROM "'+child+'" WHERE "'+fk.from+'" IN ('+placeholders+')',...parent.values);
+              if(!rows.length)continue;
+              const rowids=removed.get(child)??new Set();
+              for(const row of rows)rowids.add(row.rowid);
+              removed.set(child,rowids);
+              const values=rows.map(row=>row.value).filter(value=>value!=null);
+              if(values.length)pending.push({table:child,values});
+            }
+          }
+        }
+        for(const [table,rowids] of [...removed].reverse()){
+          if(table==='assets'||!rowids.size)continue;
+          const ids=[...rowids];run('DELETE FROM "'+table+'" WHERE rowid IN ('+ids.map(()=>'?').join(',')+')',...ids);
+        }
+        run('DELETE FROM projects WHERE id=?',project.id);
+      });
+      publish();return reply(res,200,{id});
+    }
+    let deleteAsset=idRoute('assets').exec(p);
+    if(method==='DELETE'&&deleteAsset){
+      const id=deleteAsset[1];expect(get('SELECT id FROM assets WHERE id=?',id),'Asset');
+      const tables=all("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").map(row=>row.name);
+      const references=new Map(tables.map(table=>[table,all('PRAGMA foreign_key_list("'+table.replaceAll('"','""')+'")')]));
+      tx(()=>{
+        run('UPDATE scenes SET asset_id=NULL WHERE asset_id=?',id);
+        const removed=new Map(),processed=new Map(),pending=[{table:'assets',values:[id]}];
+        while(pending.length){
+          const parent=pending.shift(),seen=processed.get(parent.table)??new Set(),values=parent.values.filter(value=>!seen.has(value));
+          for(const value of values)seen.add(value);processed.set(parent.table,seen);
+          for(const child of tables){if(child==='assets')continue;for(const fk of references.get(child)??[]){if(fk.table!==parent.table||!values.length)continue;
+            const childKey=all('PRAGMA table_info("'+child+'")').find(column=>column.pk)?.name||'rowid';
+            const rows=all('SELECT rowid,"'+childKey+'" AS value FROM "'+child+'" WHERE "'+fk.from+'" IN ('+values.map(()=>'?').join(',')+')',...values);
+            if(!rows.length)continue;const ids=removed.get(child)??new Set();for(const row of rows)ids.add(row.rowid);removed.set(child,ids);
+            const next=rows.map(row=>row.value).filter(value=>value!=null);if(next.length)pending.push({table:child,values:next});
+          }}
+        }
+        for(const [table,ids] of removed){const values=[...ids];if(values.length)run('DELETE FROM "'+table+'" WHERE rowid IN ('+values.map(()=>'?').join(',')+')',...values);}
+        run('DELETE FROM assets WHERE id=?',id);
+      });
+      await rm(join(media,id),{force:true});publish();return reply(res,200,{id});
+    }
     if (method==='GET'&&p==='/api/state') return reply(res,200,bootstrap());
     if (method==='GET'&&p==='/api/events') {
       res.writeHead(200,{'content-type':'text/event-stream','cache-control':'no-cache','connection':'keep-alive'});

@@ -89,6 +89,13 @@ main{grid-column:2;padding:22px clamp(14px,2.6vw,32px) 38px;min-width:0;width:10
 .project-tile-footer{display:grid;gap:3px;margin-top:7px;color:var(--muted)}
 .project-tile-footer small{font-size:11px}
 .project-tile-open{display:grid;place-items:center;padding:0 17px;color:var(--accent)}
+.project-tile-delete{position:absolute;top:10px;right:10px;z-index:1;width:34px;min-height:34px;padding:6px;border-color:color-mix(in srgb,var(--border) 72%,transparent);background:color-mix(in srgb,var(--surface) 88%,transparent);color:var(--muted)}
+.project-tile-open{border:0;border-radius:0;background:transparent}
+.asset-card{position:relative;grid-template-columns:1fr auto;align-items:center;padding:0;overflow:hidden}
+.asset-open{display:grid;justify-items:start;align-content:start;gap:7px;width:100%;height:100%;padding:14px;border:0;background:transparent;text-align:left}
+.asset-open:disabled{opacity:1;cursor:default}
+.asset-delete{margin:8px;color:var(--muted)}
+
 .projects-empty{display:grid;justify-items:center;gap:10px;padding:clamp(32px,8vw,76px) 20px;text-align:center;border:1px dashed var(--border);border-radius:18px;background:color-mix(in srgb,var(--surface) 65%,transparent)}
 .projects-empty>span{display:grid;place-items:center;width:54px;height:54px;border-radius:16px;background:color-mix(in srgb,var(--accent) 16%,var(--surface));color:var(--accent)}
 .projects-empty h2,.projects-empty p{margin:0}

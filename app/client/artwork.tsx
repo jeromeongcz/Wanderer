@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, Image, LibraryBig, Plus, Sparkles } from 'lucide-react';
+import { Check, Image, LibraryBig, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { request } from './api.ts';
 import { Progress } from './progress.tsx';
 import { LocalImagePanel } from './imagegen.tsx';
@@ -92,7 +92,7 @@ export function Artwork({scene,asset,library,layers,job,refresh,format,imagegen,
   </section>;
 }
 
-export function ArtworkLibrary({entries,refresh}:{entries:LibraryEntry[];refresh:()=>void}){
+export function ArtworkLibrary({entries,refresh,onDelete}:{entries:LibraryEntry[];refresh:()=>void;onDelete?:(entry:LibraryEntry)=>void}){
   const [q,setQ]=useState(''),[filter,setFilter]=useState(''),[busy,setBusy]=useState(''),[error,setError]=useState('');
   const shown=entries.filter(e=>(!filter||filter===e.role)&&[e.title,...e.tags].join(' ').toLowerCase().includes(q.trim().toLowerCase()));
   return <section className="panel artwork-panel" aria-label="Shared asset library">
@@ -107,6 +107,7 @@ export function ArtworkLibrary({entries,refresh}:{entries:LibraryEntry[];refresh
       <strong>{e.title}</strong><small>{e.role}{e.parent_id?' · New version':''}</small>
       <small>{e.license}</small>{e.tags.length>0&&<small>{e.tags.join(' · ')}</small>}
       <div className="inline"><a href={imgUrl(e.asset_id)} download={e.title+(e.mime==='image/png'?'.png':'')}>Download original</a>
+      {onDelete&&<button className="icon" aria-label={'Delete '+e.title} title="Delete asset" onClick={()=>onDelete(e)}><Trash2 size={16}/></button>}
       {e.approved?<span className="tag completed"><Check size={13}/> Approved</span>:<button className="subtle" disabled={!!busy} onClick={async()=>{
         setBusy(e.id);setError('');try{await request('/library/'+e.id+'/approve',{});refresh();}
         catch(x){setError(x instanceof Error?x.message:'Could not approve asset.');}finally{setBusy('');}

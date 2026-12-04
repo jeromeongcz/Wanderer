@@ -113,7 +113,7 @@ export function createArtwork({store,media,publish}){
         controller.signal.throwIfAborted();
         tx(()=>{
           const n=Date.now();
-          run('INSERT INTO assets VALUES (?,?,?,?,?,?)',key,s.id,result.name,result.mime,result.size,n);
+          run('INSERT INTO assets (id,scene_id,name,mime,bytes,created) VALUES (?,?,?,?,?,?)',key,s.id,result.name,result.mime,result.size,n);
           run('UPDATE scenes SET asset_id=? WHERE id=?',key,s.id);
           run('UPDATE projects SET updated=? WHERE id=?',n,s.project_id);
           if(result.cacheKey)run('INSERT OR REPLACE INTO artwork_renders VALUES (?,?,?)',s.id,result.cacheKey,key);

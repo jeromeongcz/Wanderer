@@ -362,7 +362,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     try{
       tx(()=>{
         const now=Date.now();
-        run('INSERT INTO assets VALUES (?,?,?,?,?,?)',key,scene.id,`${item.name??label} ${info.width}×${info.height} seed ${seed}.png`,'image/png',bytes.length,now);
+        run('INSERT INTO assets (id,scene_id,name,mime,bytes,created) VALUES (?,?,?,?,?,?)',key,scene.id,`${item.name??label} ${info.width}×${info.height} seed ${seed}.png`,'image/png',bytes.length,now);
         run("INSERT INTO imagegen_results (id,job_id,scene_id,project_id,state,meta,created,requirement_id) VALUES (?,?,?,?,'candidate',?,?,?)",
           key,job,scene.id,scene.project_id,JSON.stringify(meta),now,item.requirementId);
         run('UPDATE projects SET updated=? WHERE id=?',now,scene.project_id);
@@ -838,7 +838,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         await rename(staged,file);
         tx(()=>{
           const now=Date.now(),asset=get('SELECT name FROM assets WHERE id=?',r.id);
-          run('INSERT INTO assets VALUES (?,?,?,?,?,?)',key,r.scene_id,(asset?.name??'image').replace(/\.png$/,'')+(refine?' refined cutout.png':' no background.png'),'image/png',result.png.length,now);
+          run('INSERT INTO assets (id,scene_id,name,mime,bytes,created) VALUES (?,?,?,?,?,?)',key,r.scene_id,(asset?.name??'image').replace(/\.png$/,'')+(refine?' refined cutout.png':' no background.png'),'image/png',result.png.length,now);
           run("INSERT INTO imagegen_results (id,job_id,scene_id,project_id,state,meta,created,requirement_id) VALUES (?,?,?,?,'candidate',?,?,?)",
             key,sequenceJob??r.job_id,r.scene_id,r.project_id,JSON.stringify(next),now,selected.requirement_id??r.requirement_id??null);
         });
@@ -872,7 +872,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       await rename(part,path);
       tx(()=>{
         const now=Date.now(),asset=get('SELECT name FROM assets WHERE id=?',id);
-        run('INSERT INTO assets VALUES (?,?,?,?,?,?)',key,source.scene_id,(asset?.name??'Artwork').replace(/\.png$/i,'')+' edited cutout.png','image/png',edited.length,now);
+        run('INSERT INTO assets (id,scene_id,name,mime,bytes,created) VALUES (?,?,?,?,?,?)',key,source.scene_id,(asset?.name??'Artwork').replace(/\.png$/i,'')+' edited cutout.png','image/png',edited.length,now);
         run("INSERT INTO imagegen_results (id,job_id,scene_id,project_id,state,meta,created,requirement_id) VALUES (?,?,?,?,'candidate',?,?,?)",
           key,source.job_id,source.scene_id,source.project_id,JSON.stringify(next),now,source.requirement_id);
         if(prepared)run('INSERT INTO sequence_frame_versions VALUES (?,?,?,?,?,?,?)',source.project_id,meta.sequenceKey,key,key,
