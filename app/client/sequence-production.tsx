@@ -486,7 +486,14 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
         {selectedAction&&<div className="soft-details" role="region" aria-label="Selected action production">
           <strong>{selectedAction.name}</strong> · {selectedAction.productionMethod}
           <p className="muted">Planned {selectedAction.visualStates?.length??selectedActionStatus?.artworks??0} · Generated {new Set(sheet.assets.flatMap(row=>row.candidates.length?row.uses.filter(use=>use.actionId===selectedAction.id).map(use=>use.actionFrame):[])).size} · Approved {new Set(sheet.assets.flatMap(row=>row.binding?row.uses.filter(use=>use.actionId===selectedAction.id).map(use=>use.actionFrame):[])).size}</p>
-          {selectedAction.visualStates?.map((state,index)=><p key={state.id} className="muted">State {index+1} · {state.at}s · {state.description}</p>)}
+          {selectedAction.visualStates?.map((state,index)=>{
+            const artwork=sheet.assets.find(row=>row.uses.some(use=>use.actionId===selectedAction.id&&use.actionFrame===index));
+            const status=artwork?.binding?'Approved':artwork?.candidates.length?'Generated · pending approval':'Planned';
+            return <div key={state.id} className="soft-details">
+              <strong>State {index+1} · {state.at}s</strong><p>{state.description}</p>
+              <small>{status}</small>{state.prompt&&<p className="muted">Image prompt · {state.prompt}</p>}
+            </div>;
+          })}
           {selectedActionStatus?.reason&&<p className="warn-text" role="status">{selectedActionStatus.reason}</p>}
         </div>}
         {sheet.preparationResults&&<p className="muted" role="status">
