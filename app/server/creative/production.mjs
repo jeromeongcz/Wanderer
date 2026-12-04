@@ -64,7 +64,7 @@ function motion(x,seconds,subjects){
     intensity:num(v.intensity,0,100,'intensity'),speed:num(v.speed,.1,8,'speed'),loop:bool(v.loop,'loop'),fields:asFields(v.fields,motionFields,'motion')};
 }
 export function validateShot(raw,cast,props,options={}){
-  const v=obj(options.ai?repairShot(raw,{cast,props,environment:options.environment,complete:options.complete}):raw,'shot'), seconds=num(v.seconds,1,600,'shot duration');
+  const v=obj(options.ai?repairShot(raw,{cast,props,environment:options.environment,complete:options.complete,subjectAliases:options.subjectAliases}):raw,'shot'), seconds=num(v.seconds,1,600,'shot duration');
   if(!Number.isInteger(seconds))bad('Shot duration must be a whole number of seconds.');
   const characterIds=ids(v.characterIds??[],'shot character',cast),objectIds=ids(v.objectIds??[],'shot prop',props);
   const sequences=validateSequences(v.sequences,{seconds,characters:characterIds,objects:objectIds,...options});
@@ -86,6 +86,17 @@ export function validateProduction(raw,plan,{namespace='legacy',sceneLinks=[],ba
   const characters=upgrade(plan.characters,raw.characters,'character'),environments=upgrade(plan.environments,raw.environments,'environment');
   const props=list(raw.props??[],24,'props',x=>({...identity(x,'object',ai),name:text(x.name,70,'prop name',true),description:text(x.description,600,'prop appearance')}));
   distinct([...characters.map(x=>x.identity.id),...environments.map(x=>x.identity.id),...props.map(x=>x.id)],'identity');
+  const aliases=members=>{
+    const candidates=new Map();
+    for(const member of members){
+      const id=member.identity?.id??member.id;
+      for(const alias of [id,member.name,id.replace(/^(?:char(?:acter)?|prop|obj(?:ect)?|env(?:ironment)?)[_-]/i,'')]){
+        const key=alias.trim().toLowerCase(),ids=candidates.get(key)??new Set();ids.add(id);candidates.set(key,ids);
+      }
+    }
+    return Object.fromEntries([...candidates].filter(([,ids])=>ids.size===1).map(([key,ids])=>[key,[...ids][0]]));
+  };
+  const subjectAliases={character:aliases(characters),object:aliases(props),environment:aliases(environments)};
   const scenes=plan.scenes.map((s,i)=>{
     const legacy=raw.scenes[i].production==null;
     if(requireV2&&legacy)bad('Missing shot plan for '+s.title+'.');
@@ -96,7 +107,7 @@ export function validateProduction(raw,plan,{namespace='legacy',sceneLinks=[],ba
       id:fallbackId(id,'shot:0'),title:'Main shot',seconds:s.seconds,characterIds:cast,camera:'Static',
       fields:{Objective:s.beat,Framing:s.shot,'Image generation instructions':s.art,'Ambient audio':s.audio,Transition:s.transition},
     }]}:obj(raw.scenes[i].production,'scene production');
-    const shots=list(ai?repairLengths(v.shots,s.seconds):v.shots,24,'shots',x=>validateShot(x,cast,props.map(p=>p.id),{ai,editing:allowTimingMismatch,complete:requireSequences,environment:environments.find(e=>e.name===s.environment)?.identity.id}),1);
+    const shots=list(ai?repairLengths(v.shots,s.seconds):v.shots,24,'shots',x=>validateShot(x,cast,props.map(p=>p.id),{ai,subjectAliases,editing:allowTimingMismatch,complete:requireSequences,environment:environments.find(e=>e.name===s.environment)?.identity.id}),1);
     if(!allowTimingMismatch&&shots.reduce((a,b)=>a+b.seconds,0)!==s.seconds)bad('Shot lengths must add up to the scene duration for '+s.title+'.');
     return {...s,production:{id:ident(ai&&matches.length===1&&matches[0]?.production?.id?matches[0].production.id:v.id,'scene'),objective:text(v.objective??'',600,'scene objective'),emotion:text(v.emotion??'',400,'scene emotion'),
       style:asFields(v.style,artFields,'scene override'),shots}};

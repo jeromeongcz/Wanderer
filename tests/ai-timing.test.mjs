@@ -3,6 +3,19 @@ import { test } from 'node:test';
 import { validateShot } from '../app/server/creative/production.mjs';
 import { repairLengths, uniqueIds } from '../app/server/creative/repair.mjs';
 import { newSequence } from '../app/shared/sequences.ts';
+import {repairShot} from '../app/server/creative/repair.mjs';
+
+test('AI action subjects resolve within their category and bring registered props into the shot',()=>{
+  const raw={id:'shot',seconds:3,characterIds:['char_mara'],objectIds:[],dialogue:[],motions:[],assets:[],sequences:[{id:'seq',name:'Lantern',kind:'object',subjectId:'lantern',start:0,end:3,speed:1,method:'static',poses:[],actions:[{category:'object',subjectId:'lantern',name:'Core pulse'}]}]};
+  const before=structuredClone(raw);
+  const saved=repairShot(raw,{cast:['char_mara'],props:['prop_lantern'],subjectAliases:{object:{lantern:'prop_lantern'}}});
+  assert.deepEqual(saved.objectIds,['prop_lantern']);
+  assert.equal(saved.sequences[0].subjectId,'prop_lantern');
+  assert.equal(saved.sequences[0].actions[0].subjectId,'prop_lantern');
+  assert.deepEqual(raw,before);
+  const wrong=structuredClone(raw);wrong.sequences[0].actions[0].subjectId='char_mara';
+  assert.equal(repairShot(wrong,{cast:['char_mara'],props:['prop_lantern'],subjectAliases:{object:{lantern:'prop_lantern'}}}).sequences[0].actions[0].subjectId,'char_mara');
+});
 
 const raw={id:'s1',title:'Walk',seconds:4,characterIds:['mara'],motions:[{subjectId:'mara',capability:'Procedural animation',action:'Walking',
   entranceSeconds:2,start:1,end:3,exitSeconds:9,intensity:140,speed:0,loop:false,fields:{}}]};

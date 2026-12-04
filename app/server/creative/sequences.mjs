@@ -1,4 +1,5 @@
 import { CreativeError } from './providers.mjs';
+import { randomUUID } from 'node:crypto';
 import { sequenceKinds, sequenceMethods } from '../../shared/sequences.ts';
 import { actionCategories, actionChannels, actionEventKinds } from '../../shared/actions.ts';
 import { actionDetailKeys, actionTransparency, validateActionExtension } from './actions.mjs';
@@ -9,7 +10,7 @@ const nullable=type=>({anyOf:[type,{type:'null'}]});
 const actionTiming={type:'object',properties:{type:choice(['interval','event']),start:number,end:number,at:number,eventKind:choice(actionEventKinds)},required:['type','start','end','at','eventKind'],additionalProperties:false};
 const actionDetails={anyOf:Object.values(actionDetailKeys).map(keys=>({type:'object',properties:Object.fromEntries(keys.map(key=>[key,nullable(str)])),required:keys,additionalProperties:false}))};
 export const structuredActionSchema={type:'object',properties:{key:str,name:str,category:choice(actionCategories),subjectId:str,channel:choice(actionChannels),timing:actionTiming,
-  objective:str,description:str,initialState:str,progression:{type:'array',items:{type:'object',properties:{at:number,state:str,note:str},required:['at','state','note'],additionalProperties:false}},finalState:str,direction:str,speed:number,intensity:number,
+  objective:str,description:str,initialState:str,progression:{type:'array',items:{type:'object',properties:{at:{...number,description:'Elapsed seconds from the action start for a non-repeating interval (0 to end minus start). For repeating actions, use authored cycle seconds (0 to cycle duration). Never use absolute shot timestamps.'},state:str,note:str},required:['at','state','note'],additionalProperties:false}},finalState:str,direction:str,speed:number,intensity:number,
   transition:{type:'object',properties:{duration:number,easing:str},required:['duration','easing'],additionalProperties:false},hold:boolean,productionMethod:choice(sequenceMethods),keyStates:{type:'array',items:str},
   guidance:{type:'object',properties:{positive:str,negative:str,framing:str,perspective:str,lighting:str,transparency:choice(actionTransparency),generationBackground:str,alignment:str},required:['positive','negative','framing','perspective','lighting','transparency','generationBackground','alignment'],additionalProperties:false},
   dependencies:{type:'object',properties:{previous:{type:'array',items:str},next:{type:'array',items:str},concurrent:{type:'array',items:str},requires:{type:'array',items:str},conflicts:{type:'array',items:str}},required:['previous','next','concurrent','requires','conflicts'],additionalProperties:false},
@@ -25,6 +26,14 @@ const bad=m=>{throw new CreativeError(400,m,'validation');};
 export function validateSequences(raw,{seconds,characters=[],objects=[],environment='',complete=false,editing=false,ai=false,existingActionIdsByKey={}}){
   if(raw===undefined&&!complete)return undefined;
   if(!Array.isArray(raw)||raw.length>32||(complete&&!raw.length))bad('A sequence plan needs 1–32 sequences per shot.');
+  // Dependencies may link actions in sibling sequences of the same shot.
+  const dependencyIds={};
+  for(const input of raw)for(const action of Array.isArray(input?.actions)?input.actions:[]){
+    const key=ai?action?.key:action?.id;
+    if(typeof key!=='string')continue;
+    if(Object.hasOwn(dependencyIds,key))bad('Duplicate action reference in shot: '+key+'.');
+    dependencyIds[key]=ai?(existingActionIdsByKey[key]??randomUUID()):key;
+  }
   const out=raw.map(input=>{
     if(!input||typeof input!=='object'||Array.isArray(input))bad('Invalid sequence.');
     const text=(k,max)=>{const v=input[k];if(typeof v!=='string'||v.length>max||v.includes('\0'))bad('Invalid sequence '+k+'.');return v.trim();};
@@ -44,7 +53,7 @@ export function validateSequences(raw,{seconds,characters=[],objects=[],environm
     if(!editing&&(!description||(method==='frames'&&poses.length<2)))bad('Describe each sequence and include at least two states for multi-image playback.');
     const sequence={id,name,kind,subjectId,track,start,end,speed,loop:bool('loop'),hold:bool('hold'),method,perspective:text('perspective',160),description,
       action:text('action',160),positive:text('positive',650),negative:text('negative',400),alpha:bool('alpha'),poses,frameHint,continuity:text('continuity',400),reuseKey:text('reuseKey',80)};
-    const actionExtension=validateActionExtension({...input,characters,objects,environments:[environment],...sequence},{ai,existingIdsByKey:existingActionIdsByKey});
+    const actionExtension=validateActionExtension({...input,characters,objects,environments:[environment],...sequence},{ai,existingIdsByKey:ai?dependencyIds:existingActionIdsByKey,dependencyIds});
     if(ai&&actionExtension.actions?.length===0&&(['character','expression','face','mouth','object','camera','lighting'].includes(kind)||Boolean(sequence.action.trim())))bad('A meaningful movement sequence needs structured action phases.');
     return {...sequence,...actionExtension};
   });

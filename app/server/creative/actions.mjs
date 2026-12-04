@@ -117,10 +117,18 @@ function validateAction(raw,{sequence,cycle,ai,existingIdsByKey,actionsById}){
   const id=ai?(existingIdsByKey?.[temporaryKey]??randomUUID()):asId(v.id,'action');
   if(actionsById.has(id))fail('Duplicate action ID.');
   const timing=validateTiming(v.timing,sequence,cycle);
-  const progression=Array.isArray(v.progression)?v.progression.map((item,i)=>{
+  const maximum=cycle?.duration??(timing.type==='interval'?timing.end-timing.start:Math.max(0,(sequence.end-sequence.start)*sequence.speed));
+  let progressionInput=v.progression;
+  if(ai&&Array.isArray(progressionInput)&&progressionInput.length&&progressionInput.every(p=>Number.isFinite(p?.at)&&p.at>=0)){
+    const last=Math.max(...progressionInput.map(p=>p.at));
+    if(last>maximum+1e-7){
+      const absoluteInterval=!cycle&&timing.type==='interval'&&progressionInput.every(p=>p.at>=timing.start&&p.at<=timing.end+1e-7);
+      progressionInput=progressionInput.map(p=>({...p,at:absoluteInterval?Math.max(0,p.at-timing.start):p.at*maximum/last}));
+    }
+  }
+  const progression=Array.isArray(progressionInput)?progressionInput.map((item,i)=>{
     const p=asObject(item,'action progression');
     const at=normalizeSeconds(asNumber(p.at,'progression time',0,600),'progression time');
-    const maximum=cycle?.duration??(timing.type==='interval'?timing.end-timing.start:Math.max(0,(sequence.end-sequence.start)*sequence.speed));
     if(at>maximum+1e-7)fail('Action progression exceeds its timeline.');
     return {at,state:asText(p.state,'progression state',500,true),note:asText(p.note??'','progression note',300)};
   }):fail('Action progression must be an array.');
@@ -168,7 +176,7 @@ export function validateActionCycle(raw,sequence){
 }
 
 /** Local-only reconciliation: provider keys select existing local IDs or receive new UUIDs. */
-export function validateActionCollection(raw,{sequence,ai=false,existingIdsByKey={}}={}){
+export function validateActionCollection(raw,{sequence,ai=false,existingIdsByKey={},dependencyIds={}}={}){
   if(!Array.isArray(raw)||raw.length>128)fail('A structured action collection must contain 0–128 actions.');
   const checked=raw.map(item=>asObject(item,'structured action'));
   const first=ai?fitGeneratedActionTimes(checked,sequence,sequence.actionCycle):checked;
@@ -183,13 +191,20 @@ export function validateActionCollection(raw,{sequence,ai=false,existingIdsByKey
     ids.set(action.id,action);
     return action;
   });
-  const refs=new Set(actions.map(x=>ai?x.key:x.id));
+  const refs=new Set([...actions.map(x=>ai?x.key:x.id),...Object.keys(dependencyIds)]);
   for(const action of actions){
     const from=ai?new Map(actions.map(x=>[x.key,x.id])):null;
     for(const key of ['previous','next','concurrent','requires','conflicts']){
-      const values=action.dependencies[key];
+      let values=action.dependencies[key];
+      if(ai&&['previous','next','concurrent'].includes(key)){
+        const missing=values.filter(ref=>!refs.has(ref));
+        if(missing.length){
+          action.description+=' [Review: unresolved '+key+' action reference: '+missing.join(', ')+'.]';
+          values=values.filter(ref=>refs.has(ref));
+        }
+      }
       if(values.some(ref=>!refs.has(ref)))fail('Unknown '+key+' action dependency.');
-      action.dependencies[key]=[...new Set(values.map(ref=>from?.get(ref)??ref))];
+      action.dependencies[key]=[...new Set(values.map(ref=>from?.get(ref)??dependencyIds[ref]??ref))];
     }
     if(action.dependencies.conflicts.includes(action.id))fail('An action cannot conflict with itself.');
     if(action.dependencies.concurrent.includes(action.id))fail('An action cannot be concurrent with itself.');
@@ -197,7 +212,7 @@ export function validateActionCollection(raw,{sequence,ai=false,existingIdsByKey
   return actions.map(({key,...action})=>action);
 }
 
-export function validateActionExtension(sequence,{ai=false,existingIdsByKey={}}={}){
+export function validateActionExtension(sequence,{ai=false,existingIdsByKey={},dependencyIds={}}={}){
   const hasActions=Object.hasOwn(sequence,'actions'),hasVersion=Object.hasOwn(sequence,'actionSchemaVersion');
   if(!hasActions&&!hasVersion){
     if(Object.hasOwn(sequence,'actionCycle'))fail('Action cycle metadata requires a structured-action extension.');
@@ -213,7 +228,7 @@ export function validateActionExtension(sequence,{ai=false,existingIdsByKey={}}=
   const shell={...sequence,characters:sequence.characters??[],objects:sequence.objects??[],environments:sequence.environments??[]};
   const actionCycle=sequence.actions.length||Object.hasOwn(sequence,'actionCycle')
     ?validateActionCycle(sequence.actionCycle,shell):undefined;
-  const actions=validateActionCollection(sequence.actions,{sequence:shell,ai,existingIdsByKey});
+  const actions=validateActionCollection(sequence.actions,{sequence:shell,ai,existingIdsByKey,dependencyIds});
   return {actionSchemaVersion,actions,...(actionCycle?{actionCycle}:{})};
 }
 
