@@ -28,9 +28,10 @@ Old drafts stay readable. Manual requirement edits do not request AI.
 Legacy pose and expression notes no longer claim a known missing model simply
 because a special asset type exists; generation still checks the real local recipe.
 
-Scoped creative repairs are now one explicitly confirmed provider request per
-saved plan revision, recorded before submission and added to the existing Jobs
-queue. Review never calls the provider. The provider cannot replace unselected
+Scoped creative repairs use one provider call per explicit confirmation. A draft
+can request another proposal after the prior job finishes, subject to provider
+limits. A new request replaces the prior unapplied proposal but keeps Jobs history.
+Review never calls the provider. The provider cannot replace unselected
 shots, rewrite authored action timing, silently downgrade to a static still, or
 apply its own proposal. Applying an accepted result requires the same plan
 revision and a consistent backup. Failed, interrupted or incomplete requests

@@ -215,12 +215,13 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
       if(!backupRepair)throw error(503,'The plan could not be backed up; no repairs were applied.');
       await backupRepair();
       const latestProject=projectBy(id);
-      if(hash([latestProject.premise,latestProject.format,latestProject.kind])!==candidate.context)throw conflict();
+      const latestAttempt=get('SELECT job_id FROM creative_repair_attempts WHERE project_id=? AND version=?',id,c.version);
+      if(latestAttempt?.job_id!==current.job_id||hash([latestProject.premise,latestProject.format,latestProject.kind])!==candidate.context)throw conflict();
       return saveDraft(id,{version:c.version,draft:candidate.draft});
     }
     if(body.operation!=='start'||body.confirm!==true)throw error(400,'Confirm the selected repair scope before using the AI provider.');
     if(!Array.isArray(body.shotIds))throw error(400,'Select affected shots to repair.');
-    if(current)throw error(409,'This revision already had a repair request. Any remaining changes need explicit individual refinement or a new reviewed revision.');
+    if((body.previousJobId??null)!==(current?.job_id??null))throw error(409,'The latest repair attempt changed. Review the scope again before requesting another proposal.');
     if(hash(body.route??null)!==hash(routeFor(routes(),'shot')??null))throw error(409,'The configured repair provider changed. Review the route again.');
     return generate(id,{version:c.version},null,body.shotIds);
   }
@@ -349,7 +350,8 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
       if(locked)run('DELETE FROM creative_limits WHERE provider=?',route.provider);
       run('INSERT INTO creative_jobs VALUES (?,?,?,?,?,?,?,?,?,?,?)',job,id,process,scene,'running','Checking provider',
         stringify(route),null,now(),now(),null);
-      if(repair)run('INSERT INTO creative_repair_attempts (project_id,version,job_id,proposal) VALUES (?,?,?,NULL)',id,c.version,job);
+      if(repair)run(`INSERT INTO creative_repair_attempts (project_id,version,job_id,proposal) VALUES (?,?,?,NULL)
+        ON CONFLICT(project_id,version) DO UPDATE SET job_id=excluded.job_id,proposal=NULL`,id,c.version,job);
       else run('INSERT INTO creative_job_inputs VALUES (?,?,?)',job,stringify({version:c.version,includeExisting:referToExisting,...(target?{target:target.payload}:sourcesMode?{sources:true}:scene!==null?{scene,change}:{})}),key);
     });
     const state={controller,promise:null};
