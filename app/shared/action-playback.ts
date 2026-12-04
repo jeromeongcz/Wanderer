@@ -12,6 +12,7 @@ export type ActionOccurrence={actionId:string;type:'interval'|'event';startMs?:n
 
 const unique=(rows:string[])=>[...new Set(rows.filter(Boolean))];
 export function actionStateLabels(action:StructuredAction){
+  if(action.visualStates?.length)return action.visualStates.map(state=>state.description);
   return unique([action.initialState,...(action.progression??[]).map(x=>x.state),...(action.keyStates??[]),action.finalState]);
 }
 
@@ -26,6 +27,25 @@ export function scheduleActionOccurrence(action:StructuredAction,occurrence:Acti
   if(!labels.length)return out;
   if(count===0){
     for(let i=0;i<labels.length;i++)warnings.push({actionId:action.id,state:labels[i]!,assetIndex:i,fps,detail:'The authored action interval contains no output presentation frame at '+fps+' fps.'});
+    return out;
+  }
+  if(action.visualStates?.length){
+    const duration=action.timing.type==='interval'?Math.max(.001,action.timing.end-action.timing.start):1;
+    const cadence=action.speed>0?action.speed:1;
+    const scheduled=action.visualStates.map((state,index)=>({
+      state:state.description,assetIndex:index,
+      frame:Math.min(endFrame-1,startFrame+Math.round(Math.min(1,state.at/duration)*count/cadence)),
+    }));
+    for(let index=0;index<scheduled.length;index++){
+      const current=scheduled[index]!,next=scheduled[index+1];
+      const stop=next?.frame??endFrame;
+      if(stop<=current.frame)warnings.push({actionId:action.id,state:current.state,assetIndex:index,fps,detail:'This authored state has no output presentation frame at '+fps+' fps.'});
+      else out.states.push({state:current.state,assetIndex:index,startFrame:current.frame,endFrame:stop});
+      if(next&&stop>current.frame){
+        const frames=Math.min(stop-current.frame,Math.max(0,Math.round(action.transition.duration*fps)));
+        if(frames>0)out.transitions.push({fromIndex:index,toIndex:index+1,startFrame:stop,frames,easing:action.transition.easing});
+      }
+    }
     return out;
   }
   const finalHold=Math.min(count,Math.max(1,Math.min(Math.round(.25*fps),Math.ceil(count*.25))));

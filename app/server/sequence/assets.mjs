@@ -27,7 +27,7 @@ export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSe
         if(s.method==='unsupported'||(s.method==='rig'&&!rig)||(s.method==='layered'&&!layered)){
           row.method='unsupported';row.reason='Requires an unavailable '+s.method+' capability';
         }
-        if(['frames','static'].includes(s.method)&&!(s.method==='frames'&&s.actions?.some(action=>action.productionMethod==='frames'))){
+        if(['frames','static'].includes(s.method)&&!(s.method==='frames'&&s.actions?.some(action=>action.productionMethod==='frames'&&action.visualStates?.length))){
         const states=[...new Set(s.poses)];
         const count=plannedFrames(s,quality).count;
         let durations;try{durations=poseDurations(states,count,s.start,s.end);}catch(e){throw new CreativeError(409,s.name+': '+e.message);}

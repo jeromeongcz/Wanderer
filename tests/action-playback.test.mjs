@@ -34,3 +34,14 @@ test('action speed changes state cadence without changing evaluator boundaries',
   assert.equal(normal.endFrame,faster.endFrame);
   assert.ok(actionStateAtFrame(faster,2)?.state==='moving');
 });
+
+test('explicit visual states play in authored order at their saved times',()=>{
+  const walking=action({timing:{type:'interval',start:0,end:3},visualStates:[
+    {id:'plant',at:0,description:'Foot plants',prompt:''},
+    {id:'shift',at:1,description:'Weight shifts',prompt:''},
+    {id:'land',at:2,description:'Next foot lands',prompt:''},
+  ]});
+  const scheduled=scheduleActionOccurrence(walking,{actionId:'act',type:'interval',startMs:0,endMs:3000},30);
+  assert.deepEqual(scheduled.states.map(state=>[state.assetIndex,state.startFrame,state.endFrame]),[[0,0,30],[1,30,60],[2,60,90]]);
+  assert.equal(actionStateAtFrame(scheduled,45)?.state,'Weight shifts');
+});

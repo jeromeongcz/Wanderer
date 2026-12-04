@@ -96,6 +96,25 @@ test('generic compilation rejects missing frames, keeps a selected shot independ
   assert.equal(compileShots(p,plan,frames,{shotId:close.id,allowAudio:true}).length,1);
 });
 
+test('action-only frame sequences compile with explicit visual state artwork',()=>{
+  const p=verify(forestPlan({withActions:true}));
+  for(const shot of p.scenes[0].production.shots)shot.sequences=shot.sequences.filter(sequence=>sequence.method!=='layered');
+  const walk=p.scenes[0].production.shots[0].sequences.find(sequence=>sequence.kind==='character');
+  const action=walk.actions[0];
+  action.visualStates=[
+    {id:'first',at:0,description:'First foot plants',prompt:'Foot on ground'},
+    {id:'middle',at:.4,description:'Weight transfers',prompt:'Weight moving forward'},
+    {id:'last',at:.8,description:'Next foot lands',prompt:'Other foot on ground'},
+  ];
+  const plan=planAssets(p);
+  assert.equal(plan.sequences.find(sequence=>sequence.sequenceId===walk.id).assets.length,0);
+  const frames=new Map(plan.assets.map((asset,index)=>[asset.fingerprint,{assetId:'picture-'+index,digest:asset.fingerprint,geometry:{x:0,y:0,width:80,height:80,w:80,h:80}}]));
+  const shot=compileShots(p,plan,frames,{allowAudio:true})[0];
+  const layer=shot.layers.find(sequence=>sequence.kind==='character');
+  assert.equal(layer.actionSchedule.states.length%3,0);
+  assert.deepEqual(layer.actionSchedule.states.slice(0,3).map(state=>state.state),action.visualStates.map(state=>state.description));
+});
+
 test('combined pose requirements cover only observed overlapping frame states and retain attachment guidance',()=>{
   const raw=forestPlan({withActions:true}),walk=raw.scenes[0].production.shots[0].sequences.find(s=>s.kind==='character');
   const hands=structuredClone(walk.actions[0]);

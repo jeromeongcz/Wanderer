@@ -47,11 +47,12 @@ export function compileShots(draft,plan,frames,{sceneId,shotId,allowAudio=false,
           if(ready)effects.push(effect(s,intensity));
           return [s];
         }
-        if(r?.method==='unsupported'||!r?.assets.length){
+        const sequenceArtwork=r?.assets.length?r.assets:r?.actionRequirements?.flatMap(action=>action.fingerprints??[]).slice(0,1)??[];
+        if(r?.method==='unsupported'||!sequenceArtwork.length){
           if(ready)fail(r?.reason||'Unsupported sequence: '+s.name);
           return [];
         }
-        const ordered=r.assets.map(key=>frames.get(key));
+        const ordered=sequenceArtwork.map(key=>frames.get(key));
         if(ordered.some(x=>!x)){
           if(ready)fail('Approve missing artwork for '+s.name+'.');
           return [];
