@@ -281,7 +281,17 @@ test('scoped repairs can be requested again; duplicate starts and superseded pro
   assert.equal(third.status,202,JSON.stringify(third.body));
   await f.wait(third.body.id,'completed');
   assert.equal((await f.doc(id,op,{version,operation:'apply',jobId:started.body.id,confirm:true})).status,409);
-  const applied=await f.doc(id,op,{version,operation:'apply',jobId:third.body.id,confirm:true});
+  assert.equal((await f.doc(id,op,{version,operation:'apply',jobId:third.body.id,confirm:true,sequenceId:'unknown'})).status,409);
+  const firstApproval=await f.doc(id,op,{version,operation:'apply',jobId:third.body.id,confirm:true,sequenceId:walk.id});
+  assert.equal(firstApproval.status,200,JSON.stringify(firstApproval.body));
+  assert.equal(firstApproval.body.approved,null);
+  assert.equal(firstApproval.body.draft.scenes[0].production.shots[0].sequences.find(s=>s.id===walk.id).method,'frames');
+  assert.deepEqual(firstApproval.body.draft.scenes[0].production.shots[1],saved.body.draft.scenes[0].production.shots[1]);
+  await f.restart();
+  const pending=await f.doc(id,op,{version:firstApproval.body.version,operation:'review'});
+  assert.deepEqual(pending.body.attempt.proposal.map(c=>c.sequenceId),[closeWalk.id]);
+  assert.equal((await f.doc(id,op,{version,operation:'apply',jobId:third.body.id,confirm:true})).status,409);
+  const applied=await f.doc(id,op,{version:firstApproval.body.version,operation:'apply',jobId:third.body.id,confirm:true});
   assert.equal(applied.status,200,JSON.stringify(applied.body));assert.equal(applied.body.approved,null);
   assert.equal(applied.body.draft.scenes[0].production.shots[0].sequences.find(s=>s.id===walk.id).method,'frames');
   const repairedClose=applied.body.draft.scenes[0].production.shots[1];

@@ -6,6 +6,11 @@ export const nativeSequenceMethods=['static','frames','procedural','audio'] as c
 export const sequenceMethodCapability = (method:string):Capability =>
   nativeSequenceMethods.some(value=>value===method) ? 'supported' : 'unsupported';
 
+export function canProposeSequenceRepair(s:Sequence):boolean{
+  return ['character','object','environment','lighting'].includes(s.kind)&&s.actionSchemaVersion===1&&
+    !!s.actions?.length&&(sequenceMethodCapability(s.method)==='unsupported'||s.actions.some(a=>sequenceMethodCapability(a.productionMethod)==='unsupported'));
+}
+
 // The renderer evaluates half-open intervals. Touching background clips are valid cuts;
 // a positive gap is not. Never count a procedural effect as background artwork.
 export function hasBackgroundCoverage(seconds:number, sequences:readonly Span[]):boolean {

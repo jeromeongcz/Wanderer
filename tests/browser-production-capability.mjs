@@ -19,9 +19,12 @@ for(const [width,format] of [[390,'9:16'],[1440,'16:9']])test('reviewed backgrou
   const page=await browser.newPage({viewport:{width,height:900}});
   await page.goto(f.url()+'/#project='+id);
   await page.getByRole('tab',{name:/Review.*Approval/i}).click();
-  await page.getByRole('button',{name:'Preview safe background repairs'}).click();
+  const blocker=page.getByRole('region',{name:'Production readiness'}).locator('li').filter({hasText:'Supply a background sequence covering the entire shot.'}).first();
+  assert.equal(await blocker.getByRole('button',{name:'Go to scene planning'}).count(),1);
+  await blocker.getByRole('button',{name:'Repair',exact:true}).click();
   const repair=page.getByRole('region',{name:'Safe background repairs'});
   await repair.getByText(/A forest clearing/).waitFor();
+  assert.equal(await repair.evaluate(el=>el===document.activeElement),true);
   assert.equal((await f.state()).creative[id].version,saved.body.version);
   await repair.getByRole('button',{name:'Apply reviewed backgrounds'}).click();
   await page.getByRole('status').getByText('Saved.',{exact:true}).waitFor();

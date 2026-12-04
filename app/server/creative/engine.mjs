@@ -181,13 +181,13 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
       if(key)run('INSERT OR IGNORE INTO creative_scene_keys VALUES (?,?,?,1)',id,key,row.scene_id);
     }
   }
-  function saveDraft(id,body){
+  function saveDraft(id,body,afterPersist){
     const p=projectBy(id), c=read(id);requireVersion(body,c);
     if(c.approved)throw error(409,'Unlock the approved plan before editing.');
     const opts=validation(id,{workInProgress:body.draft?.schemaVersion===2});
     const validated=validatePlan(body.draft,c.config,p.kind,false,opts);
     const draft=guardVisual(c.draft,validatePlan(synchronizeSpeech(c.draft,validated,error),c.config,p.kind,false,opts));
-    tx(()=>persist(id,{...c,draft,version:c.version+1}));publish();return read(id);
+    tx(()=>{persist(id,{...c,draft,version:c.version+1});afterPersist?.(c.version+1);});publish();return read(id);
   }
   async function productionRepair(id,body){
     projectBy(id);
@@ -215,12 +215,32 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     if(body.operation==='apply'){
       if(body.confirm!==true||!current?.proposal||body.jobId!==current.job_id)throw error(409,'Review the saved proposal before applying.');
       const candidate=parse(current.proposal);
+      const applied=body.sequenceId===undefined?candidate.changes:candidate.changes.filter(change=>change.sequenceId===body.sequenceId);
+      if(!applied.length)throw error(409,'This change is no longer in the proposal. Review the remaining changes.');
+      const selected=new Set(applied.map(change=>change.sequenceId));
+      const remaining=candidate.changes.filter(change=>!selected.has(change.sequenceId));
+      const replacements=new Map(candidate.draft.scenes.flatMap(s=>(s.production?.shots??[]).flatMap(q=>(q.sequences??[]).filter(x=>selected.has(x.id)).map(x=>[x.id,x]))));
+      const draft=structuredClone(c.draft);
+      let count=0;
+      for(const scene of draft.scenes)for(const shot of scene.production?.shots??[]){
+        if(shot.sequences)shot.sequences=shot.sequences.map(seq=>{
+          const replacement=replacements.get(seq.id);
+          if(!replacement)return seq;
+          count++;
+          return replacement;
+        });
+      }
+      if(count!==selected.size||replacements.size!==selected.size)throw conflict();
       if(!backupRepair)throw error(503,'The plan could not be backed up; no repairs were applied.');
       await backupRepair();
       const latestProject=projectBy(id);
-      const latestAttempt=get('SELECT job_id FROM creative_repair_attempts WHERE project_id=? AND version=?',id,c.version);
-      if(latestAttempt?.job_id!==current.job_id||hash([latestProject.premise,latestProject.format,latestProject.kind])!==candidate.context)throw conflict();
-      return saveDraft(id,{version:c.version,draft:candidate.draft});
+      const latestAttempt=get('SELECT job_id,proposal FROM creative_repair_attempts WHERE project_id=? AND version=?',id,c.version);
+      if(latestAttempt?.job_id!==current.job_id||latestAttempt?.proposal!==current.proposal||hash([latestProject.premise,latestProject.format,latestProject.kind])!==candidate.context)throw conflict();
+      return saveDraft(id,{version:c.version,draft},nextVersion=>{
+        // Rebind the unapproved changes atomically to the saved draft version.
+        if(remaining.length)run('UPDATE creative_repair_attempts SET version=?,proposal=? WHERE project_id=? AND version=? AND job_id=?',
+          nextVersion,stringify({...candidate,changes:remaining}),id,c.version,current.job_id);
+      });
     }
     if(body.operation!=='start'||body.confirm!==true)throw error(400,'Confirm the selected repair scope before using the AI provider.');
     if(!Array.isArray(body.shotIds))throw error(400,'Select affected shots to repair.');

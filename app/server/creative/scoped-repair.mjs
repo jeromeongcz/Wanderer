@@ -1,4 +1,4 @@
-import {sequenceMethodCapability} from '../../shared/production-capabilities.ts';
+import {canProposeSequenceRepair as canRepair,sequenceMethodCapability} from '../../shared/production-capabilities.ts';
 import {motionTypes} from '../../shared/motion-intent.ts';
 import {effectKind} from '../../shared/sequence-readiness.ts';
 import {CreativeError} from './providers.mjs';
@@ -12,8 +12,6 @@ export const repairResponseSchema=obj({replacements:arr(obj({
   actions:arr(obj({actionId:text,motionType:choice(motionTypes),visualStates:arr(state)})),
 }))});
 const fail=(status,message)=>{throw new CreativeError(status,message,'validation');};
-const unsupported=s=>sequenceMethodCapability(s.method)==='unsupported'||(Array.isArray(s.actions)&&s.actions.some(a=>sequenceMethodCapability(a.productionMethod)==='unsupported'));
-const canRepair=s=>unsupported(s)&&['character','object','environment','lighting'].includes(s.kind)&&s.actionSchemaVersion===1&&Array.isArray(s.actions)&&s.actions.length>0;
 export function repairCandidates(draft){
   return (draft?.scenes??[]).flatMap(s=>(s.production?.shots??[]).flatMap(q=>{
     const eligible=(q.sequences??[]).filter(canRepair);

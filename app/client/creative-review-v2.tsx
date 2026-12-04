@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { AlertTriangle, ArrowRight, Ban, CircleCheck, Clapperboard, ClipboardCheck, Clock3, HardDrive, Layers, Link2, OctagonAlert, Smile, Users } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Ban, CircleCheck, Clapperboard, ClipboardCheck, Clock3, HardDrive, Layers, Link2, OctagonAlert, Smile, Users, Wrench } from 'lucide-react';
 import { inspectProduction } from '../shared/creative-review.ts';
 import type { Area } from '../shared/creative-review.ts';
 import type { CreativeConfig,Draft } from '../shared/creative.ts';
@@ -13,12 +13,15 @@ type Report=NonNullable<ReturnType<typeof useProductionReview>>;
 const minutes=(seconds:number)=>seconds?((Math.round(seconds/6)/10)+' min'):'0 min';
 const places:Record<string,string>={scenes:'scene planning',identity:'visual identity',script:'script'};
 const levels=[['Blocking','blocking',OctagonAlert,'Blocking'],['Warning','warning',AlertTriangle,'Warnings'],['Unsupported','unsupported',Ban,'Unsupported'],['Unverified','warning',AlertTriangle,'Capabilities not verified']] as const;
-export function ReviewV2({report,draft,go}:{report:Report;draft:Draft;go:(area:Area,sceneId?:string,shotId?:string)=>void}){
+export function ReviewV2({report,draft,go,repair,repairDisabled}:{report:Report;draft:Draft;go:(area:Area,sceneId?:string,shotId?:string)=>void;repair?:(kind:NonNullable<Report['issues'][number]['repair']>,shotId:string)=>void;repairDisabled?:boolean}){
   const by=(severity:string)=>report.issues.filter(x=>x.severity===severity);
   const errors=by('Blocking').length;
   const list=(items:Report['issues'],tone:string)=><ul className="ready-issues">{items.map((item,i)=><li key={i} className={'ready-issue '+tone}>
     <span className="ready-issue-n" aria-hidden="true">{i+1}</span><span className="ready-issue-text">{item.text}</span>
-    <button type="button" onClick={()=>go(item.area,item.sceneId,item.shotId)}>Go to {places[item.area]??'brief'} <ArrowRight size={14}/></button></li>)}</ul>;
+    <div className="inline ready-issue-actions">
+      <button type="button" onClick={()=>go(item.area,item.sceneId,item.shotId)}>Go to {places[item.area]??'brief'} <ArrowRight size={14}/></button>
+      {tone==='blocking'&&item.repair&&item.shotId&&repair&&<button type="button" disabled={repairDisabled} onClick={()=>repair(item.repair!,item.shotId!)}><Wrench size={14}/> Repair</button>}
+    </div></li>)}</ul>;
   const stats=[
     [Clapperboard,'Story',`${report.seconds}s · ${draft.scenes.length} scenes · ${report.shots} shots`,null],
     [Users,'Identities',`${draft.characters.length} characters · ${draft.environments.length} environments · ${draft.props?.length??0} props`,null],
