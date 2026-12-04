@@ -1,17 +1,19 @@
 import { CreativeError } from './providers.mjs';
 import { sequenceKinds, sequenceMethods } from '../../shared/sequences.ts';
-import { validateActionExtension } from './actions.mjs';
+import { actionCategories, actionChannels, actionEventKinds } from '../../shared/actions.ts';
+import { actionDetailKeys, actionTransparency, validateActionExtension } from './actions.mjs';
 
 const str={type:'string'}, number={type:'number'}, boolean={type:'boolean'};
 const choice=list=>({type:'string',enum:[...list]});
 const nullable=type=>({anyOf:[type,{type:'null'}]});
-const actionTiming={type:'object',properties:{type:choice(['interval','event']),start:number,end:number,at:number,eventKind:choice(['state-change','trigger','exit','transition'])},required:['type','start','end','at','eventKind'],additionalProperties:false};
-export const structuredActionSchema={type:'object',properties:{key:str,name:str,category:choice(['character','object','environment','camera','audio']),subjectId:str,channel:str,timing:actionTiming,
+const actionTiming={type:'object',properties:{type:choice(['interval','event']),start:number,end:number,at:number,eventKind:choice(actionEventKinds)},required:['type','start','end','at','eventKind'],additionalProperties:false};
+const actionDetails={anyOf:Object.values(actionDetailKeys).map(keys=>({type:'object',properties:Object.fromEntries(keys.map(key=>[key,nullable(str)])),required:keys,additionalProperties:false}))};
+export const structuredActionSchema={type:'object',properties:{key:str,name:str,category:choice(actionCategories),subjectId:str,channel:choice(actionChannels),timing:actionTiming,
   objective:str,description:str,initialState:str,progression:{type:'array',items:{type:'object',properties:{at:number,state:str,note:str},required:['at','state','note'],additionalProperties:false}},finalState:str,direction:str,speed:number,intensity:number,
   transition:{type:'object',properties:{duration:number,easing:str},required:['duration','easing'],additionalProperties:false},hold:boolean,productionMethod:choice(sequenceMethods),keyStates:{type:'array',items:str},
-  guidance:{type:'object',properties:{positive:str,negative:str,framing:str,perspective:str,lighting:str,transparency:str,generationBackground:str,alignment:str},required:['positive','negative','framing','perspective','lighting','transparency','generationBackground','alignment'],additionalProperties:false},
+  guidance:{type:'object',properties:{positive:str,negative:str,framing:str,perspective:str,lighting:str,transparency:choice(actionTransparency),generationBackground:str,alignment:str},required:['positive','negative','framing','perspective','lighting','transparency','generationBackground','alignment'],additionalProperties:false},
   dependencies:{type:'object',properties:{previous:{type:'array',items:str},next:{type:'array',items:str},concurrent:{type:'array',items:str},requires:{type:'array',items:str},conflicts:{type:'array',items:str}},required:['previous','next','concurrent','requires','conflicts'],additionalProperties:false},
-  details:{type:'object',additionalProperties:nullable(str)}},
+  details:actionDetails},
   required:['key','name','category','subjectId','channel','timing','objective','description','initialState','progression','finalState','direction','speed','intensity','transition','hold','productionMethod','keyStates','guidance','dependencies','details'],additionalProperties:false};
 const actionCycle=nullable({type:'object',properties:{duration:number,phase:number,finalBehavior:choice(['truncate','exit','continue'])},required:['duration','phase','finalBehavior'],additionalProperties:false});
 const properties={id:str,name:str,kind:choice(sequenceKinds),subjectId:str,track:str,start:number,end:number,speed:number,loop:boolean,hold:boolean,

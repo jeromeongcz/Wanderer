@@ -13,6 +13,34 @@ const characterKinds=['character','expression','face','mouth','dialogue'];
 const placeKinds=['background','midground','foreground','environment'];
 const audioKinds=['narration','dialogue','music','ambience','sound'];
 
+/** Reconcile named speakers before roster validation; never discard authored dialogue. */
+export function repairPlanReferences(raw){
+  if(!raw||!Array.isArray(raw.characters)||!Array.isArray(raw.scenes))return raw;
+  const out=structuredClone(raw);
+  const resolve=value=>{
+    if(typeof value!=='string')return value;
+    const key=value.trim().toLowerCase();
+    const matches=out.characters.filter(c=>[c.name,c.identity?.id].some(alias=>typeof alias==='string'&&alias.trim().toLowerCase()===key));
+    return matches.length===1?matches[0].name:value;
+  };
+  for(const scene of out.scenes){
+    if(!Array.isArray(scene.characters)||!Array.isArray(scene.dialogue))continue;
+    scene.characters=[...new Set(scene.characters.map(resolve))];
+    for(const line of scene.dialogue){
+      if(!line||typeof line.speaker!=='string')continue;
+      const speaker=resolve(line.speaker).trim();
+      if(!speaker||speaker.length>70||speaker.includes('\0'))continue;
+      if(!out.characters.some(c=>c.name===speaker)){
+        if(out.characters.length>=12)continue;
+        out.characters.push({name:speaker,description:'Named dialogue speaker. Appearance has not been specified.'});
+      }
+      line.speaker=speaker;
+      if(!scene.characters.includes(speaker)&&scene.characters.length<12)scene.characters.push(speaker);
+    }
+  }
+  return out;
+}
+
 export function repairShot(raw,{cast=[],props=[],environment='',complete=false}={}){
   if(!raw||typeof raw!=='object'||Array.isArray(raw))return raw;
   const seconds=Math.round(fit(raw.seconds,1,600,3));

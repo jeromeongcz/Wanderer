@@ -310,7 +310,12 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
         exactRoute(await catalog(route.provider),route);
         controller.signal.throwIfAborted();
         update('Waiting for '+route.provider);
-        const request=(input,schema)=>adapters[route.provider].generate(route,input,schema,null,controller.signal);
+        const request=(input,schema)=>{
+          // Full-plan scene counts can be constrained before inference; continuation batches have their own count.
+          const responseSchema=!continued&&c.config.sceneCount>0&&(schema===planSchema||schema===sequencePlanSchema)
+            ?{...schema,properties:{...schema.properties,scenes:{...schema.properties.scenes,minItems:c.config.sceneCount,maxItems:c.config.sceneCount}}}:schema;
+          return adapters[route.provider].generate(route,input,responseSchema,null,controller.signal);
+        };
         const result=continued?await generateLongSequencePlan({generate:request,prompt,config:c.config,signal:controller.signal,progress:update}):
           await request(prompt,target?.schema??(sourcesMode?sourcesSchema:scene===null?(requireSequences?sequencePlanSchema:planSchema):sceneSchema));
         controller.signal.throwIfAborted();
