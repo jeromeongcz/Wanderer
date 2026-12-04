@@ -40,6 +40,30 @@ async function overflowDiagnostics(page,context){
     return `${context}: horizontal overflow\n${JSON.stringify({viewport,documentWidth,overflowing},null,2)}`;
   },context);
 }
+async function assertCreativeFits(page){
+  const sizes=await page.locator('.creative-planner').evaluate(el=>({
+    panel:el.clientWidth,content:el.scrollWidth,bar:el.querySelector('.plan-bar').clientWidth,
+    barContent:el.querySelector('.plan-bar').scrollWidth,
+  }));
+  assert.ok(sizes.content<=sizes.panel+1,'Creative Studio content clips: '+JSON.stringify(sizes));
+  assert.ok(sizes.barContent<=sizes.bar+1,'Creative Studio actions clip: '+JSON.stringify(sizes));
+}
+async function assertMobilePlanBar(page){
+  const bar=page.getByRole('region',{name:'Creative plan actions'});
+  const layout=await bar.evaluate(el=>{
+    const buttons=Array.from(el.querySelectorAll('button'));
+    const rects=buttons.map(b=>b.getBoundingClientRect());
+    return {
+      position:getComputedStyle(el).position,
+      label:el.querySelector('.plan-bar-title').getBoundingClientRect().height,
+      hiddenLabels:buttons.filter(b=>b.textContent.trim()&&parseFloat(getComputedStyle(b).fontSize)<12).length,
+      minimumHeight:Math.min(...rects.map(r=>r.height)),
+      overlap:rects.some((a,i)=>rects.slice(i+1).some(b=>a.left<b.right-.5&&a.right>b.left+.5&&a.top<b.bottom-.5&&a.bottom>b.top+.5)),
+    };
+  });
+  assert.match(layout.position,/^(static|relative)$/,'The bar must stay in the page flow at phone widths');
+  assert.ok(layout.label>0&&layout.hiddenLabels===0&&layout.minimumHeight>=44&&!layout.overlap,JSON.stringify(layout));
+}
 async function assertCreativeLayout(page, stacked=false){
   const title=await page.locator('.project-title-field').filter({has:page.getByLabel('Project title')}).boundingBox();
   const concept=await page.getByText('Concept',{exact:true}).boundingBox();
@@ -82,6 +106,8 @@ try {
   for(const width of [320,390]){
     await phone.setViewportSize({width,height:844});
     assert.equal(await phone.evaluate(()=>document.documentElement.scrollWidth),width,await overflowDiagnostics(phone,'Create Video'));
+    await assertCreativeFits(phone);
+    await assertMobilePlanBar(phone);
     const [local,jobs]=await phone.locator('.header-local-jobs').locator('.local, .header-jobs').evaluateAll(els=>els.map(el=>{
       const {x,y,width,height}=el.getBoundingClientRect();return {x,y,width,height};
     }));
@@ -270,8 +296,15 @@ try {
   await page.getByRole('heading',{name:'Project Art Direction'}).waitFor();
   await page.getByLabel('Continuity rules').fill('Keep the lantern warm.');
   await page.getByRole('button',{name:'Save Visual Identity'}).click();
-  await page.setViewportSize({width:390,height:844});
-  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),390,await overflowDiagnostics(page,'Creative Studio'));
+  for(const width of [320,390,430]){
+    await page.setViewportSize({width,height:844});
+    for(const name of [/Research & Ideas/,/Script Writing/,/Scene & Shot Planning/,/Visual Identity/,/Review & Approval/]){
+      await cs.getByRole('tab',{name}).click();
+      await assertCreativeFits(page);
+      await assertMobilePlanBar(page);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width,await overflowDiagnostics(page,'Creative Studio'));
+    }
+  }
   await cs.getByRole('tab',{name:'Review & Approval'}).click();
   await page.getByRole('region',{name:'Production readiness'}).getByText('30s · 2 scenes · 3 shots',{exact:true}).waitFor();
   await page.setViewportSize({width:1440,height:900});

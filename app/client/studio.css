@@ -524,6 +524,7 @@ details{color:var(--muted);font-size:12px}summary{cursor:pointer;padding:3px 0;c
   border:1px solid color-mix(in srgb,var(--accent) 55%,var(--border));border-radius:16px;background:color-mix(in srgb,var(--surface) 88%,var(--accent));
   box-shadow:0 14px 40px rgba(0,0,0,.45),0 0 0 1px color-mix(in srgb,var(--accent) 18%,transparent);backdrop-filter:blur(10px);overflow-x:auto;scrollbar-width:none}
 .plan-bar::-webkit-scrollbar{display:none}
+.plan-bar-heading,.plan-bar-actions{display:contents}
 .plan-bar .plan-action-icon{width:34px;height:34px;border-radius:10px}
 .plan-bar-title{white-space:nowrap;font-size:14px}
 .plan-bar-route{white-space:nowrap;font-size:12px;color:var(--muted);padding:4px 10px;border:1px solid var(--border);border-radius:999px;max-width:260px;overflow:hidden;text-overflow:ellipsis}
@@ -1119,6 +1120,9 @@ div.shot-strip>button small .image-count{margin:0 4px 0 0;font-style:normal;padd
 .sequence-counts span{border:1px solid var(--border);border-radius:999px;padding:.2rem .55rem;font-size:12px;color:var(--muted)}
 .sequence-counts strong{color:var(--fg)}
 .sequence-scope-actions{display:grid;gap:.45rem}
+@media(max-width:720px){
+  .sequence-scope-actions button{min-height:44px;white-space:normal;overflow-wrap:anywhere}
+}
 @media(max-width:620px){
   .sequence-scope-card{grid-template-columns:minmax(0,1fr)}
   .sequence-scope-actions button{width:100%}
@@ -1151,6 +1155,11 @@ div.shot-strip>button small .image-count{margin:0 4px 0 0;font-style:normal;padd
 .seq-tabs{border:1px solid var(--border);border-radius:16px;overflow:hidden;background:var(--surface-top)}
 .seq-tabs .seq-views{gap:0;border-bottom:1px solid var(--border)}
 .seq-tabs .seq-views:last-child{border-bottom:0}
+.seq-tabs .sequence-sections{padding:8px}
+@media(max-width:720px){
+  .seq-tabs .sequence-sections{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+  .seq-tabs .sequence-sections button{min-width:0;min-height:44px;padding:6px;white-space:normal;overflow-wrap:anywhere}
+}
 .seq-tabs .seq-views button{border:0;border-radius:0;background:transparent;box-shadow:none;justify-content:flex-start}
 .seq-tabs .seq-views button[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 24%,var(--surface-top));box-shadow:inset 0 3px 0 var(--accent)}
 .seq-tabs .seq-steps{border:0;border-radius:0;padding:0 10px;gap:4px;background:color-mix(in srgb,var(--accent) 24%,var(--surface-top))}
@@ -1399,3 +1408,68 @@ section.panel.form.seq{max-width:none;margin-inline:0;width:100%}
 .ready-repair-toolbar p{margin:0}
 .ready-issue .repair-row-check{display:inline-flex;align-items:center;gap:5px;font-size:13px}
 .ready-proposal-details{flex:0 0 100%;min-width:0}
+
+/* Let Creative Studio content shrink to the available phone width. */
+@media(max-width:720px){
+  .creative-planner{grid-template-columns:minmax(0,1fr)}
+  .creative-planner>*,
+  .creative-planner :is(.form,.story-card,.review-hero,.review-card,.section-head>div,fieldset,label,details){min-width:0}
+  .creative-planner :is(input:not([type=checkbox]):not([type=radio]),select,textarea){width:100%;min-width:0;max-width:100%}
+  .creative-planner>.form,
+  .creative-planner :is(.brief-column,.brief-card,.scene-detail,.review-card,.vi-group){grid-template-columns:minmax(0,1fr)}
+  .creative-planner .scene-detail-head{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .creative-planner .direction-chips span{white-space:normal;overflow-wrap:anywhere}
+  .creative-planner .review-card .chip{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+  .creative-planner .brief-card :is(legend,summary){max-width:100%;overflow-wrap:anywhere}
+  .creative-planner .image-count{max-width:100%;min-width:0;white-space:normal;overflow-wrap:anywhere}
+  .creative-planner summary:has(.image-count){flex-wrap:wrap;overflow-wrap:anywhere}
+  .creative-planner :is(.plan-title,.review-hero,.ready-issue-text,.story-card,.ready-stat,.script-card){overflow-wrap:anywhere}
+  .creative-planner .plan-progress{
+    display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 10px;overflow:visible
+  }
+  .creative-planner .plan-progress li{min-width:0;white-space:normal;overflow-wrap:anywhere}
+  .creative-planner .plan-tabs button{min-width:0;gap:6px;padding-inline:6px}
+  .creative-planner .plan-tab-icon{width:26px;height:26px}
+  .creative-planner .plan-tab-text{overflow-wrap:anywhere}
+  .creative-planner .ready-stats{grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr))}
+  .creative-planner .plan-bar{
+    position:relative;bottom:auto;display:grid;grid-template-columns:minmax(0,1fr);gap:8px;
+    margin:4px 10px 12px;padding:10px;overflow:visible;
+    box-shadow:0 4px 16px #0003
+  }
+  .creative-planner .plan-bar-spacer{display:none}
+  .creative-planner .plan-bar-heading{display:flex;align-items:center;gap:8px;min-width:0}
+  .creative-planner .plan-bar-titlebox{display:grid;min-width:0}
+  .creative-planner .plan-bar-title{display:block;white-space:normal;overflow-wrap:anywhere}
+  .creative-planner .plan-bar :is(.plan-bar-note,.plan-bar-status,.plan-bar-center){
+    min-width:0;white-space:normal;overflow-wrap:anywhere;text-align:start
+  }
+  .creative-planner .plan-bar .work-status{font-weight:650}
+  .creative-planner .plan-bar-center{display:grid;grid-template-columns:minmax(0,1fr);justify-content:stretch;gap:6px}
+  .creative-planner .plan-bar-center .plan-bar-route{
+    display:block;max-width:none;width:fit-content;border-radius:9px;white-space:normal;overflow-wrap:anywhere
+  }
+  .creative-planner .plan-bar-ready{flex-wrap:wrap;gap:5px 9px}
+  .creative-planner .plan-bar-ready li{min-width:0;white-space:normal}
+  .creative-planner .plan-bar-center .plan-bar-ready li.ok span{display:inline}
+  .creative-planner .plan-bar-actions{
+    display:flex;align-items:stretch;flex-wrap:wrap;gap:6px;min-width:0
+  }
+  .creative-planner .plan-bar-actions button{
+    flex:1 1 min(42%,132px);min-width:0;max-width:100%;min-height:44px;
+    padding:6px 8px;font-size:13px;line-height:1.2;gap:5px;white-space:normal;overflow-wrap:anywhere
+  }
+  .creative-planner .plan-bar-actions :is(.generate-button,.plan-bar-continue,.plan-bar-forward){flex-basis:100%}
+  .creative-planner .plan-bar-actions .plan-bar-icon{flex:0 0 44px}
+  .creative-planner .plan-bar-actions button svg{flex:none}
+}
+
+dialog.shot-repair-dialog[open]{
+  display:grid;grid-template-columns:minmax(0,1fr);gap:12px;
+  max-height:calc(100dvh - 32px);overscroll-behavior:contain;
+  overflow-wrap:anywhere
+}
+.shot-repair-dialog :is(h3,p,ul){margin:0}
+.shot-repair-dialog .repair-header>button{flex:none}
+.shot-repair-dialog>button{justify-self:start}
+body:has(.shot-repair-dialog[open]){overflow:hidden}

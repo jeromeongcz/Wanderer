@@ -1,4 +1,4 @@
-import {repairCandidates,scopedRepair} from './scoped-repair.mjs';
+import {repairCandidates,scopedRepair,reviewRepairResults} from './scoped-repair.mjs';
 import { proposeSafeBackgrounds } from '../../shared/scene-plan-repair.ts';
 import {effectiveGenerationQuality} from '../../shared/image-generation-v2.ts';
 import {synchronizeSpeech} from './speech-sync.mjs';
@@ -193,8 +193,11 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     projectBy(id);
     const c=read(id);requireVersion(body,c);
     if(c.approved||!c.draft||!wantsSequences(c.config.details?.fields))throw error(409,'Choose an unapproved sequence draft to review repairs.');
-    const {draft,changes}=proposeSafeBackgrounds(c.draft);
-    const proposal=hash([id,c.version,changes,draft]);
+    const shotId=body.shotId;
+    if(shotId!==undefined&&(typeof shotId!=='string'||!c.draft.scenes.some(s=>s.production?.shots.some(q=>q.id===shotId))))
+      throw error(400,'Choose a shot from the current draft.');
+    const {draft,changes}=proposeSafeBackgrounds(c.draft,shotId);
+    const proposal=hash(shotId===undefined?[id,c.version,changes,draft]:[id,c.version,shotId,changes,draft]);
     if(body.proposal===undefined)return {version:c.version,proposal,changes};
     if(body.proposal!==proposal)throw conflict();
     if(!changes.length)throw error(409,'There are no safe background repairs to apply.');
@@ -209,8 +212,21 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     const current=get('SELECT job_id,proposal FROM creative_repair_attempts WHERE project_id=? AND version=?',id,c.version);
     if(body.operation==='review'){
       const saved=parse(current?.proposal);
-      return {version:c.version,candidates:repairCandidates(c.draft),route:routeFor(routes(),'shot')??null,
-        attempt:current?{jobId:current.job_id,proposal:saved?.changes??null,skipped:saved?.skipped??[],recovered:saved?.recovered===true}:null};
+      const candidates=repairCandidates(c.draft);
+      // Older versions stored rejected model output separately. Read only the
+      // saved response for the exact job bound to this project's current revision.
+      let results=saved?.results??[],recovered=saved?.recovered===true;
+      if(current&&!saved){
+        const rejected=get('SELECT r.result,j.detail FROM creative_rejected r JOIN creative_jobs j ON j.id=r.job WHERE r.job=? AND j.project_id=?',current.job_id,id);
+        if(rejected){
+          try{
+            results=reviewRepairResults(parse(rejected.result),candidates,()=>rejected.detail??'This earlier result did not pass validation.');
+            recovered=results.length>0;
+          }catch{/* A non-JSON response has no structured candidates to show. */}
+        }
+      }
+      return {version:c.version,candidates,route:routeFor(routes(),'shot')??null,
+        attempt:current?{jobId:current.job_id,proposal:saved?.changes??null,skipped:saved?.skipped??[],results,recovered}:null};
     }
     if(body.operation==='apply'){
       if(body.confirm!==true||!current?.proposal||body.jobId!==current.job_id)throw error(409,'Review the saved proposal before applying.');
@@ -238,8 +254,9 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
       if(latestAttempt?.job_id!==current.job_id||latestAttempt?.proposal!==current.proposal||hash([latestProject.premise,latestProject.format,latestProject.kind])!==candidate.context)throw conflict();
       return saveDraft(id,{version:c.version,draft},nextVersion=>{
         // Rebind the unapproved changes atomically to the saved draft version.
-        if(remaining.length)run('UPDATE creative_repair_attempts SET version=?,proposal=? WHERE project_id=? AND version=? AND job_id=?',
-          nextVersion,stringify({...candidate,changes:remaining}),id,c.version,current.job_id);
+        const results=(candidate.results??[]).map(r=>r.usable&&selected.has(r.sequenceId)?{...r,approved:true}:r);
+        if(remaining.length||results.length)run('UPDATE creative_repair_attempts SET version=?,proposal=? WHERE project_id=? AND version=? AND job_id=?',
+          nextVersion,stringify({...candidate,changes:remaining,results}),id,c.version,current.job_id);
       });
     }
     if(body.operation!=='start'||body.confirm!==true)throw error(400,'Confirm the selected repair scope before using the AI provider.');
@@ -417,14 +434,27 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
         }
         if(repair){
           const candidate=repair.apply(parsed);
-          const proposed=validatePlan(candidate.draft,c.config,p.kind,false,validation(id,{workInProgress:true}));
+          let proposed=c.draft;
+          if(candidate.changes.length){
+            try{
+              proposed=validatePlan(candidate.draft,c.config,p.kind,false,validation(id,{workInProgress:true}));
+            }catch(e){
+              if(!(e instanceof CreativeError))throw e;
+              candidate.skipped.push(...candidate.changes.map(change=>({sequenceId:change.sequenceId,title:change.title,reason:e.message})));
+              candidate.changes=[];
+              candidate.results=candidate.results.map(r=>r.usable?{...r,usable:false,reason:e.message}:r);
+            }
+          }
+          const stage=candidate.changes.length?'Repair proposal ready':candidate.results.length?'Repair results saved':'No repair suggested';
+          const detail=candidate.changes.length?`${candidate.changes.length} usable. ${candidate.results.filter(r=>!r.usable).length} not usable. No draft changes applied.`:
+            candidate.results.length?'Results were saved for review, but none passed validation. No draft changes applied.':'The provider returned no repair suggestions. No draft changes applied.';
           const latest=read(id),current=projectBy(id);
           const ctx=project=>hash([project.premise,project.format,project.kind]);
           if(latest.version!==c.version||latest.approved||ctx(current)!==ctx(p))throw conflict();
           tx(()=>{
-            run('UPDATE creative_repair_attempts SET proposal=? WHERE job_id=?',stringify({draft:proposed,changes:candidate.changes,skipped:candidate.skipped,context:ctx(p)}),job);
-            run("UPDATE creative_jobs SET state='completed',stage='Repair proposal ready',result_meta=?,updated=? WHERE id=?",stringify(resultMeta),now(),job);
-            notice(job,'Repair proposal ready',candidate.skipped.length?`${candidate.changes.length} valid changes need approval. ${candidate.skipped.length} items were left unchanged.`:'Review the proposed motion changes in Creative Studio. The saved draft is unchanged.');
+            run('UPDATE creative_repair_attempts SET proposal=? WHERE job_id=?',stringify({draft:proposed,changes:candidate.changes,skipped:candidate.skipped,results:candidate.results,context:ctx(p)}),job);
+            run("UPDATE creative_jobs SET state='completed',stage=?,detail=?,result_meta=?,updated=? WHERE id=?",stage,detail,stringify(resultMeta),now(),job);
+            notice(job,stage,detail);
           });
           return;
         }

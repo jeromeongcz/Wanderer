@@ -385,6 +385,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
       <div className="seq-tabs">
         <div className="seq-views" aria-label="Production workspaces">{([['Visuals','Make and approve the frames',Images],['Animation','Move them and add sound',Clapperboard]] as const).map(([name,hint,Icon])=>
           <button type="button" key={name} aria-label={name} aria-pressed={view===name} disabled={!!work} onClick={()=>show(name)}><span className="asset-group-icon"><Icon size={17}/></span><span><strong>{name}</strong><small>{hint}</small></span></button>)}</div>
+      {sheet&&<nav className="sequence-sections" aria-label="Workspace sections">{actions.map(name=><button type="button" key={name} aria-pressed={tab===name} disabled={!!work} onClick={()=>{setTab(name);setPreview(null);}}>{name}</button>)}</nav>}
       </div>
     </>}
     {!sheet&&!error&&<Progress label="Reading approved sequence plan"/>}
@@ -425,21 +426,22 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
           </div>
         </div>
         <div className="sequence-scope-actions">
-          {!!refNeeds.length?<button type="button" className="primary" aria-describedby="sequence-generation-help" disabled={busy} onClick={()=>{
+          {!!refNeeds.length&&<button type="button" className="primary" aria-describedby="sequence-generation-help" disabled={busy} onClick={()=>{
             if(refNeeds.every(r=>r.id)){setReferenceFocus(refNeeds.flatMap(r=>r.id?[r.id]:[]));setTab('References');setError('');setStatus('');}
             else void act('Finding required references','/production-assets',{...scope,reviewFirst:true});
-          }}>Review required references</button>:<button type="button" className="primary" aria-describedby="sequence-generation-help" disabled={busy||!missing||overBudget} onClick={()=>{
+          }}>Review required references</button>}
+          <button type="button" disabled={busy} onClick={generateMissingReferences}>
+            Generate missing references{missingReferences.length?' ('+missingReferences.length+')':''}
+          </button>
+          <button type="button" className="primary" aria-describedby="sequence-generation-help" disabled={busy||!missing||overBudget||!!refNeeds.length} onClick={()=>{
             const models=Object.fromEntries(rows.flatMap(a=>frameModels[a.fingerprint]?[[a.fingerprint,frameModels[a.fingerprint]]]:[]));
             const run=()=>void act('Checking references and starting artwork','/production-assets',{...scope,...(model?{model}:{}),...(Object.keys(models).length?{models}:{}),confirm:true});
-            setAsking({title:'Generate artwork for '+scopeTitle+'?',confirm:'Confirm generation',run,
+            setAsking({title:'Generate missing artwork for '+scopeTitle+'?',confirm:'Confirm generation',run,
               lines:[`${missing} missing artwork ${missing===1?'image':'images'}. Existing drafts and approved artwork are kept.`,
                 `${reused} reused assets; ${satisfied} states already have artwork.`,
                 artEstimate(missing),`Image model: ${model?modelLabel(model):'automatic by picture type'}; frame overrides are applied where set.`,
                 localImageUsage,localImageWork]});
-          }}>Generate {scopeKind==='project'?'all scenes':scopeKind+' artwork'}</button>}
-          <button type="button" disabled={busy} onClick={generateMissingReferences}>
-            Generate missing references{missingReferences.length?' ('+missingReferences.length+')':''}
-          </button>
+          }}>Generate missing artwork</button>
           {!missing&&!!(unprepared||prepared)&&<button type="button" onClick={()=>setTab(unprepared?'Prepare Assets':'Review Artwork')}>{unprepared?'Prepare existing artwork':'Review existing artwork'}</button>}
         </div>
       </section>}
@@ -452,7 +454,6 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
       {error&&<p role="alert" className="error">{error}</p>}
       {view==='Visuals'&&openImageSettings&&((error&&/comfy|checkpoint|model|adapter|controlnet|clip vision/i.test(error))||current?.state==='failed'&&!!current.detail)&&
         <div className="inline">{current?.state==='failed'&&current.detail&&<p className="muted">{current.detail}</p>}<button type="button" onClick={openImageSettings}>Open Image Generation settings</button></div>}
-      {!reviewOnly&&<nav className="sequence-sections" aria-label="Workspace sections">{actions.map(name=><button type="button" key={name} aria-pressed={tab===name} disabled={!!work} onClick={()=>{setTab(name);setPreview(null);}}>{name}</button>)}</nav>}
       {isSceneAssets&&<section className="scene-assets-gallery" aria-label="Scene Assets gallery">
         <header className="scene-assets-head">
           <span className="frame-shelf-icon"><Images size={20} aria-hidden="true"/></span>

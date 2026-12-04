@@ -115,7 +115,7 @@ function reportedModel(job:Job){
   return `Model used: ${model} · reasoning level: ${reasoning??`not reported by ${provider}`}.`;
 }
 function JobRow({job,scene,project,open,full,cancel,retry,manage}:{job:Job;scene:Scene|undefined;project:Project|undefined;open?:()=>void;full?:boolean;cancel:()=>void;retry:()=>void;manage:(action:string)=>void}) {
-  const proposalReady=job.state==='completed'&&job.stage==='Repair proposal ready';
+  const proposalReady=job.state==='completed'&&['Repair proposal ready','Repair results saved','No repair suggested'].includes(job.stage);
   const jobTitle=proposalReady?'AI motion repair':job.name;
   return <li className="job-row">
     <div className="job-icon">{job.route?<Sparkles size={16}/>:<Upload size={16}/>}</div>
@@ -127,7 +127,7 @@ function JobRow({job,scene,project,open,full,cancel,retry,manage}:{job:Job;scene
       {full&&<div className="job-extra">
         <details><summary>Details</summary>
           {job.route&&<small>Requested: {job.route.model} · {job.route.reasoning}</small>}
-          <p>{proposalReady?'This job saved a proposal, not a draft change. Review it in Creative Studio before applying.':job.detail??(job.state==='completed'?(job.route?'The creative draft was saved.':job.name.startsWith('Native')?'The verified MP4 was saved.':'The local asset was saved.'):'No additional diagnostics.')}</p>{job.route&&<p>{reportedModel(job)}</p>}
+          <p>{proposalReady?(job.detail??'This job saved a proposal, not a draft change. Review it in Creative Studio before applying.'):job.detail??(job.state==='completed'?(job.route?'The creative draft was saved.':job.name.startsWith('Native')?'The verified MP4 was saved.':'The local asset was saved.'):'No additional diagnostics.')}</p>{job.route&&<p>{reportedModel(job)}</p>}
           {job.resultMeta?.usage&&<p>Tokens: input {job.resultMeta.usage.input??'unknown'} · output {job.resultMeta.usage.output??'unknown'} · reasoning {job.resultMeta.usage.reasoning??'unknown'}</p>}
           <small>{date(job.updated)}</small>
         </details>
