@@ -386,7 +386,12 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
                   onClick={()=>{const route=aiRepair.route;confirmAi(route,'Request one repair proposal?',aiRepair.candidates.filter(s=>repairShots.includes(s.id)).map(s=>s.title+': '+s.sequences.map(x=>x.name).join(', ')),
                     'Request proposal',()=>void startAiRepair(route));}}>Request one repair proposal</button>
               </>}
-              {aiRepair.attempt&&!aiRepair.attempt.proposal&&<p>This revision has used its repair request. Check Jobs for progress or failure, then reopen this review. It will not retry automatically.</p>}
+              {aiRepair.attempt&&!aiRepair.attempt.proposal&&<>
+                <p>No proposal is available yet. Check Jobs for progress or failure. This revision cannot send another AI repair request, but you can still edit these shots in Scene &amp; Shot Planning.</p>
+                {!!aiRepair.candidates.length&&<ul aria-label="Shots still eligible for manual repair">
+                  {aiRepair.candidates.map(s=><li key={s.id}>{s.scene} · {s.title}: {s.sequences.map(x=>x.name).join(', ')}</li>)}
+                </ul>}
+              </>}
               {!!aiRepair.attempt?.proposal?.length&&<>
                 <p>Review the proposed changes before applying. Preview and artwork have not been visually verified.</p>
                 <ul>{aiRepair.attempt.proposal.map(c=><li key={c.sequenceId}><strong>{c.title}</strong> · {c.from} → {c.to}
