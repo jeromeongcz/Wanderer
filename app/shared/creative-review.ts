@@ -1,3 +1,4 @@
+import {sequenceCameraCapability} from './production-capabilities.ts';
 import {sequenceReadiness} from './sequence-readiness.ts';
 import {wantsSequences} from './sequences.ts';
 import {effectiveGenerationQuality} from './image-generation-v2.ts';
@@ -123,7 +124,11 @@ export function inspectProduction(input:Inputs){
       if(q.reuseIds.some(x=>brokenLink(x,library)))add('Blocking','scenes',tag+q.title+' links to a library image that is no longer approved.',id,q.id);
       if(!config.dialogue&&q.dialogue.length)add('Blocking','script',tag+'remove shot dialogue or enable dialogue in the brief.',id,q.id);
       if(speakingSeconds([q.fields.Narration??'',...q.dialogue.map(x=>x.line)].join(' '))>q.seconds)add('Warning','scenes',tag+q.title+' has more estimated speech than screen time.',id);
-      if(!supportedCameras.has(q.camera))add('Unsupported','scenes',tag+q.title+' requests '+q.camera+'; the current camera presets do not directly execute it.',id);
+      if(wantsSequences(config.details?.fields)){
+        const camera=sequenceCameraCapability(q.camera);
+        if(camera.state==='unsupported')add('Blocking','scenes',tag+q.title+' requests '+q.camera+'; choose a supported camera direction.',id,q.id);
+        if(camera.approximation)add('Warning','scenes',tag+q.title+' · '+q.camera+' is '+camera.approximation+'.',id,q.id);
+      }else if(!supportedCameras.has(q.camera))add('Unsupported','scenes',tag+q.title+' requests '+q.camera+'; the current camera presets do not directly execute it.',id,q.id);
       for(const m of q.motions){
         if(!['Flat-image transformation','Procedural animation'].includes(m.capability)||!nativeActions.has(m.action)||m.action==='Talking')
           add('Unsupported','scenes',tag+q.title+' · '+m.action+' / '+m.capability+' is not generally executable. Plan a local substitute or use imported motion.',id);

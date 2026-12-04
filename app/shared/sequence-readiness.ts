@@ -1,4 +1,5 @@
 import type {Sequence} from './sequences.ts';
+import {hasBackgroundCoverage,sequenceMethodCapability} from './production-capabilities.ts';
 import {plannedFrames} from './sequences.ts';
 import {poseDurations} from './image-generation-v2.ts';
 
@@ -12,12 +13,12 @@ export function effectKind(s:Pick<Sequence,'kind'|'action'|'description'>){
 export function sequenceReadiness(shot:{seconds:number;sequences?:Sequence[]},quality:string){
   const issues:{text:string;sequenceId?:string}[]=[],sequences=shot.sequences??[];
   const issue=(text:string,s?:Sequence)=>issues.push({text,sequenceId:s?.id});
-  if(!sequences.some(s=>s.kind==='background'&&s.start===0&&s.end===shot.seconds&&['frames','static'].includes(s.method)))
+  if(!hasBackgroundCoverage(shot.seconds,sequences))
     issue('Supply a background sequence covering the entire shot.');
   const cameras=sequences.filter(s=>s.kind==='camera');
   if(cameras.length>1)issue('Use one camera sequence per supported shot.');
   for(const s of sequences){
-    if(['rig','layered','unsupported'].includes(s.method)){issue(s.name+' uses '+s.method+' motion, which this sequence workflow cannot render. Choose a supported sequence method.',s);continue;}
+    if(sequenceMethodCapability(s.method)==='unsupported'){issue(s.name+' uses '+s.method+' motion, which this sequence workflow cannot render. Choose a supported sequence method.',s);continue;}
     if(s.kind==='camera'&&s.method!=='procedural'){issue(s.name+' needs the procedural camera method.',s);continue;}
     if(s.method==='procedural'&&s.kind!=='camera'&&(!['environment','lighting'].includes(s.kind)||!effectKind(s))){
       issue(s.name+' does not describe a supported procedural effect. Use fog, rain, snow, wind, water, fire, particles, shadows or lighting, or choose artwork.',s);continue;

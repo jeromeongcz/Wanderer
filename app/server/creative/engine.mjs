@@ -1,3 +1,4 @@
+import { proposeSafeBackgrounds } from '../../shared/scene-plan-repair.ts';
 import {effectiveGenerationQuality} from '../../shared/image-generation-v2.ts';
 import {synchronizeSpeech} from './speech-sync.mjs';
 import {migrateVisualConfig} from '../../shared/image-generation-v2.ts';
@@ -27,7 +28,7 @@ const exactRoute=(catalog,value)=>{
 };
 export function routeFor(routes,process){return routes.overrides[process]??routes.default;}
 
-export function createCreative({store,publish,adapters=createProviders(),seriesContext=()=>null}){
+export function createCreative({store,publish,adapters=createProviders(),seriesContext=()=>null,backupRepair}){
   const {get,all,run,tx}=store;
   store.exec(`
     CREATE TABLE IF NOT EXISTS creative_plans (
@@ -182,6 +183,20 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     const draft=guardVisual(c.draft,validatePlan(synchronizeSpeech(c.draft,validated,error),c.config,p.kind,false,opts));
     tx(()=>persist(id,{...c,draft,version:c.version+1}));publish();return read(id);
   }
+  async function productionRepair(id,body){
+    projectBy(id);
+    const c=read(id);requireVersion(body,c);
+    if(c.approved||!c.draft||!wantsSequences(c.config.details?.fields))throw error(409,'Choose an unapproved sequence draft to review repairs.');
+    const {draft,changes}=proposeSafeBackgrounds(c.draft);
+    const proposal=hash([id,c.version,changes,draft]);
+    if(body.proposal===undefined)return {version:c.version,proposal,changes};
+    if(body.proposal!==proposal)throw conflict();
+    if(!changes.length)throw error(409,'There are no safe background repairs to apply.');
+    if(!backupRepair)throw error(503,'The plan could not be backed up; no repairs were applied.');
+    await backupRepair();
+    // saveDraft rechecks the reviewed revision after the online backup completes.
+    return saveDraft(id,{version:c.version,draft});
+  }
   function restore(id,body){
     const p=projectBy(id),c=read(id);requireVersion(body,c);
     if(c.approved)throw error(409,'Unlock the approved plan before restoring an older draft.');
@@ -214,7 +229,14 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     const draft=validatePlan(c.draft,c.config,p.kind,false,validation(id,{requireSequences:wantsSequences(c.config.details?.fields),requireMovementCoverage:wantsSequences(c.config.details?.fields)}));
     // Use the same frame planning rules before committing approval as Visuals uses afterwards.
     if(wantsSequences(c.config.details?.fields)) {
-      try{planAssets(draft,{quality:effectiveGenerationQuality(c.config.quality,{quality:c.config.generation?.quality??'project'}),config:c.config,format:p.format});}
+      try{
+        const plan=planAssets(draft,{quality:effectiveGenerationQuality(c.config.quality,{quality:c.config.generation?.quality??'project'}),config:c.config,format:p.format});
+        const unsupported=plan.sequences.flatMap(s=>[
+          ...(s.method==='unsupported'?[s.reason]:[]),
+          ...(s.actionRequirements??[]).filter(a=>a.capabilityStatus==='unsupported').map(a=>a.reason),
+        ]).find(Boolean);
+        if(unsupported)throw error(400,unsupported);
+      }
       catch(e){if(e instanceof CreativeError)throw error(400,e.message);throw e;}
     }
     const library=all(`SELECT l.*, a.mime,a.bytes FROM library_entries l JOIN assets a ON a.id=l.asset_id WHERE l.approved IS NOT NULL`);
@@ -380,7 +402,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
       }
     });
   }
-  return {stats,read,catalog,verifyOpenRouterKey,signIn,saveRoutes,saveConfig,saveDraft,generate,approve,unlock,restore,recover,retry,
+  return {stats,read,catalog,verifyOpenRouterKey,signIn,saveRoutes,saveConfig,saveDraft,productionRepair,generate,approve,unlock,restore,recover,retry,
     clearLimit(provider){if(!providers.includes(provider))throw error(400,'Unknown provider.');run('DELETE FROM creative_limits WHERE provider=?',provider);publish();},
     mark(id){if(id)run('UPDATE creative_notices SET seen=1 WHERE id=?',id);else run('UPDATE creative_notices SET seen=1');},
     cancel(job){const s=active.get(job);if(!s)return false;s.controller.abort();return true;},

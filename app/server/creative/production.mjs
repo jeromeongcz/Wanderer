@@ -1,3 +1,4 @@
+import {sequenceCameraCapability} from '../../shared/production-capabilities.ts';
 import { repairLengths, repairShot, uniqueIds } from './repair.mjs';
 import { sequencesSchema, structuredActionSchema, validateSequences } from './sequences.mjs';
 import { analyzeActionCompatibility } from './actions.mjs';
@@ -38,7 +39,7 @@ const keyValues=keys=>array(shape({key:choice(keys),value:str}));
 const motionSchema=shape({subjectId:str,capability:choice(capabilities),action:choice(subjectActions),entranceSeconds:number,start:number,end:number,exitSeconds:number,intensity:number,speed:number,loop:boolean,fields:keyValues(motionFields)});
 export const shotSpecSchema=shape({id:str,title:str,seconds:integer,fields:keyValues(shotFields),characterIds:array(str),objectIds:array(str),camera:choice(cameraMoves),dialogue:array(shape({speakerId:str,line:str})),motions:array(motionSchema),assets:array(shape({kind:choice(assetKinds),name:str})),reuseIds:array(str),style:keyValues(artFields)});
 export const productionSchema=shape({id:str,objective:str,emotion:str,style:keyValues(artFields),shots:array(shotSpecSchema)});
-export const sequenceProductionSchema=shape({...productionSchema.properties,shots:array(shape({...shotSpecSchema.properties,sequences:sequencesSchema}))});
+export const sequenceProductionSchema=shape({...productionSchema.properties,shots:array(shape({...shotSpecSchema.properties,camera:choice(cameraMoves.filter(move=>sequenceCameraCapability(move).state==='supported')),sequences:sequencesSchema}))});
 const identitySchema=keys=>shape({id:str,fields:keyValues(keys),referenceUses:array(choice(referenceUses))});
 export const expandedProfile=(kind,base)=>shape({...base.properties,identity:identitySchema(identityFields[kind])});
 export const extendedPlan=base=>shape({...base,schemaVersion:{type:'integer',enum:[2]},script:keyValues(scriptFields),props:array(shape({id:str,name:str,description:str,fields:keyValues(identityFields.object),referenceUses:array(choice(referenceUses))})),artDirection:shape({fields:keyValues(artFields)}),continuity:str});

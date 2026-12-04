@@ -1,3 +1,4 @@
+import {safeBackground} from '../../shared/scene-plan-repair.ts';
 import { assetKinds, cameraMoves, capabilities, subjectActions } from '../../shared/creative-v2.ts';
 import { sequenceKinds, sequenceMethods } from '../../shared/sequences.ts';
 
@@ -85,7 +86,6 @@ export function repairShot(raw,{cast=[],props=[],environment='',complete=false,s
       else if(method==='audio')method='static';
     }
     const poses=(Array.isArray(s.poses)?s.poses:[]).map(p=>clip(p,200).trim()).filter(Boolean).slice(0,24);
-    if(method==='frames'&&poses.length<2&&!s.actions?.some(a=>a.productionMethod==='frames'))method='static';
     const name=clip(s.name,100).trim()||kind;
     let start=fit(s.start,0,seconds),end=fit(s.end,start,seconds,seconds);
     if(end<=start){start=0;end=seconds;}
@@ -95,8 +95,10 @@ export function repairShot(raw,{cast=[],props=[],environment='',complete=false,s
       negative:clip(s.negative,400),alpha:!!s.alpha,poses,frameHint:Math.round(fit(s.frameHint,0,24)),continuity:clip(s.continuity,400),reuseKey:clip(s.reuseKey,80),
       ...(Object.hasOwn(s,'actions')?{actions:s.actions}:{}),...(Object.hasOwn(s,'actionSchemaVersion')?{actionSchemaVersion:s.actionSchemaVersion}:{}),...(Object.hasOwn(s,'actionCycle')?{actionCycle:s.actionCycle}:{})};
   });
-  if(complete&&Array.isArray(sequences)&&!sequences.length)sequences.push({id:`seq-${raw.id??'shot'}-bg`.replace(/[^\w-]/g,'').slice(0,80),name:'Background',kind:'background',subjectId:environment,track:'background',
-    start:0,end:seconds,speed:1,loop:false,hold:false,method:'static',perspective:'',description:'The setting of this shot',action:'',positive:'',negative:'',alpha:false,poses:[],frameHint:1,continuity:'',reuseKey:'',actionSchemaVersion:1,actions:[],actionCycle:null});
+  if(complete&&Array.isArray(sequences)){
+    const bg=safeBackground({id:String(raw.id??'shot'),seconds,fields:Array.isArray(raw.fields)?Object.fromEntries(raw.fields.filter(f=>f&&f.key==='Background').map(f=>[f.key,f.value])):raw.fields,sequences},environment);
+    if(bg)sequences.unshift(bg);
+  }
   return {...raw,seconds,characterIds:[...characterIds],objectIds:[...objectIds],dialogue,motions,sequences,
     camera:cameraMoves.includes(raw.camera)?raw.camera:'Static',
     assets:rows(raw.assets,24).filter(a=>clip(a.name,100).trim()).map(a=>({kind:assetKinds.includes(a.kind)?a.kind:'other',name:clip(a.name,100)}))};

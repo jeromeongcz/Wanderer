@@ -1,0 +1,32 @@
+import type { Sequence } from './sequences.ts';
+
+export type Capability = 'supported' | 'unsupported' | 'unverified';
+type Span = Pick<Sequence,'kind'|'method'|'start'|'end'>;
+export const nativeSequenceMethods=['static','frames','procedural','audio'] as const;
+export const sequenceMethodCapability = (method:string):Capability =>
+  nativeSequenceMethods.some(value=>value===method) ? 'supported' : 'unsupported';
+
+// The renderer evaluates half-open intervals. Touching background clips are valid cuts;
+// a positive gap is not. Never count a procedural effect as background artwork.
+export function hasBackgroundCoverage(seconds:number, sequences:readonly Span[]):boolean {
+  if(!Number.isFinite(seconds)||seconds<=0)return false;
+  let cursor=0;
+  for(const s of sequences.filter(s=>s.kind==='background'&&['static','frames'].includes(s.method)&&
+    Number.isFinite(s.start)&&Number.isFinite(s.end)&&s.start>=0&&s.end<=seconds&&s.end>s.start)
+    .sort((a,b)=>a.start-b.start)){
+    if(s.start>cursor)return false;
+    cursor=Math.max(cursor,s.end);
+    if(cursor>=seconds)return true;
+  }
+  return false;
+}
+
+// These names correspond to the active sequence renderer, not the older motion editor.
+// Tracking is a fixed screen-space pan. Dolly and parallax do not imply a 3D camera.
+export function sequenceCameraCapability(camera:string):{state:Capability; approximation?:string}{
+  if(['Static','Pan','Tilt','Zoom','Shake','Focus'].includes(camera))return {state:'supported'};
+  if(camera==='Dolly')return {state:'supported',approximation:'a 2D pan and scale change, not a 3D dolly'};
+  if(camera==='Tracking')return {state:'supported',approximation:'a 2D pan, not automatic subject tracking'};
+  if(camera==='Parallax')return {state:'supported',approximation:'a screen-space camera move; true depth requires compatible layers'};
+  return {state:'unsupported'};
+}

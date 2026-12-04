@@ -1,3 +1,4 @@
+import {nativeSequenceMethods} from '../../shared/production-capabilities.ts';
 import { CreativeError } from './providers.mjs';
 import { randomUUID } from 'node:crypto';
 import { sequenceKinds, sequenceMethods } from '../../shared/sequences.ts';
@@ -5,13 +6,14 @@ import { actionCategories, actionChannels, actionEventKinds } from '../../shared
 import { actionDetailKeys, actionTransparency, validateActionExtension } from './actions.mjs';
 
 const str={type:'string'}, number={type:'number'}, boolean={type:'boolean'};
+const providerMethods=[...nativeSequenceMethods,'unsupported'];
 const choice=list=>({type:'string',enum:[...list]});
 const nullable=type=>({anyOf:[type,{type:'null'}]});
 const actionTiming={type:'object',properties:{type:choice(['interval','event']),start:number,end:number,at:number,eventKind:choice(actionEventKinds)},required:['type','start','end','at','eventKind'],additionalProperties:false};
 const actionDetails={anyOf:Object.values(actionDetailKeys).map(keys=>({type:'object',properties:Object.fromEntries(keys.map(key=>[key,nullable(str)])),required:keys,additionalProperties:false}))};
 export const structuredActionSchema={type:'object',properties:{key:str,name:str,category:choice(actionCategories),subjectId:str,channel:choice(actionChannels),timing:actionTiming,
   objective:str,description:str,initialState:str,progression:{type:'array',items:{type:'object',properties:{at:{...number,description:'Elapsed seconds from the action start for a non-repeating interval (0 to end minus start). For repeating actions, use authored cycle seconds (0 to cycle duration). Never use absolute shot timestamps.'},state:str,note:str},required:['at','state','note'],additionalProperties:false}},finalState:str,direction:str,speed:number,intensity:number,
-  transition:{type:'object',properties:{duration:number,easing:str},required:['duration','easing'],additionalProperties:false},hold:boolean,productionMethod:choice(sequenceMethods),keyStates:{type:'array',items:str},
+  transition:{type:'object',properties:{duration:number,easing:str},required:['duration','easing'],additionalProperties:false},hold:boolean,productionMethod:choice(providerMethods),keyStates:{type:'array',items:str},
   visualStates:{type:'array',items:{type:'object',properties:{at:number,description:str,prompt:str},required:['at','description','prompt'],additionalProperties:false}},
   guidance:{type:'object',properties:{positive:str,negative:str,framing:str,perspective:str,lighting:str,transparency:choice(actionTransparency),generationBackground:str,alignment:str},required:['positive','negative','framing','perspective','lighting','transparency','generationBackground','alignment'],additionalProperties:false},
   dependencies:{type:'object',properties:{previous:{type:'array',items:str},next:{type:'array',items:str},concurrent:{type:'array',items:str},requires:{type:'array',items:str},conflicts:{type:'array',items:str}},required:['previous','next','concurrent','requires','conflicts'],additionalProperties:false},
@@ -19,7 +21,7 @@ export const structuredActionSchema={type:'object',properties:{key:str,name:str,
   required:['key','name','category','subjectId','channel','timing','objective','description','initialState','progression','finalState','direction','speed','intensity','transition','hold','productionMethod','keyStates','visualStates','guidance','dependencies','details'],additionalProperties:false};
 const actionCycle=nullable({type:'object',properties:{duration:number,phase:number,finalBehavior:choice(['truncate','exit','continue'])},required:['duration','phase','finalBehavior'],additionalProperties:false});
 const properties={id:str,name:str,kind:choice(sequenceKinds),subjectId:str,track:str,start:number,end:number,speed:number,loop:boolean,hold:boolean,
-  method:choice(sequenceMethods),perspective:str,description:str,action:str,positive:str,negative:str,alpha:boolean,
+  method:choice(providerMethods),perspective:str,description:str,action:str,positive:str,negative:str,alpha:boolean,
   poses:{type:'array',items:str},frameHint:{type:'integer'},continuity:str,reuseKey:str};
 export const sequencesSchema={type:'array',items:{type:'object',properties:{...properties,actions:{type:'array',items:structuredActionSchema},actionSchemaVersion:{type:'integer',enum:[1]},actionCycle},required:[...Object.keys(properties),'actions','actionSchemaVersion','actionCycle'],additionalProperties:false}};
 const bad=m=>{throw new CreativeError(400,m,'validation');};

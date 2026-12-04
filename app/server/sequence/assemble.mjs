@@ -1,3 +1,4 @@
+import {hasBackgroundCoverage} from '../../shared/production-capabilities.ts';
 import {effectKind} from '../../shared/sequence-readiness.ts';
 import {poseDurations} from '../../shared/image-generation-v2.ts';
 import {assembleShots} from './playback.mjs';
@@ -24,7 +25,7 @@ export function compileShots(draft,plan,frames,{sceneId,shotId,allowAudio=false,
         const a=adjustments.get(s.id);
         return a?.start===undefined?s:{...s,start:a.start,end:a.end};
       }),ready=selected.has(shot.id);
-      if(ready&&!layers.some(l=>l.kind==='background'&&l.start===0&&l.end===shot.seconds&&!['unsupported','procedural','audio'].includes(l.method)))
+      if(ready&&!hasBackgroundCoverage(shot.seconds,layers))
         fail('Supply a background sequence covering the entire shot: '+shot.title+'.');
       const cast=layers.filter(entity).filter(s=>s.kind==='character'||s.kind==='object');
       const ids=[...new Set(cast.filter(s=>s.kind==='character').map(s=>s.subjectId))];
@@ -78,6 +79,8 @@ export function compileShots(draft,plan,frames,{sceneId,shotId,allowAudio=false,
           if(!['character','object'].includes(action.category)||(action.productionMethod??s.method)!=='frames')continue;
           if(!requirement?.fingerprints?.length)continue;
           const labels=actionStateLabels(action),stateAssets=requirement.fingerprints.map(key=>frames.get(key));
+          if(ready&&stateAssets.length>1&&stateAssets.every(Boolean)&&new Set(stateAssets.map(x=>x.digest)).size<2)
+            fail('All visual states are identical for '+action.name+'. Prepare distinct action artwork.');
           if(stateAssets.length!==labels.length||stateAssets.some(x=>!x)){
             if(ready)fail('Approve every action state for '+action.name+' before approving this shot.');
             continue;

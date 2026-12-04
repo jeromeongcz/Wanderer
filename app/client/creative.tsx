@@ -56,6 +56,7 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
   const visual=migrateVisualConfig(config,(persisted.approved||draft?.artDirection?.approved?draft?.artDirection:persisted.previousApproved?.artDirection)?.fields);
   const blocked=report?.issues.some(x=>x.severity==='Blocking');
   const sceneBlocks=report?.issues.filter(x=>x.severity==='Blocking'&&x.area==='scenes')??[];
+  const [backgroundProposal,setBackgroundProposal]=useState<{version:number;proposal:string;changes:{shotId:string;title:string;description:string;seconds:number}[]}|null>(null);
   const [seenVersion,setSeenVersion]=useState(persisted.version);
   const [baseline,setBaseline]=useState(persisted);
   const [busy,setBusy]=useState('');
@@ -131,6 +132,13 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
       ()=>void send('generate','Starting targeted refinement',{version:seenVersion,target},false));
   }
   const refineLimited=refinement&&limits.includes(refinement.provider);
+  async function inspectBackgrounds(){
+    setBusy('Checking safe background repairs');setError('');
+    try{setBackgroundProposal(await request<NonNullable<typeof backgroundProposal>>(
+      `/projects/${project.id}/creative/production-repair`,{version:seenVersion}));}
+    catch(e){setError(e instanceof Error?e.message:'Could not check background repairs.');}
+    finally{setBusy('');}
+  }
   function doSaveDraft(){
     let result:Draft|string=draft as Draft;
     if(editJson!==null){try{result=JSON.parse(editJson);}catch{setError('Fix the draft JSON before saving.');return;}}
@@ -327,6 +335,19 @@ export function CreativePlanner({project,document,routes,limits,active,online,di
             {draft.environments.length>0&&<div><small className="muted">Places</small>{draft.environments.map(c=><span className="mini-tag" key={c.name} title={c.description}>{c.name}</span>)}</div>}
           </div>}
         </section>
+        {!locked&&!newVideo&&report?.issues.some(x=>x.text.includes('Supply a background sequence'))&&
+          <section className="panel form" aria-label="Safe background repairs">
+            <button type="button" disabled={disabled||stale||draftDirty||configDirty} onClick={()=>void inspectBackgrounds()}>Preview safe background repairs</button>
+            {backgroundProposal&&backgroundProposal.version===seenVersion&&!draftDirty&&!configDirty&&<>
+              <p>{backgroundProposal.changes.length?'These shots have no background sequence. Add the described background for the full shot. Existing motion and artwork are not replaced.':'No unambiguous background can be added automatically. Review the affected shots.'}</p>
+              <ul>{backgroundProposal.changes.map(c=><li key={c.shotId}><strong>{c.title}</strong> · {c.seconds}s · {c.description}</li>)}</ul>
+              {!!backgroundProposal.changes.length&&<button type="button" disabled={disabled||stale} onClick={()=>{
+                const {version,proposal}=backgroundProposal;setBackgroundProposal(null);
+                void send('production-repair','Backing up and applying reviewed backgrounds',{version,proposal});
+              }}>Apply reviewed backgrounds</button>}
+              <button type="button" onClick={()=>setBackgroundProposal(null)}>Close repair preview</button>
+            </>}
+          </section>}
         {report&&<ReviewV2 draft={draft} report={report} go={(area,id,shotId)=>{setTab(area);if(id){const i=draft.scenes.findIndex(s=>s.production?.id===id);if(i>=0)setSelected(i);}showShot(shotId);}}/>}
         <ol className="review-timeline">{draft.scenes.map((s,i)=><li key={i}>
           <span className="num">{i+1}</span>
