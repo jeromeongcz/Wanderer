@@ -160,7 +160,7 @@ try {
   await page.reload();
   await page.getByLabel('Story idea').waitFor();
   assert.equal(await page.getByLabel('Story idea').inputValue(),'A watcher waits beside the lantern.');
-  const visualsStep=page.getByRole('tablist',{name:'Creative Studio workspaces'}).getByRole('tab',{name:'Visuals & Animation'});
+  const visualsStep=page.getByRole('navigation',{name:'Production steps'}).getByRole('button',{name:/Visuals & Animation/});
   assert.equal(await visualsStep.isDisabled(),true,'Visuals & Animation pane stays locked until the plan is approved');
   // Approve a one-scene plan through the API (no provider call) so the later steps can open.
   await page.evaluate(async scene=>{
@@ -228,7 +228,6 @@ try {
   assert.equal(await page.locator('html').evaluate(el=>el.style.getPropertyValue('--accent')),'#28ad83');
   await page.locator('.ai-chip[aria-label*="Idle · fixture-model · low"]').waitFor();
   await page.getByRole('navigation',{name:'Production steps'}).getByRole('button',{name:'Creative Studio'}).click();
-  await page.getByRole('tablist',{name:'Creative Studio workspaces'}).getByRole('tab',{name:'Creative Plan'}).click();
   await page.getByRole('tab',{name:'Review & Approval'}).click();
   await page.getByRole('button',{name:'Unlock draft for editing'}).click();
   await page.getByRole('tab',{name:'Research & Ideas'}).click();
@@ -320,7 +319,7 @@ try {
   await sound.getByRole('button',{name:'Create moonlit ambience'}).click();
   await sound.getByLabel('Music / ambience',{exact:true}).waitFor();
   // Compose and Refine stays locked until every scene has approved motion.
-  const composeStep=page.getByRole('navigation',{name:'Production steps'}).getByRole('button',{name:/Compose and Refine/});
+  const composeStep=page.getByRole('navigation',{name:'Production steps'}).getByRole('button',{name:/Compose & Refine/});
   assert.equal(await composeStep.isDisabled(),true);
   await page.getByRole('button',{name:/The Balete Watcher/}).click();
   await page.getByRole('tab',{name:'Motion Editor'}).click();
@@ -332,7 +331,7 @@ try {
   await page.getByRole('dialog',{name:'Job Queue'}).waitFor();
   await page.getByRole('button',{name:'Close',exact:true}).click();
   await page.getByRole('button',{name:'Continue to Compose and Refine'}).click();
-  await page.getByRole('navigation',{name:'Production steps'}).getByRole('button',{name:/Compose and Refine/}).waitFor();
+  await page.getByRole('navigation',{name:'Production steps'}).getByRole('button',{name:/Compose & Refine/}).waitFor();
   const editor=page.getByRole('region',{name:'Timeline editor'});
   await editor.getByRole('button',{name:'Duplicate scene'}).click();
   await editor.getByText(/\(copy\)/).first().waitFor();
