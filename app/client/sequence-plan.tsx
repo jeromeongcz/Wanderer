@@ -27,7 +27,7 @@ function PoseList({poses,change}:{poses:string[];change:(poses:string[])=>void})
   }}/></label>;
 }
 
-export function SequencePlan({seconds,items,subjects,change,quality,refine,sceneId,shotId,compatibility=[],repair,repairDisabled}:{repair?:()=>void;repairDisabled?:boolean;quality:string;seconds:number;items:Sequence[];subjects:{id:string;name:string}[];change:(items:Sequence[])=>void;refine?:(t:RefineTarget)=>void;sceneId:string;shotId:string;compatibility?:ActionCompatibility[]}){
+export function SequencePlan({seconds,items,subjects,change,quality,refine,sceneId,shotId,compatibility=[],repair,repairDisabled}:{repair?:(opener:HTMLElement)=>void;repairDisabled?:boolean;quality:string;seconds:number;items:Sequence[];subjects:{id:string;name:string}[];change:(items:Sequence[])=>void;refine?:(t:RefineTarget)=>void;sceneId:string;shotId:string;compatibility?:ActionCompatibility[]}){
   const [selected,setSelected]=useState('');
   const [removing,setRemoving]=useState('');
   const [actionInstruction,setActionInstruction]=useState('');
@@ -60,7 +60,7 @@ export function SequencePlan({seconds,items,subjects,change,quality,refine,scene
     </div>
     {items.map(s=>{const plan=plannedFrames(s,quality),actionStatus=actionPlanningStatus(s),count=imageCount(s);return <details className="soft-details" key={s.id} open={selected===s.id}><summary><span>{s.name||'Untitled sequence'} · {s.kind}</span><span className={'image-count'+(count?'':' none')}><Images size={12}/> {count?images(count):'No images'} · {s.actions?.length??0} actions · {(s.actions??[]).reduce((sum,a)=>sum+(a.visualStates?.length??0),0)} states</span></summary>
       <p className="frame-note" role="status"><strong>{count?images(count)+' planned.':'No generated image requirements.'}</strong> {count&&s.actions?.some(a=>a.visualStates?.length)?'Each frame action uses its ordered states.':plan.why}</p>
-      {(s.method==='rig'||s.method==='layered'||s.actions?.some(a=>a.productionMethod==='rig'||a.productionMethod==='layered'))&&<div className="inline ready-issue-actions"><p className="warn-text" role="status">Rigged and layered production need a supported capability before this sequence can generate artwork or play.</p>{repair&&canProposeSequenceRepair(s)&&<button type="button" disabled={repairDisabled} onClick={repair}><Wrench size={14}/> Repair</button>}</div>}
+      {(s.method==='rig'||s.method==='layered'||s.actions?.some(a=>a.productionMethod==='rig'||a.productionMethod==='layered'))&&<div className="inline ready-issue-actions"><p className="warn-text" role="status">Rigged and layered production need a supported capability before this sequence can generate artwork or play.</p>{repair&&canProposeSequenceRepair(s)&&<button type="button" disabled={repairDisabled} onClick={e=>repair(e.currentTarget)}><Wrench size={14}/> Repair</button>}</div>}
       {compatibility.filter(x=>x.firstSequenceId===s.id||x.secondSequenceId===s.id).map(x=><p className="frame-note" role="status" key={x.firstActionId+x.secondActionId}>Movement compatibility: {x.status.replaceAll('-',' ')}. Tracks do not establish composition compatibility.</p>)}
       <div className="direction-grid">
         <label>Name<input value={s.name} maxLength={100} onChange={e=>patch(s.id,{name:e.target.value})}/></label>

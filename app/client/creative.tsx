@@ -8,7 +8,7 @@ import { ScriptDetails, ShotEditor } from './creative-story-v2.tsx';
 import type { RefineTarget } from './creative-story-v2.tsx';
 import { emptyVisual, newScene } from '../shared/creative-v2.ts';
 import { EnhancedBrief } from './creative-brief-v2.tsx';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Dispatch, ReactNode, SetStateAction } from 'react';
 import { SampleGrid, genreArt, styleArt } from './concept-samples.tsx';
 import { AiConfirmDialog } from './ai-confirm.tsx';
@@ -35,6 +35,21 @@ function starter(p:Project,c:CreativeConfig):Draft{
       shot:'',art:'',motion:'',transition:'Cut',audio:'',sourceIds:[],production:newScene(c.duration)}]};
 }
 
+function ShotRepairDialog({title,close,children}:{title:string;close:()=>void;children:ReactNode}){
+  const ref=useRef<HTMLDialogElement>(null);
+  useEffect(()=>{
+    const dialog=ref.current;
+    dialog?.showModal();
+    return ()=>dialog?.close();
+  },[]);
+  return <dialog ref={ref} className="shot-repair-dialog" aria-label="Shot repair"
+    onCancel={event=>{event.preventDefault();close();}}>
+    <header className="repair-header"><div><span className="repair-eyebrow"><Wrench size={14}/> Shot repair</span><h3>{title}</h3></div>
+      <button autoFocus type="button" onClick={close}>Close repair</button></header>
+    {children}
+  </dialog>;
+}
+
 export function CreativePlanner({project,document,routes,limits,active,jobs=[],online,dirtyNotes,refresh,openAI,titleField,notes,setFormat,setKind,onContinue,onApproved,work,newVideo,library=[],requirements=[],images=[]}:{
   newVideo?:{config:[CreativeConfig,Dispatch<SetStateAction<CreativeConfig>>];generate:(config:CreativeConfig)=>void;save:()=>void};
   project:Project;document:Creative|undefined;routes:Routes;limits:Provider[];active:Job|undefined;jobs?:readonly Job[];
@@ -57,6 +72,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
   const blocked=report?.issues.some(x=>x.severity==='Blocking');
   const sceneBlocks=report?.issues.filter(x=>x.severity==='Blocking'&&x.area==='scenes')??[];
   const [backgroundProposal,setBackgroundProposal]=useState<{version:number;proposal:string;shotId?:string;changes:{shotId:string;title:string;description:string;seconds:number}[]}|null>(null);
+  const sceneRepairOpener=useRef<HTMLElement|null>(null);
   const [sceneRepair,setSceneRepair]=useState<{kind:'background'|'motion';shotId:string}|null>(null);
   const [aiRepair,setAiRepair]=useState<{version:number;route:Routes['default'];candidates:{id:string;scene:string;title:string;sequences:{id:string;name:string;method:string}[]}[];
     attempt:{jobId:string;skipped?:{sequenceId:string;title:string;reason:string}[];recovered?:boolean;proposal:{sequenceId:string;title:string;from:string;to:string;before:string;after:string;actions:{title:string;type:string;states:{at:number;description:string}[]}[]}[]|null}|null}|null>(null);
@@ -198,17 +214,29 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
     setAiRepair(next);
     setRepairShots(ids=>(shotId?[shotId]:ids).filter(id=>next.candidates.some(shot=>shot.id===id)));
   }
-  function openRepair(kind:'background'|'motion',shotId:string){
+  function openRepair(kind:'background'|'motion',shotId:string,opener?:HTMLElement){
     if(disabled||stale||draftDirty||configDirty)return;
     const inline=tab==='scenes';
-    if(inline)setSceneRepair({kind,shotId});
-    window.requestAnimationFrame(()=>{
-      const panel=window.document.getElementById(inline?'scene-repair-panel':kind==='background'?'safe-background-repair':'scoped-motion-repair');
+    if(inline){
+      sceneRepairOpener.current=opener??(window.document.activeElement instanceof HTMLElement?window.document.activeElement:null);
+      setFeedback('');
+      setSceneRepair({kind,shotId});
+    }else window.requestAnimationFrame(()=>{
+      const panel=window.document.getElementById(kind==='background'?'safe-background-repair':'scoped-motion-repair');
       panel?.focus({preventScroll:true});
       panel?.scrollIntoView({block:'start'});
     });
     if(kind==='background')void inspectBackgrounds(inline?shotId:undefined);
     else void inspectAiRepair(shotId);
+  }
+  function closeSceneRepair(){
+    setSceneRepair(null);
+    const opener=sceneRepairOpener.current;
+    sceneRepairOpener.current=null;
+    window.requestAnimationFrame(()=>{
+      if(opener?.isConnected&&!opener.matches(':disabled'))opener.focus({preventScroll:true});
+      else window.document.querySelector<HTMLElement>('.plan-tabs [aria-selected="true"]')?.focus({preventScroll:true});
+    });
   }
   async function applyAiRepair(jobId:string,sequenceId?:string){
     setBusy('Applying reviewed motion proposal');setError('');setFeedback('');
@@ -368,11 +396,11 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
           <ul className="ready-issues">{sceneBlocks.map((item,n)=>{const at=draft.scenes.findIndex(s=>s.production?.id===item.sceneId);return <li key={n} className="ready-issue blocking"><span className="ready-issue-n" aria-hidden="true">{n+1}</span><span className="ready-issue-text">{item.text}</span>
             <div className="inline ready-issue-actions">
               {at>=0&&<button type="button" onClick={()=>{setSelected(at);setChange('');showShot(item.shotId);}}>{item.shotId?'Show shot':'Show scene'} <ArrowRight size={14}/></button>}
-              {repairVisible&&item.repair&&item.shotId&&<button type="button" disabled={repairUnavailable} onClick={()=>openRepair(item.repair!,item.shotId!)}><Wrench size={14}/> Repair</button>}
+              {repairVisible&&item.repair&&item.shotId&&<button type="button" disabled={repairUnavailable} onClick={e=>openRepair(item.repair!,item.shotId!,e.currentTarget)}><Wrench size={14}/> Repair</button>}
             </div></li>;})}</ul></div>}
-        {sceneRepair&&repairShot&&<section id="scene-repair-panel" tabIndex={-1} className="panel form review-hero" aria-label="Shot repair">
-          <header className="repair-header"><div><span className="repair-eyebrow"><Wrench size={14}/> Shot repair</span><h3>{repairShot.title}</h3></div>
-            <button type="button" onClick={()=>setSceneRepair(null)}>Close repair</button></header>
+        {tab==='scenes'&&sceneRepair&&repairShot&&<ShotRepairDialog title={repairShot.title} close={closeSceneRepair}>
+          {error&&<p className="error" role="alert">{error}</p>}
+          {feedback&&<p className="status-message" role="status">{feedback}</p>}
           {(draftDirty||configDirty||stale)&&<p role="status">Save or reload your changes before continuing with this repair.</p>}
           {sceneRepair.kind==='background'?<>
             {scopedBackground?.changes.length?<><p>{scopedBackground.changes[0]?.description} · {scopedBackground.changes[0]?.seconds}s. No AI request.</p>
@@ -394,7 +422,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
                   pending.length?'A new request replaces the previous unapplied proposal, not your draft.':undefined)}>Request repair proposal</button>
             </div>}
           </>}
-        </section>}
+        </ShotRepairDialog>}
         <div className="scene-picker" role="group" aria-label="Storyboard scene">{draft.scenes.map((s,i)=>
           <button type="button" key={i} aria-pressed={i===selected} className={sceneBlocks.some(x=>x.sceneId===s.production?.id)?'has-block':undefined} onClick={()=>{setSelected(i);setChange('');}}>
             <span className="num">{i+1}</span><span className="scene-picker-text"><b>{s.title}</b><small>{s.seconds}s · {s.environment}</small></span>{(()=>{const n=sceneBlocks.filter(x=>x.sceneId===s.production?.id).length;return n?<span className="block-badge" title={`${n} blocking ${n===1?'issue':'issues'}`}><OctagonAlert size={12}/> {n}</span>:null;})()}</button>)}</div>

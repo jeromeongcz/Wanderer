@@ -1435,4 +1435,12 @@ section.panel.form.seq{max-width:none;margin-inline:0;width:100%}
   .creative-planner .plan-bar button svg{flex:none}
 }
 
-#scene-repair-panel{scroll-margin-top:90px}
+dialog.shot-repair-dialog[open]{
+  display:grid;grid-template-columns:minmax(0,1fr);gap:12px;
+  max-height:calc(100dvh - 32px);overscroll-behavior:contain;
+  overflow-wrap:anywhere
+}
+.shot-repair-dialog :is(h3,p,ul){margin:0}
+.shot-repair-dialog .repair-header>button{flex:none}
+.shot-repair-dialog>button{justify-self:start}
+body:has(.shot-repair-dialog[open]){overflow:hidden}
