@@ -130,6 +130,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
   const base='/projects/'+project.id+'/sequences';
   const [timelineDirty,setTimelineDirty]=useState(false);
   const operation=useRef(false);
+  const generationCard=useRef<HTMLElement>(null);
   const [referenceFocus,setReferenceFocus]=useState<string[]>([]);
   const [sheet,setSheet]=useState<Sheet|null>(null),[error,setError]=useState(''),[status,setStatus]=useState(''),[work,setWork]=useState('');
   const [view,setView]=useState('Visuals'),[tab,setTab]=useState('Asset Requirements');
@@ -378,6 +379,13 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
     <header className="seq-head"><span className="shots-head-icon" aria-hidden="true">{reviewOnly?<Clapperboard size={20}/>:<Film size={20}/>}</span>
       <div><h2>{reviewOnly?'Automatic composition':'Sequence Production'}</h2><p className="muted">{reviewOnly?'All approved shots are placed in Creative Studio order with their planned motion and sound.':'Make the frames your shots need, then animate them. Everything runs on this computer.'}</p></div>
       <label>Output frame rate<select aria-label="Output frame rate" value={fps} disabled={!!work} onChange={e=>void act('Revalidating action visibility','/output-rate',{fps:Number(e.target.value)})}><option value={24}>24 fps</option><option value={30}>30 fps</option></select></label>
+      {!reviewOnly&&sheet&&<button type="button" className="seq-generate-shortcut" disabled={!!work} onClick={()=>{
+        setView('Visuals');setTab('Generate Artwork');
+        requestAnimationFrame(()=>{
+          generationCard.current?.focus({preventScroll:true});
+          generationCard.current?.scrollIntoView({block:'start'});
+        });
+      }}><Wand2 size={15}/> Artwork generation</button>}
       {!!peek&&<button type="button" className="seq-peek-toggle" aria-expanded={showPeek} onClick={()=>setShowPeek(v=>!v)}>{showPeek?<EyeOff size={15}/>:<Eye size={15}/>} {showPeek?'Hide preview & scenes':'Show preview & scenes'}</button>}</header>
     {!!peek&&showPeek&&peek}
     {statsSlot?createPortal(stats,statsSlot):stats}
@@ -407,7 +415,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
           <label>Image model<select aria-label="Image model" value={model} disabled={!!work} onChange={e=>setModel(e.target.value as typeof model)}>
             <option value="">Automatic (by picture type)</option><option value="sdxl">Stable Diffusion XL</option><option value="animagine">Animagine XL</option></select></label>)}
       </div>
-      {!reviewOnly&&view==='Visuals'&&!isSceneAssets&&<section className="sequence-scope-card" aria-label="Generate artwork for selection">
+      {!reviewOnly&&view==='Visuals'&&!isSceneAssets&&<section className="sequence-scope-card" ref={generationCard} tabIndex={-1} aria-label="Generate artwork for selection">
         <div className="sequence-scope-copy">
           <small>{scopeKind.toUpperCase()} SELECTION</small>
           <h3>{scopeTitle}</h3>
@@ -425,10 +433,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
           </div>
         </div>
         <div className="sequence-scope-actions">
-          {!!refNeeds.length?<button type="button" className="primary" aria-describedby="sequence-generation-help" disabled={busy} onClick={()=>{
-            if(refNeeds.every(r=>r.id)){setReferenceFocus(refNeeds.flatMap(r=>r.id?[r.id]:[]));setTab('References');setError('');setStatus('');}
-            else void act('Finding required references','/production-assets',{...scope,reviewFirst:true});
-          }}>Review required references</button>:<button type="button" className="primary" aria-describedby="sequence-generation-help" disabled={busy||!missing||overBudget} onClick={()=>{
+          <button type="button" className="primary" aria-describedby="sequence-generation-help" disabled={busy||!missing||overBudget||!!refNeeds.length} onClick={()=>{
             const models=Object.fromEntries(rows.flatMap(a=>frameModels[a.fingerprint]?[[a.fingerprint,frameModels[a.fingerprint]]]:[]));
             const run=()=>void act('Checking references and starting artwork','/production-assets',{...scope,...(model?{model}:{}),...(Object.keys(models).length?{models}:{}),confirm:true});
             setAsking({title:'Generate artwork for '+scopeTitle+'?',confirm:'Confirm generation',run,
@@ -436,7 +441,11 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
                 `${reused} reused assets; ${satisfied} states already have artwork.`,
                 artEstimate(missing),`Image model: ${model?modelLabel(model):'automatic by picture type'}; frame overrides are applied where set.`,
                 localImageUsage,localImageWork]});
-          }}>Generate {scopeKind==='project'?'all scenes':scopeKind+' artwork'}</button>}
+          }}>Generate {scopeKind==='project'?'all scenes':scopeKind+' artwork'}</button>
+          {!!refNeeds.length&&<button type="button" className="primary" aria-describedby="sequence-generation-help" disabled={busy} onClick={()=>{
+            if(refNeeds.every(r=>r.id)){setReferenceFocus(refNeeds.flatMap(r=>r.id?[r.id]:[]));setTab('References');setError('');setStatus('');}
+            else void act('Finding required references','/production-assets',{...scope,reviewFirst:true});
+          }}>Review required references</button>}
           <button type="button" disabled={busy} onClick={generateMissingReferences}>
             Generate missing references{missingReferences.length?' ('+missingReferences.length+')':''}
           </button>

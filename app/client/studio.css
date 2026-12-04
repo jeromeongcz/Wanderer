@@ -1120,6 +1120,12 @@ div.shot-strip>button small .image-count{margin:0 4px 0 0;font-style:normal;padd
 .sequence-counts span{border:1px solid var(--border);border-radius:999px;padding:.2rem .55rem;font-size:12px;color:var(--muted)}
 .sequence-counts strong{color:var(--fg)}
 .sequence-scope-actions{display:grid;gap:.45rem}
+.seq-generate-shortcut{display:none}
+.sequence-scope-card{scroll-margin-top:85px}
+@media(max-width:720px){
+  .seq-head .seq-generate-shortcut{display:inline-flex;width:100%;min-height:44px}
+  .sequence-scope-actions button{min-height:44px;white-space:normal;overflow-wrap:anywhere}
+}
 @media(max-width:620px){
   .sequence-scope-card{grid-template-columns:minmax(0,1fr)}
   .sequence-scope-actions button{width:100%}
