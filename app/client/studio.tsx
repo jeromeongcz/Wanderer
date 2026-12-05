@@ -46,7 +46,7 @@ const projectFromHash=()=>location.hash.startsWith('#project=')?location.hash.sl
 const isCreateVideoRoute=()=>location.hash==='#create-video';
 const loadNewVideo=():Project=>{try{const saved=JSON.parse(localStorage.getItem('wanderer.newVideo')||'null');return saved&&typeof saved==='object'?{...newVideo,...saved}:newVideo;}catch{return newVideo;}};
 const newVideoConfigDefault:CreativeConfig={...configDefault,details:{research:'automatic',fields:{'Production plan format':'Sequences','Preferred asset reuse level':'Reuse compatible approved artwork first'}}};
-const loadNewVideoConfig=():CreativeConfig=>{try{const saved=JSON.parse(localStorage.getItem('wanderer.newVideo.config')||'null');return saved&&typeof saved==='object'?{...newVideoConfigDefault,...saved}:newVideoConfigDefault;}catch{return newVideoConfigDefault;}}
+const loadNewVideoConfig=():CreativeConfig=>{try{const saved=JSON.parse(localStorage.getItem('wanderer.newVideo.config')||'null');const config=saved&&typeof saved==='object'?{...newVideoConfigDefault,...saved}:newVideoConfigDefault;return {...config,details:{...config.details,fields:{...config.details?.fields,'Production plan format':'Sequences'}}};}catch{return newVideoConfigDefault;}}
 const errorMessage=(e:unknown)=>e instanceof Error?e.message:'Something went wrong.';
 
 function Dropdown({title,close,children,kind}:{title:string;close:()=>void;children:ReactNode;kind?:'jobs'|'notices'}) {
@@ -248,6 +248,7 @@ export function Studio() {
   // A step opens only when every earlier step is approved; going back is always allowed.
   const canOpen=(i:number)=>!!project&&i<=gate.max;
   const sequenceWorkspace=wantsSequences(state.creative[project?.id??'']?.config.details?.fields);
+  const legacyArchived=!!project&&!isNew&&!sequenceWorkspace;
   const readyScenes=scenes.filter(s=>{const m=state.motion[s.id];return !!byScene(s)&&!!m&&m.approved!=null&&!m.stale;}).length;
   const composeApprove=(on:boolean)=>{if(project)void action(on?'Approving composition':'Withdrawing approval',()=>request('/projects/'+project.id+'/compose/'+(on?'approve':'revoke'),{version:state.timelines[project.id]?.version??0}));};
   const online=connected&&!fetching;
@@ -447,8 +448,14 @@ export function Studio() {
         </div>
         <nav className="stepper" aria-label="Production steps">{steps.map((name,i)=><button key={name} aria-current={i===project.step?'step':undefined} data-done={stepDone[i]||undefined}
           disabled={!!pending||!online||!canOpen(i)} title={canOpen(i)?undefined:gateMessages[i-1]} onClick={()=>jump(i)}><b>{stepDone[i]?<Check size={14}/>:i+1}</b><span>{name}</span>{stepDone[i]&&<span className="visually-hidden"> completed</span>}</button>)}</nav>
+        {legacyArchived&&<section className="panel form" role="status" aria-label="Archived legacy project">
+          <h2>Archived production format</h2>
+          <p>This project uses Wanderer’s retired scene and layer workflow. It is not editable in the full-frame studio.</p>
+          <p>The source application is preserved on the <code>backup/legacy-production</code> branch. Existing exported videos remain available from Projects.</p>
+          <button type="button" onClick={()=>goto('Projects')}>Back to Projects</button>
+        </section>}
         {(gate.issue||stageOutdated)&&<p role="status" className="muted">{gate.issue??gateMessages[gate.max]} Saved assets and earlier renders are kept.</p>}
-        {project.step===0&&<div className="creative-studio">
+        {project.step===0&&!legacyArchived&&<div className="creative-studio">
           <div className="studio-col">
           <CreativePlanner key={project.id} project={project} document={state.creative[project.id]} routes={state.aiRoutes}
             limits={state.aiLimits} active={activeAI?.project_id===project.id?activeAI:undefined} jobs={state.jobs}
@@ -467,7 +474,7 @@ export function Studio() {
             </div>}/>
           </div>
         </div>}
-        {project.step>=1&&<>
+        {project.step>=1&&!legacyArchived&&<>
           {project.step===1&&sequenceWorkspace&&<div className="production seq-layout">
             <SequenceProduction key={project.id} project={project} scenes={scenes} assets={state.assets} jobs={state.jobs} refresh={()=>refresh.current()} online={online} openImageSettings={()=>{goto('Settings');setSetting('images');}} statsSlot={statsSlot} onWorkChange={setSequenceWork} peek={<div className="seq-peek">{previewViewer}{sceneStrip}</div>}/>
             <div className="production-side"><div ref={setStatsSlot}/>

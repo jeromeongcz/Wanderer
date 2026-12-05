@@ -16,7 +16,7 @@ export function EnhancedBrief({value,factual,disabled,onChange}:{value:BriefDeta
   const [presets,setPresets]=useState(load);
   const [name,setName]=useState('');
   const [notice,setNotice]=useState('');
-  const filled=(keys:readonly string[])=>keys.filter(k=>k!=='Production plan format'&&details.fields[k]?.trim()).length;
+  const filled=(keys:readonly string[])=>keys.filter(k=>details.fields[k]?.trim()).length;
   const total=Object.values(briefGroups).reduce((n,keys)=>n+filled(keys),0);
   const presetCards=[['story','Short story','Setup, escalation, resolution',BookOpen],['series','Series','Episodes that carry on',Layers],['factual','Factual','Questions and evidence',SearchCheck]] as const;
   return <details className="brief-adv">
@@ -28,9 +28,9 @@ export function EnhancedBrief({value,factual,disabled,onChange}:{value:BriefDeta
       <div className="preset-cards">{presetCards.map(([id,name,hint,Icon])=><button type="button" key={id} className="preset-card" aria-label={name+' preset'} onClick={()=>onChange(briefPreset(id))}>
         <span className="asset-group-icon"><Icon size={16}/></span><span><strong>{name} preset</strong><small>{hint}</small></span></button>)}</div>
       <h4 className="brief-adv-label">Preferences</h4>
-      <div className="brief-groups">{Object.entries(briefGroups).map(([group,keys])=>{const Icon=groupIcons[group]??SlidersHorizontal,n=filled(keys),count=keys.filter(k=>k!=='Production plan format').length;
+      <div className="brief-groups">{Object.entries(briefGroups).map(([group,keys])=>{const Icon=groupIcons[group]??SlidersHorizontal,n=filled(keys),count=keys.length;
         return <details key={group} className={'brief-group'+(n?' some':'')}><summary><span className="asset-group-icon"><Icon size={16}/></span><span className="brief-adv-title"><strong>{group}</strong><small>{n?`${n} of ${count} set`:`${count} options`}</small></span><ChevronDown size={16} className="brief-adv-chevron" aria-hidden="true"/></summary>
-          <div className="direction-grid">{keys.filter(k=>k!=='Production plan format').map(k=><label key={k}>{k}{k==='Local generation time preference'?' (minutes)':k==='Preferred scene duration'?' (seconds)':k==='Asset generation budget'?' (new images)':''}
+          <div className="direction-grid">{keys.map(k=><label key={k}>{k==='Local generation time preference'?'Local generation time preference (minutes)':k==='Preferred scene duration'?'Preferred scene duration (seconds)':k==='Asset generation budget'?'Asset generation budget (new images)':k}
             <input type="text" inputMode={numeric.has(k)?'numeric':undefined} maxLength={numeric.has(k)?5:800}
               value={details.fields[k]??''} placeholder="Not set" onChange={e=>onChange({...details,fields:{...details.fields,[k]:e.target.value}})}/>
           </label>)}</div>

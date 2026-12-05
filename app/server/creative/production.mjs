@@ -25,7 +25,8 @@ const ids=(value,label,allowed)=>[...new Set(list(value,24,label,id=>{
 const ident=(value,label)=>{if(typeof value!=='string'||! /^[\w-]{1,80}$/.test(value))bad('Invalid '+label+' ID.');return value;};
 export function briefInput(raw){
   const v=obj(raw,'production brief');
-  const f=fields(v.fields,Object.values(briefGroups).flat(),'brief');
+  // Keep the historical mode marker readable for existing saved documents. It is no longer exposed as a creation option.
+  const f=fields(v.fields,[...Object.values(briefGroups).flat(),'Production plan format'],'brief');
   for(const k of ['Asset generation budget','Maximum unique assets','Local generation time preference','Preferred scene duration','Character count preference']){
     if(f[k]&&!/^\d{1,5}$/.test(f[k]))bad(k+' must be a whole number.');
   }

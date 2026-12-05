@@ -3,7 +3,7 @@ Creative Studio → Visuals & Animation → Compose and Refine → Export & Publ
 
 ## V6 target and current transition
 
-V6 targets full-frame-only production for new projects and retires legacy production selectors/editors after the shared shot path is verified. Until Phase 2 is implemented, the legacy scene workflow remains selectable in the current app; this paragraph describes the target, not current behavior.
+V6 Phase 2 is in progress. Create Video no longer exposes a legacy production selector and always starts full-frame shot production, even if old browser settings are present. Saved projects configured for the retired scene/layer workflow now open an archive notice rather than its editor. Legacy-only server and data paths have not yet been removed; see the phase status in `ROADMAP-PRODUCTION-SIMPLIFICATION.md`.
 
 ## Create Video
 Create Video opens Creative Studio with an unsaved draft, using the default **16:9** aspect ratio and **Original short story** content type. Confirm **Generate Creative Plan** to save the project and start generation. Edit those choices in the brief. The optional **Project title** is above Concept. A blank title follows the creative plan until you save a custom title. **Use plan title** restores automatic naming. **Story and production notes** sit in the second column on wider screens.
@@ -11,7 +11,7 @@ Modes (Workflow mode in the brief): Automatic, Guided (approval gates), Manual. 
 
 ## V5.1 shot production model
 
-New projects default to the simplified sequence-production path. A Still Shot is a complete opaque illustration represented by one full-frame static background sequence and held across the shot. An Animated Shot uses complete images for its scheduled visual states. New manually added scenes and shots start with a complete still-image requirement. The legacy scene workflow remains selectable; existing projects retain their saved format and are not migrated. Existing layered shots continue to use their background and foreground/subject sequences. Full-frame use does not prove visual consistency: approved references and inherited continuity instructions are technical mechanisms, while artistic consistency remains unverified absent human review. Creative approval is distinct from image-generation, animation and export readiness.
+New projects use the full-frame sequence-production path. A Still Shot is a complete opaque illustration held across the shot. An Animated Shot uses complete images for its scheduled visual states. New manually added scenes and shots start with a complete still-image requirement. Saved legacy scene/layer projects are currently archived from editing in this app and have not been migrated or cleaned up. Full-frame use does not prove visual consistency: approved references and inherited continuity instructions are technical mechanisms, while artistic consistency remains unverified absent human review. Creative approval is distinct from image-generation, animation and export readiness.
 
 ## 1 Creative Studio
 One confirmed **Generate Creative Plan** request returns a versioned script, storyboard, art direction, identities, per-shot movement, audio and asset instructions. The plan is editable without AI. Targeted AI refinement uses only the selected narration, scene, shot or visual specification.
@@ -20,10 +20,10 @@ One confirmed **Generate Creative Plan** request returns a versioned script, sto
 - **Scene & Shot Planning**: scene-level specifications and editable shot lists, cumulative timing, composition, cast and props, camera/effects/audio, motion and asset requirements. Legacy single-shot scenes are represented as an existing Main shot.
 - **Visual Identity**: character, environment and prop bibles, project art direction, references, locks and targeted historical restore. Scene and shot overrides inherit unchanged style properties.
 - **Review & Approval**: production readiness, asset dependencies, local resource estimates and version-specific approval. **Approve & Continue to Visuals** is server-gated.
-Output: approved pre-production instructions. The existing downstream renderer is scene-based and does not execute V2 shot directions automatically. See the [V2 roadmap and evidence](ROADMAP-CREATIVE-STUDIO-V2.md).
+Output: approved creative plan and shot production instructions. Full-frame sequence generation, readiness, timing, preview and native rendering use the existing sequence production path. See the [V2 roadmap and evidence](ROADMAP-CREATIVE-STUDIO-V2.md) and V6 roadmap.
 
 ## 2 Visuals & Animation
-The current app retains the existing Visuals and Animation production areas and advanced controls to preserve compatibility. The default shot-level Creative Studio summary presents Still/Animated/Existing production classification and movement direction, with sequence/action details under Advanced Production Details. This is a partial simplification; the four-workspace consolidation described in the roadmap is not yet complete. Scene navigator and current production controls include:
+The active full-frame workspace is organized around References, Artwork, Animation and Scene Preview, with sequence/action details available as advanced production controls. The older scene-picture and layer-based workspaces remain in source for now, but saved projects using that format are archived from editing. Scene navigator and current production controls include:
 - **Generate Visuals**: local raster, ChatGPT/manual import, procedural and asset-based artwork; library reuse and layers; approval, replacement and selective regeneration.
 - **Motion Editor**: canvas with drag-to-position subjects, play/pause/scrub, per-subject action, position, size, intensity, speed, **entrance and exit per subject**, camera preset, add/duplicate/remove track, **undo/redo**, save draft and approve.
 - **Character Animation**: states exactly what is real (rig actions, per-subject entrance/exit, prototype talking mouth) and what is not (facial expressions, blinking, head/body/hair/clothing motion, non-English lip sync).

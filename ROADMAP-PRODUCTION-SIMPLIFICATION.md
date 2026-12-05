@@ -54,9 +54,11 @@ Existing V5.1 implementation and regression tests cover full-frame coverage/timi
 
 **Gate:** full-frame coverage passes tests, missing coverage blocks production readiness, creative movement is not rejected for lacking action records, and shared render/timing paths remain intact.
 
-## Phase 2 — Retire active legacy production — not started
+## Phase 2 — Retire active legacy production — in progress
 
-After Phase 1 review, remove the legacy production selector and new-project entry points. Remove legacy-only editing, asset-layer, API, state, render, and dependency code only after reference/dependency inspection. Retain shared reference management, artwork history, ComfyUI, effects, audio, timing, jobs, security and HyperFrames. Existing project records may be deleted under the user's cleanup authorization; preserve global settings. Do not drop historical tables unless code and database dependencies are proven unused.
+The new-project production selector has been removed. Create Video now pins full-frame shots even when browser-local settings contain a previous production-mode value. Projects whose saved config selects the retired scene/layer path are routed to an archive notice; the legacy source remains on `backup/legacy-production`. This first slice does not delete archived project records or remove legacy-only server code, asset routes, or dependencies. Continue by tracing dependencies and retiring those paths without touching shared artwork history, ComfyUI, timing, effects, audio, jobs, security or HyperFrames.
+
+The user authorized cleanup of legacy project records while preserving global settings and credentials. The Cloud checkout has no configured project database or mounted `workspace/` directory, so no data cleanup has been performed.
 
 **Gate:** new projects cannot enter the retired path; full-frame production works; legacy-only functionality is removed; shared functionality and project-data cleanup are verified.
 

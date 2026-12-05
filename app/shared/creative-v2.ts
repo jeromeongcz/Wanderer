@@ -7,7 +7,7 @@ export const briefGroups = {
   Visual: ['Illustration technique','Visual complexity','Color palette','Lighting direction','Cinematic style','Camera preferences','Character design preferences','Environment design preferences'],
   Animation: ['Animation style','Motion intensity','Motion complexity','Character motion preference','Camera motion preference','Environmental motion preference','Sequence smoothness','Motion continuity','Facial animation','Secondary movement'],
   Audio: ['Voice direction','Narration tone','Music mood','Ambient sound preferences','Sound effect preferences'],
-  Production: ['Production complexity','Asset generation budget','Preferred asset reuse level','Maximum unique assets','Character count preference','Local generation time preference','Production plan format','Character consistency preference'],
+  Production: ['Production complexity','Asset generation budget','Preferred asset reuse level','Maximum unique assets','Character count preference','Local generation time preference','Character consistency preference'],
 } as const;
 export type BriefDetails={research:'automatic'|'manual'|'disabled'; fields:Record<string,string>};
 export const briefDefaults=(factual:boolean):BriefDetails=>({research:factual?'manual':'disabled',fields:{'Story structure':factual?'Question, evidence, takeaway':'Setup, escalation, resolution','Preferred asset reuse level':'Reuse compatible approved artwork first'}});

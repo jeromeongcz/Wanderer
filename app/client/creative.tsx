@@ -458,9 +458,8 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
             <label className={'chip-toggle'+(config.dialogue?' on':'')}><input type="checkbox" checked={config.dialogue} onChange={e=>patch('dialogue',e.target.checked)}/> Dialogue</label>
             <label className={'chip-toggle'+(config.captions?' on':'')}><input type="checkbox" checked={config.captions} onChange={e=>patch('captions',e.target.checked)}/> Captions</label>
           </div>
-          <label>Production plan format<select value={wantsSequences(config.details?.fields)?'Sequences':''} onChange={e=>patchDetails({fields:{...config.details?.fields,'Production plan format':e.target.value}})}>
-            <option value="">Legacy scene plan</option><option value="Sequences">Full-frame shot production (recommended)</option></select>
-            <small className="muted">{wantsSequences(config.details?.fields)?'Still shots use one complete image; meaningful movement can use ordered complete images. Existing projects keep their saved production format.':'One picture per scene, animated in the legacy Motion Editor.'}</small></label>
+          <div className="brief-readonly"><strong>Production model</strong><span>Full-frame shots</span>
+            <small className="muted">Still shots use one complete image. Animated shots use ordered complete images when movement calls for them.</small></div>
           <label>Research mode<select value={config.details?.research??'automatic'} onChange={e=>patchDetails({research:e.target.value as BriefDetails['research']})}>
             <option value="automatic">AI suggests sources (you confirm)</option><option value="manual">Manual sources</option><option value="disabled">Disabled</option></select>
             {fact&&<small className="muted">Factual plans always need reviewed sources before approval.</small>}</label>
