@@ -1,8 +1,8 @@
 # Development progress
 ## V6 Phase 2 — full-frame workspace retirement slice — 2026-12-05
 
-- On `feature/super-simple` (source archive `backup/legacy-production` at `d048187a0e250eef043b508d10ffd917fe8a7c01`), removed cutout editing/refinement and layer attachment controls from the active full-frame production and reference workspaces. Removed the now-unreferenced cutout eraser component and its styles. Artwork/version history, preparation, approval, generation, timing, rendering, and stored candidate metadata remain intact.
-- Updated the sequence browser regression to confirm earlier artwork versions remain accessible while cutout tools are absent. `npm run typecheck`, `npm run build`, and `WANDERER_BROWSER=/usr/bin/chromium npm run test:browser` passed (workflow checks plus 13 browser tests). Build retains the existing large-chunk advisory.
+- On `feature/super-simple` (source archive `backup/legacy-production` at `d048187a0e250eef043b508d10ffd917fe8a7c01`), removed cutout editing/refinement, layer attachment, and landmark/face-overlay controls from the active full-frame production and reference workspaces. Removed the now-unreferenced cutout eraser component and its styles. Artwork/version history, preparation, approval, generation, timing, rendering, and stored candidate metadata remain intact.
+- Updated the sequence browser regression to confirm earlier artwork versions remain accessible while cutout and face/hand overlay tools are absent. `npm run typecheck`, `npm run build`, `WANDERER_BROWSER=/usr/bin/chromium npm run test:browser`, and `git diff --check` passed (workflow checks plus 13 browser tests). Unit tests were not rerun for this client-only slice. Build retains the existing large-chunk advisory.
 - Phase 2 remains in progress: server-side legacy routes/data structures still need dependency review. The Cloud workspace has no configured `WANDERER_DATA_DIR` or project database, so the authorized data cleanup cannot be performed here. No project database or media was modified.
 
 ## V6 Phase 0 source archive and Phase 1 review — 2026-12-05

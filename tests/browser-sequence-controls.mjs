@@ -373,6 +373,11 @@ test('the first history click adds earlier images while full-frame production hi
     assert.equal(await assets.getByRole('button',{name:'Erase background'}).count(),0);
     assert.equal(await assets.getByRole('button',{name:'Refine cutout'}).count(),0);
     assert.equal(await assets.getByRole('button',{name:'Refine selected cutouts'}).count(),0);
+    await panel.getByRole('button',{name:'Animation',exact:true}).click();
+    await openMoreTools(panel);
+    await panel.getByRole('button',{name:'Generate Motion',exact:true}).click();
+    assert.equal(await panel.getByText('Automatic face and hand tracking',{exact:true}).count(),0);
+    assert.equal(await panel.getByRole('button',{name:'Analyze approved frames locally'}).count(),0);
   }finally{await browser.close();}
 });
 

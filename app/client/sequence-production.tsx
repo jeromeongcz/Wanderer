@@ -21,7 +21,7 @@ type Shot={id:string;sceneId:string;localSceneId:string|null;sceneTitle:string;t
 type Decision={id:string;sceneId:string;approved:boolean;ready:boolean;reason?:string;fingerprint?:string};
 type ReferenceNeed={key:string;id:string|null;name:string;kind:string;stage:'review'|'missing'|'outdated';frames:string[]};
 type Sheet={selectedFps?:24|30;preparationResults?:{jobId:string;items:{fingerprint:string;candidateId:string;state:string;detail:string|null}[]}|null;failedPreparation?:{jobId:string;items:{fingerprint:string;candidateId:string;detail:string|null}[]}|null;sequences:{sequenceId:string;actionRequirements:{actionId:string;method:string;artworks:number;capabilityStatus:string;reason?:string}[]}[];voiceOptions?:{id:string;label:string}[];recoveredShots?:string[];referenceNeeds?:ReferenceNeed[];missingReferences?:ReferenceNeed[];references:ImageGenRequirement[];referenceCandidates:ImageGenResult[];shots:Shot[];assets:Frame[];summary:{unsupported:number;missing:number;estimatedSeconds:number;estimate:string;exceedsBudget:boolean};budget:number|null;
-  landmarks:Record<string,{stale:boolean;autoMouth:boolean;frames?:number;faces?:number;hands?:number;poses?:number;comparisons?:number;observations?:{frame:number|null;message:string}[]}>;adjustments:Record<string,{speed:number;intensity:number;start?:number;end?:number}>;audio:{id:string;title:string;shotId:string;hasAudio:boolean;kind:string;voice:string;language:string;engine:string|null;assetId:string|null;versions:{id:string|null;assetId:string;duration:number;created:number;compatible:boolean;source:string}[]}[];approvals:{visuals:boolean;compose:boolean;shots:Decision[]}};
+  adjustments:Record<string,{speed:number;intensity:number;start?:number;end?:number}>;audio:{id:string;title:string;shotId:string;hasAudio:boolean;kind:string;voice:string;language:string;engine:string|null;assetId:string|null;versions:{id:string|null;assetId:string;duration:number;created:number;compatible:boolean;source:string}[]}[];approvals:{visuals:boolean;compose:boolean;shots:Decision[]}};
 type Preview={seconds:number;fps?:24|30;actionWarnings?:{actionId:string;state:string;fps:number;detail:string}[];reviewVersions?:Record<string,string>|null;shots:(SequenceShot&{playStart:number;playEnd:number;title:string;cues:{start:number;end:number;text:string}[];audio:{src:string;start:number;duration:number;offset:number;gain:number}[]})[]};
 type Scope={sceneId?:string;shotId?:string;sequenceId?:string;actionId?:string;actionFrame?:number;frame?:number};
 const media=(id:string)=>'/api/assets/'+encodeURIComponent(id);
@@ -199,8 +199,6 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
   const chosenShot=scopedShots.find(q=>q.sequences.some(s=>s.id===sequence));
   const selectedAction=chosenShot?.sequences.find(s=>s.id===sequence)?.actions?.find(a=>a.id===actionId);
   const selectedActionStatus=sheet?.sequences.find(s=>s.sequenceId===sequence)?.actionRequirements.find(a=>a.actionId===actionId);
-  const character=chosenShot?.sequences.find(s=>s.id===sequence&&s.kind==='character');
-  const report=sheet?.landmarks[sequence];
   const missing=rows.filter(x=>!x.binding&&!x.candidates.length).length;
   const satisfied=new Set(rows.filter(x=>!!x.binding||x.candidates.length>0).flatMap(x=>x.uses.filter(use=>(!scene||use.sceneId===scene)&&(!shot||use.shotId===shot)&&(!sequence||use.sequenceId===sequence)&&(!actionId||use.actionId===actionId)&&(actionFrame===''||use.actionFrame===actionFrame)).map(use=>[use.sceneId,use.shotId,use.sequenceId,use.actionId??'',use.actionFrame??use.frame].join(':')))).size;
   const reused=new Set(rows.filter(x=>x.binding&&(x.uses.length>1||x.candidates.some(candidate=>candidate.id===x.binding?.original_id&&candidate.model==='local-import'))).map(x=>x.binding!.asset_id)).size;
@@ -548,15 +546,6 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
           <button type="button" disabled={busy} onClick={()=>setFrameModels(old=>Object.fromEntries(Object.entries(old).filter(([key])=>!rows.some(a=>a.fingerprint===key))) as typeof old)}>Reset frame model choices</button></p>}
         {tab==='Generate Artwork'&&!!withImage&&<button type="button" disabled={busy} onClick={()=>generate(scope,withImage,true)}><RefreshCw size={15}/> Regenerate {withImage} existing {withImage===1?'frame':'frames'}</button>}
         {tab==='Prepare Assets'&&<button type="button" className="primary" disabled={busy||!rows.some(a=>a.candidates.length&&!a.candidates[0]?.prepared)} onClick={()=>void act('Preparing frames','/prepare',scope)}>Prepare generated frames</button>}
-        {tab==='Review Artwork'&&character&&<div className="form">
-          <button type="button" disabled={busy} onClick={()=>void act('Analyzing character continuity','/landmarks',{sequenceId:sequence})}>Analyze approved frames locally</button>
-          {report?.stale&&<p>Approved frames changed. Run the analysis again.</p>}
-          {report&&!report.stale&&<>
-            <p>Landmarks in {report.frames} frames: {report.faces} faces, {report.hands} with hand landmarks, and {report.poses} with pose landmarks. Compared with {report.comparisons} face samples from other analyzed shots.</p>
-            {!!report.observations?.length&&<ul>{report.observations.map((o,i)=><li key={i}>{o.frame===null?'Across shots':`Frame ${o.frame}`}: {o.message}</li>)}</ul>}
-            <small>These are continuity hints, not proof of identity consistency.</small>
-          </>}
-        </div>}
         {sequence&&<details><summary>Frame consistency check</summary>
           {(()=>{
             const compared=rows.map(row=>row.candidates.find(c=>c.id===row.binding?.original_id&&c.prepared)?.prepared??row.candidates.find(c=>c.prepared)?.prepared).filter(x=>x!==null&&x!==undefined);
@@ -669,17 +658,6 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
             <button type="button" disabled={busy} onClick={()=>void act('Resetting motion adjustment','/adjust-motion',{sequenceId:selectedMotion.id,speed:1,intensity:1})}>Reset</button></div>
         </form>}
 
-        {character&&<details><summary>Automatic face and hand tracking</summary>
-          <p>Uses optional installed local landmark models. Analyze approved character frames before tracking overlays.</p>
-          <div className="inline">
-            <button type="button" disabled={busy} onClick={()=>void act('Analyzing character landmarks','/landmarks',{sequenceId:sequence})}>Analyze character landmarks</button>
-            {chosenShot?.sequences.some(s=>s.kind==='dialogue'&&s.subjectId===character.subjectId)&&
-              <button type="button" disabled={busy} onClick={()=>void act('Generating aligned mouth artwork','/landmarks',{sequenceId:sequence,enableMouth:true})}>Generate tracked mouth artwork</button>}
-            {report?.autoMouth&&<button type="button" disabled={busy} onClick={()=>void act('Disabling generated mouth artwork','/disable-mouth',{sequenceId:sequence})}>Disable generated mouth artwork</button>}
-          </div>
-          {report?.stale?<p>Tracking is stale. Analyze the current approved frames again.</p>:report&&
-            <p>{report.faces} face detections, {report.hands} frames with tracked hands. {report.autoMouth?'Generated mouth artwork is enabled; prepare phoneme-timed dialogue and review it in preview.':''}</p>}
-        </details>}
         <p className="muted">Frame timing follows your shot plan. Frame interpolation is not available.</p>
         <button type="button" disabled={busy||!displayAudio.some(a=>!a.hasAudio)} onClick={()=>void act('Preparing timed audio','/audio',scope)}>Prepare timed audio</button>
         {!!displayAudio.length&&<details><summary>Audio sources</summary>{displayAudio.map(a=>{
