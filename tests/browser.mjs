@@ -90,6 +90,9 @@ try {
   assert.equal(await page.getByLabel('Content type').inputValue(),'Original short story');
   assert.equal(await page.getByLabel('Aspect ratio').inputValue(),'16:9');
   assert.equal(await page.getByLabel('Production plan format').inputValue(),'Sequences','new projects default to full-frame shot production');
+  assert.equal(await page.getByLabel(/Production quality target/).inputValue(),'Cinematic');
+  assert.equal(await page.getByLabel(/Image generation quality/).locator('option:checked').textContent(),'Match production quality');
+  await page.getByText('Guides the creative plan. Artwork follows this level unless you choose a different image generation quality below.',{exact:true}).waitFor();
   assert.equal(await page.locator('.header-local-jobs .local + .header-jobs').count(),1);
   await page.getByRole('button',{name:'Jobs (0 active)'}).click();
   await page.getByRole('dialog',{name:'Job Queue'}).waitFor();

@@ -1,4 +1,9 @@
 # Development progress
+## Creative Studio quality labels — 2026-12-05
+
+- Clarified Research & Ideas quality controls: **Production quality target** guides the creative plan; **Image generation quality** selects the ComfyUI preset and animated-shot image-count cap. The inherited option is now labeled **Match production quality**, with helper copy explaining the relationship. Saved setting values and generation behavior are unchanged.
+- Added browser assertions for the labels and inherited default. Verification: `npm run typecheck`, `npm run build` (existing large-chunk advisory), and `WANDERER_BROWSER=/usr/bin/chromium npm run test:browser` passed; 13 sequence-control browser tests passed.
+
 ## Production Simplification V5.1 — continued implementation — 2026-12-05
 
 - Continued after the Phase 1 review checkpoint under the user's explicit instruction to proceed through all phases without pausing. The actual implementation completed the bounded Phase 1 slices, partial Phase 2 shot-first Creative Studio presentation, Phase 3 continuity prompt inheritance, Phase 4 full-frame requirements through the existing ComfyUI planner, and Phase 5 coverage/timing through the existing evaluator and HyperFrames assembly. Existing compose/export, jobs and providers were retained; no competing architecture was added.
