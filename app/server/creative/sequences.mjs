@@ -28,7 +28,10 @@ const sequenceProperties={...properties,actions:{type:'array',items:structuredAc
 const sequenceRequired=[...Object.keys(sequenceProperties)];
 const sequenceVariant=(methods,poses)=>({type:'object',properties:{...sequenceProperties,method:choice(methods),poses},required:sequenceRequired,additionalProperties:false});
 export const sequencesSchema={type:'array',items:{anyOf:[
-  sequenceVariant(['frames'],{...properties.poses,minItems:2,uniqueItems:true}),
+  // Keep provider output schemas within the supported structured-output subset.
+  // Distinctness is enforced by validateSequences, since uniqueItems is not
+  // accepted by all strict JSON-schema providers.
+  sequenceVariant(['frames'],{...properties.poses,minItems:2}),
   sequenceVariant(providerMethods.filter(method=>method!=='frames'),properties.poses),
 ]}};
 const bad=m=>{throw new CreativeError(400,m,'validation');};

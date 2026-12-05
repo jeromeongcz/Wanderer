@@ -45,7 +45,7 @@ test('sequence generation has its own output schema and legacy contracts still l
   const stillVariant=sequenceVariants.find(v=>!v.properties.method.enum.includes('frames'));
   assert.deepEqual(frameVariant.properties.method.enum,['frames']);
   assert.equal(frameVariant.properties.poses.minItems,2);
-  assert.equal(frameVariant.properties.poses.uniqueItems,true);
+  assert.equal(frameVariant.properties.poses.uniqueItems,undefined);
   assert.equal(frameVariant.properties.poses.maxItems,24);
   assert.equal(stillVariant.properties.poses.minItems,undefined);
   assert.equal(stillVariant.properties.poses.maxItems,24);
