@@ -1,4 +1,6 @@
 # Simplified UI/UX
+V6 target: full-frame-only project creation and shot-focused artwork/animation, with legacy layer controls removed from the active app after Phase 2. Current V5.1 controls remain in the source until that retirement phase is implemented.
+
 Use approved simple visual direction: video-first workspace, not technical animation dashboard. Navigation Home, Create Video, Projects, Assets, Series, Settings. Create Video opens an unsaved draft in Creative Studio. Confirming Generate Creative Plan saves the project and starts generation. The optional title sits above Concept, with story and production notes alongside on wide screens. The project stepper has exactly four steps: Creative Studio → Visuals & Animation → Compose and Refine → Export & Publish. Each step has internal tabs that are visually separate from the stepper (Creative Studio: Research & Ideas, Script Writing, Scene Planning, Review & Approval; Visuals & Animation: Generate Visuals, Motion Editor, Character Animation, Camera & Effects, Voice & Audio, Scene Preview & Approval). Large preview; scene strip; simple controls and collapsible advanced settings. Global notifications and job queue visible across pages. Responsive layout.
 
 ## V5.1 production simplification status

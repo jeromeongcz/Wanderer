@@ -1,5 +1,5 @@
 # AI Provider Switcher
-Status: Phase 2 adapter code and routing are tested with fixtures. Authenticated acceptance remains open; see [the Phase 2 report](docs/PHASE-2.md).
+Status: Phase 2 adapter code and routing are tested with fixtures. Authenticated acceptance remains open; see [the Phase 2 report](docs/PHASE-2.md). V6 retains existing providers and ComfyUI routing; no new provider or live AI request is part of the full-frame-only transition.
 
 V5.1 production simplification adds no provider and makes no live provider request. Full-frame prompt compilation, asset requirement calculation, timing, validation, playback and HyperFrames export remain deterministic/local operations. Usage that a provider does not report must remain unavailable rather than being shown as zero. Prompt reference inheritance is a conditioning mechanism, not a guarantee of consistent generated artwork.
 ## Providers

@@ -1,6 +1,10 @@
 # Four-step production workflow
 Creative Studio → Visuals & Animation → Compose and Refine → Export & Publish. The stepper shows exactly these four steps. Internal tabs are separate from the stepper and keep their unsaved state while you switch between them.
 
+## V6 target and current transition
+
+V6 targets full-frame-only production for new projects and retires legacy production selectors/editors after the shared shot path is verified. Until Phase 2 is implemented, the legacy scene workflow remains selectable in the current app; this paragraph describes the target, not current behavior.
+
 ## Create Video
 Create Video opens Creative Studio with an unsaved draft, using the default **16:9** aspect ratio and **Original short story** content type. Confirm **Generate Creative Plan** to save the project and start generation. Edit those choices in the brief. The optional **Project title** is above Concept. A blank title follows the creative plan until you save a custom title. **Use plan title** restores automatic naming. **Story and production notes** sit in the second column on wider screens.
 Modes (Workflow mode in the brief): Automatic, Guided (approval gates), Manual. Genres, styles, language (English/Filipino/Cebuano/Taglish), quality, length and dialogue/caption toggles live in the Creative Studio brief.

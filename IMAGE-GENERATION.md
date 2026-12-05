@@ -1,5 +1,9 @@
 # Local image generation (ComfyUI)
 
+## V6 target
+
+Full-frame references and complete shot images/visual states are the only standard artwork types. The current app still supports legacy layered artwork until Phase 2 retires its active paths. ComfyUI, reference conditioning, validation, versions and the existing job controls are shared and should remain; full-frame conditioning does not guarantee artistic consistency.
+
 ## V5.1 full-frame production update
 
 For the simplified sequence-production path, complete opaque shot artwork is planned as a full-frame background sequence. A still uses one complete image held for the shot; an animated shot uses ordered complete visual states. The existing requirement planner, ComfyUI job/approval path and prepared-image version history are reused. Separate characters, backgrounds, transparency and cutout preparation remain available for advanced or legacy work, but are not needed for full-frame coverage. Prompts inherit relevant project/scene/shot direction, character/object/environment identity descriptions, applicable approved references and continuity instructions. Conditioning is best-effort and does not guarantee identical characters, environments or natural movement. Full-frame and legacy layered readiness remain separate supported cases. See the V5.1 roadmap and current [verification record](PROGRESS.md).

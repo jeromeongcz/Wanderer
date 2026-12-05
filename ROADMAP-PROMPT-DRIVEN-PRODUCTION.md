@@ -1,6 +1,6 @@
 # Wanderer: automated sequence-based production V3
 
-Status: historical roadmap and evidence. V5.1 in [ROADMAP-PRODUCTION-SIMPLIFICATION.md](ROADMAP-PRODUCTION-SIMPLIFICATION.md) supersedes conflicting standard-workflow requirements, notably mandatory separate layers and creative movement restrictions. Existing sequence/action execution and legacy layered projects remain supported.
+Status: historical roadmap and evidence. V6 in [ROADMAP-PRODUCTION-SIMPLIFICATION.md](ROADMAP-PRODUCTION-SIMPLIFICATION.md) supersedes conflicting standard-workflow requirements and targets one full-frame-only active workflow. V6 retires legacy editing after phase gates; the current app still contains sequence/action execution and legacy layered paths during the transition.
 
 The proposed user-facing simplification is tracked separately in [ROADMAP-PRODUCTION-SIMPLIFICATION.md](ROADMAP-PRODUCTION-SIMPLIFICATION.md). It extends this production path and preserves its existing sequence/action execution model; it does not replace the historical implementation or verification record below.
 
