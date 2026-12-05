@@ -67,6 +67,28 @@ export function repairShot(raw,{cast=[],props=[],environment='',complete=false,s
     const start=fit(m.start,0,seconds),end=fit(m.end,start,seconds,seconds);
     return {...m,start,end,entranceSeconds:fit(m.entranceSeconds,0,start),exitSeconds:fit(m.exitSeconds,0,seconds-end),intensity:fit(m.intensity,0,100,35),speed:fit(m.speed,.1,8,1),loop:!!m.loop};
   });
+  const intentIds=new Set();
+  const repairedMotionIntents=Array.isArray(raw.motionIntents)?raw.motionIntents.map((intent,i)=>{
+    if(!intent||typeof intent!=='object'||Array.isArray(intent))return intent;
+    const resolveIntentSubject=value=>{
+      const key=typeof value==='string'?value.trim().toLowerCase():'';
+      const matches=[...new Set(Object.values(subjectAliases).map(group=>group?.[key]).filter(Boolean))];
+      return matches.length===1?matches[0]:value;
+    };
+    const subjectId=resolveIntentSubject(intent.subjectId);
+    if(typeof subjectId==='string')join(subjectId);
+    let start=fit(intent.start,0,seconds),end=fit(intent.end,start,seconds,seconds);
+    if(end<=start){start=0;end=seconds;}
+    const rawId=typeof intent.id==='string'?intent.id.trim():'';
+    let id=/^[\w-]{1,80}$/.test(rawId)?rawId:`motion-${String(raw.id??'shot').replace(/[^\w-]/g,'').slice(0,48)||'shot'}-${i+1}`;
+    const base=id;
+    for(let suffix=2;intentIds.has(id);suffix++)id=`${base.slice(0,72)}-${suffix}`;
+    intentIds.add(id);
+    const clipped=(value,max)=>clip(value,max).trim();
+    const type=clipped(intent.type,120)||'movement';
+    return {...intent,id,subjectId,type,visible:clipped(intent.visible,500)||type,evidence:clipped(intent.evidence,700)||'Shot direction',start,end,
+      actionIds:Array.isArray(intent.actionIds)?intent.actionIds.filter(x=>typeof x==='string'&&/^[\w-]{1,80}$/.test(x)).slice(0,32):[]};
+  }):raw.motionIntents;
   const sequences=!Array.isArray(repairedSequences)?repairedSequences:rows(repairedSequences,32).map((s,i)=>{
     let kind=sequenceKinds.includes(s.kind)?s.kind:'environment',subjectId=typeof s.subjectId==='string'?s.subjectId:'';
     const members=characterKinds.includes(kind)?cast:kind==='object'?props:null;
@@ -101,6 +123,7 @@ export function repairShot(raw,{cast=[],props=[],environment='',complete=false,s
     if(bg)sequences.unshift(bg);
   }
   return {...raw,seconds,characterIds:[...characterIds],objectIds:[...objectIds],dialogue,motions,sequences,
+    ...(repairedMotionIntents===undefined?{}:{motionIntents:repairedMotionIntents}),
     camera:cameraMoves.includes(raw.camera)?raw.camera:'Static',
     assets:rows(raw.assets,24).filter(a=>clip(a.name,100).trim()).map(a=>({kind:assetKinds.includes(a.kind)?a.kind:'other',name:clip(a.name,100)}))};
 }

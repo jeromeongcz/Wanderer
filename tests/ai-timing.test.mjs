@@ -17,6 +17,21 @@ test('AI action subjects resolve within their category and bring registered prop
   assert.equal(repairShot(wrong,{cast:['char_mara'],props:['prop_lantern'],subjectAliases:{object:{lantern:'prop_lantern'}}}).sequences[0].actions[0].subjectId,'char_mara');
 });
 
+test('AI motion intents repair known subject aliases and fit to the final shot duration',()=>{
+  const motionIntent={id:'Mara turns toward the window',subjectId:'Mara',type:'turn',visible:'Mara turns toward the window',
+    start:0,end:7,evidence:'Shot direction',importance:'required',actionIds:[]};
+  const input={...raw,seconds:3,characterIds:[],objectIds:[],motions:[],sequences:[],motionIntents:[motionIntent]};
+  const saved=validateShot(input,['char_mara'],[],{ai:true,subjectAliases:{character:{mara:'char_mara'}}});
+  assert.deepEqual(saved.characterIds,['char_mara']);
+  assert.equal(saved.motionIntents[0].subjectId,'char_mara');
+  assert.equal(saved.motionIntents[0].end,3);
+  assert.match(saved.motionIntents[0].id,/^motion-/);
+  assert.equal(saved.motionIntents[0].visible,motionIntent.visible);
+  assert.deepEqual(input.motionIntents,[motionIntent]);
+  const manual={...input,motionIntents:[{...motionIntent,id:'mara-turn'}]};
+  assert.throws(()=>validateShot(manual,['char_mara'],[],{ai:false,subjectAliases:{character:{mara:'char_mara'}}}),/Invalid motion intent subject/);
+});
+
 const raw={id:'s1',title:'Walk',seconds:4,characterIds:['mara'],motions:[{subjectId:'mara',capability:'Procedural animation',action:'Walking',
   entranceSeconds:2,start:1,end:3,exitSeconds:9,intensity:140,speed:0,loop:false,fields:{}}]};
 const seq=(id,extra)=>({...newSequence(4),id,name:id,method:'frames',description:'d',poses:['a','b'],kind:'character',subjectId:'mara',track:'body',...extra});

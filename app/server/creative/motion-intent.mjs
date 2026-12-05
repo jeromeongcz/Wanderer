@@ -32,10 +32,13 @@ export function validateMotionIntents(input,{sequences=[],seconds,subjects,actio
     const candidates=ai?[...new Set(Object.values(aliases??{}).map(group=>group[normalized]).filter(x=>subjects.includes(x)))]:[];
     const subjectId=subjects.includes(raw.subjectId)?raw.subjectId:candidates.length===1?candidates[0]:null;
     const type=typeof raw.type==='string'?raw.type.trim():'';
-    if(!subjectId||!text(type,120)||!['required','optional'].includes(raw.importance)||
-      !text(raw.visible,500)||!text(raw.evidence,700)||
-      !Number.isFinite(raw.start)||!Number.isFinite(raw.end)||raw.start<0||raw.end>seconds||raw.end<=raw.start||
-      !Array.isArray(raw.actionIds)||raw.actionIds.length>32||raw.actionIds.some(x=>!key(x)))bad('fields');
+    if(!subjectId)bad('subject');
+    if(!text(type,120))bad('type');
+    if(!['required','optional'].includes(raw.importance))bad('importance');
+    if(!text(raw.visible,500))bad('visible description');
+    if(!text(raw.evidence,700))bad('evidence');
+    if(!Number.isFinite(raw.start)||!Number.isFinite(raw.end)||raw.start<0||raw.end>seconds||raw.end<=raw.start)bad('timing');
+    if(!Array.isArray(raw.actionIds)||raw.actionIds.length>32||raw.actionIds.some(x=>!key(x)))bad('action references');
     const actionIds=[...new Set(raw.actionIds.map(x=>ai?(actionRefs.get(x)??x):x))];
     const spans=[];
     for(const id of actionIds){
