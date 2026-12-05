@@ -10,7 +10,7 @@ export function effectKind(s:Pick<Sequence,'kind'|'action'|'description'>){
     /\bshadows?\b/.test(text)?'shadow':s.kind==='lighting'||/\blighting\b/.test(text)?'light':/\b(?:wind|foliage)\b/.test(text)?'wind':null;
 }
 
-export function sequenceReadiness(shot:{seconds:number;sequences?:Sequence[]},quality:string){
+export function sequenceReadiness(shot:{seconds:number;sequences?:Sequence[]},quality:string,fps=30){
   const issues:{text:string;sequenceId?:string;missingBackground?:true}[]=[],sequences=shot.sequences??[];
   const issue=(text:string,s?:Sequence)=>issues.push({text,sequenceId:s?.id});
   if(!hasBackgroundCoverage(shot.seconds,sequences))
@@ -25,7 +25,20 @@ export function sequenceReadiness(shot:{seconds:number;sequences?:Sequence[]},qu
     }
     if(s.method==='frames'){
       const poses=[...new Set(s.poses)], count=plannedFrames(s,quality).count;
-      try{poseDurations(poses,count,s.start,s.end);}
+      if(s.fullFrame&&poses.length<2){issue(s.name+' needs at least two distinct complete visual states.',s);continue;}
+      try{
+        const timed=poseDurations(poses,count,s.start,s.end);
+        if(s.fullFrame){
+          const lengths=timed??poses.map(()=>((s.end-s.start)/poses.length));
+          let at=s.start;
+          for(const length of lengths){
+            const end=at+length;
+            const first=Math.ceil(at*fps-1e-8),after=Math.ceil(end*fps-1e-8);
+            if(after<=first)throw new Error('A complete visual state is too short to appear at '+fps+' fps.');
+            at=end;
+          }
+        }
+      }
       catch(e){issue(s.name+': '+(e as Error).message,s);}
     }
   }

@@ -89,6 +89,7 @@ try {
   await assertCreativeLayout(page);
   assert.equal(await page.getByLabel('Content type').inputValue(),'Original short story');
   assert.equal(await page.getByLabel('Aspect ratio').inputValue(),'16:9');
+  assert.equal(await page.getByLabel('Production plan format').inputValue(),'Sequences','new projects default to full-frame shot production');
   assert.equal(await page.locator('.header-local-jobs .local + .header-jobs').count(),1);
   await page.getByRole('button',{name:'Jobs (0 active)'}).click();
   await page.getByRole('dialog',{name:'Job Queue'}).waitFor();
@@ -126,6 +127,8 @@ try {
   await page.getByLabel('Project title').fill(name);
   await page.getByLabel('Content type').selectOption('Folklore');
   await page.getByLabel('Story idea').fill('A watcher stands beside the lantern.');
+  // Exercise the retained legacy workflow after confirming that new projects default to full-frame sequences.
+  await page.getByLabel('Production plan format').selectOption('');
   await page.locator('label').filter({hasText:'Language'}).locator('select').selectOption('Filipino');
   await createVideo.click();
   assert.equal(await page.getByLabel('Project title').inputValue(),name);
@@ -277,6 +280,7 @@ try {
   await page.getByRole('button',{name:'Redo draft edit'}).click();
   assert.equal(await page.getByLabel('Shot title',{exact:true}).nth(1).inputValue(),'Following view');
   await page.getByRole('tab',{name:/^Shot 1:/}).click();
+  await page.locator('.shot-card:visible details.advanced-shot > summary').click();
   const sequences=page.getByRole('region',{name:'Shot production plan'}).filter({visible:true});
   await sequences.getByText('0 sequences · 0 actions · 0 visual states',{exact:true}).waitFor();
   await sequences.getByRole('button',{name:'Add sequence',exact:true}).click();

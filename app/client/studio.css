@@ -953,6 +953,11 @@ button.tool-button{display:grid;place-items:center;width:34px;min-height:34px;pa
 button.tool-button:not(:disabled):hover{background:var(--control)}button.tool-button.danger:not(:disabled):hover{color:var(--bad)}
 .shot-basics{display:grid;grid-template-columns:minmax(0,2fr) 130px minmax(0,1.2fr);gap:12px}
 .shot-basics input,.shot-basics select{width:100%;min-width:0}
+.shot-summary{display:grid;gap:5px;padding:12px 14px;border:1px solid var(--border);border-radius:12px;background:color-mix(in srgb,var(--bg) 55%,transparent)}
+.shot-summary header{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.shot-summary header strong{color:var(--accent)}.shot-summary header span,.shot-summary p{margin:0;color:var(--muted);font-size:13px;line-height:1.45}
+.shot-summary p b{color:var(--fg)}.shot-motion{padding:12px 14px;border:1px solid var(--border);border-radius:12px;background:color-mix(in srgb,var(--bg) 55%,transparent)}
+.shot-motion h4{margin:0}.advanced-shot{margin-top:2px}
 .shots-editor details.soft-details{border-radius:12px;background:color-mix(in srgb,var(--bg) 55%,transparent)}
 .shots-editor details.soft-details>summary{display:flex;align-items:center;gap:9px;cursor:pointer}
 .shots-editor details.soft-details>summary svg{color:var(--accent);flex:none}
@@ -1158,7 +1163,7 @@ div.shot-strip>button small .image-count{margin:0 4px 0 0;font-style:normal;padd
 .seq-stat.warn{border-color:var(--warn)}.seq-stat.warn strong,.seq-stat.warn svg{color:var(--warn)}
 .seq-meter{grid-column:1/-1;height:8px;border-radius:999px;background:var(--control);overflow:hidden}
 .seq-meter span{display:block;height:100%;background:linear-gradient(90deg,var(--accent),var(--good));transition:width .4s}
-.seq-views{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.seq-views{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
 .seq-views button{display:flex;align-items:center;gap:12px;text-align:left;min-height:62px;padding:10px 14px;border-radius:14px;background:var(--surface-top)}
 .seq-views button>span:last-child{display:grid;gap:1px;min-width:0}.seq-views small{color:var(--muted);font-weight:400}
 .seq-views button[aria-pressed=true]{border-color:var(--accent);background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 32%,var(--surface-top)),var(--surface-top));box-shadow:0 10px 24px -16px var(--accent)}
@@ -1170,7 +1175,9 @@ div.shot-strip>button small .image-count{margin:0 4px 0 0;font-style:normal;padd
 .seq-tabs{border:1px solid var(--border);border-radius:16px;overflow:hidden;background:var(--surface-top)}
 .seq-tabs .seq-views{gap:0;border-bottom:1px solid var(--border)}
 .seq-tabs .seq-views:last-child{border-bottom:0}
-.seq-tabs .sequence-sections{padding:8px}
+.seq-tabs .sequence-more-tools{border-top:1px solid var(--border)}
+.seq-tabs .sequence-more-tools>summary{padding:9px 12px;color:var(--muted);font-size:13px;font-weight:650;cursor:pointer;list-style-position:inside}
+.seq-tabs .sequence-sections{padding:0 8px 8px}
 @media(max-width:720px){
   .seq-tabs .sequence-sections{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
   .seq-tabs .sequence-sections button{min-width:0;min-height:44px;padding:6px;white-space:normal;overflow-wrap:anywhere}
@@ -1199,7 +1206,7 @@ div.shot-strip>button small .image-count{margin:0 4px 0 0;font-style:normal;padd
 .seq-shots{list-style:none;margin:0;padding:0;display:grid;gap:8px}
 .seq-shots li{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;border:1px solid var(--border);border-radius:12px;background:var(--surface-top)}
 .seq-shots .vi-pill{text-transform:none;white-space:normal;flex:0 1 auto}
-@media(max-width:760px){.seq-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.seq-views,.seq-filters{grid-template-columns:1fr}}
+@media(max-width:760px){.seq-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.seq-views{grid-template-columns:repeat(2,minmax(0,1fr))}.seq-filters{grid-template-columns:1fr}}
 .seq{grid-column:1/-1;width:100%;min-width:0}
 .seq-action>details summary{padding-block:4px}
 section.panel.form.seq{max-width:none;margin-inline:0;width:100%}

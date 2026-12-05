@@ -21,7 +21,7 @@ export const structuredActionSchema={type:'object',properties:{key:str,name:str,
   details:actionDetails},
   required:['key','name','category','subjectId','channel','timing','objective','description','initialState','progression','finalState','direction','speed','intensity','transition','hold','productionMethod','motionType','keyStates','visualStates','guidance','dependencies','details'],additionalProperties:false};
 const actionCycle=nullable({type:'object',properties:{duration:number,phase:number,finalBehavior:choice(['truncate','exit','continue'])},required:['duration','phase','finalBehavior'],additionalProperties:false});
-const properties={id:str,name:str,kind:choice(sequenceKinds),subjectId:str,track:str,start:number,end:number,speed:number,loop:boolean,hold:boolean,
+const properties={id:str,name:str,kind:choice(sequenceKinds),fullFrame:boolean,subjectId:str,track:str,start:number,end:number,speed:number,loop:boolean,hold:boolean,
   method:choice(providerMethods),perspective:str,description:str,action:str,positive:str,negative:str,alpha:boolean,
   poses:{type:'array',items:str},frameHint:{type:'integer'},continuity:str,reuseKey:str};
 export const sequencesSchema={type:'array',items:{type:'object',properties:{...properties,actions:{type:'array',items:structuredActionSchema},actionSchemaVersion:{type:'integer',enum:[1]},actionCycle},required:[...Object.keys(properties),'actions','actionSchemaVersion','actionCycle'],additionalProperties:false}};
@@ -56,10 +56,12 @@ export function validateSequences(raw,{seconds,characters=[],objects=[],environm
     const poses=input.poses.map(x=>{if(typeof x!=='string'||!x.trim()||x.length>200||x.includes('\0'))bad('Invalid sequence pose.');return x.trim();});
     const description=text('description',500);
     if(!editing&&(!description||(method==='frames'&&poses.length<2)))bad('Describe each sequence and include at least two states for multi-image playback.');
-    const sequence={id,name,kind,subjectId,track,start,end,speed,loop:bool('loop'),hold:bool('hold'),method,perspective:text('perspective',160),description,
+    const fullFrame=input.fullFrame===undefined?false:bool('fullFrame');
+    if(fullFrame&&(kind!=='background'||!['static','frames'].includes(method)||bool('alpha')))bad('A complete shot illustration must be an opaque static or frame-based background sequence.');
+    const sequence={id,name,kind,fullFrame,subjectId,track,start,end,speed,loop:bool('loop'),hold:bool('hold'),method,perspective:text('perspective',160),description,
       action:text('action',160),positive:text('positive',650),negative:text('negative',400),alpha:bool('alpha'),poses,frameHint,continuity:text('continuity',400),reuseKey:text('reuseKey',80)};
     const actionExtension=validateActionExtension({...input,characters,objects,environments:[environment],...sequence},{ai,existingIdsByKey:ai?dependencyIds:existingActionIdsByKey,dependencyIds});
-    if(ai&&actionExtension.actions?.length===0&&(['character','expression','face','mouth','object','camera','lighting'].includes(kind)||Boolean(sequence.action.trim())))bad('A meaningful movement sequence needs structured action phases.');
+    if(ai&&actionExtension.actions?.length===0&&!fullFrame&&(['character','expression','face','mouth','object','camera','lighting'].includes(kind)||Boolean(sequence.action.trim())))bad('A meaningful movement sequence needs structured action phases.');
     return {...sequence,...actionExtension};
   });
   if(ai){

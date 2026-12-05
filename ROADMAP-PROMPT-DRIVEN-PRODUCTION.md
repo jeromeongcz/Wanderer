@@ -1,5 +1,9 @@
 # Wanderer: automated sequence-based production V3
 
+Status: historical roadmap and evidence. V5.1 in [ROADMAP-PRODUCTION-SIMPLIFICATION.md](ROADMAP-PRODUCTION-SIMPLIFICATION.md) supersedes conflicting standard-workflow requirements, notably mandatory separate layers and creative movement restrictions. Existing sequence/action execution and legacy layered projects remain supported.
+
+The proposed user-facing simplification is tracked separately in [ROADMAP-PRODUCTION-SIMPLIFICATION.md](ROADMAP-PRODUCTION-SIMPLIFICATION.md). It extends this production path and preserves its existing sequence/action execution model; it does not replace the historical implementation or verification record below.
+
 Goal: topic → approved creative plan → timed scenes, shots and parallel sequences → local asset generation and preparation → automatic animation and audio → review → native HyperFrames MP4. Manual layer placement, rigging and keyframes are not part of the supported default workflow.
 
 ## Baseline and compatibility

@@ -1,3 +1,4 @@
+import { newSequence } from './sequences.ts';
 import type { Sequence } from './sequences.ts';
 /** Compact, versioned production metadata. Legacy scene fields remain the execution contract. */
 export const briefGroups = {
@@ -33,15 +34,16 @@ export type DirectionFields=Record<string,string>;
 export type VisualSpec={fields:DirectionFields;referenceIds:string[];approved:boolean;locked:boolean;revision:number};
 export type Identity=VisualSpec&{id:string;referenceUses:string[]};
 export type Prop=Identity&{name:string;description:string};
-export type SubjectMotion={subjectId:string;capability:typeof capabilities[number];action:typeof subjectActions[number];entranceSeconds:number;start:number;end:number;exitSeconds:number;intensity:number;speed:number;loop:boolean;fields:DirectionFields};
+export type SubjectMotion={subjectId:string;capability:string;action:string;entranceSeconds:number;start:number;end:number;exitSeconds:number;intensity:number;speed:number;loop:boolean;fields:DirectionFields};
 export type ShotSpec={id:string;title:string;seconds:number;fields:DirectionFields;characterIds:string[];objectIds:string[];camera:typeof cameraMoves[number];dialogue:{speakerId:string;line:string}[];motions:SubjectMotion[];assets:{kind:typeof assetKinds[number];name:string}[];reuseIds:string[];style:DirectionFields;sequences?:Sequence[];motionIntents?:import('./motion-intent.ts').MotionIntent[];actionCompatibility?:import('./actions.ts').ActionCompatibility[]};
 export type PlanScene={id:string;objective:string;emotion:string;style:DirectionFields;shots:ShotSpec[]};
 export type PlanHistory={version:number;created:number;approved:boolean};
 export const newId=()=>crypto.randomUUID();
 export const emptyVisual=():VisualSpec=>({fields:{},referenceIds:[],approved:false,locked:false,revision:1});
 export const newIdentity=():Identity=>({...emptyVisual(),id:newId(),referenceUses:[]});
-export const newShot=(seconds:number,title='New shot'):ShotSpec=>({id:newId(),seconds,title,fields:{},characterIds:[],objectIds:[],camera:'Static',dialogue:[],motions:[],assets:[],reuseIds:[],style:{}});
-export const newScene=(seconds:number):PlanScene=>({id:newId(),objective:'',emotion:'',style:{},shots:[newShot(seconds,'Establishing shot')]});
+export const newShot=(seconds:number,title='New shot',fullFrame=false):ShotSpec=>({id:newId(),seconds,title,fields:{},characterIds:[],objectIds:[],camera:'Static',dialogue:[],motions:[],assets:[],reuseIds:[],style:{},
+  ...(fullFrame?{sequences:[{...newSequence(seconds),fullFrame:true,description:'Complete full-frame illustration for '+title+'.'}]}:{})});
+export const newScene=(seconds:number,fullFrame=false):PlanScene=>({id:newId(),objective:'',emotion:'',style:{},shots:[newShot(seconds,'Establishing shot',fullFrame)]});
 export function timedShots(shots:ShotSpec[]){
   let end=0;return shots.map(shot=>{const start=end;end+=shot.seconds;return {shot,start,end};});
 }

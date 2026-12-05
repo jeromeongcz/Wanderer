@@ -6,6 +6,8 @@ export type SequenceKind=typeof sequenceKinds[number];
 export type SequenceMethod=typeof sequenceMethods[number];
 export type Sequence={
   id:string; name:string; kind:SequenceKind; subjectId:string; track:string;
+  /** A background-kind sequence whose images contain the complete shot composition. */
+  fullFrame?:boolean;
   start:number; end:number; speed:number; loop:boolean; hold:boolean;
   method:SequenceMethod; perspective:string; description:string; action:string;
   positive:string; negative:string; alpha:boolean; poses:string[]; frameHint:number;
@@ -22,8 +24,9 @@ export function trimSequence(s:Sequence,from:number,to:number,offset=0):Sequence
   if(s.actionSchemaVersion===1&&s.actions){
     const shift=(first-s.start)*s.speed,limit=(last-s.start)*s.speed;
     if(s.actionCycle){const duration=s.actionCycle.duration;clip.actionCycle={...s.actionCycle,phase:((s.actionCycle.phase+shift)%duration+duration)%duration};}
-    else clip.actions=s.actions.flatMap(action=>{
-      if(action.timing.type==='event')return action.timing.at>=shift&&action.timing.at<limit?[action]:[];
+    else clip.actions=s.actions.flatMap((action):StructuredAction[]=>{
+      if(action.timing.type==='event')return action.timing.at>=shift&&action.timing.at<limit?
+        [{...action,timing:{...action.timing,at:action.timing.at-shift}}]:[];
       const start=Math.max(action.timing.start,shift),end=Math.min(action.timing.end,limit);
       return end>start?[{...action,timing:{...action.timing,start:start-shift,end:end-shift}}]:[];
     });
@@ -39,19 +42,17 @@ export function trimSequence(s:Sequence,from:number,to:number,offset=0):Sequence
   return {...clip,poses:retained.map(k=>`${k.at-offset}s - ${k.pose}`),frameHint:retained.length};
 }
 export function cutSequences(sequences:Sequence[]|undefined,start:number,end:number,copy=false,remapped?:Map<string,string>){
-  return sequences?.filter(s=>s.start<end&&s.end>start).map(s=>{
-    const clipped=trimSequence(s,start,end,start);
-    if(!copy)return clipped;
-    const sequenceId=crypto.randomUUID();
-    if(clipped.actionSchemaVersion!==1||!clipped.actions)return {...clipped,id:sequenceId};
-    const actionIds=new Map(clipped.actions.map(action=>[action.id,crypto.randomUUID()]));
-    for(const [before,after] of actionIds)remapped?.set(before,after);
-    const actions=clipped.actions.map(action=>({...structuredClone(action),id:actionIds.get(action.id)!,dependencies:{
-      previous:action.dependencies.previous.map(id=>actionIds.get(id)??id),next:action.dependencies.next.map(id=>actionIds.get(id)??id),
-      concurrent:action.dependencies.concurrent.map(id=>actionIds.get(id)??id),requires:action.dependencies.requires.map(id=>actionIds.get(id)??id),
-      conflicts:action.dependencies.conflicts.map(id=>actionIds.get(id)??id),
-    }}));
-    return {...clipped,id:sequenceId,actions};
+  const clips=sequences?.filter(s=>s.start<end&&s.end>start).map(s=>trimSequence(s,start,end,start));
+  if(!clips||!copy)return clips;
+  const actionIds=new Map<string,string>();
+  for(const s of clips)if(s.actionSchemaVersion===1)for(const action of s.actions??[])actionIds.set(action.id,crypto.randomUUID());
+  for(const [before,after] of actionIds)remapped?.set(before,after);
+  return clips.map(clipped=>{
+    if(clipped.actionSchemaVersion!==1||!clipped.actions)return {...clipped,id:crypto.randomUUID()};
+    const actions=clipped.actions.map(action=>({...structuredClone(action),id:actionIds.get(action.id)!,dependencies:Object.fromEntries(
+      Object.entries(action.dependencies).map(([kind,ids])=>[kind,(ids as string[]).map(id=>actionIds.get(id)??id)])
+    ) as StructuredAction['dependencies']}));
+    return {...clipped,id:crypto.randomUUID(),actions};
   });
 }
 

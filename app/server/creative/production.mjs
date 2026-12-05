@@ -1,13 +1,11 @@
-import {motionTypes} from '../../shared/motion-intent.ts';
 import {validateMotionIntents} from './motion-intent.mjs';
-import {sequenceCameraCapability} from '../../shared/production-capabilities.ts';
 import { repairLengths, repairShot, uniqueIds } from './repair.mjs';
 import { sequencesSchema, structuredActionSchema, validateSequences } from './sequences.mjs';
 import { analyzeActionCompatibility } from './actions.mjs';
 import { validateActionCollection } from './actions.mjs';
 import { createHash } from 'node:crypto';
 import { CreativeError } from './providers.mjs';
-import { artFields, assetKinds, briefGroups, cameraMoves, capabilities, identityFields, motionFields, referenceUses, scriptFields, shotFields, subjectActions } from '../../shared/creative-v2.ts';
+import { artFields, assetKinds, briefGroups, cameraMoves, identityFields, motionFields, referenceUses, scriptFields, shotFields } from '../../shared/creative-v2.ts';
 
 const bad=message=>{throw new CreativeError(400,message,'validation');};
 const obj=(raw,label)=>{if(!raw||typeof raw!=='object'||Array.isArray(raw))bad('Invalid '+label+'.');return raw;};
@@ -38,11 +36,11 @@ const str={type:'string'}, number={type:'number'}, integer={type:'integer'}, boo
 const array=items=>({type:'array',items}), shape=properties=>({type:'object',properties,required:Object.keys(properties),additionalProperties:false});
 const choice=values=>({type:'string',enum:[...values]});
 const keyValues=keys=>array(shape({key:choice(keys),value:str}));
-const motionSchema=shape({subjectId:str,capability:choice(capabilities),action:choice(subjectActions),entranceSeconds:number,start:number,end:number,exitSeconds:number,intensity:number,speed:number,loop:boolean,fields:keyValues(motionFields)});
+const motionSchema=shape({subjectId:str,capability:str,action:str,entranceSeconds:number,start:number,end:number,exitSeconds:number,intensity:number,speed:number,loop:boolean,fields:keyValues(motionFields)});
 export const shotSpecSchema=shape({id:str,title:str,seconds:integer,fields:keyValues(shotFields),characterIds:array(str),objectIds:array(str),camera:choice(cameraMoves),dialogue:array(shape({speakerId:str,line:str})),motions:array(motionSchema),assets:array(shape({kind:choice(assetKinds),name:str})),reuseIds:array(str),style:keyValues(artFields)});
-const motionIntentSchema=shape({id:str,subjectId:str,type:choice(motionTypes),visible:str,start:number,end:number,evidence:str,importance:choice(['required','optional']),actionIds:array(str)});
+const motionIntentSchema=shape({id:str,subjectId:str,type:str,visible:str,start:number,end:number,evidence:str,importance:choice(['required','optional']),actionIds:array(str)});
 export const productionSchema=shape({id:str,objective:str,emotion:str,style:keyValues(artFields),shots:array(shotSpecSchema)});
-export const sequenceProductionSchema=shape({...productionSchema.properties,shots:array(shape({...shotSpecSchema.properties,camera:choice(cameraMoves.filter(move=>sequenceCameraCapability(move).state==='supported')),sequences:sequencesSchema,motionIntents:array(motionIntentSchema)}))});
+export const sequenceProductionSchema=shape({...productionSchema.properties,shots:array(shape({...shotSpecSchema.properties,camera:choice(cameraMoves),sequences:sequencesSchema,motionIntents:array(motionIntentSchema)}))});
 const identitySchema=keys=>shape({id:str,fields:keyValues(keys),referenceUses:array(choice(referenceUses))});
 export const expandedProfile=(kind,base)=>shape({...base.properties,identity:identitySchema(identityFields[kind])});
 export const extendedPlan=base=>shape({...base,schemaVersion:{type:'integer',enum:[2]},script:keyValues(scriptFields),props:array(shape({id:str,name:str,description:str,fields:keyValues(identityFields.object),referenceUses:array(choice(referenceUses))})),artDirection:shape({fields:keyValues(artFields)}),continuity:str});
@@ -63,7 +61,7 @@ function identity(raw,kind,ai){
 }
 function motion(x,seconds,subjects){
   const v=obj(x,'subject motion');const start=num(v.start,0,seconds,'action start'),end=num(v.end,start,seconds,'action end');
-  return {subjectId:ids([v.subjectId],'motion subject',subjects)[0],capability:pick(v.capability,capabilities,'motion capability'),action:pick(v.action,subjectActions,'subject action'),
+  return {subjectId:ids([v.subjectId],'motion subject',subjects)[0],capability:text(v.capability,120,'motion direction',true),action:text(v.action,120,'subject movement',true),
     entranceSeconds:num(v.entranceSeconds,0,start,'entrance duration'),start,end,exitSeconds:num(v.exitSeconds,0,seconds-end,'exit duration'),
     intensity:num(v.intensity,0,100,'intensity'),speed:num(v.speed,.1,8,'speed'),loop:bool(v.loop,'loop'),fields:asFields(v.fields,motionFields,'motion')};
 }
@@ -85,7 +83,7 @@ export function validateShot(raw,cast,props,options={}){
     reuseIds:options.ai?[]:ids(v.reuseIds??[],'reusable asset'),style:asFields(v.style,artFields,'shot override'),actionCompatibility};
 }
 const distinct=(values,label)=>{if(new Set(values).size!==values.length)bad('Duplicate '+label+' IDs.');};
-export function validateProduction(raw,plan,{namespace='legacy',sceneLinks=[],baseline=null,ai=false,requireV2=false,allowTimingMismatch=false,requireSequences=false,requireMovementCoverage=false}={}){
+export function validateProduction(raw,plan,{namespace='legacy',sceneLinks=[],baseline=null,ai=false,requireV2=false,allowTimingMismatch=false,requireSequences=false}={}){
   if(raw.schemaVersion!==undefined&&raw.schemaVersion!==2)bad('Unsupported creative plan schema version.');
   if(requireV2&&raw.schemaVersion!==2)bad('The provider did not return a V2 production plan.');
   const upgrade=(profiles,source,kind)=>profiles.map((p,i)=>({...p,identity:source[i]?.identity?identity(source[i].identity,kind,ai):freshIdentity(kind,p.name,namespace)}));
@@ -123,16 +121,6 @@ export function validateProduction(raw,plan,{namespace='legacy',sceneLinks=[],ba
   distinct(scenes.flatMap(s=>s.production.shots.map(x=>x.id)),'shot');
   distinct(scenes.flatMap(s=>s.production.shots.flatMap(x=>x.sequences?.map(q=>q.id)??[])),'sequence');
   distinct(scenes.flatMap(s=>s.production.shots.flatMap(x=>x.sequences?.flatMap(q=>q.actions?.map(a=>a.id)??[])??[])),'action');
-  if(requireMovementCoverage){
-    const visibleMotion=/\b(walk(?:s|ing)?|steps?|descend(?:s|ing)?|climb(?:s|ing)?|turn(?:s|ing)?|lower(?:s|ing)?|crouch(?:es|ing)?|stand(?:s|ing)?|reach(?:es|ing)?|hold(?:s|ing)?|adjust(?:s|ing)?|inspect(?:s|ing)?|steady|steadies|lift(?:s|ing)?|open(?:s|ing)?|shield(?:s|ing)?)\b/i;
-    for(const scene of scenes)for(const shot of scene.production.shots){
-      const characterDirection=shot.fields.Poses??'';
-      if(shot.characterIds.length&&visibleMotion.test(characterDirection)&&
-        !shot.sequences?.some(sequence=>sequence.actions?.some(action=>action.category==='character'&&shot.characterIds.includes(action.subjectId)))){
-        bad('Shot “'+shot.title+'” describes character movement without a structured character action: '+characterDirection.slice(0,160));
-      }
-    }
-  }
   return {...plan,characters,environments,schemaVersion:2,script:asFields(raw.script,scriptFields,'script structure'),props,
     artDirection:raw.artDirection?spec(raw.artDirection,artFields,ai):blank(),continuity:text(raw.continuity??'',1800,'continuity'),scenes};
 }

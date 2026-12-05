@@ -5,6 +5,12 @@ import {app,mockComfy,until,job} from './helpers/imagegen-fixtures.mjs';
 import {decodePng,encodePng} from '../app/server/imagegen/matte.mjs';
 import {sequenceControlFixture} from './helpers/sequence-control-fixture.mjs';
 
+async function openMoreTools(panel){
+  const tools=panel.locator('.sequence-more-tools');
+  await tools.waitFor();
+  if(!(await tools.evaluate(el=>el.open)))await tools.locator('summary').click();
+}
+
 async function generationDialog(page){
   const dialog=page.getByRole('dialog');
   await dialog.getByText(/Estimated time:/).waitFor();
@@ -21,6 +27,7 @@ for(const viewport of [{width:1280,height:900},{width:390,height:844}]){
       await page.goto(f.url()+'/#project='+setup.id,{waitUntil:'domcontentloaded'});
       const panel=page.getByRole('region',{name:'Automatic sequence production'});
       await panel.getByRole('button',{name:'Animation',exact:true}).click();
+      await openMoreTools(panel);
       await panel.getByRole('button',{name:'Review & Approval',exact:true}).click();
       await panel.getByLabel('Shot',{exact:true}).selectOption(setup.shot.id);
       const preview=panel.getByRole('button',{name:'Preview selected shot',exact:true});
@@ -49,6 +56,7 @@ test('prompt inspector requires fresh successful inspection after a targeted cor
     const page=await browser.newPage({viewport:{width:390,height:844}});
     await page.goto(f.url()+'/#project='+setup.id,{waitUntil:'domcontentloaded'});
     const panel=page.getByRole('region',{name:'Automatic sequence production'});
+    await openMoreTools(panel);
     await panel.getByRole('button',{name:'Generate Artwork',exact:true}).click();
     await panel.getByText('Frame details and versions',{exact:true}).click();
     const gallery=panel.getByRole('group',{name:'Frame gallery status'});
@@ -169,6 +177,7 @@ test('required references send the user directly to review without losing shot s
     await page.goto(f.url()+'/#project='+setup.id,{waitUntil:'domcontentloaded'});
     const panel=page.getByRole('region',{name:'Automatic sequence production'});
     await panel.getByLabel('Shot',{exact:true}).selectOption(setup.shot.id);
+    await openMoreTools(panel);
     const tabs=panel.getByRole('navigation',{name:'Workspace sections'});
     const generateTab=tabs.getByRole('button',{name:'Generate Artwork',exact:true});
     assert.equal(await panel.getByRole('button',{name:'Artwork generation',exact:true}).count(),0);
@@ -255,6 +264,7 @@ test('Scene Assets keeps scope and model filters across workspaces and reviews a
     const page=await browser.newPage({viewport:{width:390,height:844}});
     await page.goto(f.url()+'/#project='+setup.id,{waitUntil:'domcontentloaded'});
     const panel=page.getByRole('region',{name:'Automatic sequence production'});
+    await openMoreTools(panel);
     await panel.getByRole('button',{name:'Scene Assets',exact:true}).click();
     await panel.getByLabel('Scene',{exact:true}).selectOption(setup.sceneId);
     await panel.getByLabel('Shot',{exact:true}).selectOption(setup.shot.id);
@@ -318,7 +328,7 @@ test('Scene Assets keeps scope and model filters across workspaces and reviews a
     assert.equal(mock.state.submissions,1);
     const width=await page.evaluate(()=>document.documentElement.scrollWidth);
     assert.equal(width,390);
-    await panel.getByRole('button',{name:'Visuals',exact:true}).click();
+    await panel.getByRole('button',{name:'Artwork',exact:true}).click();
     await gallery.getByRole('article',{name:/Approved/}).waitFor();
   }finally{await browser.close();}
 });
@@ -349,6 +359,7 @@ test('the first history click adds earlier images and the eraser saves only a dr
     await panel.getByLabel('Scene',{exact:true}).selectOption(setup.sceneId);
     await panel.getByLabel('Shot',{exact:true}).selectOption(setup.shot.id);
     const glyph=row.uses.find(u=>u.shotId===setup.shot.id).sequenceId;
+    await openMoreTools(panel);
     await panel.getByLabel('Sequence',{exact:true}).selectOption(glyph);
     await panel.getByRole('button',{name:'Scene Assets',exact:true}).click();
     const assets=panel.getByRole('region',{name:'Scene Assets gallery'});

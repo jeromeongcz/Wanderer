@@ -1,5 +1,4 @@
 import { effectKind } from '../../shared/sequence-readiness.ts';
-import { motionTypes } from '../../shared/motion-intent.ts';
 import { sequenceMethodCapability } from '../../shared/production-capabilities.ts';
 import { actionOccurrences } from './actions.mjs';
 import { CreativeError } from './providers.mjs';
@@ -32,7 +31,8 @@ export function validateMotionIntents(input,{sequences=[],seconds,subjects,actio
     const normalized=String(raw.subjectId).trim().toLowerCase();
     const candidates=ai?[...new Set(Object.values(aliases??{}).map(group=>group[normalized]).filter(x=>subjects.includes(x)))]:[];
     const subjectId=subjects.includes(raw.subjectId)?raw.subjectId:candidates.length===1?candidates[0]:null;
-    if(!subjectId||!motionTypes.includes(raw.type)||!['required','optional'].includes(raw.importance)||
+    const type=typeof raw.type==='string'?raw.type.trim():'';
+    if(!subjectId||!text(type,120)||!['required','optional'].includes(raw.importance)||
       !text(raw.visible,500)||!text(raw.evidence,700)||
       !Number.isFinite(raw.start)||!Number.isFinite(raw.end)||raw.start<0||raw.end>seconds||raw.end<=raw.start||
       !Array.isArray(raw.actionIds)||raw.actionIds.length>32||raw.actionIds.some(x=>!key(x)))bad('fields');
@@ -42,9 +42,9 @@ export function validateMotionIntents(input,{sequences=[],seconds,subjects,actio
       const entry=actions.get(id);
       if(!entry)continue;
       const {a,s,occurrences}=entry;
-      if(a.subjectId!==subjectId||a.motionType!==raw.type||
+      if(a.subjectId!==subjectId||a.motionType!==type||
         sequenceMethodCapability(a.productionMethod)!=='supported'||sequenceMethodCapability(s.method)!=='supported')continue;
-      const needsFrames=anatomical.has(raw.type)&&['character','object'].includes(a.category);
+      const needsFrames=anatomical.has(type)&&['character','object'].includes(a.category);
       if(needsFrames&&(a.productionMethod!=='frames'||s.method!=='frames'))continue;
       if(a.productionMethod==='frames'&&new Set((a.visualStates??[]).map(state=>state.description.trim().toLowerCase()).filter(Boolean)).size<2)continue;
       const nativeFrames=a.productionMethod==='frames'&&s.method==='frames'&&s.kind===a.category&&['character','object'].includes(a.category);
@@ -60,7 +60,7 @@ export function validateMotionIntents(input,{sequences=[],seconds,subjects,actio
       if(cursor>=end)break;
     }
     const coverage=end>Math.round(raw.start*1000)&&spans.length&&cursor>=end?'covered':'unresolved';
-    return {id:raw.id,subjectId,type:raw.type,visible:raw.visible.trim(),start:raw.start,end:raw.end,evidence:raw.evidence.trim(),
+    return {id:raw.id,subjectId,type,visible:raw.visible.trim(),start:raw.start,end:raw.end,evidence:raw.evidence.trim(),
       importance:raw.importance,actionIds,coverage,reason:coverage==='covered'?'':'Link a supported action with the same subject, motion type, and complete timing. Frame actions need distinct visual states.'};
   });
 }

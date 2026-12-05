@@ -92,27 +92,23 @@ test('explicit intent requires the same motion type, subject, distinct images an
   assert.equal(evaluate({...seq,actions:[{...action,timing:{type:'interval',start:0,end:2}}]}).coverage,'unresolved');
   assert.equal(evaluate({...seq,actions:[{...action,visualStates:[action.visualStates[0],action.visualStates[0]]}]}).coverage,'unresolved');
   assert.equal(evaluate(seq,{...req,actionIds:['temp']},{ai:true,actionRefs:new Map([['temp','steps']])}).actionIds[0],'steps');
+  assert.equal(evaluate(seq,{...req,type:'a creature folds itself into a paper lantern',actionIds:[]}).coverage,'unresolved');
   assert.throws(()=>evaluate(seq,{...req,end:4}),/Invalid motion intent/);
 });
 
-test('creative approval rejects mismatched intended motion but accepts matched poses with no image generation',async t=>{
+test('creative approval accepts open-ended movement even when production coverage is unresolved',async t=>{
   const f=await app(t,{}),p=forestPlan({withActions:true}),shot=p.scenes[0].production.shots[0];
   for(const q of p.scenes[0].production.shots)q.sequences=q.sequences.filter(s=>s.method!=='layered');
   const walk=shot.sequences.find(s=>s.kind==='character'),a=walk.actions[0];
   a.motionType='blink';
   a.visualStates=[{id:'contact',at:0,description:'Left boot contacts ground',prompt:'Planted pose'},{id:'pass',at:.5,description:'Right foot passes while left bears weight',prompt:'Passing pose'}];
-  shot.motionIntents=[{id:'movement',subjectId:'traveler',type:'walk',visible:'Walk with weight transfer',evidence:'Shot direction',start:0,end:shot.seconds,importance:'required',actionIds:[a.id]}];
+  shot.motionIntents=[{id:'movement',subjectId:'traveler',type:'walk while folding into a moth',visible:'Walk with weight transfer, then transform into a moth',evidence:'Shot direction',start:0,end:shot.seconds,importance:'required',actionIds:[a.id]}];
   const project=await f.post('/projects',{title:'Motion approval fixture',kind:'Folklore',format:'16:9',premise:p.logline}),id=project.body.id;
   const base='/projects/'+id+'/creative/';
   const config=await f.post(base+'config',{version:0,config:{...configDefault,duration:8,details:{research:'disabled',fields:{'Production plan format':'Sequences'}}}});
   const save=async version=>{const r=await f.post(base+'draft',{version,draft:p});assert.equal(r.status,200,JSON.stringify(r.body));return r.body;};
-  const wrong=await save(config.body.version);
-  assert.equal(wrong.draft.scenes[0].production.shots[0].motionIntents[0].coverage,'unresolved');
-  const denied=await f.post(base+'approve',{version:wrong.version});
-  assert.equal(denied.status,400,JSON.stringify(denied.body));assert.match(denied.body.error,/Walk with weight transfer/i);
-  a.motionType='walk';
-  const right=await save(wrong.version);
-  assert.equal(right.draft.scenes[0].production.shots[0].motionIntents[0].coverage,'covered');
-  const allowed=await f.post(base+'approve',{version:right.version});
+  const saved=await save(config.body.version);
+  assert.equal(saved.draft.scenes[0].production.shots[0].motionIntents[0].coverage,'unresolved');
+  const allowed=await f.post(base+'approve',{version:saved.version});
   assert.equal(allowed.status,200,JSON.stringify(allowed.body));
 });

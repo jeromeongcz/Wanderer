@@ -10,7 +10,7 @@ import { resolvedStyle,speakingSeconds } from './creative-v2.ts';
 
 export type Area='research'|'script'|'scenes'|'identity'|'review';
 export type Issue={severity:'Blocking'|'Warning'|'Info'|'Unsupported'|'Unverified';area:Area;text:string;sceneId?:string;shotId?:string;sequenceId?:string;repair?:'background'|'motion'};
-export type RequirementStatus='Existing'|'Reusable'|'Required'|'Variation'|'Outdated'|'Unsupported'|'Unverified';
+export type RequirementStatus='Existing'|'Reusable'|'Required'|'Variation'|'Outdated'|'Unverified';
 type Usage={sceneId:string;shotId:string};
 export type Requirement={id:string;category:string;title:string;uses:Usage[];compatible:string[];status:RequirementStatus;fingerprint:string};
 type Inputs={draft:Draft;previous?:Draft|null;config:CreativeConfig;kind:string;concept:string;library:LibraryEntry[];requirements?:ImageGenRequirement[];images?:ImageGenResult[];existingSceneAssets?:Record<string,boolean>};
@@ -25,8 +25,6 @@ export const brokenLink=(id:string,library:LibraryEntry[])=>{
   return entry?!eligible(entry):libraryId.test(id);
 };
 const supportedAssets=new Set(['foreground','background','other']);
-const nativeActions=new Set(['Idle','Breathing','Walking','Running','Gestures','Talking']);
-const supportedCameras=new Set(['Static']);
 const cut=(s:string)=>s.slice(0,125);
 const speechText=(s:string)=>s.trim().replace(/\s+/g,' ');
 function listRequirements({draft,config,library,requirements=[],existingSceneAssets={}}:Inputs){
@@ -65,7 +63,7 @@ function listRequirements({draft,config,library,requirements=[],existingSceneAss
           }
         }
       }
-      for(const a of q.assets)add('shot:'+q.id+':'+a.kind+':'+norm(a.name),a.kind,a.name,use,style,supportedAssets.has(a.kind)?'Required':wantsSequences(config.details?.fields)&&['pose','expression','clothing','mask'].includes(a.kind)?'Unverified':'Unsupported');
+      for(const a of q.assets)add('shot:'+q.id+':'+a.kind+':'+norm(a.name),a.kind,a.name,use,style,supportedAssets.has(a.kind)?'Required':'Unverified');
       for(const id of q.reuseIds.filter(x=>available.has(x)||brokenLink(x,library))){
         const present=available.get(id);
         add('reuse:'+id,'library',present?.title??'Unavailable library asset',use,'',present?'Existing':'Outdated',[id]);
@@ -92,9 +90,9 @@ export function inspectProduction(input:Inputs){
     if(!meta||ids.has(meta.id))add('Blocking','identity','Resolve missing or duplicate identity IDs.');
     if(meta)ids.add(meta.id);
     if(!item.description.trim())add('Blocking','identity','Describe '+item.name+' before approving.');
-    if(meta?.referenceIds.some(x=>!available.has(x)))add('Blocking','identity','Replace an unavailable reference for '+item.name+'.');
+    if(meta?.referenceIds.some(x=>!available.has(x)))add('Unverified','identity','A selected reference for '+item.name+' is unavailable; resolve it before artwork generation.');
   }
-  if(draft.artDirection?.referenceIds.some(x=>!available.has(x)))add('Blocking','identity','Replace an unavailable style reference.');
+  if(draft.artDirection?.referenceIds.some(x=>!available.has(x)))add('Unverified','identity','A selected style reference is unavailable; resolve it before artwork generation.');
   const refSources=new Set(config.sources.filter(x=>x.verified).map(x=>x.id));
   let shots=0;
   for(const scene of draft.scenes){
@@ -126,25 +124,23 @@ export function inspectProduction(input:Inputs){
         const environmentId=environments.length===1?environments[0]?.identity?.id:undefined;
         const background=environmentId&&safeBackground(q,environmentId);
         const repair=background?'background':sequence&&canProposeSequenceRepair(sequence)?'motion':undefined;
-        add('Blocking','scenes',tag+q.title+' · '+issue.text,id,q.id,repair,issue.sequenceId);
+        add('Unverified','scenes','Production readiness: '+tag+q.title+' · '+issue.text,id,q.id,repair,issue.sequenceId);
       }
       if(wantsSequences(config.details?.fields))for(const required of q.motionIntents??[]){
-        if(required.coverage==='unresolved')add(required.importance==='required'?'Blocking':'Warning','scenes',tag+q.title+' · '+required.visible+' — '+required.reason,id,q.id);
+        if(required.coverage==='unresolved')add('Unverified','scenes','Animation readiness: '+tag+q.title+' · '+required.visible+' — '+required.reason,id,q.id);
       }
-      if(q.reuseIds.some(x=>brokenLink(x,library)))add('Blocking','scenes',tag+q.title+' links to a library image that is no longer approved.',id,q.id);
+      if(q.reuseIds.some(x=>brokenLink(x,library)))add('Unverified','scenes','Artwork readiness: '+tag+q.title+' links to an unavailable or unapproved library image.',id,q.id);
       if(!config.dialogue&&q.dialogue.length)add('Blocking','script',tag+'remove shot dialogue or enable dialogue in the brief.',id,q.id);
       if(speakingSeconds([q.fields.Narration??'',...q.dialogue.map(x=>x.line)].join(' '))>q.seconds)add('Warning','scenes',tag+q.title+' has more estimated speech than screen time.',id);
       if(wantsSequences(config.details?.fields)){
         const camera=sequenceCameraCapability(q.camera);
-        if(camera.state==='unsupported')add('Blocking','scenes',tag+q.title+' requests '+q.camera+'; choose a supported camera direction.',id,q.id);
+        if(camera.state==='unsupported')add('Unverified','scenes','Animation readiness: '+tag+q.title+' requests '+q.camera+'; renderer support must be resolved before production.',id,q.id);
         if(camera.approximation)add('Warning','scenes',tag+q.title+' · '+q.camera+' is '+camera.approximation+'.',id,q.id);
-      }else if(!supportedCameras.has(q.camera))add('Unsupported','scenes',tag+q.title+' requests '+q.camera+'; the current camera presets do not directly execute it.',id,q.id);
+      }else if(q.camera!=='Static')add('Unverified','scenes','Animation readiness: '+tag+q.title+' requests '+q.camera+'; execution must be checked before production.',id,q.id);
       for(const m of q.motions){
-        if(!['Flat-image transformation','Procedural animation'].includes(m.capability)||!nativeActions.has(m.action)||m.action==='Talking')
-          add('Unsupported','scenes',tag+q.title+' · '+m.action+' / '+m.capability+' is not generally executable. Plan a local substitute or use imported motion.',id);
         if(m.entranceSeconds>m.start||m.end<m.start||m.exitSeconds+m.end>q.seconds)add('Blocking','scenes',tag+q.title+' has motion outside its time range.',id,q.id);
       }
-      if(q.fields['Environmental motion'])add('Info','scenes',tag+q.title+' environmental direction is a production note. Use supported effects or imported media later.',id);
+      if(q.fields['Environmental motion'])add('Info','scenes',tag+q.title+' environmental direction will be resolved during artwork and animation production.',id);
     }
   }
   const assets=listRequirements(input);
@@ -154,10 +150,9 @@ export function inspectProduction(input:Inputs){
   for(const a of assets){
     const earlier=old.get(a.id);
     const changed=earlier?.some(x=>x.uses.some(u=>a.uses.some(v=>v.shotId===u.shotId)))&&!earlier?.some(x=>x.fingerprint===a.fingerprint);
-    if(a.status!=='Unsupported'&&changed&&(a.status==='Existing'||a.status==='Reusable'||earlier?.some(x=>x.compatible.length)))a.status='Outdated';
+    if(changed&&(a.status==='Existing'||a.status==='Reusable'||earlier?.some(x=>x.compatible.length)))a.status='Outdated';
     else if(a.status==='Existing'&&a.uses.length>1)a.status='Reusable';
     if(a.status==='Unverified')add('Unverified','scenes',a.title+' needs a compatible prepared asset or a verified image workflow. Check generation readiness in Visuals & Animation.',a.uses[0]?.sceneId,a.uses[0]?.shotId);
-    if(a.status==='Unsupported')add('Unsupported','scenes',a.title+' requires a capability not supplied by the current local image workflow.',a.uses[0]?.sceneId);
   }
   const newImages=assets.filter(x=>['Required','Variation','Outdated'].includes(x.status)).length;
   const reusable=assets.filter(x=>x.status==='Reusable').length;

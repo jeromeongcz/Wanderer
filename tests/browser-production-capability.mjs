@@ -26,6 +26,7 @@ for(const [width,format] of [[390,'9:16'],[1440,'16:9']])test('reviewed backgrou
   await sceneWarning.getByText('Scene 1 · Shot 1',{exact:true}).waitFor();
   assert.equal(await sceneWarning.getByRole('button',{name:'Show shot'}).count(),1);
   const plan=page.getByRole('region',{name:'Shot production plan'}).filter({visible:true});
+  await page.locator('.shot-card:visible details.advanced-shot > summary').click();
   await plan.getByRole('heading',{name:'What happens in this shot'}).waitFor();
   await plan.getByRole('button',{name:'Edit',exact:true}).first().click();
   assert.equal(await plan.locator('details.action-plan-editor[open]').count(),1);

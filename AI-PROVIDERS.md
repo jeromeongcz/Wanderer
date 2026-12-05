@@ -1,5 +1,7 @@
 # AI Provider Switcher
 Status: Phase 2 adapter code and routing are tested with fixtures. Authenticated acceptance remains open; see [the Phase 2 report](docs/PHASE-2.md).
+
+V5.1 production simplification adds no provider and makes no live provider request. Full-frame prompt compilation, asset requirement calculation, timing, validation, playback and HyperFrames export remain deterministic/local operations. Usage that a provider does not report must remain unavailable rather than being shown as zero. Prompt reference inheritance is a conditioning mechanism, not a guarantee of consistent generated artwork.
 ## Providers
 Codex via supported Codex integration; Claude via supported Claude Code integration; OpenRouter Free via official API with user-supplied key. Discover available models and reasoning capabilities dynamically; never hardcode entitlement assumptions. Store credentials server-side, redact logs, never commit secrets. No mandatory paid API.
 OpenRouter: list only verified free models/routes; validate current zero pricing for applicable input/output and other request charges before dispatch. Reject unknown/nonzero pricing and paid routes, disable paid fallback; revalidate stale catalog, handle unavailable models and rate limits. Free router allowed only if its route is verified free and paid fallback excluded; show actual resolved model if reported, otherwise unknown. No automatic credit purchase. Free availability and quotas can change.

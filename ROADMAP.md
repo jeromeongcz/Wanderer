@@ -1,5 +1,8 @@
 # Master Development Roadmap V1
-All requirements are proposed, not implemented. Output first; no mandatory SVG or paid API. See linked documents for detailed workflow, UI, progress and acceptance criteria.
+This is the original master scope; its checkboxes are not a complete statement of current implementation status. See `PROGRESS.md` and the linked specialized roadmaps for recorded implementation and verification evidence. Output first; no mandatory SVG or paid API.
+
+## Production Simplification V5.1
+See [ROADMAP-PRODUCTION-SIMPLIFICATION.md](ROADMAP-PRODUCTION-SIMPLIFICATION.md). V5.1 supersedes conflicting earlier simplification proposals. It makes complete full-frame artwork standard for new still and animated shots while retaining the existing sequence/action engine and legacy layered projects. Implementation is authorized on `feature/super-simple`. Real Mac project recovery remains deferred until that workspace is available; no real project data has been inspected or modified here. The branch's completed and partial work is summarized in `PROGRESS.md`.
 
 ## Phases
 - [ ] 0 — feature/quality-validation: native HyperFrames, deterministic procedural scene, cinematic raster artwork, visible character movement, talking character/lip sync, render performance and measured AI/image usage. Gate: actual playable short samples.

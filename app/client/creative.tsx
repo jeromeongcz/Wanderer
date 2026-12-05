@@ -32,7 +32,7 @@ const select=(values:readonly string[])=>values.map(x=><option key={x}>{x}</opti
 function starter(p:Project,c:CreativeConfig):Draft{
   return {schemaVersion:2,artDirection:emptyVisual(),title:p.title,logline:'',storyArc:'',characters:[],environments:[{name:'Setting',description:''}],
     scenes:[{title:'Opening',seconds:c.duration,beat:'',narration:'',dialogue:[],characters:[],environment:'Setting',
-      shot:'',art:'',motion:'',transition:'Cut',audio:'',sourceIds:[],production:newScene(c.duration)}]};
+      shot:'',art:'',motion:'',transition:'Cut',audio:'',sourceIds:[],production:newScene(c.duration,wantsSequences(c.details?.fields))}]};
 }
 
 type RepairResult={sequenceId:string;index:number;title:string;method:string;effect:string;usable:boolean;approved?:boolean;reason:string|null;
@@ -456,8 +456,8 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
             <label className={'chip-toggle'+(config.captions?' on':'')}><input type="checkbox" checked={config.captions} onChange={e=>patch('captions',e.target.checked)}/> Captions</label>
           </div>
           <label>Production plan format<select value={wantsSequences(config.details?.fields)?'Sequences':''} onChange={e=>patchDetails({fields:{...config.details?.fields,'Production plan format':e.target.value}})}>
-            <option value="">Standard shot plan</option><option value="Sequences">Shot sequences (V3 preview)</option></select>
-            <small className="muted">{wantsSequences(config.details?.fields)?'A walk or other action can use several images. Visuals & Animation shows the sequence workspace. Regenerate the plan or add sequences to each shot.':'One picture per scene, animated in the Motion Editor.'}</small></label>
+            <option value="">Legacy scene plan</option><option value="Sequences">Full-frame shot production (recommended)</option></select>
+            <small className="muted">{wantsSequences(config.details?.fields)?'Still shots use one complete image; meaningful movement can use ordered complete images. Existing projects keep their saved production format.':'One picture per scene, animated in the legacy Motion Editor.'}</small></label>
           <label>Research mode<select value={config.details?.research??'automatic'} onChange={e=>patchDetails({research:e.target.value as BriefDetails['research']})}>
             <option value="automatic">AI suggests sources (you confirm)</option><option value="manual">Manual sources</option><option value="disabled">Disabled</option></select>
             {fact&&<small className="muted">Factual plans always need reviewed sources before approval.</small>}</label>
@@ -506,7 +506,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
         </div>
 
       </fieldset>}
-      {draft&&<ScriptDetails draft={draft} change={setDraft} disabled={disabled||locked||stale} dialogueOn={config.dialogue} refine={refineTarget}/>}
+      {draft&&<ScriptDetails draft={draft} change={setDraft} disabled={disabled||locked||stale} dialogueOn={config.dialogue} sequenceMode={wantsSequences(config.details?.fields)} refine={refineTarget}/>}
 
     </div>
     <div hidden={tab!=='scenes'} className="form">
@@ -619,7 +619,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
               <label>Structured draft JSON<textarea className="plan-json" rows={12} value={editJson} onChange={e=>setEditJson(e.target.value)}/></label>}
           </details>
         </fieldset>
-        {shot&&<ShotEditor quality={effectiveGenerationQuality(config.quality,visual.generation)} focus={focusShot} key={shot.production?.id??selected} blocks={sceneBlocks} repair={repairVisible?openRepair:undefined} repairResults={repairVisible?(id,opener)=>openRepair('results',id,opener):undefined} repairDisabled={repairUnavailable} resultsDisabled={resultsUnavailable} scene={shot} draft={draft} library={library} change={shotPatch} disabled={disabled||locked||stale} refine={refineTarget} dialogueOn={config.dialogue}/>}
+        {shot&&<ShotEditor quality={effectiveGenerationQuality(config.quality,visual.generation)} focus={focusShot} key={shot.production?.id??selected} blocks={sceneBlocks} repair={repairVisible?openRepair:undefined} repairResults={repairVisible?(id,opener)=>openRepair('results',id,opener):undefined} repairDisabled={repairUnavailable} resultsDisabled={resultsUnavailable} scene={shot} draft={draft} library={library} change={shotPatch} disabled={disabled||locked||stale} refine={refineTarget} dialogueOn={config.dialogue} sequenceMode={wantsSequences(config.details?.fields)}/>}
         {shot&&!locked&&refineOpen&&<form className="form refine-form" onSubmit={(e:FormEvent)=>{e.preventDefault();confirmAi(refinement,'Refine this scene with AI?',[change.trim()?`The AI will follow your instruction for scene ${selected+1}: “${change.trim().slice(0,140)}${change.trim().length>140?'…':''}”`:`You gave no instruction, so the AI will decide what to improve in scene ${selected+1}: pacing, narration, continuity and direction.`,'Sends only this scene and a short summary of the scenes next to it, not the whole plan.','Its length, cast and environment names stay the same. Other scenes and your media are kept.'],'Refine this Scene',()=>void send('generate','Starting scene refinement',{version:seenVersion,scene:selected,change},false));}}>
           <strong>Refine this Scene <small className="muted">(scene {selected+1})</small></strong>
           <small className="muted">{showRoute(refinement)}. Other scenes and your existing media will be kept.</small>

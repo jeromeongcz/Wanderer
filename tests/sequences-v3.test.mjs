@@ -30,7 +30,7 @@ test('sequence generation has its own output schema and legacy contracts still l
   const schema=s=>s.properties.scenes.items.properties.production.properties.shots.items.properties;
   assert.ok(schema(sequencePlanSchema).sequences);
   assert.equal(schema(planSchema).sequences,undefined);
-  assert.match(buildPrompt({title:'Forest',kind:'Folklore',format:'16:9',premise:'Travel'}, {...configDefault,details:{fields:{'Production plan format':'Sequences'}}},null,null,null,null),/Add sequences to every shot/);
+  assert.match(buildPrompt({title:'Forest',kind:'Folklore',format:'16:9',premise:'Travel'}, {...configDefault,details:{fields:{'Production plan format':'Sequences'}}},null,null,null,null),/Add sequence plans and motionIntents to every shot/);
 });
 
 import {planAssets,generationScope} from '../app/server/sequence/assets.mjs';

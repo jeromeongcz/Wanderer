@@ -1,4 +1,4 @@
-import {hasBackgroundCoverage} from '../../shared/production-capabilities.ts';
+import {hasBackgroundCoverage,sequenceCameraCapability} from '../../shared/production-capabilities.ts';
 import {effectKind} from '../../shared/sequence-readiness.ts';
 import {poseDurations} from '../../shared/image-generation-v2.ts';
 import {assembleShots} from './playback.mjs';
@@ -30,6 +30,8 @@ export function compileShots(draft,plan,frames,{sceneId,shotId,allowAudio=false,
       const cast=layers.filter(entity).filter(s=>s.kind==='character'||s.kind==='object');
       const ids=[...new Set(cast.filter(s=>s.kind==='character').map(s=>s.subjectId))];
       const camera=layers.find(s=>s.kind==='camera'&&s.method==='procedural');
+      if(ready&&!camera&&sequenceCameraCapability(shot.camera).state==='unsupported')
+        fail('No local camera implementation is available for '+shot.camera+'. Preserve the direction and choose an executable camera treatment before animation.');
       const camText=camera?.action??shot.camera, amount=adjustments.get(camera?.id)?.intensity??1;
       const close=/close.up|upper.body/i.test(shot.fields.Framing??'');
       if(ready&&layers.filter(s=>s.kind==='camera').length>1)fail('Use one camera sequence per supported shot: '+shot.title+'.');
@@ -61,14 +63,14 @@ export function compileShots(draft,plan,frames,{sceneId,shotId,allowAudio=false,
         if(ready&&ordered.length>1&&new Set(ordered.map(x=>x.digest)).size<2)fail('All movement frames are identical for '+s.name+'.');
         const at=ids.indexOf(s.subjectId), index=at<0?Math.floor(Math.max(0,ids.length-1)/2):at;
         const isCharacter=s.kind==='character';
-        const fit=s.kind==='background'||s.kind==='midground'||s.kind==='foreground'?'cover':isCharacter?(close?'close-up':'subject'):'overlay';
+        const fit=s.fullFrame||s.kind==='background'||s.kind==='midground'||s.kind==='foreground'?'cover':isCharacter?(close?'close-up':'subject'):'overlay';
         const walk=/walk|run/i.test(s.action)&&s.method==='frames';
         const right=!/leftward|toward the left|move left|walk left|run left/i.test(s.action);
-        const baseDuration=s.method==='static'?(s.end-s.start)*s.speed:
-          s.loop?1/8:(s.end-s.start)*s.speed/ordered.length;
+        const baseDuration=s.method==='static'?(s.end-s.start)*(s.fullFrame?1:s.speed):
+          s.loop?1/8:(s.end-s.start)*(s.fullFrame?1:s.speed)/ordered.length;
         const attach=attachments.get(s.id);
         const durations=poseDurations([...new Set(s.poses)],ordered.length,s.start,s.end);
-        const e={...(attach?{attach,z:35}:{}),frames:ordered.map((f,i)=>({src:f.assetId,crop:f.geometry,digest:f.digest,duration:durations?durations[i]*s.speed:baseDuration})),
+        const e={...(attach?{attach,z:35}:{}),frames:ordered.map((f,i)=>({src:f.assetId,crop:f.geometry,digest:f.digest,duration:durations?durations[i]*(s.fullFrame?1:s.speed):baseDuration})),
           index,count:Math.max(1,ids.length),fit,zoom:isCharacter?(close?1.36:.69):.31,
           scroll:fit==='cover'&&/scroll|parallax|track/i.test(s.action)?(s.kind==='foreground'?.15:s.kind==='midground'?.085:.038)*(/right/i.test(s.action)?-1:1):0,
           travel:walk?(right?1:-1)*.12*intensity:0};
@@ -125,7 +127,7 @@ export function compileShots(draft,plan,frames,{sceneId,shotId,allowAudio=false,
         }
         if(actionStateFrames.length)e.actionSchedule={fps,states:actionStateFrames,transitions:actionTransitions};
         prepared[s.id]=e;
-        return [{...s,speed:s.method==='static'?s.speed:s.speed*(adjustment?.speed??1),hold:s.method==='static'||s.hold}];
+        return [{...s,speed:s.fullFrame?1:s.method==='static'?s.speed:s.speed*(adjustment?.speed??1),hold:s.fullFrame||s.method==='static'||s.hold}];
       });
       config.set(shot.id,{cam,effects,actionEvents,actionWarnings,sceneId:scene.production.id,title:shot.title,transition:shot.fields.Transition||scene.transition});
     }

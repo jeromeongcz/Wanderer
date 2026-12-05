@@ -294,23 +294,15 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     const p=projectBy(id),c=read(id);requireVersion(body,c);
     if(c.approved)return c;
     if(!c.draft)throw error(400,'Save a valid draft before approval.');
-    const draft=validatePlan(c.draft,c.config,p.kind,false,validation(id,{requireSequences:wantsSequences(c.config.details?.fields),requireMovementCoverage:wantsSequences(c.config.details?.fields)}));
+    const draft=validatePlan(c.draft,c.config,p.kind,false,validation(id,{requireSequences:wantsSequences(c.config.details?.fields)}));
     const library=all(`SELECT l.*, a.mime,a.bytes FROM library_entries l JOIN assets a ON a.id=l.asset_id WHERE l.approved IS NOT NULL`);
     const review=inspectProduction({draft,previous:c.previousApproved,config:c.config,kind:p.kind,concept:p.premise,library,existingSceneAssets:c.existingSceneAssets});
     const blocking=review.issues.find(issue=>issue.severity==='Blocking');
     if(blocking)throw error(400,blocking.text);
     // Use the same frame planning rules before committing approval as Visuals uses afterwards.
-    if(wantsSequences(c.config.details?.fields)) {
-      try{
-        const plan=planAssets(draft,{quality:effectiveGenerationQuality(c.config.quality,{quality:c.config.generation?.quality??'project'}),config:c.config,format:p.format});
-        const unsupported=plan.sequences.flatMap(s=>[
-          ...(s.method==='unsupported'?[s.reason]:[]),
-          ...(s.actionRequirements??[]).filter(a=>a.capabilityStatus==='unsupported').map(a=>a.reason),
-        ]).find(Boolean);
-        if(unsupported)throw error(400,unsupported);
-      }
-      catch(e){if(e instanceof CreativeError)throw error(400,e.message);throw e;}
-    }
+    if(wantsSequences(c.config.details?.fields))try{
+      planAssets(draft,{quality:effectiveGenerationQuality(c.config.quality,{quality:c.config.generation?.quality??'project'}),config:c.config,format:p.format});
+    }catch(e){if(e instanceof CreativeError)throw error(400,e.message);throw e;}
     if(factualKinds.has(p.kind)&&body.confirmSources!==true)
       throw error(400,'Confirm that the script and storyboard are supported by the cited research.');
     tx(()=>{
@@ -460,7 +452,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
         }
         const rawPlan=scene===null&&!target?decodePlan(parsed):null;
         const partial=!!rawPlan&&rawPlan.schemaVersion===undefined;
-        const draft=target?guardVisual(c.draft,target.apply(parsed),true):scene===null?guardVisual(c.draft,validatePlan(rawPlan,c.config,p.kind,true,validation(id,{ai:true,baseline:c.draft,requireV2:requireSequences||!partial,requireSequences,requireMovementCoverage:requireSequences})),true):
+        const draft=target?guardVisual(c.draft,target.apply(parsed),true):scene===null?guardVisual(c.draft,validatePlan(rawPlan,c.config,p.kind,true,validation(id,{ai:true,baseline:c.draft,requireV2:requireSequences||!partial,requireSequences})),true):
           validateScene(result.result,c.draft,scene,c.config,p.kind);
         const latest=read(id),current=projectBy(id);
         if(latest.version!==c.version||current.premise!==p.premise||current.title!==p.title||current.kind!==p.kind||current.format!==p.format||latest.approved||seriesContext(current)!==continuity)

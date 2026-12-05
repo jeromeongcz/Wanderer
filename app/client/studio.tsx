@@ -45,7 +45,8 @@ const savedView=():{page?:string;setting?:string;scene?:{project:string;id:strin
 const projectFromHash=()=>location.hash.startsWith('#project=')?location.hash.slice(9):'';
 const isCreateVideoRoute=()=>location.hash==='#create-video';
 const loadNewVideo=():Project=>{try{const saved=JSON.parse(localStorage.getItem('wanderer.newVideo')||'null');return saved&&typeof saved==='object'?{...newVideo,...saved}:newVideo;}catch{return newVideo;}};
-const loadNewVideoConfig=():CreativeConfig=>{try{const saved=JSON.parse(localStorage.getItem('wanderer.newVideo.config')||'null');return saved&&typeof saved==='object'?{...configDefault,...saved}:configDefault;}catch{return configDefault;}}
+const newVideoConfigDefault:CreativeConfig={...configDefault,details:{research:'automatic',fields:{'Production plan format':'Sequences','Preferred asset reuse level':'Reuse compatible approved artwork first'}}};
+const loadNewVideoConfig=():CreativeConfig=>{try{const saved=JSON.parse(localStorage.getItem('wanderer.newVideo.config')||'null');return saved&&typeof saved==='object'?{...newVideoConfigDefault,...saved}:newVideoConfigDefault;}catch{return newVideoConfigDefault;}}
 const errorMessage=(e:unknown)=>e instanceof Error?e.message:'Something went wrong.';
 
 function Dropdown({title,close,children,kind}:{title:string;close:()=>void;children:ReactNode;kind?:'jobs'|'notices'}) {
@@ -283,7 +284,7 @@ export function Studio() {
       });
       history.replaceState(null,'','#project='+id);
       setSelected(id);setSelectedScene('');setPage('Workspace');setDialog(null);
-      setNewProject(newVideo);draftConfig[1](configDefault);
+      setNewProject(newVideo);draftConfig[1](newVideoConfigDefault);
       localStorage.removeItem('wanderer.newVideo');localStorage.removeItem('wanderer.newVideo.config');
     },undefined,'Project saved.');
   };
@@ -298,7 +299,7 @@ export function Studio() {
       } finally {
         history.replaceState(null,'','#project='+id);
         setSelected(id);setSelectedScene('');setPage('Workspace');setDialog(null);
-        setNewProject(newVideo);draftConfig[1](configDefault);localStorage.removeItem('wanderer.newVideo');localStorage.removeItem('wanderer.newVideo.config');
+        setNewProject(newVideo);draftConfig[1](newVideoConfigDefault);localStorage.removeItem('wanderer.newVideo');localStorage.removeItem('wanderer.newVideo.config');
       }
     },undefined,'Creative job started. See progress and Jobs.');
   };

@@ -7,7 +7,7 @@ import {CutoutEraser} from './cutout-eraser.tsx';
 import {FrameViewer} from './frame-viewer.tsx';
 import {ComputeConfirmDialog,localImageEstimate,localImageUsage,localImageWork} from './ai-confirm.tsx';
 import type {FrameShot} from './frame-viewer.tsx';
-import {ChevronDown,CircleCheck,Clapperboard,Eye,EyeOff,Film,Image as ImageIcon,Images,Maximize2,Wand2,RefreshCw} from 'lucide-react';
+import {ChevronDown,CircleCheck,Clapperboard,Eye,EyeOff,Film,Image as ImageIcon,Images,Maximize2,Wand2,RefreshCw,BookOpen} from 'lucide-react';
 import {useEffect,useRef,useState} from 'react';
 import {request,uploadSound,uploadSequenceFrame} from './api.ts';
 import {Progress,type Work} from './progress.tsx';
@@ -362,9 +362,12 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
     ]});
   }
   function show(which:string){
-    setView(which);if(!isSceneAssets)setTab(which==='Visuals'?'Asset Requirements':'Generate Motion');setPreview(null);
+    const destination:Record<string,[string,string]>={References:['Visuals','References'],Artwork:['Visuals','Asset Requirements'],Animation:['Animation','Generate Motion'],'Scene Preview':['Animation','Scene Preview']};
+    const [nextView,nextTab]=destination[which]??['Visuals','Asset Requirements'];
+    setView(nextView);if(!isSceneAssets)setTab(nextTab);setPreview(null);
   }
-  const actions=view==='Visuals'?['Asset Requirements','References','Generate Artwork','Prepare Assets','Review Artwork','Scene Assets']:['Generate Motion','Scene Preview','Review & Approval','Scene Assets'];
+  const workspace=view==='Visuals'?(tab==='References'?'References':'Artwork'):(tab==='Scene Preview'||tab==='Review & Approval'?'Scene Preview':'Animation');
+  const actions=view==='Visuals'?['Asset Requirements','Generate Artwork','Prepare Assets','Review Artwork','Scene Assets']:['Generate Motion','Review & Approval','Scene Assets'];
   const scopeReady=sheet?.approvals.shots.filter(q=>scopedShots.some(s=>s.id===q.id))??[];
   const approvedFrames=rows.filter(a=>a.binding).length,withImage=rows.filter(a=>a.binding||a.candidates.length).length;
 
@@ -383,9 +386,11 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
     {statsSlot?createPortal(stats,statsSlot):stats}
     {!reviewOnly&&<>
       <div className="seq-tabs">
-        <div className="seq-views" aria-label="Production workspaces">{([['Visuals','Make and approve the frames',Images],['Animation','Move them and add sound',Clapperboard]] as const).map(([name,hint,Icon])=>
-          <button type="button" key={name} aria-label={name} aria-pressed={view===name} disabled={!!work} onClick={()=>show(name)}><span className="asset-group-icon"><Icon size={17}/></span><span><strong>{name}</strong><small>{hint}</small></span></button>)}</div>
-      {sheet&&<nav className="sequence-sections" aria-label="Workspace sections">{actions.map(name=><button type="button" key={name} aria-pressed={tab===name} disabled={!!work} onClick={()=>{setTab(name);setPreview(null);}}>{name}</button>)}</nav>}
+        <div className="seq-views" aria-label="Production workspaces">{([['References','Manage identities and approved guides',BookOpen],['Artwork','Generate and approve complete images',Images],['Animation','Schedule movement and sound',Clapperboard],['Scene Preview','Review the assembled scene',Film]] as const).map(([name,hint,Icon])=>
+          <button type="button" key={name} aria-label={name} aria-pressed={workspace===name} disabled={!!work} onClick={()=>show(name)}><span className="asset-group-icon"><Icon size={17}/></span><span><strong>{name}</strong><small>{hint}</small></span></button>)}</div>
+      {sheet&&workspace!=='References'&&<details className="sequence-more-tools"><summary>{view==='Visuals'?'Artwork and version tools':'Advanced animation tools'}</summary>
+        <nav className="sequence-sections" aria-label="Workspace sections">{actions.map(name=><button type="button" key={name} aria-pressed={tab===name} disabled={!!work} onClick={()=>{setTab(name);setPreview(null);}}>{name}</button>)}</nav>
+      </details>}
       </div>
     </>}
     {!sheet&&!error&&<Progress label="Reading approved sequence plan"/>}

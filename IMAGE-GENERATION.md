@@ -1,5 +1,11 @@
 # Local image generation (ComfyUI)
 
+## V5.1 full-frame production update
+
+For the simplified sequence-production path, complete opaque shot artwork is planned as a full-frame background sequence. A still uses one complete image held for the shot; an animated shot uses ordered complete visual states. The existing requirement planner, ComfyUI job/approval path and prepared-image version history are reused. Separate characters, backgrounds, transparency and cutout preparation remain available for advanced or legacy work, but are not needed for full-frame coverage. Prompts inherit relevant project/scene/shot direction, character/object/environment identity descriptions, applicable approved references and continuity instructions. Conditioning is best-effort and does not guarantee identical characters, environments or natural movement. Full-frame and legacy layered readiness remain separate supported cases. See the V5.1 roadmap and current [verification record](PROGRESS.md).
+
+No new live images or benchmarks were generated as part of V5.1. Current full-frame evidence is fixture-based; live Mac ComfyUI and artistic consistency remain unverified.
+
 ## Image Generation V2
 
 V2 implementation is on `feature/image-generation-v2`, targeting `main` by user authorization. See [all 12 phases and acceptance gates](ROADMAP-IMAGE-GENERATION-V2.md) and [exact verification](PROGRESS.md). The milestone notes below are historical.

@@ -1,5 +1,5 @@
 import {safeBackground} from '../../shared/scene-plan-repair.ts';
-import { assetKinds, cameraMoves, capabilities, subjectActions } from '../../shared/creative-v2.ts';
+import { assetKinds, cameraMoves } from '../../shared/creative-v2.ts';
 import { sequenceKinds, sequenceMethods } from '../../shared/sequences.ts';
 
 /**
@@ -62,7 +62,8 @@ export function repairShot(raw,{cast=[],props=[],environment='',complete=false,s
   // A real character or prop that is referred to but not listed on the shot joins the shot.
   const join=id=>{if(cast.includes(id))characterIds.add(id);else if(props.includes(id))objectIds.add(id);else return false;return true;};
   const dialogue=rows(raw.dialogue,12).filter(d=>cast.includes(d.speakerId)&&clip(d.line,500).trim()).map(d=>{characterIds.add(d.speakerId);return {speakerId:d.speakerId,line:clip(d.line,500)};});
-  const motions=rows(raw.motions,16).filter(m=>capabilities.includes(m.capability)&&subjectActions.includes(m.action)&&join(m.subjectId)).map(m=>{
+  const motions=rows(raw.motions,16).filter(m=>typeof m.capability==='string'&&typeof m.action==='string'&&join(m.subjectId)).map(m=>{
+    m={...m,capability:clip(m.capability,120),action:clip(m.action,120)};
     const start=fit(m.start,0,seconds),end=fit(m.end,start,seconds,seconds);
     return {...m,start,end,entranceSeconds:fit(m.entranceSeconds,0,start),exitSeconds:fit(m.exitSeconds,0,seconds-end),intensity:fit(m.intensity,0,100,35),speed:fit(m.speed,.1,8,1),loop:!!m.loop};
   });

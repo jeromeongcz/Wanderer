@@ -5,6 +5,10 @@ Creative Studio → Visuals & Animation → Compose and Refine → Export & Publ
 Create Video opens Creative Studio with an unsaved draft, using the default **16:9** aspect ratio and **Original short story** content type. Confirm **Generate Creative Plan** to save the project and start generation. Edit those choices in the brief. The optional **Project title** is above Concept. A blank title follows the creative plan until you save a custom title. **Use plan title** restores automatic naming. **Story and production notes** sit in the second column on wider screens.
 Modes (Workflow mode in the brief): Automatic, Guided (approval gates), Manual. Genres, styles, language (English/Filipino/Cebuano/Taglish), quality, length and dialogue/caption toggles live in the Creative Studio brief.
 
+## V5.1 shot production model
+
+New projects default to the simplified sequence-production path. A Still Shot is a complete opaque illustration represented by one full-frame static background sequence and held across the shot. An Animated Shot uses complete images for its scheduled visual states. New manually added scenes and shots start with a complete still-image requirement. The legacy scene workflow remains selectable; existing projects retain their saved format and are not migrated. Existing layered shots continue to use their background and foreground/subject sequences. Full-frame use does not prove visual consistency: approved references and inherited continuity instructions are technical mechanisms, while artistic consistency remains unverified absent human review. Creative approval is distinct from image-generation, animation and export readiness.
+
 ## 1 Creative Studio
 One confirmed **Generate Creative Plan** request returns a versioned script, storyboard, art direction, identities, per-shot movement, audio and asset instructions. The plan is editable without AI. Targeted AI refinement uses only the selected narration, scene, shot or visual specification.
 - **Research & Ideas**: production brief, reusable presets, saved concept, optional AI source suggestions and manually checked references.
@@ -15,7 +19,7 @@ One confirmed **Generate Creative Plan** request returns a versioned script, sto
 Output: approved pre-production instructions. The existing downstream renderer is scene-based and does not execute V2 shot directions automatically. See the [V2 roadmap and evidence](ROADMAP-CREATIVE-STUDIO-V2.md).
 
 ## 2 Visuals & Animation
-Scene navigator, large preview, then six internal workspaces (same scene selection throughout):
+The current app retains the existing Visuals and Animation production areas and advanced controls to preserve compatibility. The default shot-level Creative Studio summary presents Still/Animated/Existing production classification and movement direction, with sequence/action details under Advanced Production Details. This is a partial simplification; the four-workspace consolidation described in the roadmap is not yet complete. Scene navigator and current production controls include:
 - **Generate Visuals**: local raster, ChatGPT/manual import, procedural and asset-based artwork; library reuse and layers; approval, replacement and selective regeneration.
 - **Motion Editor**: canvas with drag-to-position subjects, play/pause/scrub, per-subject action, position, size, intensity, speed, **entrance and exit per subject**, camera preset, add/duplicate/remove track, **undo/redo**, save draft and approve.
 - **Character Animation**: states exactly what is real (rig actions, per-subject entrance/exit, prototype talking mouth) and what is not (facial expressions, blinking, head/body/hair/clothing motion, non-English lip sync).

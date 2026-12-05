@@ -111,14 +111,14 @@ test('editing one explicit visual state keeps other artwork requirements stable'
   assert.equal(before[2],after[2]);
 });
 
-test('plan readiness rejects a walking shot without a character action',()=>{
+test('creative plan retains walking direction without requiring a predefined character action',()=>{
   const input=forestPlan({withActions:true});
   const shot=input.scenes[0].production.shots[0];
   shot.fields.Poses='Traveler walks toward the trees.';
   shot.sequences=shot.sequences.filter(sequence=>sequence.kind!=='character');
-  assert.throws(()=>validatePlan(input,{...configDefault,duration:8},'Folklore',true,
-    {production:true,requireV2:true,requireSequences:true,requireMovementCoverage:true}),
-  /walking shot|character movement/i);
+  const plan=validatePlan(input,{...configDefault,duration:8},'Folklore',true,
+    {production:true,requireV2:true,requireSequences:true,requireMovementCoverage:true});
+  assert.equal(plan.scenes[0].production.shots[0].fields.Poses,'Traveler walks toward the trees.');
 });
 
 test('compatible action states share artwork across action IDs while preserving action and frame scopes',()=>{
