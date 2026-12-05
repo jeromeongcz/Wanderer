@@ -65,7 +65,7 @@ test('full-frame requirements include shot identities and avoid duplicate action
       characterIds:['mara'],objectIds:[],seconds:4,sequences:[sequence],
     }]},
   }]};
-  const plan=planAssets(draft,{quality:'Cinematic'});
+  const plan=planAssets(draft,{quality:'Cinematic',config:{style:'Illustrated'}});
   assert.equal(plan.sequences[0].assets.length,2);
   assert.equal(plan.sequences[0].actionRequirements.length,0);
   for(const asset of plan.assets.values()){
@@ -75,9 +75,21 @@ test('full-frame requirements include shot identities and avoid duplicate action
     assert.deepEqual(asset.styleRefs,['style-ref']);
     assert.match(asset.prompt,/Keep the blue moonlight and lantern identity/);
     assert.match(asset.prompt,/Mara keeps the lantern in her left hand/);
+    assert.match(asset.prompt,/Preserve identity/);
+    assert.match(asset.prompt,/wide framing/);
     assert.match(asset.prompt,/Slow push in/);
-    assert.match(asset.prompt,/Preserve identity, composition, camera, perspective/);
+    assert.doesNotMatch(asset.prompt,/\bno people\b|environment only|environment establishing layer/);
+    assert.match(asset.prompt,/complete full-frame/);
   }
+});
+
+test('background layer prompts keep their no-people restriction',()=>{
+  const room=fullFrame({fullFrame:false});
+  const draft={characters:[],environments:[],props:[],artDirection:{fields:{}},scenes:[{title:'Room',description:'A stone bedroom',environment:'Bedroom',production:{id:'scene',shots:[{
+    id:'shot',title:'Empty room',seconds:4,fields:{},characterIds:[],objectIds:[],camera:'Static',dialogue:[],sequences:[room],
+  }]}}]};
+  const plan=planAssets(draft,{config:{style:'Illustrated'}});
+  assert.match([...plan.assets.values()][0].prompt,/no people/);
 });
 
 test('legacy layered shots still need continuous background coverage',()=>{

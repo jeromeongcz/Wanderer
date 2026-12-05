@@ -17,6 +17,13 @@ test('AI action subjects resolve within their category and bring registered prop
   assert.equal(repairShot(wrong,{cast:['char_mara'],props:['prop_lantern'],subjectAliases:{object:{lantern:'prop_lantern'}}}).sequences[0].actions[0].subjectId,'char_mara');
 });
 
+test('AI shot repair preserves the complete full-frame designation',()=>{
+  const sequence={...newSequence(3),id:'full-frame',kind:'background',subjectId:'room',fullFrame:true,description:'Mara in the bedroom'};
+  const saved=validateShot({id:'shot',title:'Bedroom',seconds:3,characterIds:[],objectIds:[],dialogue:[],motions:[],assets:[],sequences:[sequence]},[],[],
+    {ai:true,environment:'room'});
+  assert.equal(saved.sequences[0].fullFrame,true);
+});
+
 test('AI motion intents repair known subject aliases and fit to the final shot duration',()=>{
   const motionIntent={id:'Mara turns toward the window',subjectId:'Mara',type:'turn',visible:'Mara turns toward the window',
     start:0,end:7,evidence:'Shot direction',importance:'required',actionIds:[]};

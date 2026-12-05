@@ -120,7 +120,7 @@ export function repairShot(raw,{cast=[],props=[],environment='',complete=false,s
       actionCycle={duration,phase:fit(cycle.phase,0,Math.max(0,duration-.001),0),
         finalBehavior:['truncate','exit','continue'].includes(cycle.finalBehavior)?cycle.finalBehavior:'truncate'};
     }else if(actionCycle===null)actionCycle=undefined;
-    return {id:/^[\w-]{1,80}$/.test(s.id)?s.id:`seq-${raw.id??'shot'}-${i+1}`.replace(/[^\w-]/g,'').slice(0,80),name,kind,subjectId,
+    return {id:/^[\w-]{1,80}$/.test(s.id)?s.id:`seq-${raw.id??'shot'}-${i+1}`.replace(/[^\w-]/g,'').slice(0,80),name,kind,fullFrame:s.fullFrame===true,subjectId,
       track:clip(s.track,60).trim()||kind,start,end,speed:fit(s.speed,.1,8,1),loop,hold:!!s.hold,method,
       perspective:clip(s.perspective,160),description:clip(s.description,500).trim()||name,action:clip(s.action,160),positive:clip(s.positive,650),
       negative:clip(s.negative,400),alpha:!!s.alpha,poses,frameHint:Math.round(fit(s.frameHint,0,24)),continuity:clip(s.continuity,400),reuseKey:clip(s.reuseKey,80),

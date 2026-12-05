@@ -364,3 +364,9 @@ On `fix/codex-plan-error-details`, AI plan validation now reconciles speaker nam
 
 - A later AI plan was rejected because a repeating sequence with structured actions omitted its required `actionCycle`. The AI-only repair now supplies the existing UI default cycle (one second, capped by sequence duration), zero phase and the validator's default `truncate` behavior when cycle metadata is missing or `null`. Valid authored cycle values are preserved and malformed fields are normalized within the supported bounds. Manual saves still require explicit cycle metadata.
 - The planning prompt now calls out this contract. Regression coverage exercises missing and `null` cycle metadata, successful AI validation and unchanged strict manual validation. Targeted action, timing and sequence tests passed (35/35); typecheck passed. No provider request or project write was made, so live regeneration remains unverified.
+
+## Full-frame designation and prompt routing repair — December 5, 2026
+
+- Preserved the `fullFrame` flag when `repairShot()` reconstructs AI-generated sequences. Full-frame asset planning now passes an explicit full-frame prompt mode to `compileImagePrompt`; this avoids the background-layer template's automatic `environment only` / `no people` wording while retaining those constraints for actual background layers.
+- Ordered character, object and environment identity details and shot continuity earlier in full-frame prompt context so they survive prompt compaction. Added regression tests for AI repair preservation, full-frame prompt contents, and unchanged legacy background-layer wording.
+- Targeted AI timing, full-frame production and image asset tests passed (32/32); typecheck and diff checks passed. No ComfyUI generation or plan regeneration was run; no new live image request was made.

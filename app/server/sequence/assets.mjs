@@ -27,12 +27,12 @@ export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSe
         ].filter(Boolean):[];
         const fullFrameContext=s.fullFrame?compact(
           'Complete full-frame composition for shot '+shot.title,
+          fullFrameSubjects.map(x=>[x.name,x.description,Object.entries((x.identity??x).fields??{}).sort().map(([k,v])=>k+': '+v).join('; ')].filter(Boolean).join(': ')).join('. '),
+          s.continuity?'Shot continuity: '+s.continuity:'',
           draft.continuity?'Project continuity: '+draft.continuity:'',
           scene.title,scene.objective,scene.emotion,scene.description,
           shot.description,shot.shot,shot.composition,shot.camera?'Camera direction: '+shot.camera:'',
           Object.entries(shot.fields??{}).sort().map(([k,v])=>k+': '+v).join('; '),
-          s.continuity?'Shot continuity: '+s.continuity:'',
-          fullFrameSubjects.map(x=>[x.name,x.description,Object.entries((x.identity??x).fields??{}).sort().map(([k,v])=>k+': '+v).join('; ')].filter(Boolean).join(': ')).join('. '),
           'Include all specified characters, environment and important objects in one complete image. Preserve identity, composition, camera, perspective, lighting, atmosphere and unaffected story details across states. Change only the visual state described for this frame.'
         ):'';
         const use={sceneId,shotId:shot.id,sequenceId:s.id};
@@ -55,7 +55,7 @@ export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSe
           // Never let an arbitrary reuse label override changed content, framing/perspective or identity.
           const legacyFingerprint=id([s.reuseKey||s.id,s.kind,...(s.fullFrame?['full-frame']:[]),s.subjectId,s.perspective,s.alpha,s.method,format,legacyPrompt,legacyNegative,refs,i,count]);
           const visual=migrateVisualConfig(config??{style:'Illustrated'},draft.artDirection?.fields), kind=['character','expression','face','mouth'].includes(s.kind)?'character':s.kind==='object'?'object':'background';
-          const compiled=compileImagePrompt({subject:fullFrameContext||subject?.description||subject?.name||s.name,fields:{...spec?.fields,...style},environment:subject?.description||s.description,
+          const compiled=compileImagePrompt({subject:fullFrameContext||subject?.description||subject?.name||s.name,fields:{...spec?.fields,...style},environment:subject?.description||s.description,fullFrame:s.fullFrame===true,
             pose:timedPose(pose,i,count,s.start,s.end).pose,perspective:s.perspective,positive:compact(fullFrameContext,s.description,s.positive,spec?.fields?.['Positive prompt'],style['Positive prompt'],s.alpha?'isolated complete subject on plain background':''),
             negative:compact(spec?.fields?.['Negative prompt'],style['Negative prompt'],s.negative),theme:visual.visualTheme,style:visual.renderingStyle,kind,role:s.kind,tags:visual.renderingStyle==='Anime'});
           const prompt=config?compiled.positive:legacyPrompt,negative=config?compiled.negative:legacyNegative;
