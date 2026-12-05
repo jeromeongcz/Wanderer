@@ -3,7 +3,18 @@ import test from 'node:test';
 import {forestPlan} from '../benchmarks/sequence-v3/plan.mjs';
 import {configDefault,validatePlan,buildPrompt,sequencePlanSchema,planSchema} from '../app/server/creative/schema.mjs';
 import {cutSequences} from '../app/shared/sequences.ts';
-const verify=(p,duration=8)=>validatePlan(p,{...configDefault,duration},'Folklore',true,{production:true,requireV2:true,requireSequences:true});
+const verify=(p,duration=8,options={})=>validatePlan(p,{...configDefault,duration},'Folklore',true,{production:true,requireV2:true,requireSequences:true,...options});
+test('open-ended movement without structured action phases remains valid creative direction',()=>{
+  const p=forestPlan({withActions:true});
+  const movement=p.scenes[0].production.shots[0].sequences.find(s=>s.kind==='character');
+  movement.actions=[];
+  movement.fullFrame=false;
+  movement.action='The diver swims toward the sunken cemetery and turns to look back.';
+  const checked=verify(p,8,{ai:true});
+  const saved=checked.scenes[0].production.shots[0].sequences.find(s=>s.kind==='character');
+  assert.equal(saved.action,movement.action);
+  assert.deepEqual(saved.actions,[]);
+});
 test('sequence plans support overlapping independent tracks and a 60-second contract',()=>{
   for(const length of [8,60]){
     const checked=verify(forestPlan({minutes:length===60}),length);

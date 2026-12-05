@@ -1,4 +1,9 @@
 # Development progress
+## Open-ended movement plan validation — 2026-12-05
+
+- Removed the AI-plan validation error that required structured action phases for every meaningful movement sequence. Natural movement direction can now survive plan validation without an action record; actual artwork, timing, and renderer readiness remain handled by the existing production checks.
+- Added an AI-path regression test for a movement description with no structured action phases. Verification: `node --test tests/sequences-v3.test.mjs` passed (12/12); `npm test` passed (228 passed, 2 platform-dependent skips, 0 failed).
+
 ## Creative Studio quality labels — 2026-12-05
 
 - Clarified Research & Ideas quality controls: **Production quality target** guides the creative plan; **Image generation quality** selects the ComfyUI preset and animated-shot image-count cap. The inherited option is now labeled **Match production quality**, with helper copy explaining the relationship. Saved setting values and generation behavior are unchanged.

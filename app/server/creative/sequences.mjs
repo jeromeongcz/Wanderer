@@ -61,7 +61,6 @@ export function validateSequences(raw,{seconds,characters=[],objects=[],environm
     const sequence={id,name,kind,fullFrame,subjectId,track,start,end,speed,loop:bool('loop'),hold:bool('hold'),method,perspective:text('perspective',160),description,
       action:text('action',160),positive:text('positive',650),negative:text('negative',400),alpha:bool('alpha'),poses,frameHint,continuity:text('continuity',400),reuseKey:text('reuseKey',80)};
     const actionExtension=validateActionExtension({...input,characters,objects,environments:[environment],...sequence},{ai,existingIdsByKey:ai?dependencyIds:existingActionIdsByKey,dependencyIds});
-    if(ai&&actionExtension.actions?.length===0&&!fullFrame&&(['character','expression','face','mouth','object','camera','lighting'].includes(kind)||Boolean(sequence.action.trim())))bad('A meaningful movement sequence needs structured action phases.');
     return {...sequence,...actionExtension};
   });
   if(ai){
