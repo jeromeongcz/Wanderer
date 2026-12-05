@@ -1,5 +1,4 @@
 import {useEffect,useState} from 'react';
-import {CutoutEraser} from './cutout-eraser.tsx';
 import {request} from './api.ts';
 import {ComputeConfirmDialog,localImageEstimate,localImageUsage,localImageWork} from './ai-confirm.tsx';
 import {Progress} from './progress.tsx';
@@ -45,13 +44,11 @@ function ScopedImageInspector({base,scope,assets,references,busy,onGenerate}:Ins
  </details>;
 }
 export function ReferenceWorkspace({projectId,rows,focusIds=[],results,onChange,busy,onWorkChange}:{projectId:string;rows:ImageGenRequirement[];focusIds?:string[];results:{id:string;requirement_id?:string|null;meta:{seed:number;label:string;flags:string[];alpha?:boolean;matteMethod?:string;identityRevision?:string;inspection?:{blocking?:string[]}}}[];onChange:()=>Promise<void>;busy:boolean;onWorkChange?:(label:string)=>void}){
- const [work,setWork]=useState(''),[error,setError]=useState(''),[savedCutout,setSavedCutout]=useState('');
- const [erase,setErase]=useState('');
- const barLabel=/^(Approving|Refining|Restoring approved|Saving edited cutout)/.test(work)?work:'';
+ const [work,setWork]=useState(''),[error,setError]=useState('');
+ const barLabel=/^(Approving|Restoring approved)/.test(work)?work:'';
  useEffect(()=>{onWorkChange?.(barLabel);},[barLabel,onWorkChange]);
  useEffect(()=>()=>onWorkChange?.(''),[onWorkChange]);
- async function act(name:string,path:string,body:unknown){setWork(name);setError('');setSavedCutout('');try{const result=await request<{id?:string}>(path,body);await onChange();if(/\/(refine-cutout|edit-cutout)$/.test(path)&&result.id)setSavedCutout(result.id);}catch(e){setError((e as Error).message);}finally{setWork('');}}
- const [approvedCutout,setApprovedCutout]=useState<{id:string;name:string;tight:boolean}|null>(null);
+ async function act(name:string,path:string,body:unknown){setWork(name);setError('');try{await request(path,body);await onChange();}catch(e){setError((e as Error).message);}finally{setWork('');}}
  const [asking,setAsking]=useState<{name:string;body:{scope:string;requirementIds:string[]};plan:BatchPlan}|null>(null);
  async function planReference(r:ImageGenRequirement){
    const body={scope:'selected',requirementIds:[r.id]};
@@ -79,13 +76,10 @@ export function ReferenceWorkspace({projectId,rows,focusIds=[],results,onChange,
     const stage=ready?'Approved and reusable':pending.length?'Ready to review':r.referenceStale?'Outdated reference':'Needs an image';
     const candidateCard=(c:(typeof results)[number],canApprove:boolean)=><div className="reference-candidate" key={c.id}>
       <img loading="lazy" src={media(c.id)} alt={r.name+' reference candidate'} className={c.meta.alpha?'reference-alpha-preview':undefined}/>
-      <small>{c.meta.matteMethod==='manual-erase-v1'?'Edited cutout':c.meta.matteMethod?.startsWith('mac-subject-')?'Refined cutout':'Candidate'} · seed {c.meta.seed}</small>
-      {savedCutout===c.id&&<p role="status">Refined cutout ready. Approval has not changed.</p>}
+      <small>Candidate · seed {c.meta.seed}</small>
       {c.meta.flags?.map((flag,i)=><small key={i}>{flag}</small>)}
       <div className="inline">
         {canApprove&&!owner&&<button className="primary" type="button" disabled={busy||!!work} onClick={()=>void act('Approving reference','/asset-list/'+r.id+'/approve',{resultId:c.id})}>Approve this reference</button>}
-        {canApprove&&r.kind!=='background'&&!owner&&c.meta.alpha&&<button type="button" disabled={busy||!!work} onClick={()=>setErase(c.id)}>Erase background</button>}
-        {r.kind!=='background'&&!owner&&c.meta.matteMethod!=='mac-subject-v1'&&<button type="button" disabled={busy||!!work} onClick={()=>void act('Refining cutout on your Mac','/imagegen/results/'+c.id+'/refine-cutout',{})}>Refine cutout</button>}
       </div>
     </div>;
     return <article className="reference-review-card" key={r.id}>
@@ -94,13 +88,6 @@ export function ReferenceWorkspace({projectId,rows,focusIds=[],results,onChange,
       {current.chosen_asset_id&&<details open={ready&&!pending.length}><summary>{ready?'Approved reference':'Earlier approved reference'}</summary>
         <img loading="lazy" className="reference-alpha-preview" src={media(current.chosen_asset_id)} alt={current.name+' approved reference'}/>
       </details>}
-      {r.chosen_asset_id&&!owner&&r.kind!=='background'&&<div className="inline">
-        {variants.some(c=>c.id===r.chosen_asset_id&&c.meta.alpha)&&<button type="button" disabled={busy||!!work} onClick={()=>setErase(r.chosen_asset_id!)}>Erase background</button>}
-        <button type="button" disabled={busy||!!work} onClick={()=>{
-          const chosen=variants.find(c=>c.id===r.chosen_asset_id);
-          setApprovedCutout({id:r.chosen_asset_id!,name:r.name,tight:!!chosen?.meta.matteMethod?.startsWith('mac-subject-')});
-        }}>Refine approved image’s cutout</button>
-      </div>}
       {!owner&&<div className="inline"><button type="button" className={!ready&&!pending.length?'primary':undefined} disabled={busy||!!work} onClick={()=>void planReference(r)}>{pending.length||ready?'Generate another reference':'Generate reference candidate'}</button></div>}
       {!!pending.length&&<div className="reference-candidate-list">
         {pending.slice(0,1).map(c=>candidateCard(c,true))}
@@ -114,11 +101,6 @@ export function ReferenceWorkspace({projectId,rows,focusIds=[],results,onChange,
       </details>
     </article>;
   })}</div>
-  {erase&&<CutoutEraser src={media(erase)} onClose={()=>setErase('')} onSave={strokes=>{const id=erase;setErase('');void act('Saving edited cutout','/imagegen/results/'+id+'/edit-cutout',{strokes});}}/>}
-  {approvedCutout&&<ComputeConfirmDialog title={`Refine the approved cutout for ${approvedCutout.name}?`} confirm="Refine cutout"
-    lines={[approvedCutout.tight?'Your Mac tries a tighter cleanup from the original. Review the edges before approving.':'Your Mac refines the existing artwork without generating another image.',
-      'Uses 0 LLM tokens. The approved reference remains in use until you approve a different version.']}
-    onCancel={()=>setApprovedCutout(null)} onConfirm={()=>{const id=approvedCutout.id;setApprovedCutout(null);void act('Refining cutout on your Mac','/imagegen/results/'+id+'/refine-cutout',{});}}/>}
   {asking&&<ComputeConfirmDialog title={`Generate a reference for ${asking.name}?`} confirm="Confirm generation"
     lines={['One reference image. Existing drafts and approved references are kept.',localImageEstimate(asking.plan.images,asking.plan.estimateSeconds),localImageUsage,localImageWork]}
     onCancel={()=>setAsking(null)} onConfirm={()=>{const body=asking.body;setAsking(null);void act('Generating reference','/projects/'+projectId+'/imagegen/batch',{...body,confirm:true});}}/>}

@@ -2,7 +2,6 @@ import {SequenceComposition} from './sequence-composition.tsx';
 import {ImagePromptInspector,ReferenceWorkspace} from './imagegen-inspector.tsx';
 import {createPortal} from 'react-dom';
 import {oneOf,useRemembered} from './remember.ts';
-import {CutoutEraser} from './cutout-eraser.tsx';
 import {FrameViewer} from './frame-viewer.tsx';
 import {ComputeConfirmDialog,localImageEstimate,localImageUsage,localImageWork} from './ai-confirm.tsx';
 import type {FrameShot} from './frame-viewer.tsx';
@@ -11,7 +10,7 @@ import {useEffect,useRef,useState} from 'react';
 import {request,uploadSound,uploadSequenceFrame} from './api.ts';
 import {Progress,type Work} from './progress.tsx';
 import {drawSequence,sequenceFramesAt} from '../shared/sequence-frame.ts';
-import type {Attachment,SequenceShot} from '../shared/sequence-frame.ts';
+import type {SequenceShot} from '../shared/sequence-frame.ts';
 import type {Asset,Job,Project,Scene,ImageGenRequirement,ImageGenResult} from '../shared/model.ts';
 import type {Sequence} from '../shared/sequences.ts';
 
@@ -21,8 +20,8 @@ type Frame={fingerprint:string;baseFingerprint:string;referenceOutdated:boolean;
 type Shot={id:string;sceneId:string;localSceneId:string|null;sceneTitle:string;title:string;seconds:number;sequences:Sequence[]};
 type Decision={id:string;sceneId:string;approved:boolean;ready:boolean;reason?:string;fingerprint?:string};
 type ReferenceNeed={key:string;id:string|null;name:string;kind:string;stage:'review'|'missing'|'outdated';frames:string[]};
-type Sheet={nativeCutout?:boolean;selectedFps?:24|30;preparationResults?:{jobId:string;items:{fingerprint:string;candidateId:string;state:string;detail:string|null}[]}|null;failedPreparation?:{jobId:string;items:{fingerprint:string;candidateId:string;detail:string|null}[]}|null;sequences:{sequenceId:string;actionRequirements:{actionId:string;method:string;artworks:number;capabilityStatus:string;reason?:string}[]}[];voiceOptions?:{id:string;label:string}[];recoveredShots?:string[];referenceNeeds?:ReferenceNeed[];missingReferences?:ReferenceNeed[];references:ImageGenRequirement[];referenceCandidates:ImageGenResult[];shots:Shot[];assets:Frame[];summary:{unsupported:number;missing:number;estimatedSeconds:number;estimate:string;exceedsBudget:boolean};budget:number|null;
-  landmarks:Record<string,{stale:boolean;autoMouth:boolean;frames?:number;faces?:number;hands?:number;poses?:number;comparisons?:number;observations?:{frame:number|null;message:string}[]}>;attachments:Record<string,Attachment>;adjustments:Record<string,{speed:number;intensity:number;start?:number;end?:number}>;audio:{id:string;title:string;shotId:string;hasAudio:boolean;kind:string;voice:string;language:string;engine:string|null;assetId:string|null;versions:{id:string|null;assetId:string;duration:number;created:number;compatible:boolean;source:string}[]}[];approvals:{visuals:boolean;compose:boolean;shots:Decision[]}};
+type Sheet={selectedFps?:24|30;preparationResults?:{jobId:string;items:{fingerprint:string;candidateId:string;state:string;detail:string|null}[]}|null;failedPreparation?:{jobId:string;items:{fingerprint:string;candidateId:string;detail:string|null}[]}|null;sequences:{sequenceId:string;actionRequirements:{actionId:string;method:string;artworks:number;capabilityStatus:string;reason?:string}[]}[];voiceOptions?:{id:string;label:string}[];recoveredShots?:string[];referenceNeeds?:ReferenceNeed[];missingReferences?:ReferenceNeed[];references:ImageGenRequirement[];referenceCandidates:ImageGenResult[];shots:Shot[];assets:Frame[];summary:{unsupported:number;missing:number;estimatedSeconds:number;estimate:string;exceedsBudget:boolean};budget:number|null;
+  landmarks:Record<string,{stale:boolean;autoMouth:boolean;frames?:number;faces?:number;hands?:number;poses?:number;comparisons?:number;observations?:{frame:number|null;message:string}[]}>;adjustments:Record<string,{speed:number;intensity:number;start?:number;end?:number}>;audio:{id:string;title:string;shotId:string;hasAudio:boolean;kind:string;voice:string;language:string;engine:string|null;assetId:string|null;versions:{id:string|null;assetId:string;duration:number;created:number;compatible:boolean;source:string}[]}[];approvals:{visuals:boolean;compose:boolean;shots:Decision[]}};
 type Preview={seconds:number;fps?:24|30;actionWarnings?:{actionId:string;state:string;fps:number;detail:string}[];reviewVersions?:Record<string,string>|null;shots:(SequenceShot&{playStart:number;playEnd:number;title:string;cues:{start:number;end:number;text:string}[];audio:{src:string;start:number;duration:number;offset:number;gain:number}[]})[]};
 type Scope={sceneId?:string;shotId?:string;sequenceId?:string;actionId?:string;actionFrame?:number;frame?:number};
 const media=(id:string)=>'/api/assets/'+encodeURIComponent(id);
@@ -141,7 +140,6 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
   const isSceneAssets=!reviewOnly&&tab==='Scene Assets';
   const [history,setHistory]=useState<Record<string,{items:Candidate[];next:number|null}>>({});
   const [viewing,setViewing]=useState('');
-  const [erase,setErase]=useState<Candidate|null>(null);
   const [artworkAction,setArtworkAction]=useState(''),[referenceAction,setReferenceAction]=useState('');
   const [preparingJob,setPreparingJob]=useState<{id:string;label:string}|null>(null);
   const [asking,setAsking]=useState<{title:string;lines:string[];confirm:string;run:()=>void}|null>(null);
@@ -164,7 +162,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
   const activePreparation=active?.name.startsWith('Prepare sequence artwork')?active:undefined;
   const activeArtworkJob=preparing?.state==='running'?preparing:activePreparation;
   const waitingForPreparation=!!preparingJob&&(!preparing||preparing.state==='queued');
-  const artworkLabel=artworkAction||referenceAction||(activeArtworkJob?(activeArtworkJob.name.includes('refine cutout')?'Refining cutout on your Mac':'Preparing artwork for approval'):waitingForPreparation?preparingJob.label:'');
+  const artworkLabel=artworkAction||referenceAction||(activeArtworkJob?'Preparing artwork for approval':waitingForPreparation?preparingJob.label:'');
   const artworkDone=activeArtworkJob?.done,artworkTotal=activeArtworkJob?.total;
   const artworkValue=!artworkAction&&!referenceAction&&typeof artworkDone==='number'&&typeof artworkTotal==='number'&&artworkTotal>1
     ?Math.max(0,Math.min(100,Math.round(artworkDone/artworkTotal*100))):undefined;
@@ -203,10 +201,6 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
   const selectedActionStatus=sheet?.sequences.find(s=>s.sequenceId===sequence)?.actionRequirements.find(a=>a.actionId===actionId);
   const character=chosenShot?.sequences.find(s=>s.id===sequence&&s.kind==='character');
   const report=sheet?.landmarks[sequence];
-  const selectedLayer=chosenShot?.sequences.find(s=>s.id===sequence&&['mouth','face','expression','object'].includes(s.kind)&&['frames','static'].includes(s.method));
-  const compatibleParents=chosenShot?.sequences.filter(s=>selectedLayer&&s.kind==='character'&&['frames','static'].includes(s.method)&&
-    (selectedLayer.kind==='object'||s.subjectId===selectedLayer.subjectId)&&s.start<=selectedLayer.start&&s.end>=selectedLayer.end)??[];
-  const attachment=sheet?.attachments[sequence];
   const missing=rows.filter(x=>!x.binding&&!x.candidates.length).length;
   const satisfied=new Set(rows.filter(x=>!!x.binding||x.candidates.length>0).flatMap(x=>x.uses.filter(use=>(!scene||use.sceneId===scene)&&(!shot||use.shotId===shot)&&(!sequence||use.sequenceId===sequence)&&(!actionId||use.actionId===actionId)&&(actionFrame===''||use.actionFrame===actionFrame)).map(use=>[use.sceneId,use.shotId,use.sequenceId,use.actionId??'',use.actionFrame??use.frame].join(':')))).size;
   const reused=new Set(rows.filter(x=>x.binding&&(x.uses.length>1||x.candidates.some(candidate=>candidate.id===x.binding?.original_id&&candidate.model==='local-import'))).map(x=>x.binding!.asset_id)).size;
@@ -232,7 +226,6 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
     (assetStatus==='all'||(assetStatus==='approved'?e.approved:!e.approved&&!e.candidate.outdated)));
   const selectedAssets=[...new Map(shownAssets.filter(e=>selectedCandidates[e.row.fingerprint]===e.candidate.id).map(e=>[e.row.fingerprint,e])).values()];
   const selectedNeedPreparation=selectedAssets.filter(e=>!e.candidate.prepared&&!e.candidate.outdated);
-  const selectedRefinable=selectedAssets.filter(e=>!!e.candidate.prepared&&e.row.alpha&&!e.candidate.outdated);
   const canLoadVersions=(row:Frame)=>history[row.fingerprint]?.next!==null&&
     (row.fingerprint!==row.baseFingerprint||row.candidateCount>frameVersions(row,history[row.fingerprint]?.items).length);
   const firstVisibleVersion=new Map<string,string>();
@@ -251,11 +244,10 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
   function selectCandidate(row:Frame,candidate:Candidate,selected:boolean){
     setSelectedCandidates(current=>{const next={...current};if(selected)next[row.fingerprint]=candidate.id;else delete next[row.fingerprint];return next;});
   }
-  function prepareSelected(refineCutout=false){
-    const target=refineCutout?selectedRefinable:selectedNeedPreparation;
-    const selections=target.map(e=>({fingerprint:e.row.fingerprint,candidateId:e.candidate.id}));
+  function prepareSelected(){
+    const selections=selectedNeedPreparation.map(e=>({fingerprint:e.row.fingerprint,candidateId:e.candidate.id}));
     if(!selections.length)return;
-    void act(refineCutout?'Refining selected cutouts':'Preparing selected artwork','/prepare',{selections,...(refineCutout?{refineCutout:true}:{})});
+    void act('Preparing selected artwork','/prepare',{selections});
     setSelectedCandidates({});
   }
   function retryPreparation(fingerprints?:string[]){
@@ -311,7 +303,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
   async function act(name:string,path:string,params:unknown,previewMode=false){
     if(operation.current)return;
     operation.current=true;setError('');setStatus('');setWork(name);
-    const reportArtwork=path==='/prepare'||path==='/approve-frames'||path==='/approve-shots'||path.endsWith('/edit-cutout')||path.endsWith('/sequence-retry');
+    const reportArtwork=path==='/prepare'||path==='/approve-frames'||path==='/approve-shots'||path.endsWith('/sequence-retry');
     if(reportArtwork)setArtworkAction(name);
     if(previewMode)setPreview(null);
     try{
@@ -350,14 +342,6 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
       lines:[`${n} ${n===1?'image':'images'} for ${where}. Existing drafts and approved artwork are kept.`,artEstimate(n),
         `Image model: ${typeof params.checkpoint==='string'?params.checkpoint:model?modelLabel(model):'automatic by picture type'}${own?'; frame overrides are applied where set':''}.`,
         localImageUsage,localImageWork]});
-  }
-  const canRefineCutout=(row:Frame,c:Candidate)=>sheet?.nativeCutout&&row.alpha&&!c.outdated;
-  function refineCutout(row:Frame,c:Candidate){
-    const run=()=>void act('Refining cutout on your Mac','/prepare',{fingerprint:row.fingerprint,candidateId:c.id,refineCutout:true});
-    setAsking({title:'Refine this cutout?',confirm:'Refine cutout',run,lines:[
-      c.meta?.matteMethod?.startsWith('mac-subject-')?'Your Mac tries a tighter cleanup from the original. Review the edges before approving. Uses 0 LLM tokens.':'Your Mac re-cuts the original artwork using subject detection, not another generation run. Uses 0 LLM tokens.',
-      'A new draft is saved for review. The original, current cutout, and any approval are kept.',
-    ]});
   }
   function show(which:string){
     const destination:Record<string,[string,string]>={References:['Visuals','References'],Artwork:['Visuals','Asset Requirements'],Animation:['Animation','Generate Motion'],'Scene Preview':['Animation','Scene Preview']};
@@ -470,7 +454,6 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
           <small className="muted">Image model filters saved images. It doesn’t change generation settings.</small>
           <div className="inline scene-assets-batch" aria-label="Batch artwork actions">
             <button type="button" disabled={!selectedNeedPreparation.length||busy} onClick={()=>prepareSelected()}>Prepare selected ({selectedNeedPreparation.length})</button>
-            <button type="button" disabled={!sheet.nativeCutout||!selectedRefinable.length||selectedRefinable.length!==selectedAssets.length||busy} onClick={()=>prepareSelected(true)}>Refine selected cutouts ({selectedRefinable.length})</button>
             <button type="button" disabled={!shownAssets.length} aria-pressed={contactSheet} onClick={()=>setContactSheet(v=>!v)}>{contactSheet?'Hide contact sheet':'Contact sheet'}</button>
             <button type="button" disabled={!shownAssets.some(e=>e.candidate.prepared)} aria-pressed={showOriginal} onClick={()=>setShowOriginal(v=>!v)}>{showOriginal?'Show prepared':'Compare original / prepared'}</button>
             {!!sheet.failedPreparation?.items.length&&<button type="button" disabled={busy} onClick={()=>retryPreparation()}>
@@ -506,7 +489,6 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
         {!!sheet.failedPreparation?.items.length&&<p className="muted" role="status">
           {sheet.failedPreparation.items.length} preparation item(s) failed. {sheet.failedPreparation.items[0]?.detail??'See job details.'}
         </p>}
-        {assetStatus==='approved'&&!!shownAssets.length&&!shownAssets.some(e=>e.row.alpha)&&<small className="muted">These approved images are scene backgrounds or other opaque layers. Refine cutout is available on layers planned for transparency.</small>}
         {!shownAssets.length&&<p className="frame-shelf-empty"><ImageIcon size={21} aria-hidden="true"/> {assetEntries.length?'No images match these filters.':'No saved artwork in this selection yet.'}</p>}
         <div className="sequence-gallery frame-grid scene-assets-grid">{shownAssets.map(({row,candidate:c,key,use,parent,name,approved:isApproved})=><article key={key} className={'frame-card'+(isApproved?' is-approved':'')} aria-label={`${name} frame ${use.frame+1} · ${isApproved?'Approved':c.outdated?'Earlier reference':'Draft'}`}>
           <div className={'frame-thumb'+(c.alpha?' checker':'')}>
@@ -519,7 +501,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
           <div className="frame-info"><strong>{name}</strong><small className="muted">{parent?.title}{row.uses.length>1?' · Shared artwork':''}</small>
             <div className="frame-tags">
               <span className={'vi-pill '+(isApproved?'approved':c.outdated?'':'locked')}>{isApproved?'Approved':c.outdated?'Earlier reference':'Draft'}</span>
-              <small>{c.meta?.matteMethod==='manual-erase-v1'?'Edited cutout · ':c.meta?.cutoutSource?'Refined cutout · ':''}{modelLabel(c.model)}{!isApproved&&!c.outdated?' · '+versionStatus(row,c):''}</small>
+              <small>{modelLabel(c.model)}{!isApproved&&!c.outdated?' · '+versionStatus(row,c):''}</small>
             </div>
           </div>
           <div className="scene-asset-actions">
@@ -532,8 +514,6 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
                 'Affected shot approvals and previews may need to be reviewed again.',
               ]});
             }}>Approve</button>:<button type="button" disabled={busy} onClick={()=>void act('Preparing scene asset','/prepare',{fingerprint:row.fingerprint,candidateId:c.id})}>Prepare for approval</button>)}
-            {row.alpha&&!!c.prepared&&!c.outdated&&<button type="button" disabled={busy} onClick={()=>setErase(c)}>Erase background</button>}
-            {canRefineCutout(row,c)&&<button type="button" disabled={busy} onClick={()=>refineCutout(row,c)}>Refine cutout</button>}
             {!!sheet.failedPreparation?.items.some(x=>x.fingerprint===row.fingerprint&&x.candidateId===c.id)&&<button type="button" disabled={busy} onClick={()=>retryPreparation([row.fingerprint])}>Retry this item</button>}
             {firstVisibleVersion.get(row.fingerprint)===key&&canLoadVersions(row)&&
               <button type="button" disabled={busy} onClick={()=>void moreGalleryVersions(row)}>Load earlier versions</button>}
@@ -631,14 +611,10 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
                     </button>
                     <div className="frame-version-copy">
                       <strong>{versionStatus(row,c)}</strong>
-                      {c.meta?.cutoutSource&&<small>{c.meta.matteMethod==='manual-erase-v1'?'Edited cutout':'Refined cutout'}</small>}
-                      {row.alpha&&!!c.prepared&&!c.outdated&&<button type="button" disabled={busy} onClick={()=>setErase(c)}>Erase background</button>}
-                      {canRefineCutout(row,c)&&<button type="button" disabled={busy} onClick={()=>refineCutout(row,c)}>Refine cutout</button>}
                       {c.meta&&<><small>{c.meta.checkpoint??modelLabel(c.model)}{c.meta.method?' · '+c.meta.method:''}</small>{Number.isInteger(c.meta.seed)&&<small>Seed {c.meta.seed}</small>}{c.meta.reference?.asset&&<small>Reference: {c.meta.reference.asset}</small>}{c.meta.flags?.map((f,i)=><small className="warn-text" key={i}>{f}</small>)}</>}
                       {c.outdated?<small className="warn-text">Kept for comparison only.</small>:c.prepared?
                         c.id===row.binding?.original_id?<small>Currently used in the shot.</small>:<button type="button" disabled={busy} onClick={()=>void act('Approving frame version','/approve-frames',{fingerprint:row.fingerprint,candidateId:c.id})}>Use this version</button>:
-                        <><button type="button" disabled={busy} onClick={()=>void act('Preparing selected frame','/prepare',{fingerprint:row.fingerprint,candidateId:c.id})}>Prepare this candidate</button>
-                          {row.alpha&&<button type="button" disabled={busy} onClick={()=>void act('Segmenting selected frame','/prepare',{fingerprint:row.fingerprint,candidateId:c.id,segment:true})}>Remove complex background (local model)</button>}</>}
+                        <button type="button" disabled={busy} onClick={()=>void act('Preparing selected frame','/prepare',{fingerprint:row.fingerprint,candidateId:c.id})}>Prepare this candidate</button>}
                     </div>
                   </div>)}
                 </div>:<p className="muted">No versions loaded. New artwork will appear here.</p>}
@@ -704,29 +680,6 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
           {report?.stale?<p>Tracking is stale. Analyze the current approved frames again.</p>:report&&
             <p>{report.faces} face detections, {report.hands} frames with tracked hands. {report.autoMouth?'Generated mouth artwork is enabled; prepare phoneme-timed dialogue and review it in preview.':''}</p>}
         </details>}
-        {selectedLayer&&compatibleParents.length>0&&<details><summary>Attach this layer to a character</summary>
-          <form className="form" key={sequence+':'+JSON.stringify(attachment??null)} onSubmit={e=>{
-            e.preventDefault();const f=new FormData(e.currentTarget);
-            const poses=String(f.get('poses')??'').trim().split('\n').filter(Boolean).map(line=>{
-              if(line.trim()==='-')return null;
-              const v=line.split(',').map(x=>x.trim());
-              return {x:v.length===2&&v[0]?Number(v[0]):NaN,y:v.length===2&&v[1]?Number(v[1]):NaN};
-            });
-            void act('Saving layer attachment','/attach-layer',{sequenceId:sequence,parent:f.get('parent'),x:Number(f.get('x')),y:Number(f.get('y')),scale:Number(f.get('scale')),track:f.get('track'),poses});
-          }}>
-            <label>Parent character<select name="parent" defaultValue={attachment?.parent??compatibleParents[0]?.id}>{compatibleParents.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
-            <label>Anchor source<select name="track" defaultValue={attachment?.track??''}><option value="">Manual anchors</option>
-              {selectedLayer.kind==='object'?<><option value="left-hand">Tracked left hand</option><option value="right-hand">Tracked right hand</option></>:
-                <option value={selectedLayer.kind==='mouth'?'mouth':'face'}>{selectedLayer.kind==='mouth'?'Tracked mouth':'Tracked face'}</option>}
-            </select></label>
-            <label>Anchor left to right<input name="x" type="range" min={0} max={1} step={.01} defaultValue={attachment?.x??.5}/></label>
-            <label>Anchor top to bottom<input name="y" type="range" min={0} max={1} step={.01} defaultValue={attachment?.y??.24}/></label>
-            <label>Size relative to character<input name="scale" type="range" min={.01} max={1} step={.01} defaultValue={attachment?.scale??.12}/></label>
-            <label>Optional anchor per character frame (x,y from 0 to 1; use a dash to inherit)<textarea name="poses" rows={3} defaultValue={attachment?.poses.map(p=>p?p.x+','+p.y:'-').join('\n')??''}/></label>
-            <button disabled={busy}>Save attachment</button>
-            {attachment&&<button type="button" disabled={busy} onClick={()=>void act('Removing layer attachment','/attach-layer',{sequenceId:sequence,parent:''})}>Detach</button>}
-          </form>
-        </details>}
         <p className="muted">Frame timing follows your shot plan. Frame interpolation is not available.</p>
         <button type="button" disabled={busy||!displayAudio.some(a=>!a.hasAudio)} onClick={()=>void act('Preparing timed audio','/audio',scope)}>Prepare timed audio</button>
         {!!displayAudio.length&&<details><summary>Audio sources</summary>{displayAudio.map(a=>{
@@ -791,8 +744,6 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
       </>}
     </>}
     {!sheet&&error&&<div className="form"><p role="alert" className="error">{error}</p><button type="button" disabled={!!work||!online} onClick={async()=>{setWork('Refreshing production plan');try{await reload();setError('');}catch(e){setError((e as Error).message);}finally{setWork('');}}}>Reload production plan</button>{work&&<Progress label={work}/>}</div>}
-    {erase&&<CutoutEraser src={media(erase.prepared?.asset_id??erase.id)} onClose={()=>setErase(null)}
-      onSave={strokes=>{const id=erase.id;setErase(null);setAssetStatus('draft');void act('Saving edited cutout','/imagegen/results/'+id+'/edit-cutout',{strokes});}}/>}
     {viewing&&(()=>{
       if(viewing.startsWith('gallery:')){
         const frames=shownAssets.map(({candidate:c,key,name,use,row})=>({key,src:media(c.prepared?.asset_id??c.id),title:`${name} · frame ${use.frame+1}`,note:versionStatus(row,c),alpha:c.alpha}));

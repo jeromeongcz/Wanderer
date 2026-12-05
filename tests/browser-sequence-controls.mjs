@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {chromium} from 'playwright-core';
 import {app,mockComfy,until,job} from './helpers/imagegen-fixtures.mjs';
-import {decodePng,encodePng} from '../app/server/imagegen/matte.mjs';
+import {encodePng} from '../app/server/imagegen/matte.mjs';
 import {sequenceControlFixture} from './helpers/sequence-control-fixture.mjs';
 
 async function openMoreTools(panel){
@@ -333,7 +333,7 @@ test('Scene Assets keeps scope and model filters across workspaces and reviews a
   }finally{await browser.close();}
 });
 
-test('the first history click adds earlier images and the eraser saves only a draft',async t=>{
+test('the first history click adds earlier images while full-frame production hides layer tools',async t=>{
   const f=await app(t),setup=await sequenceControlFixture(f,{prepare:false,character:true});
   const initial=(await f.get(setup.scope)).body;
   const row=initial.assets.find(a=>a.alpha&&a.uses.some(u=>u.shotId===setup.shot.id));
@@ -370,27 +370,9 @@ test('the first history click adds earlier images and the eraser saves only a dr
     await assets.getByRole('article').nth(10).waitFor();
     assert.equal(await assets.getByRole('article').count(),11);
     assert.equal(await assets.getByRole('button',{name:'Load earlier versions',exact:true}).count(),0);
-    await card.getByRole('button',{name:'Erase background'}).click();
-    const erase=page.getByRole('dialog',{name:'Erase leftover background'});
-    const canvas=erase.getByLabel('Cutout eraser canvas');
-    await canvas.waitFor({state:'visible'});
-    const box=await canvas.boundingBox();
-    assert.ok(box);
-    await page.touchscreen.tap(box.x+box.width*.5,box.y+box.height*.5);
-    await erase.getByRole('button',{name:'Undo',exact:true}).click();
-    assert.equal(await erase.getByRole('button',{name:'Save as draft'}).isDisabled(),true);
-    await page.touchscreen.tap(box.x+box.width*.5,box.y+box.height*.5);
-    await erase.getByRole('button',{name:'Save as draft'}).click();
-    await panel.getByText('Edited cutout saved as a draft. Existing approvals are unchanged.',{exact:true}).waitFor();
-    const current=(await f.get(setup.scope)).body.assets.find(a=>a.fingerprint===row.fingerprint);
-    const edited=current.candidates.find(c=>c.meta.matteMethod==='manual-erase-v1');
-    assert.equal(current.binding.original_id,original);
-    assert.ok(edited?.prepared);
-    const out=decodePng(await f.file('/assets/'+edited.id));
-    assert.equal(out.rgba[(32*64+32)*4+3],0);
-    assert.equal(out.rgba[(13*64+13)*4+3],255);
-    const before=decodePng(await f.file('/assets/'+original));
-    assert.equal(before.rgba[(32*64+32)*4+3],255);
+    assert.equal(await assets.getByRole('button',{name:'Erase background'}).count(),0);
+    assert.equal(await assets.getByRole('button',{name:'Refine cutout'}).count(),0);
+    assert.equal(await assets.getByRole('button',{name:'Refine selected cutouts'}).count(),0);
   }finally{await browser.close();}
 });
 

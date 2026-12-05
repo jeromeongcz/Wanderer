@@ -1387,11 +1387,6 @@ section.panel.form.seq{max-width:none;margin-inline:0;width:100%}
 .compact-activity-drop .notices .text-button{white-space:nowrap;min-height:34px}
 @media(pointer:coarse){.compact-activity-drop button,.compact-activity-drop .job-extra summary{min-height:40px}}
 
-.cutout-eraser{width:min(560px,calc(100vw - 22px));max-height:calc(100svh - 24px);overflow:auto}
-.cutout-eraser-preview:not([hidden]){display:grid;justify-items:center}
-.cutout-eraser canvas{display:block;max-width:100%;max-height:min(51svh,480px);width:auto;height:auto;touch-action:none;cursor:crosshair;border-radius:8px}
-.cutout-eraser-tools{display:flex;align-items:end;gap:12px;margin-top:8px}.cutout-eraser-tools label{flex:1;min-width:0}
-.cutout-eraser-tools input{width:100%}
 
 /* Scoped motion repair: keep the review action above the optional rerun. */
 .repair-panel{display:grid;gap:14px}

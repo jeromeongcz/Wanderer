@@ -1,4 +1,10 @@
 # Development progress
+## V6 Phase 2 — full-frame workspace retirement slice — 2026-12-05
+
+- On `feature/super-simple` (source archive `backup/legacy-production` at `d048187a0e250eef043b508d10ffd917fe8a7c01`), removed cutout editing/refinement and layer attachment controls from the active full-frame production and reference workspaces. Removed the now-unreferenced cutout eraser component and its styles. Artwork/version history, preparation, approval, generation, timing, rendering, and stored candidate metadata remain intact.
+- Updated the sequence browser regression to confirm earlier artwork versions remain accessible while cutout tools are absent. `npm run typecheck`, `npm run build`, and `WANDERER_BROWSER=/usr/bin/chromium npm run test:browser` passed (workflow checks plus 13 browser tests). Build retains the existing large-chunk advisory.
+- Phase 2 remains in progress: server-side legacy routes/data structures still need dependency review. The Cloud workspace has no configured `WANDERER_DATA_DIR` or project database, so the authorized data cleanup cannot be performed here. No project database or media was modified.
+
 ## V6 Phase 0 source archive and Phase 1 review — 2026-12-05
 
 - Created and pushed `backup/legacy-production` at the exact pre-simplification baseline `d048187a0e250eef043b508d10ffd917fe8a7c01`. This branch preserves source and lockfiles, not project data. The remote `main` still points to the pinned baseline; `develop` is `fab32af01a453158d5075b7a0e4e36d5f7fd3a98`. The implementation branch is `feature/super-simple` at `89f15b736d8868e8fda45772e5894b034b3ef4af` before this documentation update. Its worktree was clean before V6 edits.
