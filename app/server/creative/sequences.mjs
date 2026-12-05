@@ -23,8 +23,14 @@ export const structuredActionSchema={type:'object',properties:{key:str,name:str,
 const actionCycle=nullable({type:'object',properties:{duration:number,phase:number,finalBehavior:choice(['truncate','exit','continue'])},required:['duration','phase','finalBehavior'],additionalProperties:false});
 const properties={id:str,name:str,kind:choice(sequenceKinds),fullFrame:boolean,subjectId:str,track:str,start:number,end:number,speed:number,loop:boolean,hold:boolean,
   method:choice(providerMethods),perspective:str,description:str,action:str,positive:str,negative:str,alpha:boolean,
-  poses:{type:'array',items:str},frameHint:{type:'integer'},continuity:str,reuseKey:str};
-export const sequencesSchema={type:'array',items:{type:'object',properties:{...properties,actions:{type:'array',items:structuredActionSchema},actionSchemaVersion:{type:'integer',enum:[1]},actionCycle},required:[...Object.keys(properties),'actions','actionSchemaVersion','actionCycle'],additionalProperties:false}};
+  poses:{type:'array',items:str,maxItems:24},frameHint:{type:'integer'},continuity:str,reuseKey:str};
+const sequenceProperties={...properties,actions:{type:'array',items:structuredActionSchema},actionSchemaVersion:{type:'integer',enum:[1]},actionCycle};
+const sequenceRequired=[...Object.keys(sequenceProperties)];
+const sequenceVariant=(methods,poses)=>({type:'object',properties:{...sequenceProperties,method:choice(methods),poses},required:sequenceRequired,additionalProperties:false});
+export const sequencesSchema={type:'array',items:{anyOf:[
+  sequenceVariant(['frames'],{...properties.poses,minItems:2,uniqueItems:true}),
+  sequenceVariant(providerMethods.filter(method=>method!=='frames'),properties.poses),
+]}};
 const bad=m=>{throw new CreativeError(400,m,'validation');};
 
 export function validateSequences(raw,{seconds,characters=[],objects=[],environment='',complete=false,editing=false,ai=false,existingActionIdsByKey={},actionRefs}){
@@ -55,7 +61,7 @@ export function validateSequences(raw,{seconds,characters=[],objects=[],environm
     if(!Array.isArray(input.poses)||input.poses.length>24)bad('Invalid ordered pose list.');
     const poses=input.poses.map(x=>{if(typeof x!=='string'||!x.trim()||x.length>200||x.includes('\0'))bad('Invalid sequence pose.');return x.trim();});
     const description=text('description',500);
-    if(!editing&&(!description||(method==='frames'&&poses.length<2)))bad('Describe each sequence and include at least two states for multi-image playback.');
+    if(!editing&&(!description||(method==='frames'&&(poses.length<2||new Set(poses.map(p=>p.toLowerCase())).size<2))))bad('Describe each sequence and include at least two distinct states for multi-image playback.');
     const fullFrame=input.fullFrame===undefined?false:bool('fullFrame');
     if(fullFrame&&(kind!=='background'||!['static','frames'].includes(method)||bool('alpha')))bad('A complete shot illustration must be an opaque static or frame-based background sequence.');
     const sequence={id,name,kind,fullFrame,subjectId,track,start,end,speed,loop:bool('loop'),hold:bool('hold'),method,perspective:text('perspective',160),description,

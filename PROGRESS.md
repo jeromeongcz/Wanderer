@@ -1,4 +1,10 @@
 # Development progress
+## Creative plan state-count validation fix — 2026-12-05
+
+- Aligned the AI-facing sequence output schema with the existing server contract: `frames` sequences require at least two distinct pose strings, while static sequences may keep an empty pose list. The schema now also communicates the existing 24-pose maximum. Strengthened the sequence prompt to explain when to choose `frames` versus `static`; server validation remains authoritative.
+- Corrected the job detail wording: failed validation after a provider result no longer appears as though the provider never finished. Codex's model name remains unavailable when Codex does not report it.
+- Verification: full `npm test` passed (229 passed, 2 platform-dependent skips), `npm run typecheck`, production build, and Ajv schema behavior checks passed. No provider request or plan generation was run. The build reports the existing large-chunk advisory.
+
 ## V6 Phase 2 — full-frame workspace retirement slice — 2026-12-05
 
 - On `feature/super-simple` (source archive `backup/legacy-production` at `d048187a0e250eef043b508d10ffd917fe8a7c01`), removed cutout editing/refinement, layer attachment, and landmark/face-overlay controls from the active full-frame production and reference workspaces. Removed the now-unreferenced cutout eraser component and its styles. Artwork/version history, preparation, approval, generation, timing, rendering, and stored candidate metadata remain intact.

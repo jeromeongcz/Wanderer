@@ -39,7 +39,8 @@ test('AI resolves unknown subjects and audio methods without downgrading missing
   assert.ok(out.objectIds.includes('prop_whip'),'a real prop joins the shot');
   assert.equal(by.other.subjectId,'mara','the only character in the shot is meant');
   assert.equal(by.sound.method,'audio');
-  assert.throws(()=>validateShot({...shot,sequences:[...shot.sequences,seq('missing-poses',{poses:[],track:'e'})]},['mara'],['prop_whip'],options),/at least two states/);
+  assert.throws(()=>validateShot({...shot,sequences:[...shot.sequences,seq('missing-poses',{poses:[],track:'e'})]},['mara'],['prop_whip'],options),/at least two distinct states/);
+  assert.throws(()=>validateShot({...shot,sequences:[...shot.sequences,seq('duplicate-poses',{poses:['same','same'],track:'e'})]},['mara'],['prop_whip'],options),/at least two distinct states/);
   assert.match(by['Lamp flicker'].id,/^[\w-]+$/);
   assert.throws(()=>validateShot(shot,['mara'],['prop_whip'],{environment:'hut'}),/Invalid|Unknown/,'the same mistakes are refused when typed by hand');
 });

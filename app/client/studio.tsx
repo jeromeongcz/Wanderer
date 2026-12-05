@@ -89,7 +89,7 @@ function ProjectTitle({project,busy,save,followPlan}:{project:Project;busy:boole
 function reportedModel(job:Job){
   const model=job.resultMeta?.actualModel,reasoning=job.resultMeta?.actualReasoning,provider=job.route?.provider??'The provider';
   if(job.state==='running')return 'Model used: reported when the run finishes.';
-  if(!model)return job.state==='completed'?`Model used: ${provider} did not report it.`:'Model used: not reported, because the run did not finish.';
+  if(!model)return job.resultMeta||job.state==='completed'?`Model used: ${provider} did not report it.`:'Model used: unavailable; the provider did not return a completed result.';
   return `Model used: ${model} · reasoning level: ${reasoning??`not reported by ${provider}`}.`;
 }
 function JobRow({job,scene,project,open,full,cancel,manage}:{job:Job;scene:Scene|undefined;project:Project|undefined;open?:()=>void;full?:boolean;cancel:()=>void;manage:(action:string)=>void}) {

@@ -40,8 +40,19 @@ test('sequence generation has its own output schema and legacy contracts still l
   assert.equal(parsed.scenes[0].production.shots[0].sequences,undefined);
   const schema=s=>s.properties.scenes.items.properties.production.properties.shots.items.properties;
   assert.ok(schema(sequencePlanSchema).sequences);
+  const sequenceVariants=schema(sequencePlanSchema).sequences.items.anyOf;
+  const frameVariant=sequenceVariants.find(v=>v.properties.method.enum.includes('frames'));
+  const stillVariant=sequenceVariants.find(v=>!v.properties.method.enum.includes('frames'));
+  assert.deepEqual(frameVariant.properties.method.enum,['frames']);
+  assert.equal(frameVariant.properties.poses.minItems,2);
+  assert.equal(frameVariant.properties.poses.uniqueItems,true);
+  assert.equal(frameVariant.properties.poses.maxItems,24);
+  assert.equal(stillVariant.properties.poses.minItems,undefined);
+  assert.equal(stillVariant.properties.poses.maxItems,24);
   assert.equal(schema(planSchema).sequences,undefined);
-  assert.match(buildPrompt({title:'Forest',kind:'Folklore',format:'16:9',premise:'Travel'}, {...configDefault,details:{fields:{'Production plan format':'Sequences'}}},null,null,null,null),/Add sequence plans and motionIntents to every shot/);
+  const prompt=buildPrompt({title:'Forest',kind:'Folklore',format:'16:9',premise:'Travel'}, {...configDefault,details:{fields:{'Production plan format':'Sequences'}}},null,null,null,null);
+  assert.match(prompt,/Add sequence plans and motionIntents to every shot/);
+  assert.match(prompt,/For every sequence with method "frames", provide at least two distinct, ordered pose descriptions/);
 });
 
 import {planAssets,generationScope} from '../app/server/sequence/assets.mjs';
