@@ -5,6 +5,7 @@ import {roundHalfUpMilliseconds} from '../app/shared/actions.ts';
 import {generationScope,planAssets} from '../app/server/sequence/assets.mjs';
 import {forestPlan} from '../benchmarks/sequence-v3/plan.mjs';
 import {configDefault,validatePlan} from '../app/server/creative/schema.mjs';
+import {repairShot} from '../app/server/creative/repair.mjs';
 
 const action=(key='walk',timing={type:'interval',start:0,end:1},extra={})=>({key,name:'Walk phase',category:'character',subjectId:'traveler',channel:'legs',timing,objective:'Advance through the forest',description:'Transfer weight and move the leading foot forward',initialState:'right foot planted',progression:[{at:.25,state:'weight over right foot',note:''}],finalState:'left foot planted',direction:'forward',speed:1,intensity:50,transition:{duration:.05,easing:'ease-in-out'},hold:false,productionMethod:'frames',keyStates:['right foot contact','passing position','left foot contact'],guidance:{positive:'preserve full-body identity',negative:'no scenery',framing:'full body',perspective:'side',lighting:'moonlit',transparency:'transparent',generationBackground:'white',alignment:'ground contact'},dependencies:{previous:[],next:[],concurrent:[],requires:[],conflicts:[]},details:{weightTransfer:'right to left',groundContact:'alternating'},...extra});
 const sequence=(actions,{loop=false,speed=1,start=0,end=2,actionCycle}={})=>({id:'seq',name:'Walk',kind:'character',subjectId:'traveler',track:'a',start,end,speed,loop,hold:false,method:'frames',perspective:'side',description:'A traveler walks',action:'walking',positive:'',negative:'',alpha:true,poses:['contact','pass'],frameHint:2,continuity:'',reuseKey:'',characters:['traveler'],objects:[],environments:['forest'],actions,actionSchemaVersion:1,...(actionCycle?{actionCycle}:{})});
@@ -31,6 +32,19 @@ test('unknown action versions remain opaque and are not rewritten',()=>{
   const future={actions:{opaque:'payload'},actionSchemaVersion:7,actionCycle:{future:true}};
   assert.deepEqual(validateActionExtension(future),future);
   assert.throws(()=>validateActionExtension({...future}, {ai:true}),/unsupported/);
+});
+
+test('AI repairs a missing action cycle on a repeating structured sequence; manual validation stays strict',()=>{
+  const repeating=sequence([action('gait',{type:'interval',start:0,end:3})],{loop:true,end:3});
+  delete repeating.actionCycle;
+  const raw={id:'shot',seconds:3,characterIds:['traveler'],objectIds:[],dialogue:[],motions:[],assets:[],sequences:[repeating]};
+  const repaired=repairShot(raw,{cast:['traveler'],props:[],environment:'forest'}).sequences[0];
+  repaired.characters=['traveler'];
+  assert.deepEqual(repaired.actionCycle,{duration:1,phase:0,finalBehavior:'truncate'});
+  assert.doesNotThrow(()=>validateActionExtension(repaired,{ai:true}));
+  assert.throws(()=>validateActionExtension(repeating,{ai:false}),/explicit action cycle/);
+  const withNull=structuredClone(raw);withNull.sequences[0].actionCycle=null;
+  assert.equal(repairShot(withNull,{cast:['traveler'],props:[],environment:'forest'}).sequences[0].actionCycle.duration,1);
 });
 
 test('AI converts absolute progression points to elapsed action time and manual saves remain strict',()=>{
