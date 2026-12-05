@@ -39,7 +39,20 @@ async function setup(t,generate,dir){
     const r=await fetch(`http://127.0.0.1:${server.port}/api`+path,body===undefined?undefined:{method:'POST',headers:{'x-wanderer':'1','content-type':'application/json'},body:JSON.stringify(body)});
     return {status:r.status,body:await r.json()};
   };
-  const project=(kind='Folklore')=>call('/projects',{title:'Mira',kind,format:'16:9',premise:'Follow Mira through an ancient grove.'});
+  // Most fixtures in this file exercise historical project compatibility. Seed
+  // the old workflow marker directly; public creation with a submitted brief selects full-frame.
+  const project=async(kind='Folklore')=>{
+    const created=await call('/projects',{title:'Mira',kind,format:'16:9',premise:'Follow Mira through an ancient grove.',
+      config:{...configDefault,details:{research:'automatic',fields:{'Production plan format':'Legacy'}}}});
+    if(created.status!==201)return created;
+    const db=new DatabaseSync(join(workspace,'wanderer.sqlite'));
+    try{
+      const row=db.prepare('SELECT config FROM creative_plans WHERE project_id=?').get(created.body.id);
+      const config=JSON.parse(row.config);delete config.details.fields['Production plan format'];
+      db.prepare('UPDATE creative_plans SET config=? WHERE project_id=?').run(JSON.stringify(config),created.body.id);
+    }finally{db.close();}
+    return created;
+  };
   const doc=(id,op,body)=>call('/projects/'+id+'/creative/'+op,body);
   const state=()=>call('/state').then(x=>x.body);
   const wait=async(jobId,status)=>{
@@ -49,6 +62,15 @@ async function setup(t,generate,dir){
   };
   return {call,project,doc,state,wait,workspace,restart:async()=>{await server.close();server=await start({port:0,dir:workspace,creativeAdapters:{Codex:adapter,'Claude Code':adapter}});}};
 }
+
+test('new projects with a submitted brief always enter the full-frame sequence workflow',async t=>{
+  const f=await setup(t);
+  const config={...configDefault,details:{research:'automatic',fields:{'Production plan format':'Legacy'}}};
+  const created=await f.call('/projects',{title:'Full-frame project',kind:'Folklore',format:'9:16',config});
+  assert.equal(created.status,201,JSON.stringify(created.body));
+  const saved=(await f.state()).creative[created.body.id];
+  assert.equal(saved.config.details.fields['Production plan format'],'Sequences');
+});
 
 test('V2 plan validates stable identities, summed shot lengths, timed motion and schemas',()=>{
   const p=plan(),opts={production:true,requireV2:true};

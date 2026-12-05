@@ -1,13 +1,12 @@
 import {SequenceComposition} from './sequence-composition.tsx';
 import {ImagePromptInspector,ReferenceWorkspace} from './imagegen-inspector.tsx';
 import {createPortal} from 'react-dom';
-import type {ReactNode} from 'react';
 import {oneOf,useRemembered} from './remember.ts';
 import {CutoutEraser} from './cutout-eraser.tsx';
 import {FrameViewer} from './frame-viewer.tsx';
 import {ComputeConfirmDialog,localImageEstimate,localImageUsage,localImageWork} from './ai-confirm.tsx';
 import type {FrameShot} from './frame-viewer.tsx';
-import {ChevronDown,CircleCheck,Clapperboard,Eye,EyeOff,Film,Image as ImageIcon,Images,Maximize2,Wand2,RefreshCw,BookOpen} from 'lucide-react';
+import {ChevronDown,CircleCheck,Clapperboard,Film,Image as ImageIcon,Images,Maximize2,Wand2,RefreshCw,BookOpen} from 'lucide-react';
 import {useEffect,useRef,useState} from 'react';
 import {request,uploadSound,uploadSequenceFrame} from './api.ts';
 import {Progress,type Work} from './progress.tsx';
@@ -126,7 +125,7 @@ function SequencePlayer({data,format}:{data:Preview;format:string}){
   </section>;
 }
 
-export function SequenceProduction({project,scenes,assets,jobs,refresh,online,openImageSettings,reviewOnly=false,statsSlot,peek,onWorkChange}:{project:Project;scenes:Scene[];assets:Asset[];jobs:Job[];refresh:()=>void;online:boolean;openImageSettings?:()=>void;reviewOnly?:boolean;statsSlot?:HTMLElement|null;peek?:ReactNode;onWorkChange?:(work:Work)=>void}){
+export function SequenceProduction({project,scenes,assets,jobs,refresh,online,openImageSettings,reviewOnly=false,statsSlot,onWorkChange}:{project:Project;scenes:Scene[];assets:Asset[];jobs:Job[];refresh:()=>void;online:boolean;openImageSettings?:()=>void;reviewOnly?:boolean;statsSlot?:HTMLElement|null;onWorkChange?:(work:Work)=>void}){
   const base='/projects/'+project.id+'/sequences';
   const [timelineDirty,setTimelineDirty]=useState(false);
   const operation=useRef(false);
@@ -152,7 +151,6 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
   const setFrameModel=(key:string,value:string)=>setFrameModels(old=>{const next={...old};if(value==='sdxl'||value==='animagine')next[key]=value;else delete next[key];return next;});
   // '' lets each frame use the Settings default for its kind: places and objects one model, characters another.
   const [model,setModel]=useRemembered<''|'sdxl'|'animagine'>('sequenceModel','',oneOf('','sdxl','animagine'));
-  const [showPeek,setShowPeek]=useRemembered<boolean>('sequencePeek',false,value=>typeof value==='boolean');
   const [scene,setScene]=useState(''),[shot,setShot]=useState(''),[sequence,setSequence]=useState('');
   const [preview,setPreview]=useState<Preview|null>(null),[upload,setUpload]=useState<{done:number;total:number}|null>(null);
   const sceneIds=new Set(scenes.map(s=>s.id));
@@ -381,8 +379,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
     <header className="seq-head"><span className="shots-head-icon" aria-hidden="true">{reviewOnly?<Clapperboard size={20}/>:<Film size={20}/>}</span>
       <div><h2>{reviewOnly?'Automatic composition':'Sequence Production'}</h2><p className="muted">{reviewOnly?'All approved shots are placed in Creative Studio order with their planned motion and sound.':'Make the frames your shots need, then animate them. Everything runs on this computer.'}</p></div>
       <label>Output frame rate<select aria-label="Output frame rate" value={fps} disabled={!!work} onChange={e=>void act('Revalidating action visibility','/output-rate',{fps:Number(e.target.value)})}><option value={24}>24 fps</option><option value={30}>30 fps</option></select></label>
-      {!!peek&&<button type="button" className="seq-peek-toggle" aria-expanded={showPeek} onClick={()=>setShowPeek(v=>!v)}>{showPeek?<EyeOff size={15}/>:<Eye size={15}/>} {showPeek?'Hide preview & scenes':'Show preview & scenes'}</button>}</header>
-    {!!peek&&showPeek&&peek}
+    </header>
     {statsSlot?createPortal(stats,statsSlot):stats}
     {!reviewOnly&&<>
       <div className="seq-tabs">

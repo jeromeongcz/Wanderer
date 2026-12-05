@@ -1227,19 +1227,13 @@ section.panel.form.seq{max-width:none;margin-inline:0;width:100%}
 .production.seq-layout>.production-side{grid-column:2;grid-row:1;align-self:start}
 @media(max-width:1000px){.production.seq-layout>.production-side{grid-column:1;grid-row:2}}
 
-/* optional preview and scene strip inside sequence production */
+/* compact sequence production header */
 .seq-head>div{flex:1;min-width:0}
-.seq-peek-toggle{display:inline-flex;align-items:center;gap:8px;margin-left:auto;white-space:nowrap}
-.seq-peek{display:grid;gap:12px;min-width:0;padding:12px;border:1px solid var(--border);border-radius:16px;background:var(--surface-top)}
-.seq-peek .viewer{width:100%;max-width:760px;justify-self:center}
-.seq-peek .scene-heading{margin:0;padding:0}.seq-peek .scenes{margin:0;padding:0 0 4px;min-width:0}
 @media(max-width:700px){
   .seq-head{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;gap:8px 10px}
   .seq-head>div{grid-column:1/-1;overflow-wrap:anywhere}
   .seq-head>label{grid-column:1/-1}
-  .seq-head>.seq-peek-toggle{grid-column:1/-1;justify-self:stretch;margin:0;min-height:44px;white-space:normal}
 }
-.seq-peek .viewer .preview{height:340px;max-height:340px;aspect-ratio:auto!important;width:100%}
 
 /* long job stages must shrink inside their box, never spill out of it */
 .progress,.production-progress,.queue,.selected-progress{grid-template-columns:minmax(0,1fr)}

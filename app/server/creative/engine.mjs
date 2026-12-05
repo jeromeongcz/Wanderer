@@ -175,6 +175,12 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     persist(id,{...c,config,version:c.version+1});
     publish();return read(id);
   }
+  function initialize(id,config){
+    projectBy(id);
+    const normalized=settingsInput(config);
+    persist(id,{config:normalized,draft:null,approved:null,version:0});
+    return read(id);
+  }
   function seedSceneKeys(id,c){
     for(const row of all('SELECT position,scene_id FROM creative_links WHERE project_id=?',id)){
       const key=c.draft?.scenes[row.position]?.production?.id;
@@ -491,7 +497,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
       }
     });
   }
-  return {stats,read,catalog,verifyOpenRouterKey,signIn,saveRoutes,saveConfig,saveDraft,productionRepair,scopedProductionRepair,generate,approve,unlock,restore,recover,retry,
+  return {stats,read,catalog,verifyOpenRouterKey,signIn,saveRoutes,initialize,saveConfig,saveDraft,productionRepair,scopedProductionRepair,generate,approve,unlock,restore,recover,retry,
     clearLimit(provider){if(!providers.includes(provider))throw error(400,'Unknown provider.');run('DELETE FROM creative_limits WHERE provider=?',provider);publish();},
     mark(id){if(id)run('UPDATE creative_notices SET seen=1 WHERE id=?',id);else run('UPDATE creative_notices SET seen=1');},
     cancel(job){const s=active.get(job);if(!s)return false;s.controller.abort();return true;},

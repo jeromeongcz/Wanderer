@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { DatabaseSync } from 'node:sqlite';
 import { chromium } from 'playwright-core';
 import { start } from '../app/server/index.mjs';
 import { emptyVisual,newIdentity,newScene,newShot } from '../app/shared/creative-v2.ts';
@@ -68,7 +69,19 @@ try {
       body:JSON.stringify({title:'Archived legacy fixture',kind:'Folklore',format:'16:9',config})});
     if(!response.ok)throw new Error(await response.text());return (await response.json()).id;
   });
+  // Simulate a project created by the archived application; public creation no
+  // longer permits selecting its production format.
+  const legacyDb=new DatabaseSync(join(dir,'wanderer.sqlite'));
+  try{
+    const row=legacyDb.prepare('SELECT config FROM creative_plans WHERE project_id=?').get(legacyId);
+    const config=JSON.parse(row.config);delete config.details.fields['Production plan format'];
+    legacyDb.prepare('UPDATE creative_plans SET config=? WHERE project_id=?').run(JSON.stringify(config),legacyId);
+  }finally{legacyDb.close();}
+  const archivedState=await fetch(url+'/api/state').then(r=>r.json());
+  assert.equal(archivedState.creative[legacyId].config.details.fields['Production plan format'],undefined,
+    'fixture should represent an old project without the sequence format marker');
   await page.goto(url+'#project='+legacyId);
+  await page.reload(); // Hash-only navigation would keep React's pre-migration state in memory.
   await page.getByRole('status',{name:'Archived legacy project'}).getByRole('heading',{name:'Archived production format'}).waitFor();
   assert.deepEqual(crashes,[]);
   const mobile=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});

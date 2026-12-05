@@ -23,17 +23,16 @@ One confirmed **Generate Creative Plan** request returns a versioned script, sto
 Output: approved creative plan and shot production instructions. Full-frame sequence generation, readiness, timing, preview and native rendering use the existing sequence production path. See the [V2 roadmap and evidence](ROADMAP-CREATIVE-STUDIO-V2.md) and V6 roadmap.
 
 ## 2 Visuals & Animation
-The active full-frame workspace is organized around References, Artwork, Animation and Scene Preview, with sequence/action details available as advanced production controls. The older scene-picture and layer-based workspaces remain in source for now, but saved projects using that format are archived from editing. Scene navigator and current production controls include:
-- **Generate Visuals**: local raster, ChatGPT/manual import, procedural and asset-based artwork; library reuse and layers; approval, replacement and selective regeneration.
-- **Motion Editor**: canvas with drag-to-position subjects, play/pause/scrub, per-subject action, position, size, intensity, speed, **entrance and exit per subject**, camera preset, add/duplicate/remove track, **undo/redo**, save draft and approve.
-- **Character Animation**: states exactly what is real (rig actions, per-subject entrance/exit, prototype talking mouth) and what is not (facial expressions, blinking, head/body/hair/clothing motion, non-English lip sync).
-- **Camera & Effects**: effect preset (None, Fog, Embers, Rain, Runes, Snow) with color, intensity, speed, scale, position, start and duration. Camera moves are set in the Motion Editor.
-- **Voice & Audio**: narration, ambience, sound effect, voice offset, gains, ducking, captions; local English voice or imported recordings.
-- **Scene Preview & Approval**: per-scene readiness from saved data (artwork, approved *current* motion, audio optional), shortcuts to correct a scene.
+The active full-frame workspace is organized around References, Artwork, Animation and Scene Preview, with sequence/action details available as advanced production controls. The older scene-picture and layer-based modules remain in source but are not mounted in the active studio; saved projects using that format are archived from editing.
+- **References**: character, environment and object identities, approved guides and reusable artwork.
+- **Artwork**: complete still illustrations and ordered full-frame states organized by scene and shot; missing-image generation, approval, targeted replacement and version history.
+- **Animation**: shared sequence preview, timing, state ordering, camera controls, procedural effects, and audio preparation.
+- **Scene Preview**: assembled scene playback and shot readiness with direct links back to the selected shot or state.
+
 Do not label camera-only motion or parallax full character animation. Local presets are preferred over AI requests. HyperFrames composition and rendering are reused as built.
 
 ## 3 Compose and Refine
-Composition overview (proportional timeline strip, total length) and a **local quality review**: media present, motion approved, duration vs plan, pacing, caption timing, narration coverage, render freshness. These are technical checks on saved data and do not rate visual consistency, character continuity or story quality. The existing timeline editor provides drag/drop reorder, move earlier/later, trim, scene length, duplicate, remove, undo/redo, versions and restore, and returns to Visuals & Animation or Creative Studio for scene-level changes. Never regenerate unaffected assets.
+Composition uses the approved shot order, sequence preview and existing HyperFrames preparation. Technical readiness checks saved timing, assets, narration, captions and render freshness; they do not rate visual consistency, character continuity or story quality. The old scene-based multitrack editor is not mounted for active projects. Never regenerate unaffected assets.
 
 ## 4 Export & Publish
 - **Final render**: 720p/1080p, 24/30 fps, quality (draft/cinematic/high), captions (embed/separate SRT/off), scene cuts, whole project or one scene; native HyperFrames pipeline, real progress, cancel/retry/queue in Jobs, playable result with duration, resolution, fps, audio and file size, technical output checks, MP4 and SRT download. No AI call.

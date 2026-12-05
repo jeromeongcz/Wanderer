@@ -437,7 +437,7 @@ test('sequence workspace lines up with the project header and stepper',async t=>
   }finally{await browser.close();}
 });
 
-test('phone header gives Sequence Production copy its own row above the preview toggle',async t=>{
+test('phone sequence header stays within the viewport without the retired scene preview toggle',async t=>{
   const f=await app(t),setup=await sequenceControlFixture(f,{prepare:false});
   const browser=await chromium.launch({executablePath:process.env.WANDERER_BROWSER,args:['--no-sandbox','--disable-dev-shm-usage']});
   try{
@@ -446,13 +446,10 @@ test('phone header gives Sequence Production copy its own row above the preview 
       await page.goto(f.url()+'/#project='+setup.id,{waitUntil:'domcontentloaded'});
       const panel=page.getByRole('region',{name:'Automatic sequence production'});
       const header=panel.locator('.seq-head');
-      const toggle=header.getByRole('button',{name:'Show preview & scenes'});
-      await toggle.waitFor();
+      await header.getByRole('heading',{name:'Sequence Production'}).waitFor();
+      assert.equal(await header.getByRole('button',{name:/preview & scenes/}).count(),0);
       const copy=await header.locator('p').boundingBox();
-      const action=await toggle.boundingBox();
-      assert.ok(copy&&action&&copy.width>=width*.52&&copy.y+copy.height<=action.y+1,JSON.stringify({width,copy,action}));
-      await toggle.click();
-      assert.equal(await header.getByRole('button',{name:'Hide preview & scenes'}).getAttribute('aria-expanded'),'true');
+      assert.ok(copy&&copy.width>0&&copy.x+copy.width<=width,JSON.stringify({width,copy}));
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
       await page.close();
     }
