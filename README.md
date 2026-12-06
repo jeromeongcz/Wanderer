@@ -24,11 +24,10 @@ Requires Node.js 24 or newer. Install and start from this repository:
 
 ```sh
 npm ci
-npm run build
-npm run server
+npm run start
 ```
 
-Open `http://127.0.0.1:4317`. For local UI development run `npm run server -- --dev` and, in another terminal, `npm run dev`, then open `http://127.0.0.1:5173`. Run one server per workspace. Projects, scenes, jobs, notifications, and original preview bytes live in the ignored `workspace/` directory (or `WANDERER_DATA_DIR` if set). Browser appearance and provider display defaults are stored on the current browser.
+`npm run start` rebuilds the app, restarts this checkout's running server if needed, and opens `http://127.0.0.1:4317` in the browser. Leave the terminal open while using Wanderer; press Ctrl+C to stop it. If another checkout owns the port, the command stops with an explanation rather than stopping that server. For local UI development run `npm run server -- --dev` and, in another terminal, `npm run dev`, then open `http://127.0.0.1:5173`. Run one server per workspace. Projects, scenes, jobs, notifications, and original preview bytes live in the ignored `workspace/` directory (or `WANDERER_DATA_DIR` if set). Browser appearance and provider display defaults are stored on the current browser.
 
 Create a video project, save Creative Studio notes, add a scene in Visuals & Animation, and import a local JPG, PNG, WebP, MP4 or WebM (up to 128 MB). A supported video plays and seeks without regeneration. You can also use local raster plates, the approved asset library, scene motion and sound, the timeline, and native MP4 export.
 

@@ -5,6 +5,7 @@
     "test": "tests"
   },
   "scripts": {
+    "start": "npm run build && node scripts/start.mjs",
     "test": "node --test tests/*.test.mjs",
     "dev": "vite --host 127.0.0.1",
     "server": "node --disable-warning=ExperimentalWarning app/server/index.mjs",
