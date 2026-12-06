@@ -1,4 +1,11 @@
 # Development progress
+## Rejected creative plan recovery — 2026-12-06
+
+- Diagnosed the saved 90-second Elevator to Nowhere response: an action from 2–5 seconds used shot-relative visual-state times 2 and 5 instead of action-relative 0 and 3. AI validation now rebases only this unambiguous interval pattern. Manually authored timing remains strict.
+- Added a local "Use saved AI result" action to failed creative plan jobs. It revalidates the stored response against the unchanged draft and project, saves a new draft version without a provider request, and preserves the existing retry action. A stale project or response still fails without changing the draft.
+- The rejected response validated in memory as 3 scenes and 12 shots after the timing fix, then was recovered locally as draft version 4 for The Elevator to Nowhere. Nine shots have fewer than the selected three actions, so Review will block approval until those actions are planned. No live AI request or artwork generation was made.
+- Verification: action tests (20), creative API tests (14), TypeScript typecheck, production build, and local app response passed. The production build retains its existing large-chunk advisory.
+
 ## Creative action count control and identity repair — 2026-12-06
 
 - Added Format choices for AI-decided, at least two, or at least three distinct structured actions per shot in sequence plans. The creative prompt requests the selected minimum, and review flags each short shot before approval while keeping the generated draft available for manual editing. Visual states remain separate from action count.

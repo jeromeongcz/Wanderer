@@ -154,9 +154,15 @@ function validateAction(raw,{sequence,cycle,ai,existingIdsByKey,actionsById}){
   if(timing.type==='interval'&&(!initialState||!finalState))fail('Duration-based actions need initial and final states.');
   const proposedStates=v.visualStates??[];
   if(!Array.isArray(proposedStates)||proposedStates.length>48)fail('An action needs at most 48 visual states.');
+  // AI sometimes uses shot-relative timestamps for states of an action that
+  // begins later in the shot. Rebase only when every state fits that action's
+  // absolute interval and the final state exceeds its relative duration.
+  const absoluteStates=ai&&!cycle&&timing.type==='interval'&&proposedStates.length>0&&
+    proposedStates.every(state=>Number.isFinite(state?.at)&&state.at>=timing.start&&state.at<=timing.end+1e-7)&&
+    proposedStates.some(state=>state.at>maximum+1e-7);
   const visualStates=proposedStates.map(state=>{
     const entry=asObject(state,'visual state');
-    const at=normalizeSeconds(asNumber(entry.at,'visual state time',0,maximum),'visual state time');
+    const at=normalizeSeconds(asNumber(absoluteStates?entry.at-timing.start:entry.at,'visual state time',0,maximum),'visual state time');
     return {id:entry.id===undefined?randomUUID():asId(entry.id,'visual state'),at,
       description:asText(entry.description,'visual state description',500,true),prompt:asText(entry.prompt??'','visual state prompt',1200),
       ...(entry.anchor==null?{}:{anchor:{x:asNumber(asObject(entry.anchor,'visual state anchor').x,'anchor x',0,1),

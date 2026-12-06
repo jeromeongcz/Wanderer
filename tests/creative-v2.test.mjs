@@ -3,9 +3,11 @@ import {test} from 'node:test';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {createHash,randomUUID} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {start} from '../app/server/index.mjs';
-import {settingsInput,validatePlan,configDefault} from '../app/server/creative/schema.mjs';
+import {buildPrompt,settingsInput,validatePlan,configDefault} from '../app/server/creative/schema.mjs';
+import {migrateVisualConfig} from '../app/shared/image-generation-v2.ts';
 import {inspectProduction} from '../app/shared/creative-review.ts';
 import {newIdentity,newScene,newShot,emptyVisual,briefPreset,timedShots} from '../app/shared/creative-v2.ts';
 
@@ -70,6 +72,34 @@ test('new projects with a submitted brief always enter the full-frame sequence w
   assert.equal(created.status,201,JSON.stringify(created.body));
   const saved=(await f.state()).creative[created.body.id];
   assert.equal(saved.config.details.fields['Production plan format'],'Sequences');
+});
+test('a stored rejected creative response can be recovered without another provider request',async t=>{
+  let calls=0;
+  const f=await setup(t,async()=>{calls++;throw Error('Recovery must not call a provider.');});
+  const created=await f.project();
+  assert.equal(created.status,201);
+  const id=created.body.id,job=randomUUID(),route={provider:'Codex',model:'fixture',reasoning:'default'};
+  const db=new DatabaseSync(join(f.workspace,'wanderer.sqlite'));
+  try{
+    const project=db.prepare('SELECT * FROM projects WHERE id=?').get(id);
+    const stored=db.prepare('SELECT config,version FROM creative_plans WHERE project_id=?').get(id);
+    const config=JSON.parse(stored.config),visual=migrateVisualConfig(config);
+    const prompt=buildPrompt(project,{...config,renderingStyle:visual.renderingStyle},null,null,null,null,null);
+    const fingerprint=createHash('sha256').update(JSON.stringify(['creative-production-v2',id,route,prompt])).digest('hex');
+    const timestamp=Date.now();
+    db.prepare('INSERT INTO creative_jobs VALUES (?,?,?,?,?,?,?,?,?,?,?)').run(job,id,'plan',null,'failed','Draft not saved',JSON.stringify(route),null,timestamp,timestamp,'Invalid visual state time.');
+    db.prepare('INSERT INTO creative_job_inputs VALUES (?,?,?)').run(job,JSON.stringify({version:stored.version,includeExisting:false}),fingerprint);
+    db.prepare('INSERT INTO creative_rejected VALUES (?,?,?)').run(job,JSON.stringify(plan()),timestamp);
+  }finally{db.close();}
+  const recovered=await f.call('/jobs/'+job+'/creative-recover',{});
+  assert.equal(recovered.status,200,JSON.stringify(recovered.body));
+  assert.equal(recovered.body.version,1);
+  assert.equal(recovered.body.draft.scenes.length,2);
+  assert.equal(calls,0);
+  const state=await f.state(),saved=state.jobs.find(x=>x.id===job);
+  assert.equal(saved.state,'completed');
+  assert.equal(saved.stage,'Saved response recovered');
+  assert.equal(saved.creativeRecover,false);
 });
 
 test('V2 plan validates stable identities, summed shot lengths, timed motion and schemas',()=>{

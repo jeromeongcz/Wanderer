@@ -117,6 +117,7 @@ function JobRow({job,scene,project,open,full,cancel,manage}:{job:Job;scene:Scene
       {full&&job.sequenceRetry&&(['failed','interrupted','cancelled'].includes(job.state)||job.state==='completed'&&!!job.detail)&&<button className="subtle" onClick={()=>manage('sequence-retry')}>Retry saved sequence operation</button>}
       {full&&job.imageRetry&&<button className="subtle" onClick={()=>manage('image-retry')}>Retry unfinished images</button>}
       {full&&job.creativeRetry&&<button className="subtle" onClick={()=>manage('creative-retry')}>Retry creative request</button>}
+      {full&&job.creativeRecover&&<button className="subtle" onClick={()=>manage('creative-recover')}>Use saved AI result · no new request</button>}
       {full&&job.nativeExport&&!!job.saved_plan&&['failed','interrupted','cancelled'].includes(job.state)&&
         <button className="subtle" onClick={()=>manage('retry')}>Retry saved export</button>}
     </div>
@@ -274,7 +275,7 @@ export function Studio() {
       const s=state.scenes.find(s=>s.id===j.scene_id), p=state.projects.find(p=>p.id===j.project_id);
       return <JobRow key={j.id} job={j} scene={s} project={p} full={full} open={p?()=>open(p):undefined}
         cancel={()=>void action('Cancelling job',()=>request('/jobs/'+j.id+'/cancel',{}))}
-        manage={op=>{if(op==='creative-retry'){setDialog(null);setCreativeRetry(j);}else if(op==='image-retry'){void action('Retrying unfinished images',()=>request('/jobs/'+j.id+'/image-retry',{}));}else if(op==='sequence-retry'){void action('Retrying saved sequence operation',()=>request('/jobs/'+j.id+'/sequence-retry',{}));}else void action('Updating export queue',()=>request('/jobs/'+j.id+'/native',{action:op}));}}/>;
+        manage={op=>{if(op==='creative-retry'){setDialog(null);setCreativeRetry(j);}else if(op==='creative-recover'){void action('Using saved creative result',()=>request('/jobs/'+j.id+'/creative-recover',{}));}else if(op==='image-retry'){void action('Retrying unfinished images',()=>request('/jobs/'+j.id+'/image-retry',{}));}else if(op==='sequence-retry'){void action('Retrying saved sequence operation',()=>request('/jobs/'+j.id+'/sequence-retry',{}));}else void action('Updating export queue',()=>request('/jobs/'+j.id+'/native',{action:op}));}}/>;
     })}</ul>;
   }
 

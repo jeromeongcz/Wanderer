@@ -59,6 +59,19 @@ test('AI fits overflowing progression points proportionally within a cycle',()=>
   const input=sequence([action('walk',{type:'interval',start:0,end:1},{progression:[{at:.5,state:'mid',note:''},{at:2,state:'end',note:''}]})],{loop:true,actionCycle:{duration:1,phase:0,finalBehavior:'continue'}});
   assert.deepEqual(validateActionExtension(input,{ai:true}).actions[0].progression.map(p=>p.at),[.25,1]);
 });
+test('AI rebases clearly absolute visual-state times within a later action, while manual saves stay strict',()=>{
+  const states=[{at:2,description:'Facing the elevator panel',prompt:'Complete elevator frame'},
+    {at:5,description:'Button is pressed',prompt:'Same frame with the pressed button'}];
+  const input=sequence([action('press',{type:'interval',start:2,end:5},{visualStates:states})],{end:5});
+  const before=structuredClone(input);
+  const repaired=validateActionCollection(input.actions,{sequence:input,ai:true});
+  assert.deepEqual(repaired[0].visualStates.map(s=>s.at),[0,3]);
+  assert.deepEqual(input,before);
+  const manual={...input,actions:input.actions.map(({key,...a})=>({...a,id:'press'}))};
+  assert.throws(()=>validateActionCollection(manual.actions,{sequence:manual}),/Invalid visual state time/);
+  const ambiguous=sequence([action('press',{type:'interval',start:2,end:5},{visualStates:[{...states[0],at:1},states[1]]})],{end:5});
+  assert.throws(()=>validateActionCollection(ambiguous.actions,{sequence:ambiguous,ai:true}),/Invalid visual state time/);
+});
 
 test('sibling sequence dependencies resolve to persistent IDs and remain valid on save',()=>{
   const input=sequence([action('walk',{type:'interval',start:0,end:1},{dependencies:{previous:[],next:['turn'],concurrent:[],requires:[],conflicts:[]}})]);

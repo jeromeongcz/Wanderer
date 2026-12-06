@@ -23,6 +23,7 @@ test('actions-per-shot format offers AI choice or a checked minimum of two or th
   const sequence={details:{research:'disabled',fields:{'Production plan format':'Sequences'}}};
   assert.match(ask({...sequence,minActionsPerShot:2}),/Each shot must contain at least 2 distinct structured actions/);
   assert.match(ask({...sequence,minActionsPerShot:3}),/Each shot must contain at least 3 distinct structured actions/);
+  assert.match(ask({...sequence,minActionsPerShot:3}),/visualStates.at value is elapsed seconds from that action's start/);
   assert.match(ask(sequence),/Let the story determine how many distinct structured actions/);
   assert.equal(settingsInput({...configDefault,minActionsPerShot:2}).minActionsPerShot,2);
   assert.equal(settingsInput({...configDefault,minActionsPerShot:3}).minActionsPerShot,3);

@@ -117,10 +117,12 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     return {
       aiRoutes:routes(),aiLimits:all('SELECT provider FROM creative_limits').map(x=>x.provider),
       creative: Object.fromEntries(all('SELECT project_id FROM creative_plans').map(x=>[x.project_id,read(x.project_id)])),
-      jobs:all('SELECT j.*, i.job_id IS NOT NULL AS retryable FROM creative_jobs j LEFT JOIN creative_job_inputs i ON i.job_id=j.id ORDER BY j.created DESC LIMIT 150').map(j=>({
+      jobs:all('SELECT j.*, i.job_id IS NOT NULL AS retryable, i.spec, r.job IS NOT NULL AS rejected, p.version AS current_version, p.approved AS current_approval FROM creative_jobs j LEFT JOIN creative_job_inputs i ON i.job_id=j.id LEFT JOIN creative_rejected r ON r.job=j.id LEFT JOIN creative_plans p ON p.project_id=j.project_id ORDER BY j.created DESC LIMIT 150').map(j=>({
         id:j.id,scene_id:null,project_id:j.project_id,name:processNames.get(j.process)||'Creative Studio',
         process:j.process,state:j.state,stage:j.stage,done:null,total:null,created:j.created,updated:j.updated,detail:j.detail,
-        route:parse(j.route),creativeRetry:!!j.retryable&&['failed','interrupted','cancelled','limit'].includes(j.state),resultMeta:parse(j.result_meta),
+        route:parse(j.route),creativeRetry:!!j.retryable&&['failed','interrupted','cancelled','limit'].includes(j.state),
+        creativeRecover:!!j.rejected&&j.process==='plan'&&j.state==='failed'&&j.current_approval===null&&parse(j.spec)?.version===j.current_version,
+        resultMeta:parse(j.result_meta),
       })),
       notices:all('SELECT * FROM creative_notices ORDER BY created DESC LIMIT 100'),
       unread:get('SELECT count(*) AS count FROM creative_notices WHERE seen=0').count,
@@ -346,6 +348,32 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     if(!row||!['failed','cancelled','interrupted','limit'].includes(row.state))throw error(409,'This creative job cannot be retried.');
     return generate(row.project_id,{...parse(row.spec),force:true},row.fingerprint);
   }
+  function recoverRejected(job){
+    const row=get(`SELECT j.project_id,j.process,j.state,j.route,j.created,i.spec,i.fingerprint,r.result
+      FROM creative_jobs j JOIN creative_job_inputs i ON i.job_id=j.id
+      JOIN creative_rejected r ON r.job=j.id WHERE j.id=?`,job);
+    if(!row||row.process!=='plan'||row.state!=='failed')throw error(409,'This job has no failed creative plan response to recover.');
+    const id=row.project_id,p=projectBy(id),c=read(id),spec=parse(row.spec);
+    if(c.approved||spec?.version!==c.version)throw conflict();
+    if(get("SELECT id FROM creative_jobs WHERE state='running'"))throw error(409,'Wait for the active creative job before recovering this response.');
+    const route=parse(row.route),visual=migrateVisualConfig(c.config,
+      (c.previousApproved?.artDirection??(c.draft?.artDirection?.approved?c.draft.artDirection:null))?.fields);
+    const prompt=buildPrompt(p,{...c.config,renderingStyle:visual.renderingStyle},null,null,null,seriesContext(p),spec.includeExisting?c.draft:null);
+    const continued=wantsSequences(c.config.details?.fields)&&(c.config.duration>90||c.config.sceneCount>8);
+    // A later app release may improve prompt wording. In that case the old
+    // fingerprint cannot be reproduced, but an unchanged draft revision and
+    // project timestamp still prove the rejected response belongs here.
+    if(hash([continued?'creative-production-v3-batches':'creative-production-v2',id,route,prompt])!==row.fingerprint&&p.updated>row.created)
+      throw error(409,'The project or creative brief changed since this response. Keep the current draft and start a new request.');
+    const requireSequences=wantsSequences(c.config.details?.fields),raw=decodePlan(row.result);
+    const draft=guardVisual(c.draft,validatePlan(raw,c.config,p.kind,true,
+      validation(id,{ai:true,baseline:c.draft,requireV2:requireSequences||raw.schemaVersion!==undefined,requireSequences})),true);
+    return saveDraft(id,{version:c.version,draft},()=>{
+      const detail='Recovered the saved AI response without another provider request. Review action counts and production readiness before approving.';
+      run("UPDATE creative_jobs SET state='completed',stage='Saved response recovered',detail=?,updated=? WHERE id=?",detail,now(),job);
+      notice(job,'Creative draft recovered',detail);
+    });
+  }
   async function generate(id,body,expectedFingerprint=null,repairShotIds=null){
     const p=projectBy(id),c=read(id);requireVersion(body,c);
     if(c.approved)throw error(409,'Unlock the approved plan before making a new draft.');
@@ -501,7 +529,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
       }
     });
   }
-  return {stats,read,catalog,verifyOpenRouterKey,signIn,saveRoutes,initialize,saveConfig,saveDraft,productionRepair,scopedProductionRepair,generate,approve,unlock,restore,recover,retry,
+  return {stats,read,catalog,verifyOpenRouterKey,signIn,saveRoutes,initialize,saveConfig,saveDraft,productionRepair,scopedProductionRepair,generate,approve,unlock,restore,recover,retry,recoverRejected,
     clearLimit(provider){if(!providers.includes(provider))throw error(400,'Unknown provider.');run('DELETE FROM creative_limits WHERE provider=?',provider);publish();},
     mark(id){if(id)run('UPDATE creative_notices SET seen=1 WHERE id=?',id);else run('UPDATE creative_notices SET seen=1');},
     cancel(job){const s=active.get(job);if(!s)return false;s.controller.abort();return true;},
