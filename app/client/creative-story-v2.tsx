@@ -168,12 +168,6 @@ export function ShotEditor({quality,scene,draft,library,change,disabled,refine,d
           const next=e.key==='Home'?0:e.key==='End'?p.shots.length-1:e.key==='ArrowRight'?(i+1)%p.shots.length:e.key==='ArrowLeft'?(i-1+p.shots.length)%p.shots.length:-1;
           if(next<0)return;e.preventDefault();setOpen(p.shots[next]!.id);(e.currentTarget.parentElement?.querySelectorAll('[role="tab"]')[next] as HTMLElement)?.focus();
         }}><strong>Shot {i+1}</strong><span className="shot-tab-copy"><b>{q.title}</b><small>{start}–{end}s · {q.camera}</small></span><span className="shot-tab-counts">{counts.actions} actions · {counts.states} states</span></button>})}</div>
-    <Selection options={cast} value={cast.filter(c=>scene.characters.includes(c.name)).map(c=>c.id)} label="Scene cast" onChange={ids=>{
-      const names=cast.filter(c=>ids.includes(c.id)).map(c=>c.name);
-      change({characters:names,dialogue:scene.dialogue.filter(x=>names.includes(x.speaker)),production:{...p,shots:p.shots.map(q=>({...q,characterIds:q.characterIds.filter(x=>ids.includes(x)),
-        dialogue:q.dialogue.filter(x=>ids.includes(x.speakerId)),sequences:q.sequences?.filter(x=>!x.subjectId||!q.characterIds.includes(x.subjectId)||ids.includes(x.subjectId)),motions:q.motions.filter(x=>ids.includes(x.subjectId)||q.objectIds.includes(x.subjectId))}))}});
-    }}/>
-    <StyleOverrides base={base} value={p.style} onChange={style=>patch({style})} label="Scene style"/>
     <ol className="script-cards shot-cards">{timedShots(p.shots).map(({shot:q,start,end},i)=>{
       const subjects=[...cast.filter(x=>q.characterIds.includes(x.id)),...props.filter(x=>q.objectIds.includes(x.id))];
       const problems=blocks.filter(x=>x.shotId===q.id);
@@ -206,8 +200,8 @@ export function ShotEditor({quality,scene,draft,library,change,disabled,refine,d
             <button type="button" onClick={()=>edit(q.id,{dialogue:q.dialogue.filter((_,k)=>k!==j)})}>Remove shot line</button></div>)}
           {dialogueOn&&q.characterIds.length>0&&<button type="button" disabled={q.dialogue.length>=12} onClick={()=>edit(q.id,{dialogue:[...q.dialogue,{speakerId:q.characterIds[0]!,line:'New dialogue'}]})}>Add shot dialogue</button>}
         </details>
-        <MotionRequirements shot={q} subjects={[...subjects.filter(x=>q.characterIds.includes(x.id)||q.objectIds.includes(x.id)),...draft.environments.flatMap(x=>x.name===scene.environment&&x.identity?[{id:x.identity.id,name:x.name}]:[])]} change={motionIntents=>edit(q.id,{motionIntents})}/>
         <SequencePlan quality={quality} seconds={q.seconds} items={q.sequences??[]} subjects={[...subjects,...draft.environments.flatMap(x=>x.name===scene.environment&&x.identity?[{id:x.identity.id,name:x.name}]:[])]} change={sequences=>edit(q.id,{sequences,motionIntents:q.motionIntents?.map(r=>({...r,coverage:'unresolved',reason:'Save the edited draft to recheck coverage.'}))})} refine={refine} sceneId={p.id} shotId={q.id} repair={repair?(opener)=>repair('motion',q.id,opener):undefined} repairDisabled={repairDisabled} repairResults={repairResults?opener=>repairResults(q.id,opener):undefined} resultsDisabled={resultsDisabled} compatibility={q.actionCompatibility}/>
+        <MotionRequirements shot={q} subjects={[...subjects.filter(x=>q.characterIds.includes(x.id)||q.objectIds.includes(x.id)),...draft.environments.flatMap(x=>x.name===scene.environment&&x.identity?[{id:x.identity.id,name:x.name}]:[])]} change={motionIntents=>edit(q.id,{motionIntents})}/>
         <details className="soft-details advanced-shot"><summary><Layers size={15}/> Advanced Production Details · {q.sequences?.length??0} sequences</summary>
         <MotionForm shot={q} subjects={subjects} change={part=>edit(q.id,part)}/>
         <StyleOverrides label="Shot style" base={resolvedStyle(base,p.style,{})} value={q.style} onChange={style=>edit(q.id,{style})}/>
@@ -224,6 +218,14 @@ export function ShotEditor({quality,scene,draft,library,change,disabled,refine,d
         </details>
       </li>;
     })}</ol>
+    <details className="soft-details scene-wide-settings"><summary>Scene-wide settings · cast and style</summary>
+      <Selection options={cast} value={cast.filter(c=>scene.characters.includes(c.name)).map(c=>c.id)} label="Scene cast" onChange={ids=>{
+        const names=cast.filter(c=>ids.includes(c.id)).map(c=>c.name);
+        change({characters:names,dialogue:scene.dialogue.filter(x=>names.includes(x.speaker)),production:{...p,shots:p.shots.map(q=>({...q,characterIds:q.characterIds.filter(x=>ids.includes(x)),
+          dialogue:q.dialogue.filter(x=>ids.includes(x.speakerId)),sequences:q.sequences?.filter(x=>!x.subjectId||!q.characterIds.includes(x.subjectId)||ids.includes(x.subjectId)),motions:q.motions.filter(x=>ids.includes(x.subjectId)||q.objectIds.includes(x.subjectId))}))}});
+      }}/>
+      <StyleOverrides base={base} value={p.style} onChange={style=>patch({style})} label="Scene style"/>
+    </details>
     <button type="button" className="add-shot" disabled={p.shots.length>=24} onClick={()=>{const added=newShot(3,'New shot',sequenceMode);shots([...p.shots,added]);setOpen(added.id);}}><Plus size={16}/> Add shot</button>
   </fieldset>;
 }

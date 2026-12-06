@@ -595,6 +595,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
             {!!shotSkipped.filter(x=>!shotResultIds.has(x.sequenceId)).length&&<ul>{shotSkipped.filter(x=>!shotResultIds.has(x.sequenceId)).map(x=><li key={x.sequenceId}>{x.title}: {x.reason}</li>)}</ul>}
           </>}
         </ShotRepairDialog>}
+        <div className="planning-level-heading"><span className="planning-level-index">1</span><div><strong>Scenes</strong><small>Choose a scene to plan its shots</small></div><span className="planning-level-count">{draft.scenes.length} scenes</span></div>
         <div className="scene-picker" role="tablist" aria-label="Scenes">{draft.scenes.map((s,i)=>
           <button type="button" key={s.production?.id??i} id={`scene-plan-tab-${i}`} role="tab" aria-selected={i===selected} aria-controls="scene-plan-panel" tabIndex={i===selected?0:-1}
             className={sceneBlocks.some(x=>x.sceneId===s.production?.id)?'has-block':undefined} onClick={()=>{setSelected(i);setChange('');}} onKeyDown={e=>{
