@@ -148,9 +148,26 @@ function validateDetails(raw,category){
 
 function validateAction(raw,{sequence,cycle,ai,existingIdsByKey,actionsById}){
   const v=asObject(raw,'structured action');
-  const category=v.category;
+  let category=v.category;
   if(!actionCategories.includes(category))fail('Invalid action category.');
-  const channel=asId(v.channel,'movement channel');
+  let channel=asId(v.channel,'movement channel');
+  const reconciliation=[];
+  if(ai&&['object','environment'].includes(category)&&actionChannels.includes(channel)){
+    const memberships=Object.entries({character:sequence.characters??[],object:sequence.objects??[],environment:sequence.environments??[]})
+      .filter(([,ids])=>v.subjectId&&ids.includes(v.subjectId)).map(([kind])=>kind);
+    // Reconcile only a uniquely registered object/environment subject. Never
+    // invent a door identity or reinterpret a character as scenery.
+    if(memberships.length===1&&['object','environment'].includes(memberships[0])){
+      if(category!==memberships[0]){
+        reconciliation.push(`category ${category} → ${memberships[0]}`);
+        category=memberships[0];
+      }
+      if(!categoryChannels[category].includes(channel)&&['object','environment'].includes(channel)){
+        reconciliation.push(`channel ${channel} → ${category}`);
+        channel=category;
+      }
+    }
+  }
   if(!actionChannels.includes(channel)||!categoryChannels[category].includes(channel))fail('Movement channel does not apply to this action category.');
   const temporaryKey=ai?asId(v.key,'temporary action key'):null;
   if(ai&&Object.hasOwn(v,'id'))fail('AI output cannot assign persistent action IDs.');
@@ -183,7 +200,8 @@ function validateAction(raw,{sequence,cycle,ai,existingIdsByKey,actionsById}){
   const details=validateDetails(ai?Object.fromEntries(Object.entries(rawDetails).filter(([key])=>
     !misplaced.some(([moved])=>moved===key))):rawDetails,category);
   const description=asText(asText(v.description,'action description',800,true)+(misplaced.length?' '+misplaced.map(([key,value])=>
-    key+': '+asText(value,'action detail '+key,500)).join('; '):''),'action description',800,true);
+    key+': '+asText(value,'action detail '+key,500)).join('; '):'')+
+    (reconciliation.length?' [Review: registered subject reconciliation: '+reconciliation.join('; ')+'.]':''),'action description',800,true);
   const subjectId=asText(v.subjectId??'','action subject',100);
   const members=category==='character'?sequence.characters:category==='object'?sequence.objects:category==='environment'?sequence.environments:null;
   if(members&&subjectId&&!members.includes(subjectId))fail('Action “'+asText(v.name,'action name',100,true)+'” uses subject “'+subjectId+'” outside its '+category+' category. Use a registered '+category+' subject.');

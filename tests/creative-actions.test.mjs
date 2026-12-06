@@ -39,6 +39,25 @@ test('AI preserves misplaced known details and shows a final pose before the act
   assert.throws(()=>validateActionExtension(manual),/does not apply/);
 });
 
+test('AI reconciles object/environment metadata only for uniquely registered subjects',()=>{
+  const input=sequence([action('doors',undefined,{category:'object',subjectId:'forest',channel:'object',
+    details:{position:'doors shut',orientation:'front'},visualStates:[]})]);
+  const before=structuredClone(input),result=validateActionExtension(input,{ai:true}).actions[0];
+  assert.equal(result.category,'environment');
+  assert.equal(result.channel,'environment');
+  assert.match(result.description,/position: doors shut/);
+  assert.match(result.description,/registered subject reconciliation/);
+  assert.deepEqual(input,before);
+  assert.doesNotThrow(()=>validateActionExtension({...input,actions:[result]}));
+  const manual={...input,actions:input.actions.map(({key,...a})=>({...a,id:key}))};
+  assert.throws(()=>validateActionExtension(manual),/outside its object category/);
+  assert.equal(validateActionExtension({...input,objects:['forest']},{ai:true}).actions[0].category,'object');
+  const unknown=structuredClone(input);unknown.actions[0].subjectId='missing';
+  assert.throws(()=>validateActionExtension(unknown,{ai:true}),/outside its object category/);
+  const ambiguousChannel=structuredClone(input);ambiguousChannel.actions[0].channel='hands';
+  assert.throws(()=>validateActionExtension(ambiguousChannel,{ai:true}),/Movement channel/);
+});
+
 test('AI fits shot-relative phases into the authored cycle without mutating the source',()=>{
   const input=sequence([action('one',{type:'interval',start:0,end:1.5}),action('two',{type:'interval',start:1.5,end:3})],{loop:true,end:3,actionCycle:{duration:1.5,phase:0,finalBehavior:'continue'}});
   const before=structuredClone(input);

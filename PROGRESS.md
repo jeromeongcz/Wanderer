@@ -1,3 +1,9 @@
+## Registered subject/category reconciliation — 2026-12-06
+
+- AI object/environment actions reconcile their category against a uniquely registered object/environment subject. Generic object/environment channels follow the resolved category; unknown or ambiguous channels still fail. Known misplaced details remain in the description, and reconciliation is recorded as a review note.
+- Manual edits remain strict. Character subjects are not reinterpreted as environments, missing identities are not invented, and multiple matching registries do not cause automatic category changes.
+- Verification: 40 focused action and Creative V2 API tests passed; TypeScript typecheck and diff check passed. No provider calls or saved project changes. The reported Mac response and the exact channel of “Button lights alone” were unavailable, so complete recovery remains unverified.
+
 ## Bounded AI schedule normalization — 2026-12-06
 
 - Corrected cycle fitting to scale visual-state timestamps and transition durations together with action intervals and progression.
