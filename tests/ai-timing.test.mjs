@@ -66,10 +66,12 @@ test('AI resolves unknown subjects and audio methods without downgrading missing
   assert.match(by['Lamp flicker'].id,/^[\w-]+$/);
   assert.throws(()=>validateShot(shot,['mara'],['prop_whip'],{environment:'hut'}),/Invalid|Unknown/,'the same mistakes are refused when typed by hand');
 });
-test('AI sequences get valid times, collisions move to separate tracks, and only authored backgrounds are added',()=>{
+test('AI sequences keep authored visual tracks; an empty shot gets a complete still',()=>{
   const out=validateShot({...raw,motions:[],sequences:[seq('one',{start:0,end:9}),seq('two',{start:1,end:3})]},['mara'],[],options).sequences;
   assert.deepEqual(out.map(s=>[s.start,s.end]),[[0,4],[1,3]]);assert.notEqual(out[0].track,out[1].track);
-  assert.throws(()=>validateShot({...raw,motions:[],sequences:[]},['mara'],[],options),/needs 1–32 sequences/);
+  const recovered=validateShot({...raw,motions:[],sequences:[]},['mara'],[],options).sequences;
+  assert.equal(recovered.length,1);
+  assert.deepEqual([recovered[0].kind,recovered[0].fullFrame,recovered[0].start,recovered[0].end],['background',true,0,4]);
   const background=validateShot({...raw,motions:[],fields:{Background:'Wide view of the hut'},sequences:[]},['mara'],[],options).sequences[0];
   assert.deepEqual([background.kind,background.start,background.end],['background',0,4]);
 });

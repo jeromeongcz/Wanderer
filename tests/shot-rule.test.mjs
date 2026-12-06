@@ -7,7 +7,9 @@ const ask=extra=>buildPrompt(project,{...configDefault,...extra},null,null,'',nu
 test('AI plans are asked for several shots per scene and full-frame states for meaningful movement',()=>{
   assert.match(ask(),/normally 2 or 3/);
   assert.match(ask({shotsPerScene:3}),/Give every scene 3 shots/);
-  assert.match(ask({details:{research:'disabled',fields:{'Production plan format':'Sequences'}}}),/one static image for a still shot, or ordered complete visual states for meaningful visual changes/);
+  const sequencePrompt=ask({details:{research:'disabled',fields:{'Production plan format':'Sequences'}}});
+  assert.match(sequencePrompt,/Use method "static" with one image when the shot has no meaningful visual change/);
+  assert.match(sequencePrompt,/use method "frames" with ordered complete compositions for meaningful character, object or environmental visual changes/);
   assert.doesNotMatch(ask(),/frames sequence/);
 });
 test('the shots-per-scene setting is validated, and AI decides is not stored',()=>{

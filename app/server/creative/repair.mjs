@@ -155,7 +155,7 @@ export function repairShot(raw,{cast=[],props=[],environment='',complete=false,s
     if(background){
       background.fullFrame=true;background.alpha=false;
       if(background.name==='Background')background.name='Complete shot';
-    }else{
+    }else if(!sequences.length){
       const bg=safeBackground({id:String(raw.id??'shot'),seconds,fields:Array.isArray(raw.fields)?Object.fromEntries(raw.fields.filter(f=>f&&f.key==='Background').map(f=>[f.key,f.value])):raw.fields,sequences},environment,new Set(),{fullFrame:true});
       if(bg)sequences.unshift(bg);
     }

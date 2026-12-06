@@ -370,3 +370,10 @@ On `fix/codex-plan-error-details`, AI plan validation now reconciles speaker nam
 - Preserved the `fullFrame` flag when `repairShot()` reconstructs AI-generated sequences. Full-frame asset planning now passes an explicit full-frame prompt mode to `compileImagePrompt`; this avoids the background-layer template's automatic `environment only` / `no people` wording while retaining those constraints for actual background layers.
 - Ordered character, object and environment identity details and shot continuity earlier in full-frame prompt context so they survive prompt compaction. Added regression tests for AI repair preservation, full-frame prompt contents, and unchanged legacy background-layer wording.
 - Targeted AI timing, full-frame production and image asset tests passed (32/32); typecheck and diff checks passed. No ComfyUI generation or plan regeneration was run; no new live image request was made.
+
+## feature/super-simple main integration checks — December 6, 2026
+
+- The user explicitly requested a direct merge to `main`. The feature branch is based on `main` at `d048187`; the remote feature tip before integration is `155abb1`.
+- AI repair now adds a complete still only when a generated shot has no visual sequences. Authored visual sequences are retained without an invented full-frame background. Updated the invalid-provider fixture to exercise an unknown environment, which remains a blocking error even though timing drift can be repaired. Prompt checks cover the current static and frame-sequence instructions.
+- Focused tests passed (18/18). Full `npm test` passed (233 passed, 2 platform-dependent skips); `npm run typecheck` and `npm run build` passed. The build retains the existing large JavaScript chunk advisory. The Chromium browser workflow and all 13 sequence-control checks passed. No live provider, ComfyUI or render job was run.
+- Phase 2 retirement remains incomplete as recorded above. Live visual consistency and artistic quality remain unverified; this integration does not mark the V6 roadmap complete.
