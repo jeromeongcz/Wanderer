@@ -162,9 +162,12 @@ export function ShotEditor({quality,scene,draft,library,change,disabled,refine,d
   const total=p.shots.reduce((sum,q)=>sum+q.seconds,0);
   return <fieldset className="form shots-editor" disabled={disabled} aria-label="Shots and timing">
     <div className="shots-head"><span className="shots-head-icon" aria-hidden="true"><Camera size={18}/></span><div><h3>Shots and timing</h3><small>{p.shots.length} shot{p.shots.length===1?'':'s'} · {total}s in this scene</small></div></div>
-    <div className="shot-strip" role="tablist" aria-label="Shots">{timedShots(p.shots).map(({shot:q,start,end},i)=>
-      <button type="button" key={q.id} role="tab" aria-selected={q.id===current} aria-label={`Shot ${i+1}: ${q.title}`} title={`${q.title} · ${start}s to ${end}s`} 
-        className={blocks.some(x=>x.shotId===q.id)?'blocked':undefined} onClick={()=>setOpen(q.id)}><strong>Shot {i+1}</strong><span>{q.title}</span><small>{planCounts([q]).actions} actions · <Clock3 size={12}/> {q.seconds}s</small></button>)}</div>
+    <div className="shot-strip" role="tablist" aria-label="Shots in this scene">{timedShots(p.shots).map(({shot:q,start,end},i)=>{const counts=planCounts([q]);return <button type="button" key={q.id} id={`shot-tab-${q.id}`} role="tab" aria-controls={`shot-panel-${q.id}`} aria-selected={q.id===current} tabIndex={q.id===current?0:-1}
+        aria-label={`Shot ${i+1}: ${q.title}, ${start} to ${end} seconds, ${counts.actions} actions, ${counts.states} visual states`}
+        className={blocks.some(x=>x.shotId===q.id)?'blocked':undefined} onClick={()=>setOpen(q.id)} onKeyDown={e=>{
+          const next=e.key==='Home'?0:e.key==='End'?p.shots.length-1:e.key==='ArrowRight'?(i+1)%p.shots.length:e.key==='ArrowLeft'?(i-1+p.shots.length)%p.shots.length:-1;
+          if(next<0)return;e.preventDefault();setOpen(p.shots[next]!.id);(e.currentTarget.parentElement?.querySelectorAll('[role="tab"]')[next] as HTMLElement)?.focus();
+        }}><strong>Shot {i+1}</strong><span className="shot-tab-copy"><b>{q.title}</b><small>{start}–{end}s · {q.camera}</small></span><span className="shot-tab-counts">{counts.actions} actions · {counts.states} states</span></button>})}</div>
     <Selection options={cast} value={cast.filter(c=>scene.characters.includes(c.name)).map(c=>c.id)} label="Scene cast" onChange={ids=>{
       const names=cast.filter(c=>ids.includes(c.id)).map(c=>c.name);
       change({characters:names,dialogue:scene.dialogue.filter(x=>names.includes(x.speaker)),production:{...p,shots:p.shots.map(q=>({...q,characterIds:q.characterIds.filter(x=>ids.includes(x)),
@@ -175,7 +178,7 @@ export function ShotEditor({quality,scene,draft,library,change,disabled,refine,d
       const subjects=[...cast.filter(x=>q.characterIds.includes(x.id)),...props.filter(x=>q.objectIds.includes(x.id))];
       const problems=blocks.filter(x=>x.shotId===q.id);
       const missing=q.reuseIds.filter(id=>brokenLink(id,library));
-      return <li hidden={q.id!==current} className={'script-card shot-card'+(problems.length?' blocked':'')} data-shot={q.id} key={q.id} {...drag(i,from=>shots(reorder(p.shots,from,i)),dragging,disabled)}>
+      return <li hidden={q.id!==current} id={`shot-panel-${q.id}`} role="tabpanel" aria-labelledby={`shot-tab-${q.id}`} className={'script-card shot-card'+(problems.length?' blocked':'')} data-shot={q.id} key={q.id} {...drag(i,from=>shots(reorder(p.shots,from,i)),dragging,disabled)}>
         <header className="shot-head"><span className="shot-number" aria-hidden="true">{i+1}</span>
           <div className="shot-title"><strong><span className="visually-hidden">Shot {i+1} · </span>{q.title}</strong><small><Clock3 size={12}/> {start}s to {end}s · {q.camera}</small></div>
           <div className="shot-tools"><Rank index={i} count={p.shots.length} move={j=>shots(reorder(p.shots,i,j))}/>
@@ -204,8 +207,8 @@ export function ShotEditor({quality,scene,draft,library,change,disabled,refine,d
           {dialogueOn&&q.characterIds.length>0&&<button type="button" disabled={q.dialogue.length>=12} onClick={()=>edit(q.id,{dialogue:[...q.dialogue,{speakerId:q.characterIds[0]!,line:'New dialogue'}]})}>Add shot dialogue</button>}
         </details>
         <MotionRequirements shot={q} subjects={[...subjects.filter(x=>q.characterIds.includes(x.id)||q.objectIds.includes(x.id)),...draft.environments.flatMap(x=>x.name===scene.environment&&x.identity?[{id:x.identity.id,name:x.name}]:[])]} change={motionIntents=>edit(q.id,{motionIntents})}/>
-        <details className="soft-details advanced-shot"><summary><Layers size={15}/> Advanced Production Details · {q.sequences?.length??0} sequences</summary>
         <SequencePlan quality={quality} seconds={q.seconds} items={q.sequences??[]} subjects={[...subjects,...draft.environments.flatMap(x=>x.name===scene.environment&&x.identity?[{id:x.identity.id,name:x.name}]:[])]} change={sequences=>edit(q.id,{sequences,motionIntents:q.motionIntents?.map(r=>({...r,coverage:'unresolved',reason:'Save the edited draft to recheck coverage.'}))})} refine={refine} sceneId={p.id} shotId={q.id} repair={repair?(opener)=>repair('motion',q.id,opener):undefined} repairDisabled={repairDisabled} repairResults={repairResults?opener=>repairResults(q.id,opener):undefined} resultsDisabled={resultsDisabled} compatibility={q.actionCompatibility}/>
+        <details className="soft-details advanced-shot"><summary><Layers size={15}/> Advanced Production Details · {q.sequences?.length??0} sequences</summary>
         <MotionForm shot={q} subjects={subjects} change={part=>edit(q.id,part)}/>
         <StyleOverrides label="Shot style" base={resolvedStyle(base,p.style,{})} value={q.style} onChange={style=>edit(q.id,{style})}/>
         <details className={'soft-details'+(missing.length?' blocked':'')}><summary><Box size={15}/> Shot-specific assets · {q.assets.length}{missing.length>0&&<span className="block-badge">{missing.length} unavailable</span>}</summary>
