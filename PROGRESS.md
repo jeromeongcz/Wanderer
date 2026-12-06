@@ -1,3 +1,9 @@
+## Creative plan timing and local recovery — 2026-12-06
+
+- Rebase unambiguously shot-relative action intervals onto the sequence clock before timing validation. Preserve elapsed visual-state times and reject ambiguous non-cycle timing rather than compressing the action. A static hold can normalize an AI-generated zero speed; moving and manually authored actions remain strict.
+- Report independent action/sequence/shot issues together. Jobs can preview a saved response, show timing corrections, and validate advanced local edits before importing as a draft. Applying a reviewed edit checks the candidate and draft revision again; no provider request is sent.
+- Existing targeted repair and approval workflows remain separate. This does not make every malformed provider response repairable, and draft validation is not artistic or production approval.
+
 # Development progress
 ## Saved-result recovery eligibility — 2026-12-06
 

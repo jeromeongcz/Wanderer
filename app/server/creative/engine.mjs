@@ -122,7 +122,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
       if(recoveryChecks.has(key))return recoveryChecks.get(key);
       let result;
       try{
-        const {id,c,draft}=prepareRejected(j.id),p=projectBy(id),opts=validation(id,{workInProgress:draft.schemaVersion===2});
+        const input=prepareRejected(j.id),{id,c,p}=input,draft=validateRecovery(input),opts=validation(id,{workInProgress:draft.schemaVersion===2});
         const validated=validatePlan(draft,c.config,p.kind,false,opts);
         guardVisual(c.draft,validatePlan(synchronizeSpeech(c.draft,validated,error),c.config,p.kind,false,opts));
         result={eligible:true};
@@ -139,6 +139,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
         route:parse(j.route),creativeRetry:!!j.retryable&&['failed','interrupted','cancelled','limit'].includes(j.state),
         creativeRecover:recoveryStatus(j)?.eligible??false,
         creativeRecoveryIssue:recoveryStatus(j)?.reason,
+        creativeRecoveryReview:j.process==='plan'&&j.state==='failed'&&!!j.rejected,
         resultMeta:parse(j.result_meta),
       })),
       notices:all('SELECT * FROM creative_notices ORDER BY created DESC LIMIT 100'),
@@ -365,7 +366,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     if(!row||!['failed','cancelled','interrupted','limit'].includes(row.state))throw error(409,'This creative job cannot be retried.');
     return generate(row.project_id,{...parse(row.spec),force:true},row.fingerprint);
   }
-  function prepareRejected(job){
+  function prepareRejected(job,body={}){
     const row=get(`SELECT j.project_id,j.process,j.state,j.route,j.created,i.spec,i.fingerprint,r.result
       FROM creative_jobs j JOIN creative_job_inputs i ON i.job_id=j.id
       JOIN creative_rejected r ON r.job=j.id WHERE j.id=?`,job);
@@ -382,13 +383,59 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     // project timestamp still prove the rejected response belongs here.
     if(hash([continued?'creative-production-v3-batches':'creative-production-v2',id,route,prompt])!==row.fingerprint&&p.updated>row.created)
       throw error(409,'The project or creative brief changed since this response. Keep the current draft and start a new request.');
-    const requireSequences=wantsSequences(c.config.details?.fields),raw=decodePlan(row.result);
+    const raw=decodePlan(body.candidate===undefined?row.result:body.candidate);
+    if(!isObject(raw)||stringify(raw).length>600_000)throw error(400,'Enter a structured plan under 600,000 characters.');
+    const token=hash([job,id,c.version,p.updated,row.fingerprint,raw]);
+    return {id,p,c,raw,token};
+  }
+  function validateRecovery({id,p,c,raw}){
+    const requireSequences=wantsSequences(c.config.details?.fields);
     const draft=guardVisual(c.draft,validatePlan(raw,c.config,p.kind,true,
       validation(id,{ai:true,baseline:c.draft,requireV2:requireSequences||raw.schemaVersion!==undefined,requireSequences})),true);
-    return {id,c,draft};
+    return draft;
   }
-  function recoverRejected(job){
-    const {id,c,draft}=prepareRejected(job);
+  function previewRejected(job,body={}){
+    const input=prepareRejected(job,body);
+    const {id,p,c,raw,token}=input;
+    try{
+      const draft=validateRecovery(input);
+      const opts=validation(id,{workInProgress:draft.schemaVersion===2});
+      const validated=validatePlan(draft,c.config,p.kind,false,opts);
+      guardVisual(c.draft,validatePlan(synchronizeSpeech(c.draft,validated,error),c.config,p.kind,false,opts));
+      const corrections=[];
+      for(const [si,scene] of draft.scenes.entries()){
+        const scenes=raw.scenes?.[si]?.production?.shots??[];
+        for(const [qi,shot] of (scene.production?.shots??[]).entries()){
+          for(const seq of shot.sequences??[]){
+            const before=scenes[qi]?.sequences?.find(s=>s.id===seq.id);
+            for(const [ai,after] of (seq.actions??[]).entries()){
+              const old=before?.actions?.[ai];
+              if(!old||old.name!==after.name)continue;
+              const changes=[];
+              const t=after.timing;
+              if(t.type==='interval'&&(t.start!==old.timing?.start||t.end!==old.timing?.end))
+                changes.push(`timing ${old.timing?.start}–${old.timing?.end}s → ${t.start}–${t.end}s`);
+              if(t.type==='event'&&t.at!==old.timing?.at)changes.push(`cue ${old.timing?.at}s → ${t.at}s`);
+              if(old.speed!==undefined&&old.speed!==after.speed)changes.push(`speed ${old.speed} → ${after.speed}`);
+              const times=a=>(a.visualStates??[]).map(s=>s.at);
+              if(stringify(times(old))!==stringify(times(after)))changes.push(`visual states ${times(old).join(', ')}s → ${times(after).join(', ')}s`);
+              if(changes.length&&corrections.length<50)corrections.push(scene.title+' / '+shot.title+' / '+after.name+': '+changes.join('; '));
+            }
+          }
+        }
+      }
+      return {token,corrections,issues:[],scenes:draft.scenes.length,shots:draft.scenes.reduce((n,s)=>n+(s.production?.shots.length??0),0),
+        ...(body.candidate===undefined?{candidate:raw}:{})};
+    }catch(e){
+      if(!(e instanceof CreativeError)||e.status!==400&&e.status!==409)throw e;
+      return {issues:e.issues??[e.message],corrections:[],...(body.candidate===undefined?{candidate:raw}:{})};
+    }
+  }
+  function recoverRejected(job,body={}){
+    const input=prepareRejected(job,body);
+    if(body.token!==input.token)
+      throw error(409,'The response or draft changed. Preview the saved result again before applying it.');
+    const {id,c}=input,draft=validateRecovery(input);
     return saveDraft(id,{version:c.version,draft},()=>{
       const detail='Recovered the saved AI response without another provider request. Review action counts and production readiness before approving.';
       run("UPDATE creative_jobs SET state='completed',stage='Saved response recovered',detail=?,updated=? WHERE id=?",detail,now(),job);
@@ -550,7 +597,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
       }
     });
   }
-  return {stats,read,catalog,verifyOpenRouterKey,signIn,saveRoutes,initialize,saveConfig,saveDraft,productionRepair,scopedProductionRepair,generate,approve,unlock,restore,recover,retry,recoverRejected,
+  return {stats,read,catalog,verifyOpenRouterKey,signIn,saveRoutes,initialize,saveConfig,saveDraft,productionRepair,scopedProductionRepair,generate,approve,unlock,restore,recover,retry,recoverRejected,previewRejected,
     clearLimit(provider){if(!providers.includes(provider))throw error(400,'Unknown provider.');run('DELETE FROM creative_limits WHERE provider=?',provider);publish();},
     mark(id){if(id)run('UPDATE creative_notices SET seen=1 WHERE id=?',id);else run('UPDATE creative_notices SET seen=1');},
     cancel(job){const s=active.get(job);if(!s)return false;s.controller.abort();return true;},

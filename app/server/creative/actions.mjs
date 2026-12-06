@@ -2,7 +2,7 @@ import {motionTypes} from '../../shared/motion-intent.ts';
 import {randomUUID} from 'node:crypto';
 import {actionCategories,actionChannels,actionEventKinds,actionSchemaVersion,roundHalfUpMilliseconds} from '../../shared/actions.ts';
 import {sequenceMethods} from '../../shared/sequences.ts';
-import {CreativeError} from './providers.mjs';
+import {CreativeError,collectValidation,throwValidation} from './providers.mjs';
 
 const fail=message=>{throw new CreativeError(400,message,'validation');};
 const categoryChannels={
@@ -38,6 +38,28 @@ const secMs=(seconds,label)=>{
 };
 const msSeconds=ms=>ms/1000;
 const normalizeSeconds=(value,label)=>msSeconds(secMs(value,label));
+
+// Rebase only when the entire collection fits the shot window, and the
+// documented sequence-local interpretation is impossible. Never move states
+// that already use elapsed action time.
+function rebaseShotActions(actions,sequence){
+  const {start,end,speed}=sequence, limit=(end-start)*speed;
+  if(sequence.loop||sequence.actionCycle||!Number.isFinite(start)||start<=0||!Number.isFinite(limit)||limit<=0)return actions;
+  const points=actions.flatMap(a=>a.timing?.type==='interval'?[a.timing.start,a.timing.end]:a.timing?.type==='event'?[a.timing.at]:[NaN]);
+  if(!points.some(x=>x>limit+1e-7)||!points.every(x=>Number.isFinite(x)&&x>=start-1e-7&&x<=end+1e-7))return actions;
+  const time=x=>normalizeSeconds(Math.max(0,x-start)*speed,'generated action time');
+  return actions.map(a=>{
+    const t=a.timing;
+    if(t.type==='event')return {...a,timing:{...t,at:time(t.at)}};
+    const phase=entries=>{
+      if(!Array.isArray(entries))return entries;
+      const duration=t.end-t.start;
+      const useShot=entries.some(x=>x?.at>duration+1e-7)&&entries.every(x=>Number.isFinite(x?.at)&&x.at>=t.start-1e-7&&x.at<=t.end+1e-7);
+      return entries.map(x=>!Number.isFinite(x?.at)?x:{...x,at:normalizeSeconds(Math.max(0,x.at-(useShot?t.start:0))*speed,'generated state time')});
+    };
+    return {...a,timing:{...t,start:time(t.start),end:time(t.end)},progression:phase(a.progression),visualStates:phase(a.visualStates)};
+  });
+}
 
 // AI sometimes writes shot-relative action times inside a shorter authored loop.
 // Fit the whole collection together so concurrent phases retain their relative timing.
@@ -148,7 +170,12 @@ function validateAction(raw,{sequence,cycle,ai,existingIdsByKey,actionsById}){
   if(v.motionType!==undefined&&v.motionType!==null&&!motionTypes.includes(v.motionType))fail('Invalid motion type.');
   if(!sequenceMethods.includes(method))fail('Invalid structured action production method.');
   if(ai&&['rig','layered','unsupported'].includes(method))fail('Generated action '+v.name+' uses '+method+', which this production workflow cannot render.');
-  const speed=asNumber(v.speed??1,'action speed',0.1,8),intensity=asNumber(v.intensity??50,'action intensity',0,100);
+  // Playback speed does not change a static image's hold. Do not apply
+  // this default to frame, procedural, audio, or otherwise moving actions.
+  const proposedSpeed=ai&&method==='static'&&timing.type==='interval'&&v.hold===true&&v.speed===0?1:v.speed??1;
+  if(!Number.isFinite(proposedSpeed)||proposedSpeed<.1||proposedSpeed>8)
+    fail('Invalid action speed: '+JSON.stringify(proposedSpeed)+' (expected 0.1–8).');
+  const speed=proposedSpeed,intensity=asNumber(v.intensity??50,'action intensity',0,100);
   const finalState=asText(v.finalState??'','final action state',500);
   const initialState=asText(v.initialState??'','initial action state',500);
   if(timing.type==='interval'&&(!initialState||!finalState))fail('Duration-based actions need initial and final states.');
@@ -162,7 +189,10 @@ function validateAction(raw,{sequence,cycle,ai,existingIdsByKey,actionsById}){
     proposedStates.some(state=>state.at>maximum+1e-7);
   const visualStates=proposedStates.map(state=>{
     const entry=asObject(state,'visual state');
-    const at=normalizeSeconds(asNumber(absoluteStates?entry.at-timing.start:entry.at,'visual state time',0,maximum),'visual state time');
+    const time=absoluteStates?entry.at-timing.start:entry.at;
+    if(!Number.isFinite(time)||time<0||time>maximum+1e-7)
+      fail('Invalid visual state time: '+(JSON.stringify(time)??'missing')+' (expected 0–'+Number(maximum.toFixed(6))+'s).');
+    const at=normalizeSeconds(Math.min(time,maximum),'visual state time');
     return {id:entry.id===undefined?randomUUID():asId(entry.id,'visual state'),at,
       description:asText(entry.description,'visual state description',500,true),prompt:asText(entry.prompt??'','visual state prompt',1200),
       ...(entry.anchor==null?{}:{anchor:{x:asNumber(asObject(entry.anchor,'visual state anchor').x,'anchor x',0,1),
@@ -203,18 +233,20 @@ export function validateActionCycle(raw,sequence){
 export function validateActionCollection(raw,{sequence,ai=false,existingIdsByKey={},dependencyIds={}}={}){
   if(!Array.isArray(raw)||raw.length>128)fail('A structured action collection must contain 0–128 actions.');
   const checked=raw.map(item=>asObject(item,'structured action'));
-  const first=ai?fitGeneratedActionTimes(checked,sequence,sequence.actionCycle):checked;
+  const first=ai?(sequence.actionCycle?fitGeneratedActionTimes(checked,sequence,sequence.actionCycle):rebaseShotActions(checked,sequence)):checked;
   if(ai){
     const keys=first.map(x=>asId(x.key,'temporary action key'));
     if(new Set(keys).size!==keys.length)fail('Temporary action keys must be unique.');
   }
   const ids=new Map();
   const cycle=sequence.actionCycle;
-  const actions=first.map(v=>{
+  const issues=[];
+  const actions=first.map((v,i)=>collectValidation(issues,`Action ${i+1} (${String(v.name??'').slice(0,100)})`,()=>{
     const action=validateAction(v,{sequence,cycle,ai,existingIdsByKey,actionsById:ids});
     ids.set(action.id,action);
     return action;
-  });
+  }));
+  throwValidation(issues);
   const refs=new Set([...actions.map(x=>ai?x.key:x.id),...Object.keys(dependencyIds)]);
   for(const action of actions){
     const from=ai?new Map(actions.map(x=>[x.key,x.id])):null;

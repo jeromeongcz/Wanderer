@@ -64,6 +64,43 @@ function Dialog({title,close,children}:{title:string;close:()=>void;children:Rea
   </dialog>;
 }
 
+type RecoveryPreview={candidate?:unknown;token?:string;corrections:string[];issues:string[];scenes?:number;shots?:number};
+function CreativeRecovery({job,close,done}:{job:Job;close:()=>void;done:()=>void}){
+  const [raw,setRaw]=useState(''),[preview,setPreview]=useState<RecoveryPreview|null>(null);
+  const [busy,setBusy]=useState(false),[problem,setProblem]=useState('');
+  const run=async(mode:'load'|'check'|'apply')=>{
+    setBusy(true);setProblem('');
+    try{
+      if(mode==='apply'){
+        if(!preview?.token)return;
+        await request('/jobs/'+job.id+'/creative-recover',{token:preview.token,...(preview.candidate===undefined?{candidate:raw}:{})});
+        done();
+      }else{
+        const result=await request<RecoveryPreview>('/jobs/'+job.id+'/creative-recover-preview',mode==='load'?{}:{candidate:raw});
+        if(result.candidate!==undefined)setRaw(JSON.stringify(result.candidate,null,2));
+        setPreview(result);
+      }
+    }catch(e){setProblem(e instanceof Error?e.message:'Could not check this result.');}
+    finally{setBusy(false);}
+  };
+  useEffect(()=>{void run('load');},[job.id]);
+  return <Dialog title="Review saved AI result" close={close}>
+    <div className="form dialog-form">
+      <p>No AI request. Your current draft stays unchanged until you choose Use saved result.</p>
+      {busy&&<progress aria-label="Checking saved response"/>}
+      {problem&&<p className="error" role="alert">{problem}</p>}
+      {preview?.token&&<p>{preview.scenes} scenes · {preview.shots} shots. Ready to import as a draft, not approve.</p>}
+      {!!preview?.corrections.length&&<div><strong>Local timing corrections</strong><ul>{preview.corrections.map((s,i)=><li key={i}>{s}</li>)}</ul></div>}
+      {!!preview?.issues.length&&<div role="alert"><strong>Fix before using this result</strong><ul>{preview.issues.map((s,i)=><li key={i}>{s}</li>)}</ul></div>}
+      {raw&&<details><summary>Edit saved response (advanced)</summary>
+        <label>Plan JSON<textarea value={raw} rows={9} disabled={busy} onChange={e=>{setRaw(e.target.value);setPreview(null);}}/></label>
+        <button type="button" disabled={busy} onClick={()=>void run('check')}>Validate edits locally</button>
+      </details>}
+      <div className="inline"><button type="button" onClick={close} disabled={busy}>Close</button>
+        <button type="button" className="primary" disabled={busy||!preview?.token} onClick={()=>void run('apply')}>Use saved result</button></div>
+    </div>
+  </Dialog>;
+}
 function ProjectTitle({project,busy,save,followPlan}:{project:Project;busy:boolean;save:(title:string)=>void;followPlan:()=>void}) {
   const following=project.title_custom===0;
   const [title,setTitle]=useState(following?'':project.title);
@@ -117,8 +154,8 @@ function JobRow({job,scene,project,open,full,cancel,manage}:{job:Job;scene:Scene
       {full&&job.sequenceRetry&&(['failed','interrupted','cancelled'].includes(job.state)||job.state==='completed'&&!!job.detail)&&<button className="subtle" onClick={()=>manage('sequence-retry')}>Retry saved sequence operation</button>}
       {full&&job.imageRetry&&<button className="subtle" onClick={()=>manage('image-retry')}>Retry unfinished images</button>}
       {full&&job.creativeRetry&&<button className="subtle" onClick={()=>manage('creative-retry')}>Retry creative request</button>}
-      {full&&job.creativeRecover&&<button className="subtle" onClick={()=>manage('creative-recover')}>Use saved AI result · no new request</button>}
-      {full&&job.creativeRecoveryIssue&&<small className="muted">Saved result needs further repair: {job.creativeRecoveryIssue}</small>}
+      {full&&(job.creativeRecoveryReview||job.creativeRecover)&&<button className="subtle" onClick={()=>manage('creative-recover')}>Review saved AI result · no new request</button>}
+      {full&&job.creativeRecoveryIssue&&<details><summary>Saved result needs further repair</summary><p style={{whiteSpace:'pre-line',overflowWrap:'anywhere'}}>{job.creativeRecoveryIssue}</p></details>}
       {full&&job.nativeExport&&!!job.saved_plan&&['failed','interrupted','cancelled'].includes(job.state)&&
         <button className="subtle" onClick={()=>manage('retry')}>Retry saved export</button>}
     </div>
@@ -136,6 +173,7 @@ export function Studio() {
   const [selected,setSelected]=useState(()=>{const id=projectFromHash();return id===unsavedId||isCreateVideoRoute()?unsavedId:id;});
   const [notes,setNotes]=useState<{project:string;value:string}|null>(null);
   const [creativeRetry,setCreativeRetry]=useState<Job|null>(null);
+  const [creativeRecovery,setCreativeRecovery]=useState<Job|null>(null);
   const [dialog,setDialog]=useState<DialogType>(null);
   const [deleteTarget,setDeleteTarget]=useState<{type:'project'|'asset';id:string;name:string}|null>(null);
   const [focusedJob,setFocusedJob]=useState('');
@@ -276,7 +314,7 @@ export function Studio() {
       const s=state.scenes.find(s=>s.id===j.scene_id), p=state.projects.find(p=>p.id===j.project_id);
       return <JobRow key={j.id} job={j} scene={s} project={p} full={full} open={p?()=>open(p):undefined}
         cancel={()=>void action('Cancelling job',()=>request('/jobs/'+j.id+'/cancel',{}))}
-        manage={op=>{if(op==='creative-retry'){setDialog(null);setCreativeRetry(j);}else if(op==='creative-recover'){void action('Using saved creative result',()=>request('/jobs/'+j.id+'/creative-recover',{}));}else if(op==='image-retry'){void action('Retrying unfinished images',()=>request('/jobs/'+j.id+'/image-retry',{}));}else if(op==='sequence-retry'){void action('Retrying saved sequence operation',()=>request('/jobs/'+j.id+'/sequence-retry',{}));}else void action('Updating export queue',()=>request('/jobs/'+j.id+'/native',{action:op}));}}/>;
+        manage={op=>{if(op==='creative-retry'){setDialog(null);setCreativeRetry(j);}else if(op==='creative-recover'){setDialog(null);setCreativeRecovery(j);}else if(op==='image-retry'){void action('Retrying unfinished images',()=>request('/jobs/'+j.id+'/image-retry',{}));}else if(op==='sequence-retry'){void action('Retrying saved sequence operation',()=>request('/jobs/'+j.id+'/sequence-retry',{}));}else void action('Updating export queue',()=>request('/jobs/'+j.id+'/native',{action:op}));}}/>;
     })}</ul>;
   }
 
@@ -292,6 +330,7 @@ export function Studio() {
       lines:['Retries only the saved operation. If the plan or route changed, nothing is sent.','The previous attempt may have used tokens. Check provider usage before retrying.'],confirm:'Retry saved request'}}
       onCancel={()=>setCreativeRetry(null)} onConfirm={()=>{const id=creativeRetry.id;setCreativeRetry(null);void action('Retrying creative request',()=>request('/jobs/'+id+'/creative-retry',{confirm:true}));}}/>}
 
+    {creativeRecovery&&<CreativeRecovery key={creativeRecovery.id} job={creativeRecovery} close={()=>setCreativeRecovery(null)} done={()=>{setCreativeRecovery(null);setFeedback('Saved result imported. Review the draft before approval.');}}/>}
     <header className="header">
       <button className="icon menu" onClick={()=>setLook({...look,sidebar:!look.sidebar})} aria-label="Toggle sidebar"><Menu size={18}/></button>
       <button className="brand" onClick={()=>goto('Home')}><Sparkles className="star" size={28}/><span><b>Wanderer</b><small>AI Cinematic Studio</small></span></button>

@@ -4,7 +4,7 @@ import { sequencesSchema, structuredActionSchema, validateSequences } from './se
 import { analyzeActionCompatibility } from './actions.mjs';
 import { validateActionCollection } from './actions.mjs';
 import { createHash } from 'node:crypto';
-import { CreativeError } from './providers.mjs';
+import {CreativeError,collectValidation,throwValidation} from './providers.mjs';
 import { artFields, assetKinds, briefGroups, cameraMoves, identityFields, motionFields, referenceUses, scriptFields, shotFields } from '../../shared/creative-v2.ts';
 
 const bad=message=>{throw new CreativeError(400,message,'validation');};
@@ -102,7 +102,8 @@ export function validateProduction(raw,plan,{namespace='legacy',sceneLinks=[],ba
     return Object.fromEntries([...candidates].filter(([,ids])=>ids.size===1).map(([key,ids])=>[key,[...ids][0]]));
   };
   const subjectAliases={character:aliases(characters),object:aliases(props),environment:aliases(environments)};
-  const scenes=plan.scenes.map((s,i)=>{
+  const issues=[];
+  const scenes=plan.scenes.map((s,i)=>collectValidation(issues,`Scene ${i+1} (${s.title})`,()=>{
     const legacy=raw.scenes[i].production==null;
     if(requireV2&&legacy&&!ai)bad('Missing shot plan for '+s.title+'.');
     const cast=s.characters.map(name=>characters.find(c=>c.name===name).identity.id);
@@ -123,14 +124,17 @@ export function validateProduction(raw,plan,{namespace='legacy',sceneLinks=[],ba
       fields:{Objective:s.beat,Framing:s.shot,Poses:s.motion,Narration:s.narration,'Image generation instructions':s.art,'Ambient audio':s.audio,Transition:s.transition},
       ...(requireSequences?{sequences:[]}:{}),
     }]:originalShots;
-    const shotRows=list(ai?repairPlanLengths(shotsForValidation,s.seconds):v.shots,24,'shots',(x,index)=>validateShot(x,cast,props.map(p=>p.id),
+    const shotIssues=[];
+    const shotRows=list(ai?repairPlanLengths(shotsForValidation,s.seconds):v.shots,24,'shots',(x,index)=>collectValidation(shotIssues,`Shot ${index+1} (${String(x?.title??'').slice(0,100)})`,()=>validateShot(x,cast,props.map(p=>p.id),
       {ai,subjectAliases,editing:allowTimingMismatch,complete:requireSequences,environment:environments.find(e=>e.name===s.environment)?.identity.id,
-        ...(ai&&Number.isFinite(shotsForValidation[index]?.seconds)?{sourceSeconds:shotsForValidation[index].seconds}:{})}),1);
+        ...(ai&&Number.isFinite(shotsForValidation[index]?.seconds)?{sourceSeconds:shotsForValidation[index].seconds}:{})})),1);
+    throwValidation(shotIssues);
     const shots=shotRows;
     if(!allowTimingMismatch&&shots.reduce((a,b)=>a+b.seconds,0)!==s.seconds)bad('Shot lengths must add up to the scene duration for '+s.title+'.');
     return {...s,production:{id:ident(ai&&matches.length===1&&matches[0]?.production?.id?matches[0].production.id:v.id,'scene'),objective:text(v.objective??'',600,'scene objective'),emotion:text(v.emotion??'',400,'scene emotion'),
       style:asFields(v.style,artFields,'scene override'),shots}};
-  });
+  }));
+  throwValidation(issues);
   if(ai)uniqueIds(scenes);
   distinct(scenes.map(s=>s.production.id),'scene');
   distinct(scenes.flatMap(s=>s.production.shots.map(x=>x.id)),'shot');

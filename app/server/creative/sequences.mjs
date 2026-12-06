@@ -1,6 +1,6 @@
 import {motionTypes} from '../../shared/motion-intent.ts';
 import {nativeSequenceMethods} from '../../shared/production-capabilities.ts';
-import { CreativeError } from './providers.mjs';
+import { CreativeError,collectValidation,throwValidation } from './providers.mjs';
 import { randomUUID } from 'node:crypto';
 import { sequenceKinds, sequenceMethods,visualStateDescription } from '../../shared/sequences.ts';
 import { actionCategories, actionChannels, actionEventKinds } from '../../shared/actions.ts';
@@ -10,12 +10,12 @@ const str={type:'string'}, number={type:'number'}, boolean={type:'boolean'};
 const providerMethods=[...nativeSequenceMethods,'unsupported'];
 const choice=list=>({type:'string',enum:[...list]});
 const nullable=type=>({anyOf:[type,{type:'null'}]});
-const actionTiming={type:'object',properties:{type:choice(['interval','event']),start:number,end:number,at:number,eventKind:choice(actionEventKinds)},required:['type','start','end','at','eventKind'],additionalProperties:false};
+const actionTiming={type:'object',properties:{type:choice(['interval','event']),start:{...number,description:'Sequence-local playback seconds, not a shot timestamp. For a cycle, use cycle-local seconds.'},end:{...number,description:'Same clock as start. For a non-looping sequence, must fit (sequence.end - sequence.start) × sequence.speed.'},at:{...number,description:'Event time in sequence-local playback seconds, or cycle-local seconds for a loop.'},eventKind:choice(actionEventKinds)},required:['type','start','end','at','eventKind'],additionalProperties:false};
 const actionDetails={anyOf:Object.values(actionDetailKeys).map(keys=>({type:'object',properties:Object.fromEntries(keys.map(key=>[key,nullable(str)])),required:keys,additionalProperties:false}))};
 export const structuredActionSchema={type:'object',properties:{key:str,name:str,category:choice(actionCategories),subjectId:str,channel:choice(actionChannels),timing:actionTiming,
-  objective:str,description:str,initialState:str,progression:{type:'array',items:{type:'object',properties:{at:{...number,description:'Elapsed seconds from the action start for a non-repeating interval (0 to end minus start). For repeating actions, use authored cycle seconds (0 to cycle duration). Never use absolute shot timestamps.'},state:str,note:str},required:['at','state','note'],additionalProperties:false}},finalState:str,direction:str,speed:number,intensity:number,
+  objective:str,description:str,initialState:str,progression:{type:'array',items:{type:'object',properties:{at:{...number,description:'Elapsed seconds from the action start for a non-repeating interval (0 to end minus start). For repeating actions, use authored cycle seconds (0 to cycle duration). Never use absolute shot timestamps.'},state:str,note:str},required:['at','state','note'],additionalProperties:false}},finalState:str,direction:str,speed:{...number,description:'Playback rate from 0.1 to 8. Use 1 for a static hold; do not use zero.'},intensity:number,
   transition:{type:'object',properties:{duration:number,easing:str},required:['duration','easing'],additionalProperties:false},hold:boolean,productionMethod:choice(providerMethods),motionType:nullable(choice(motionTypes)),keyStates:{type:'array',items:str},
-  visualStates:{type:'array',items:{type:'object',properties:{at:number,description:str,prompt:str},required:['at','description','prompt'],additionalProperties:false}},
+  visualStates:{type:'array',items:{type:'object',properties:{at:{...number,description:'Elapsed seconds from action start for a non-repeating interval; for repeating actions use cycle seconds. Do not use the shot clock.'},description:str,prompt:str},required:['at','description','prompt'],additionalProperties:false}},
   guidance:{type:'object',properties:{positive:str,negative:str,framing:str,perspective:str,lighting:str,transparency:choice(actionTransparency),generationBackground:str,alignment:str},required:['positive','negative','framing','perspective','lighting','transparency','generationBackground','alignment'],additionalProperties:false},
   dependencies:{type:'object',properties:{previous:{type:'array',items:str},next:{type:'array',items:str},concurrent:{type:'array',items:str},requires:{type:'array',items:str},conflicts:{type:'array',items:str}},required:['previous','next','concurrent','requires','conflicts'],additionalProperties:false},
   details:actionDetails},
@@ -48,7 +48,8 @@ export function validateSequences(raw,{seconds,characters=[],objects=[],environm
     dependencyIds[key]=ai?(existingActionIdsByKey[key]??randomUUID()):key;
   }
   if(actionRefs)for(const [key,id] of Object.entries(dependencyIds))actionRefs.set(key,id);
-  const out=raw.map(input=>{
+  const issues=[];
+  const out=raw.map((input,i)=>collectValidation(issues,`Sequence ${i+1} (${String(input?.name??'').slice(0,100)})`,()=>{
     if(!input||typeof input!=='object'||Array.isArray(input))bad('Invalid sequence.');
     const text=(k,max)=>{const v=input[k];if(typeof v!=='string'||v.length>max||v.includes('\0'))bad('Invalid sequence '+k+'.');return v.trim();};
     const number=(k,min,max)=>{const v=input[k];if(!Number.isFinite(v)||v<min||v>max)bad('Invalid sequence '+k+'.');return v;};
@@ -71,7 +72,8 @@ export function validateSequences(raw,{seconds,characters=[],objects=[],environm
       action:text('action',160),positive:text('positive',650),negative:text('negative',400),alpha:bool('alpha'),poses,frameHint,continuity:text('continuity',400),reuseKey:text('reuseKey',80)};
     const actionExtension=validateActionExtension({...input,characters,objects,environments:[environment],...sequence},{ai,existingIdsByKey:ai?dependencyIds:existingActionIdsByKey,dependencyIds});
     return {...sequence,...actionExtension};
-  });
+  }));
+  throwValidation(issues);
   if(ai){
     // Two AI sequences that collide on one track are given separate tracks, which is how parallel action is written.
     const placed=[];

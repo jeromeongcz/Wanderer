@@ -73,6 +73,33 @@ test('AI rebases clearly absolute visual-state times within a later action, whil
   assert.throws(()=>validateActionCollection(ambiguous.actions,{sequence:ambiguous,ai:true}),/Invalid visual state time/);
 });
 
+test('late camera cues are rebased without compressing their action-local states',()=>{
+  for(const [start,end] of [[.6,1.4],[2,7],[3,9]]){
+    const duration=Math.round((end-start)*1000)/1000;
+    const seq=sequence([action('camera',{type:'interval',start,end},{category:'camera',subjectId:'',channel:'camera',productionMethod:'procedural',details:{},progression:[],
+      visualStates:[{at:0,description:'Begin'},{at:duration,description:'End'}]})],{start,end});
+    const before=structuredClone(seq),out=validateActionExtension(seq,{ai:true});
+    assert.deepEqual(out.actions[0].timing,{type:'interval',start:0,end:duration});
+    assert.deepEqual(out.actions[0].visualStates.map(s=>s.at),[0,duration]);
+    assert.deepEqual(seq,before);
+  }
+});
+
+test('static zero speed is repaired, moving zero speed remains invalid and independent errors are collected',()=>{
+  const still=action('hold',{type:'interval',start:0,end:1},{speed:0,hold:true,productionMethod:'static'});
+  assert.equal(validateActionExtension(sequence([still]),{ai:true}).actions[0].speed,1);
+  const {key,...manual}=still;
+  assert.throws(()=>validateActionExtension(sequence([{...manual,id:key}])),/Invalid action speed/);
+  const moving=action('move',undefined,{name:'Moving action',speed:0});
+  const timing=action('state',undefined,{name:'Off-clock action',visualStates:[{at:0,description:'Begin'},{at:3,description:'End'}]});
+  assert.throws(()=>validateActionExtension(sequence([moving,timing]),{ai:true}),err=>{
+    assert.equal(err.issues.length,2);
+    assert.match(err.issues[0],/Moving action.*speed: 0/);
+    assert.match(err.issues[1],/Off-clock action.*state time: 3/);
+    return true;
+  });
+});
+
 test('sibling sequence dependencies resolve to persistent IDs and remain valid on save',()=>{
   const input=sequence([action('walk',{type:'interval',start:0,end:1},{dependencies:{previous:[],next:['turn'],concurrent:[],requires:[],conflicts:[]}})]);
   const mapped={walk:'saved-walk',turn:'saved-turn'};

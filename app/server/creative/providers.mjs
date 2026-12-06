@@ -19,6 +19,20 @@ export function codexBin({path=process.env.PATH??'',home=homedir(),exists=runnab
 export class CreativeError extends Error {
   constructor(status,message,code='invalid'){super(message);this.status=status;this.code=code;}
 }
+// Continue validating independent siblings, but never save a partial plan.
+export function collectValidation(issues,context,validate){
+  try{return validate();}catch(error){
+    if(!(error instanceof CreativeError)||error.status!==400)throw error;
+    for(const message of error.issues??[error.message])if(issues.length<50)issues.push(context+': '+message);
+    return null;
+  }
+}
+export function throwValidation(issues){
+  if(!issues.length)return;
+  const error=new CreativeError(400,issues.length===1?issues[0]:issues.length+' validation issues:\n'+issues.join('\n'),'validation');
+  error.issues=issues;
+  throw error;
+}
 const invalid=(m)=>new CreativeError(400,m);
 const unavailable=(m='Provider unavailable. Check its installation or connection.')=>new CreativeError(503,m,'unavailable');
 const limit=()=>new CreativeError(429,'Provider reported a usage limit. Automatic retry is off.','limit');
