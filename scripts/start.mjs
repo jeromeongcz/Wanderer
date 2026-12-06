@@ -1,4 +1,5 @@
 import {execFile} from 'node:child_process';
+import {existsSync} from 'node:fs';
 import {readFile} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -11,7 +12,8 @@ const exec=promisify(execFile);
 const root=fileURLToPath(new URL('../',import.meta.url));
 loadLocalEnvironment(join(root,'.env'));
 const port=readPort(process.env.WANDERER_PORT);
-const dir=resolve(root,process.env.WANDERER_DATA_DIR||'workspace');
+const sharedWorkspace=resolve(root,'../Wanderer/workspace');
+const dir=resolve(root,process.env.WANDERER_DATA_DIR||(existsSync(sharedWorkspace)?sharedWorkspace:'workspace'));
 const database=join(dir,'wanderer.sqlite');
 
 async function lsof(args){
@@ -27,10 +29,24 @@ async function listener(){
 async function stopOwnedServer(){
   const pid=await listener();
   if(!pid)return;
+  const command=(await exec('ps',['-p',String(pid),'-o','command='])).stdout.trim();
+  const olderCheckout=resolve(root,'../Wanderer-super-simple/app/server/index.mjs');
+  if(dir===sharedWorkspace&&command.includes(olderCheckout)){
+    const service=`gui/${process.getuid()}/com.wanderer.super-simple`;
+    const details=(await exec('launchctl',['print',service])).stdout;
+    if(!details.includes(`pid = ${pid}`)||!details.includes(`WANDERER_DATA_DIR=${dir}`)||!details.includes(olderCheckout))
+      throw new Error(`Port ${port} uses a Wanderer service that could not be verified. Stop it manually before starting this checkout.`);
+    console.log('Stopping the older Wanderer-super-simple service…');
+    await exec('launchctl',['bootout',service]);
+    for(let attempt=0;attempt<60;attempt++){
+      if(!await listener())return;
+      await delay(250);
+    }
+    throw new Error(`The older Wanderer service did not release port ${port}.`);
+  }
   const files=(await lsof(['-nP','-Fn','-p',String(pid)])).split('\n');
   if(!files.includes('n'+database)&&!files.includes('n'+database+'-wal')&&!files.includes('n'+database+'-shm'))
     throw new Error(`Port ${port} belongs to another app or Wanderer workspace. Stop it manually before starting this one.`);
-  const command=(await exec('ps',['-p',String(pid),'-o','command='])).stdout.trim();
   const expected=resolve(root,'app/server/index.mjs');
   if(command.includes('/app/server/index.mjs')&&!command.includes(expected))
     throw new Error(`Port ${port} is running a different Wanderer checkout. Start that checkout instead; this one will not stop it.`);
