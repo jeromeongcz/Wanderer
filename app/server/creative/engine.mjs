@@ -78,6 +78,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
   const catalogs=new Map();
   const probes=new Map();
   const active=new Map();
+  const recoveryChecks=new Map();
   const notice=(job,title,detail)=>run('INSERT INTO creative_notices VALUES (?,?,?,?,?,0)',randomUUID(),job,title,detail,now());
   const projectBy=id=>{
     const p=get('SELECT * FROM projects WHERE id=?',id);
@@ -114,14 +115,30 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     if(body.version!==c.version)throw conflict();
   }
   function stats(){
+    const recoveryStatus=j=>{
+      if(!j.rejected||j.process!=='plan'||j.state!=='failed'||j.current_approval!==null||parse(j.spec)?.version!==j.current_version)return null;
+      if(get("SELECT id FROM creative_jobs WHERE state='running'"))return {eligible:false,reason:'Wait for the active creative job to finish.'};
+      const key=[j.id,j.current_version,j.project_updated].join(':');
+      if(recoveryChecks.has(key))return recoveryChecks.get(key);
+      let result;
+      try{
+        const {id,c,draft}=prepareRejected(j.id),p=projectBy(id),opts=validation(id,{workInProgress:draft.schemaVersion===2});
+        const validated=validatePlan(draft,c.config,p.kind,false,opts);
+        guardVisual(c.draft,validatePlan(synchronizeSpeech(c.draft,validated,error),c.config,p.kind,false,opts));
+        result={eligible:true};
+      }catch(e){result={eligible:false,reason:e instanceof Error?e.message:'This stored response cannot be recovered.'};}
+      recoveryChecks.set(key,result);
+      return result;
+    };
     return {
       aiRoutes:routes(),aiLimits:all('SELECT provider FROM creative_limits').map(x=>x.provider),
       creative: Object.fromEntries(all('SELECT project_id FROM creative_plans').map(x=>[x.project_id,read(x.project_id)])),
-      jobs:all('SELECT j.*, i.job_id IS NOT NULL AS retryable, i.spec, r.job IS NOT NULL AS rejected, p.version AS current_version, p.approved AS current_approval FROM creative_jobs j LEFT JOIN creative_job_inputs i ON i.job_id=j.id LEFT JOIN creative_rejected r ON r.job=j.id LEFT JOIN creative_plans p ON p.project_id=j.project_id ORDER BY j.created DESC LIMIT 150').map(j=>({
+      jobs:all('SELECT j.*, i.job_id IS NOT NULL AS retryable, i.spec, r.job IS NOT NULL AS rejected, p.version AS current_version, p.approved AS current_approval, project.updated AS project_updated FROM creative_jobs j LEFT JOIN creative_job_inputs i ON i.job_id=j.id LEFT JOIN creative_rejected r ON r.job=j.id LEFT JOIN creative_plans p ON p.project_id=j.project_id LEFT JOIN projects project ON project.id=j.project_id ORDER BY j.created DESC LIMIT 150').map(j=>({
         id:j.id,scene_id:null,project_id:j.project_id,name:processNames.get(j.process)||'Creative Studio',
         process:j.process,state:j.state,stage:j.stage,done:null,total:null,created:j.created,updated:j.updated,detail:j.detail,
         route:parse(j.route),creativeRetry:!!j.retryable&&['failed','interrupted','cancelled','limit'].includes(j.state),
-        creativeRecover:!!j.rejected&&j.process==='plan'&&j.state==='failed'&&j.current_approval===null&&parse(j.spec)?.version===j.current_version,
+        creativeRecover:recoveryStatus(j)?.eligible??false,
+        creativeRecoveryIssue:recoveryStatus(j)?.reason,
         resultMeta:parse(j.result_meta),
       })),
       notices:all('SELECT * FROM creative_notices ORDER BY created DESC LIMIT 100'),
@@ -348,7 +365,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     if(!row||!['failed','cancelled','interrupted','limit'].includes(row.state))throw error(409,'This creative job cannot be retried.');
     return generate(row.project_id,{...parse(row.spec),force:true},row.fingerprint);
   }
-  function recoverRejected(job){
+  function prepareRejected(job){
     const row=get(`SELECT j.project_id,j.process,j.state,j.route,j.created,i.spec,i.fingerprint,r.result
       FROM creative_jobs j JOIN creative_job_inputs i ON i.job_id=j.id
       JOIN creative_rejected r ON r.job=j.id WHERE j.id=?`,job);
@@ -368,6 +385,10 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     const requireSequences=wantsSequences(c.config.details?.fields),raw=decodePlan(row.result);
     const draft=guardVisual(c.draft,validatePlan(raw,c.config,p.kind,true,
       validation(id,{ai:true,baseline:c.draft,requireV2:requireSequences||raw.schemaVersion!==undefined,requireSequences})),true);
+    return {id,c,draft};
+  }
+  function recoverRejected(job){
+    const {id,c,draft}=prepareRejected(job);
     return saveDraft(id,{version:c.version,draft},()=>{
       const detail='Recovered the saved AI response without another provider request. Review action counts and production readiness before approving.';
       run("UPDATE creative_jobs SET state='completed',stage='Saved response recovered',detail=?,updated=? WHERE id=?",detail,now(),job);

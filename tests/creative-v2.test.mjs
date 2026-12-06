@@ -79,6 +79,7 @@ test('a stored rejected creative response can be recovered without another provi
   const created=await f.project();
   assert.equal(created.status,201);
   const id=created.body.id,job=randomUUID(),route={provider:'Codex',model:'fixture',reasoning:'default'};
+  const invalidJob=randomUUID();
   const db=new DatabaseSync(join(f.workspace,'wanderer.sqlite'));
   try{
     const project=db.prepare('SELECT * FROM projects WHERE id=?').get(id);
@@ -90,7 +91,15 @@ test('a stored rejected creative response can be recovered without another provi
     db.prepare('INSERT INTO creative_jobs VALUES (?,?,?,?,?,?,?,?,?,?,?)').run(job,id,'plan',null,'failed','Draft not saved',JSON.stringify(route),null,timestamp,timestamp,'Invalid visual state time.');
     db.prepare('INSERT INTO creative_job_inputs VALUES (?,?,?)').run(job,JSON.stringify({version:stored.version,includeExisting:false}),fingerprint);
     db.prepare('INSERT INTO creative_rejected VALUES (?,?,?)').run(job,JSON.stringify(plan()),timestamp);
+    const invalid=plan();invalid.environments[0].identity.id=invalid.characters[0].identity.id;
+    db.prepare('INSERT INTO creative_jobs VALUES (?,?,?,?,?,?,?,?,?,?,?)').run(invalidJob,id,'plan',null,'failed','Draft not saved',JSON.stringify(route),null,timestamp,timestamp,'Duplicate identity IDs.');
+    db.prepare('INSERT INTO creative_job_inputs VALUES (?,?,?)').run(invalidJob,JSON.stringify({version:stored.version,includeExisting:false}),fingerprint);
+    db.prepare('INSERT INTO creative_rejected VALUES (?,?,?)').run(invalidJob,JSON.stringify(invalid),timestamp);
   }finally{db.close();}
+  const before=await f.state();
+  assert.equal(before.jobs.find(x=>x.id===job).creativeRecover,true);
+  assert.equal(before.jobs.find(x=>x.id===invalidJob).creativeRecover,false);
+  assert.match(before.jobs.find(x=>x.id===invalidJob).creativeRecoveryIssue,/Duplicate identity IDs/);
   const recovered=await f.call('/jobs/'+job+'/creative-recover',{});
   assert.equal(recovered.status,200,JSON.stringify(recovered.body));
   assert.equal(recovered.body.version,1);

@@ -118,6 +118,7 @@ function JobRow({job,scene,project,open,full,cancel,manage}:{job:Job;scene:Scene
       {full&&job.imageRetry&&<button className="subtle" onClick={()=>manage('image-retry')}>Retry unfinished images</button>}
       {full&&job.creativeRetry&&<button className="subtle" onClick={()=>manage('creative-retry')}>Retry creative request</button>}
       {full&&job.creativeRecover&&<button className="subtle" onClick={()=>manage('creative-recover')}>Use saved AI result · no new request</button>}
+      {full&&job.creativeRecoveryIssue&&<small className="muted">Saved result needs further repair: {job.creativeRecoveryIssue}</small>}
       {full&&job.nativeExport&&!!job.saved_plan&&['failed','interrupted','cancelled'].includes(job.state)&&
         <button className="subtle" onClick={()=>manage('retry')}>Retry saved export</button>}
     </div>

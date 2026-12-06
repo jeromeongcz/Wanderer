@@ -1,4 +1,9 @@
 # Development progress
+## Saved-result recovery eligibility — 2026-12-06
+
+- Inspected the newer rejected Elevator to Nowhere response. It contains two elevator-door actions marked as objects while referencing the environment, a frame action with only one visual state, five scenes totaling 126 seconds for a 90-second brief, and one shot in each of the first four scenes despite a four-shot setting. This response cannot be recovered through the narrow local repair without changing the plan substantially; no project data or AI provider was touched.
+- Job history now offers "Use saved AI result" only when the complete stored response passes current validation and can be saved. For an invalid stored response it shows the recovery error in job details. A focused API test covers both recoverable and unrecoverable responses; all 14 creative API tests, TypeScript validation, production build, and the live eligibility check passed.
+
 ## Rejected creative plan recovery — 2026-12-06
 
 - Diagnosed the saved 90-second Elevator to Nowhere response: an action from 2–5 seconds used shot-relative visual-state times 2 and 5 instead of action-relative 0 and 3. AI validation now rebases only this unambiguous interval pattern. Manually authored timing remains strict.
