@@ -1,3 +1,9 @@
+## Bounded AI schedule normalization — 2026-12-06
+
+- Corrected cycle fitting to scale visual-state timestamps and transition durations together with action intervals and progression.
+- AI full-frame schedules starting at zero can reconcile a maximum 20% duration overrun by fitting all interval actions together. Action order and relative overlaps are retained, dependent times scale together, and each action records a pacing review note. Partial-shot schedules, event collections, larger overruns, manual edits and legacy layered sequences remain strict.
+- Verification: 25 action tests and 14 Creative V2 API tests passed; TypeScript typecheck passed. Includes source preservation, downstream manual round-trip and rejection of larger/legacy overruns. No provider calls or project data changes. The reported saved Mac response was unavailable and its recovery is unverified.
+
 ## AI action detail and final-pose recovery — 2026-12-06
 
 - AI actions with known detail fields from another category retain those fields in the action description while valid category details remain structured. Manual action edits still reject misplaced fields.

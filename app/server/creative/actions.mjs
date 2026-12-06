@@ -72,8 +72,26 @@ function fitGeneratedActionTimes(actions,sequence,cycle){
     const timing=action.timing;
     const time=value=>Number.isFinite(value)?normalizeSeconds(value*scale,'generated action time'):value;
     return {...action,timing:timing.type==='interval'?{...timing,start:time(timing.start),end:time(timing.end)}:{...timing,at:time(timing.at)},
-      progression:Array.isArray(action.progression)?action.progression.map(p=>({...p,at:time(p.at)})):action.progression};
+      progression:Array.isArray(action.progression)?action.progression.map(p=>({...p,at:time(p.at)})):action.progression,
+      visualStates:Array.isArray(action.visualStates)?action.visualStates.map(p=>({...p,at:time(p.at)})):action.visualStates,
+      ...(action.transition?{transition:{...action.transition,duration:time(action.transition.duration)}}:{})};
   });
+}
+
+// A full-shot composition can have a small duration drift in AI output.
+// Fit its complete interval schedule together, preserving order, overlaps and
+// state timing. Larger mismatches, events and partial-shot clocks need review.
+function fitFullFrameSchedule(actions,sequence){
+  if(!sequence.fullFrame||sequence.loop||sequence.start!==0||!actions.length)return actions;
+  const limit=(sequence.end-sequence.start)*sequence.speed;
+  if(!Number.isFinite(limit)||limit<=0||!actions.every(a=>a.timing?.type==='interval'&&
+    Number.isFinite(a.timing.start)&&Number.isFinite(a.timing.end)&&a.timing.start>=0&&a.timing.end>a.timing.start))return actions;
+  const first=Math.min(...actions.map(a=>a.timing.start)),last=Math.max(...actions.map(a=>a.timing.end));
+  if(first!==0||last<=limit||last>limit*1.2)return actions;
+  if(!actions.every(a=>typeof a.description==='string'))return actions;
+  const fitted=fitGeneratedActionTimes(actions,sequence);
+  return fitted.map(a=>({...a,description:a.description+
+    ` [Review: fitted AI action schedule from ${last}s to ${limit}s; review pacing.]`}));
 }
 
 function validateTiming(raw,sequence,cycle){
@@ -261,7 +279,8 @@ export function validateActionCycle(raw,sequence){
 export function validateActionCollection(raw,{sequence,ai=false,existingIdsByKey={},dependencyIds={}}={}){
   if(!Array.isArray(raw)||raw.length>128)fail('A structured action collection must contain 0–128 actions.');
   const checked=raw.map(item=>asObject(item,'structured action'));
-  const first=ai?(sequence.actionCycle?fitGeneratedActionTimes(checked,sequence,sequence.actionCycle):rebaseShotActions(checked,sequence)):checked;
+  const first=ai?(sequence.actionCycle?fitGeneratedActionTimes(checked,sequence,sequence.actionCycle):
+    fitFullFrameSchedule(rebaseShotActions(checked,sequence),sequence)):checked;
   if(ai){
     const keys=first.map(x=>asId(x.key,'temporary action key'));
     if(new Set(keys).size!==keys.length)fail('Temporary action keys must be unique.');

@@ -50,6 +50,22 @@ test('AI fits shot-relative phases into the authored cycle without mutating the 
   assert.throws(()=>validateActionExtension(manual),/exceeds its authored cycle/);
 });
 
+test('small full-frame schedule drift rescales dependent states once and keeps strict saves',()=>{
+  const input={...sequence([action('one',{type:'interval',start:0,end:2},{visualStates:[{at:0,description:'Begin'},{at:1,description:'Mid'}]}),
+    action('two',{type:'interval',start:2,end:4.4},{visualStates:[{at:0,description:'Turn'},{at:2,description:'Finish'}]})],{end:4}),fullFrame:true};
+  const before=structuredClone(input),out=validateActionExtension(input,{ai:true});
+  assert.equal(out.actions[1].timing.end,4);
+  assert.equal(out.actions[1].visualStates[1].at,1.818);
+  assert.equal(out.actions[0].progression[0].at,.227);
+  assert.match(out.actions[1].description,/Review: fitted AI action schedule/);
+  assert.deepEqual(input,before);
+  assert.deepEqual(validateActionExtension({...input,...out}).actions,out.actions);
+  const manual={...input,actions:input.actions.map(({key,...a})=>({...a,id:key}))};
+  assert.throws(()=>validateActionExtension(manual),/exceeds its scheduled sequence/);
+  assert.throws(()=>validateActionExtension({...input,end:2},{ai:true}),/exceeds its scheduled sequence/);
+  assert.throws(()=>validateActionExtension({...input,fullFrame:false},{ai:true}),/exceeds its scheduled sequence/);
+});
+
 test('round-half-up timing and action ID assignment are deterministic at millisecond boundaries',()=>{
   assert.equal(roundHalfUpMilliseconds(.1254),125);assert.equal(roundHalfUpMilliseconds(.1255),126);assert.equal(roundHalfUpMilliseconds(.1256),126);
   const input=sequence([action()]);const out=validateActionCollection(input.actions,{sequence:input,ai:true});
