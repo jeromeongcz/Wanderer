@@ -20,33 +20,56 @@ export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSe
       const visualStyle=Object.entries(style).filter(([k])=>k!=='Negative prompt').sort().map(([k,v])=>k+': '+v).join('; ');
       for(const s of shot.sequences??[]){
         const subject=identities.get(s.subjectId), spec=subject?.identity??subject;
+        const fullFrameSubjects=s.fullFrame?[
+          ...(shot.characterIds??[]).map(id=>identities.get(id)),
+          ...(shot.objectIds??[]).map(id=>identities.get(id)),
+          draft.environments?.find(x=>x.name===scene.environment),
+        ].filter(Boolean):[];
+        const characterIdentityCues=s.fullFrame?(shot.characterIds??[]).flatMap(id=>{
+          const character=identities.get(id),fields=(character?.identity??character)?.fields??{},ethnicity=fields['Ethnicity and race']?.trim();
+          return ethnicity?[`Character ${character.name}: ethnicity/race ${ethnicity}; preserve throughout.`]:[];
+        }):[];
+        const fullFrameContext=s.fullFrame?compact(
+          'Complete full-frame composition for shot '+shot.title,
+          characterIdentityCues.join('. '),
+          fullFrameSubjects.map(x=>[x.name,x.description,Object.entries((x.identity??x).fields??{}).sort().map(([k,v])=>k+': '+v).join('; ')].filter(Boolean).join(': ')).join('. '),
+          s.continuity?'Shot continuity: '+s.continuity:'',
+          draft.continuity?'Project continuity: '+draft.continuity:'',
+          scene.title,scene.objective,scene.emotion,scene.description,
+          shot.description,shot.shot,shot.composition,shot.camera?'Camera direction: '+shot.camera:'',
+          Object.entries(shot.fields??{}).sort().map(([k,v])=>k+': '+v).join('; '),
+          'Include all specified characters, environment and important objects in one complete image. Preserve identity, composition, camera, perspective, lighting, atmosphere and unaffected story details across states. Change only the visual state described for this frame.'
+        ):'';
         const use={sceneId,shotId:shot.id,sequenceId:s.id};
-        const row={...use,method:s.method,assets:[],actionRequirements:[],reason:''};
+        const row={...use,method:s.method,fullFrame:s.fullFrame===true,assets:[],actionRequirements:[],reason:''};
         row.capabilityStatus=s.method==='unsupported'||s.method==='rig'?'unsupported':'available-but-unverified';
         sequences.push(row);
         if(s.method==='unsupported'||(s.method==='rig'&&!rig)||(s.method==='layered'&&!layered)){
           row.method='unsupported';row.reason='Requires an unavailable '+s.method+' capability';
         }
-        if(['frames','static'].includes(s.method)&&!(s.method==='frames'&&s.actions?.some(action=>action.productionMethod==='frames'&&action.visualStates?.length))){
+        if(s.fullFrame||(['frames','static'].includes(s.method)&&!(s.method==='frames'&&s.actions?.some(action=>action.productionMethod==='frames'&&action.visualStates?.length)))){
         const states=[...new Set(s.poses)];
         const count=plannedFrames(s,quality).count;
+        if(s.fullFrame&&s.method==='frames'&&count<2)throw new CreativeError(409,s.name+': add at least two distinct complete visual states.');
         let durations;try{durations=poseDurations(states,count,s.start,s.end);}catch(e){throw new CreativeError(409,s.name+': '+e.message);}
         for(let i=0;i<count;i++){
           const pose=s.method==='frames'?states[Math.floor(i*states.length/count)]??'':'';
-          const legacyPrompt=compact(subject?.name,subject?.description,Object.entries(spec?.fields??{}).sort().map(([k,v])=>k+': '+v).join('; '),visualStyle,s.perspective,s.description,s.action,s.positive,pose,s.alpha?'Isolated complete subject with clean silhouette, for a transparent layer':'',s.continuity?'Continuity: '+s.continuity:'');
+          const legacyPrompt=compact(fullFrameContext,subject?.name,subject?.description,Object.entries(spec?.fields??{}).sort().map(([k,v])=>k+': '+v).join('; '),visualStyle,s.perspective,s.description,s.action,s.positive,pose,s.alpha?'Isolated complete subject with clean silhouette, for a transparent layer':'',s.continuity?'Continuity: '+s.continuity:'');
           const legacyNegative=compact(style['Negative prompt'],s.negative,'illegible text, inconsistent costume, distorted anatomy');
-          const identityRefs=[...new Set(spec?.referenceIds??[])],styleRefs=[...new Set(draft.artDirection?.referenceIds??[])].filter(x=>!identityRefs.includes(x));
+          const identityRefs=[...new Set(s.fullFrame?
+            [...fullFrameSubjects.flatMap(x=>(x.identity??x).referenceIds??[]),...(spec?.referenceIds??[])]:
+            [...(spec?.referenceIds??[])])],styleRefs=[...new Set(draft.artDirection?.referenceIds??[])].filter(x=>!identityRefs.includes(x));
           const refs=[...identityRefs,...styleRefs];
           // Never let an arbitrary reuse label override changed content, framing/perspective or identity.
-          const legacyFingerprint=id([s.reuseKey||s.id,s.kind,s.subjectId,s.perspective,s.alpha,s.method,format,legacyPrompt,legacyNegative,refs,i,count]);
+          const legacyFingerprint=id([s.reuseKey||s.id,s.kind,...(s.fullFrame?['full-frame']:[]),s.subjectId,s.perspective,s.alpha,s.method,format,legacyPrompt,legacyNegative,refs,i,count]);
           const visual=migrateVisualConfig(config??{style:'Illustrated'},draft.artDirection?.fields), kind=['character','expression','face','mouth'].includes(s.kind)?'character':s.kind==='object'?'object':'background';
-          const compiled=compileImagePrompt({subject:subject?.description||subject?.name||s.name,fields:{...spec?.fields,...style},environment:subject?.description||s.description,
-            pose:timedPose(pose,i,count,s.start,s.end).pose,perspective:s.perspective,positive:compact(s.description,s.positive,spec?.fields?.['Positive prompt'],style['Positive prompt'],s.alpha?'isolated complete subject on plain background':''),
+          const compiled=compileImagePrompt({subject:fullFrameContext||subject?.description||subject?.name||s.name,fields:{...spec?.fields,...style},identityCues:characterIdentityCues,environment:subject?.description||s.description,fullFrame:s.fullFrame===true,
+            pose:timedPose(pose,i,count,s.start,s.end).pose,perspective:s.perspective,positive:compact(fullFrameContext,s.description,s.positive,spec?.fields?.['Positive prompt'],style['Positive prompt'],s.alpha?'isolated complete subject on plain background':''),
             negative:compact(spec?.fields?.['Negative prompt'],style['Negative prompt'],s.negative),theme:visual.visualTheme,style:visual.renderingStyle,kind,role:s.kind,tags:visual.renderingStyle==='Anime'});
           const prompt=config?compiled.positive:legacyPrompt,negative=config?compiled.negative:legacyNegative;
           // Preserve stored artwork fingerprints across compiler migration. Changed creative specifications still invalidate them.
-          const currentFingerprint=id([s.reuseKey||s.id,s.kind,s.subjectId,s.perspective,s.alpha,s.method,format,prompt,negative,refs,i,count]);
-          const earlierKeys=[compiled.negative,compiled.previousNegative].map(n=>id([s.reuseKey||s.id,s.kind,s.subjectId,s.perspective,s.alpha,s.method,format,compiled.previousPositive,n,refs,i,count]));
+          const currentFingerprint=id([s.reuseKey||s.id,s.kind,...(s.fullFrame?['full-frame']:[]),s.subjectId,s.perspective,s.alpha,s.method,format,prompt,negative,refs,i,count]);
+          const earlierKeys=[compiled.negative,compiled.previousNegative].map(n=>id([s.reuseKey||s.id,s.kind,...(s.fullFrame?['full-frame']:[]),s.subjectId,s.perspective,s.alpha,s.method,format,compiled.previousPositive,n,refs,i,count]));
           const baseFingerprint=preservedFingerprints.has(currentFingerprint)?currentFingerprint:
             (earlierKeys.find(key=>preservedFingerprints.has(key))??(preservedFingerprints.has(legacyFingerprint)?legacyFingerprint:config?currentFingerprint:legacyFingerprint));
           const consistency=kind==='character'?visual.generation.characterConsistency:kind==='background'?visual.generation.environmentConsistency:true;
@@ -56,11 +79,11 @@ export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSe
           const fingerprint=adopted?.version??baseFingerprint;
           const existing=assets.get(fingerprint);
           if(existing)existing.uses.push({...use,frame:i});
-          else assets.set(fingerprint,{fingerprint,baseFingerprint:adopted?.base??baseFingerprint,referenceOutdated:referenceRevision?.startsWith('stale:')??false,role:s.kind,alpha:s.alpha,prompt,negative,refs,identityRefs,styleRefs,subjectId:s.subjectId,subjectName:subject?.name??'',frame:i,change:compact(s.action,pose),sequenceId:s.id,duration:durations?.[i]??null,compiler:config?compiled.compiler:null,assetId:approved.get(fingerprint)??null,uses:[{...use,frame:i}]});
+          else assets.set(fingerprint,{fingerprint,baseFingerprint:adopted?.base??baseFingerprint,referenceOutdated:referenceRevision?.startsWith('stale:')??false,role:s.fullFrame?'full-frame':s.kind,fullFrame:s.fullFrame===true,alpha:s.alpha,prompt,negative,refs,identityRefs,styleRefs,subjectId:s.subjectId,subjectName:subject?.name??'',frame:i,change:compact(s.action,pose),sequenceId:s.id,duration:durations?.[i]??null,compiler:config?compiled.compiler:null,assetId:approved.get(fingerprint)??null,uses:[{...use,frame:i}]});
           row.assets.push(fingerprint);
         }
         }
-        for(const action of s.actions??[]){
+        for(const action of s.fullFrame?[]:(s.actions??[])){
           const declaredMethod=action.productionMethod??s.method;
           const hasMovement=action.category==='character'&&[
             action.initialState,action.finalState,action.direction,

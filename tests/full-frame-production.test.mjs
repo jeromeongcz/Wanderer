@@ -1,0 +1,102 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {hasBackgroundCoverage} from '../app/shared/production-capabilities.ts';
+import {sequenceReadiness} from '../app/shared/sequence-readiness.ts';
+import {newSequence} from '../app/shared/sequences.ts';
+import {compileShots} from '../app/server/sequence/assemble.mjs';
+import {planAssets} from '../app/server/sequence/assets.mjs';
+import {sequenceFramesAt} from '../app/shared/sequence-frame.ts';
+
+const fullFrame=(overrides={})=>({...newSequence(4),id:'full-frame',kind:'background',fullFrame:true,
+  method:'static',description:'Complete shot composition',...overrides});
+
+test('one complete still covers a shot; procedural effects do not',()=>{
+  assert.equal(hasBackgroundCoverage(4,[fullFrame()]),true);
+  assert.equal(hasBackgroundCoverage(4,[fullFrame({kind:'character'})]),false);
+  assert.equal(hasBackgroundCoverage(4,[fullFrame({start:.1})]),false);
+  assert.equal(hasBackgroundCoverage(4,[fullFrame({method:'procedural'})]),false);
+});
+
+test('complete animated states require distinct, ordered states and valid timestamps',()=>{
+  const seq=fullFrame({method:'frames',poses:['0s - Mara faces forward','2s - Mara turns toward the window'],frameHint:2});
+  assert.deepEqual(sequenceReadiness({seconds:4,sequences:[seq]},'Cinematic'),[]);
+  assert.match(sequenceReadiness({seconds:4,sequences:[{...seq,poses:['1s - Mara faces forward','2s - Mara turns']} ]},'Cinematic')[0].text,/start at the sequence start/);
+  assert.match(sequenceReadiness({seconds:4,sequences:[{...seq,poses:['0s - Mara faces forward']} ]},'Cinematic')[0].text,/at least two distinct/);
+  assert.match(sequenceReadiness({seconds:4,sequences:[{...seq,poses:['0s - A','0.001s - B','0.002s - C'],frameHint:3}]},'Cinematic',30)[0].text,/too short to appear/);
+});
+
+test('complete animated states hold the final approved image through shot end',()=>{
+  const seq=fullFrame({method:'frames',poses:['0s - Mara faces forward','2s - Mara turns toward the window'],frameHint:2});
+  const draft={scenes:[{title:'Bedroom',description:'At night',transition:'cut',production:{id:'scene',shots:[{
+    id:'shot',title:'Mara turns',seconds:4,fields:{},characterIds:[],objectIds:[],camera:'Static',dialogue:[],sequences:[seq],
+  }]}}]};
+  const requirements={sequences:[{sequenceId:seq.id,assets:['frame-a','frame-b']}],combinedRequirements:[]};
+  const geometry={x:0,y:0,width:100,height:100,w:100,h:100};
+  const frames=new Map([['frame-a',{assetId:'a.png',geometry,digest:'a'}],['frame-b',{assetId:'b.png',geometry,digest:'b'}]]);
+  const [compiled]=compileShots(draft,requirements,frames,{fps:30});
+  const layer=compiled.layers[0];
+  assert.equal(layer.hold,true);
+  assert.equal(sequenceFramesAt(layer,3.99,30)[0].frame.src,'b.png');
+});
+
+test('full-frame production requires its approved still or every animated frame',()=>{
+  const still=fullFrame();
+  const draft={scenes:[{title:'S',transition:'cut',production:{id:'scene',shots:[{id:'shot',title:'S',seconds:4,fields:{},characterIds:[],objectIds:[],camera:'Static',dialogue:[],sequences:[still]}]}}]};
+  assert.throws(()=>compileShots(draft,{sequences:[{sequenceId:still.id,assets:['missing']}],combinedRequirements:[]},new Map(),{}),/Approve missing artwork/);
+});
+
+test('unsupported creative camera direction stays in the plan but cannot compile silently',()=>{
+  const still=fullFrame(),draft={scenes:[{title:'S',transition:'cut',production:{id:'scene',shots:[{
+    id:'shot',title:'S',seconds:4,fields:{},characterIds:[],objectIds:[],camera:'Cinematic',dialogue:[],sequences:[still],
+  }]}}]};
+  const requirements={sequences:[{sequenceId:still.id,assets:['frame']}],combinedRequirements:[]};
+  const frames=new Map([['frame',{assetId:'approved.png',geometry:{x:0,y:0,width:100,height:100,w:100,h:100},digest:'approved'}]]);
+  assert.throws(()=>compileShots(draft,requirements,frames,{}),/No local camera implementation/);
+});
+
+test('full-frame requirements include shot identities and avoid duplicate action artwork',()=>{
+  const sequence=fullFrame({method:'frames',poses:['0s - faces forward','2s - turns toward window'],frameHint:2,continuity:'Mara keeps the lantern in her left hand.',
+    actions:[{id:'move',category:'character',productionMethod:'frames',visualStates:[{description:'turn'}]}]});
+  const character={id:'mara',name:'Mara',description:'short black hair and red coat',identity:{id:'mara',referenceIds:['mara-ref'],fields:{Clothing:'red coat'}}};
+  const environment={id:'bedroom',name:'Bedroom',description:'blue moonlit bedroom',identity:{id:'bedroom',referenceIds:['room-ref'],fields:{Layout:'window on right'}}};
+  const draft={characters:[character],environments:[environment],props:[],continuity:'Keep the blue moonlight and lantern identity across the bedroom shots.',artDirection:{fields:{},referenceIds:['style-ref']},scenes:[{
+    title:'Night',objective:'She hears a sound',emotion:'uneasy',description:'Mara hears a sound',environment:'Bedroom',production:{id:'scene',shots:[{
+      id:'shot',title:'At the window',description:'Mara holds a lantern',composition:'wide framing',camera:'Slow push in',fields:{Lighting:'blue moonlight'},
+      characterIds:['mara'],objectIds:[],seconds:4,sequences:[sequence],
+    }]},
+  }]};
+  const plan=planAssets(draft,{quality:'Cinematic',config:{style:'Illustrated'}});
+  assert.equal(plan.sequences[0].assets.length,2);
+  assert.equal(plan.sequences[0].actionRequirements.length,0);
+  for(const asset of plan.assets.values()){
+    assert.match(asset.prompt,/red coat/);
+    assert.match(asset.prompt,/blue moonlit bedroom/);
+    assert.deepEqual(asset.identityRefs,['mara-ref','room-ref']);
+    assert.deepEqual(asset.styleRefs,['style-ref']);
+    assert.match(asset.prompt,/Keep the blue moonlight and lantern identity/);
+    assert.match(asset.prompt,/Mara keeps the lantern in her left hand/);
+    assert.match(asset.prompt,/Preserve identity/);
+    assert.match(asset.prompt,/wide framing/);
+    assert.match(asset.prompt,/Slow push in/);
+    assert.doesNotMatch(asset.prompt,/\bno people\b|environment only|environment establishing layer/);
+    assert.match(asset.prompt,/complete full-frame/);
+  }
+});
+
+test('background layer prompts keep their no-people restriction',()=>{
+  const room=fullFrame({fullFrame:false});
+  const draft={characters:[],environments:[],props:[],artDirection:{fields:{}},scenes:[{title:'Room',description:'A stone bedroom',environment:'Bedroom',production:{id:'scene',shots:[{
+    id:'shot',title:'Empty room',seconds:4,fields:{},characterIds:[],objectIds:[],camera:'Static',dialogue:[],sequences:[room],
+  }]}}]};
+  const plan=planAssets(draft,{config:{style:'Illustrated'}});
+  assert.match([...plan.assets.values()][0].prompt,/no people/);
+});
+
+test('legacy layered shots still need continuous background coverage',()=>{
+  const legacy={kind:'background',method:'static',start:0,end:4};
+  const character={kind:'character',method:'frames',start:0,end:4};
+  assert.equal(hasBackgroundCoverage(4,[character]),false);
+  assert.equal(hasBackgroundCoverage(4,[legacy,character]),true);
+  assert.equal(hasBackgroundCoverage(4,[legacy,{...legacy,start:3.5,end:4}]),true);
+  assert.equal(hasBackgroundCoverage(4,[{...legacy,end:1},{...legacy,start:1.01}]),false);
+});

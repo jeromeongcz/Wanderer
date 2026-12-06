@@ -5,47 +5,40 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, Bell, Check, ChevronRight, CircleAlert, Clapperboard, Film, Folder, House,
   Cpu, Image, Layers, Menu, Palette, Plus, Settings as Gear, Sparkles, Upload, X, Trash2 } from 'lucide-react';
-import { accepted, request, upload } from './api.ts';
+import { request } from './api.ts';
 import { Elapsed, JobProgress, Progress, workOf, type Work } from './progress.tsx';
 import { SeriesStudio } from './series.tsx';
-import { TimelineEditor } from './timeline.tsx';
 import { ExportPanel } from './export.tsx';
-import { SoundEditor } from './sound.tsx';
-import { MotionEditor } from './motion.tsx';
-import { Artwork, ArtworkLibrary } from './artwork.tsx';
+import { ArtworkLibrary } from './artwork.tsx';
 import { AiSettings } from './ai-settings.tsx';
 import { ImageGenSettingsPanel } from './imagegen.tsx';
-import { CompositionReview } from './compose.tsx';
 import { StepBar } from './step-bar.tsx';
-import { oneOf, useRemembered } from './remember.ts';
 import { JobToasts } from './job-toast.tsx';
 import { imageEngine } from './job-engine.ts';
 import { PublishKitPanel } from './publish.tsx';
-import { CharacterAnimation, SceneApproval, vtabs } from './visuals.tsx';
-import type { VTab } from './visuals.tsx';
 import { configDefault } from '../shared/creative.ts';
 import type { CreativeConfig } from '../shared/creative.ts';
 import { CreativePlanner } from './creative.tsx';
 import { Settings, useSettings } from './settings.tsx';
 import { formats, gateMessages, kinds, steps } from '../shared/model.ts';
-import type { Asset, Job, Project, Scene, State } from '../shared/model.ts';
+import type { Job, Project, Scene, State } from '../shared/model.ts';
 
 const initial:State={projects:[],scenes:[],assets:[],jobs:[],notices:[],unread:0,aiRoutes:{default:null,overrides:{}},aiLimits:[],creative:{},library:[],artLayers:[],motion:{},sound:{},exports:[],timelines:{},publish:{},gates:{},imagegen:{settings:{url:'http://127.0.0.1:8188',quality:'draft',roleDefaults:{background:'sdxl',character:'animagine',object:'sdxl'},models:{sdxl:{steps:25,cfg:6,sampler:'dpmpp_2m',scheduler:'karras'},animagine:{steps:28,cfg:5,sampler:'euler_ancestral',scheduler:'normal'}}},results:[],requirements:[]},series:[]};
 const nav=[['Home',House],['Create Video',Sparkles],['Projects',Folder],['Assets',Image],['Series',Layers],['Settings',Gear]] as const;
 type Page=typeof nav[number][0]|'Workspace';
-type DialogType='jobs'|'notices'|'scene'|'rename'|null;
+type DialogType='jobs'|'notices'|'rename'|null;
 const unsavedId='new-video';
 const newVideo:Project={id:unsavedId,title:'',title_custom:0,kind:kinds[0],format:formats[0],premise:'',step:0,updated:0};
-const mediaPath=(asset:Asset)=>'/api/assets/'+asset.id;
 const date=(ms:number)=>new Date(ms).toLocaleString([], {dateStyle:'medium',timeStyle:'short'});
 const pageNames:readonly string[]=nav.map(n=>n[0]);
-const savedView=():{page?:string;setting?:string;scene?:{project:string;id:string}}=>{
+const savedView=():{page?:string;setting?:string}=>{
   try{const v=JSON.parse(localStorage.getItem('wanderer.view')||'null');return v&&typeof v==='object'?v:{};}catch{return {};}
 };
 const projectFromHash=()=>location.hash.startsWith('#project=')?location.hash.slice(9):'';
 const isCreateVideoRoute=()=>location.hash==='#create-video';
 const loadNewVideo=():Project=>{try{const saved=JSON.parse(localStorage.getItem('wanderer.newVideo')||'null');return saved&&typeof saved==='object'?{...newVideo,...saved}:newVideo;}catch{return newVideo;}};
-const loadNewVideoConfig=():CreativeConfig=>{try{const saved=JSON.parse(localStorage.getItem('wanderer.newVideo.config')||'null');return saved&&typeof saved==='object'?{...configDefault,...saved}:configDefault;}catch{return configDefault;}}
+const newVideoConfigDefault:CreativeConfig={...configDefault,details:{research:'automatic',fields:{'Production plan format':'Sequences','Preferred asset reuse level':'Reuse compatible approved artwork first'}}};
+const loadNewVideoConfig=():CreativeConfig=>{try{const saved=JSON.parse(localStorage.getItem('wanderer.newVideo.config')||'null');const config=saved&&typeof saved==='object'?{...newVideoConfigDefault,...saved}:newVideoConfigDefault;return {...config,details:{...config.details,fields:{...config.details?.fields,'Production plan format':'Sequences'}}};}catch{return newVideoConfigDefault;}}
 const errorMessage=(e:unknown)=>e instanceof Error?e.message:'Something went wrong.';
 
 function Dropdown({title,close,children,kind}:{title:string;close:()=>void;children:ReactNode;kind?:'jobs'|'notices'}) {
@@ -92,40 +85,27 @@ function ProjectTitle({project,busy,save,followPlan}:{project:Project;busy:boole
   </div>;
 }
 
-function Preview({asset,format,trim=0,length}:{asset:Asset|undefined;format:string;trim?:number;length?:number|null}){
-  const [status,setStatus]=useState(asset?'loading':'idle');
-  const presentation=asset?.mime.startsWith('video/')?
-    <video controls preload="metadata" playsInline src={mediaPath(asset)} onLoadedMetadata={e=>{if(trim>0&&trim<e.currentTarget.duration)e.currentTarget.currentTime=trim;setStatus('ready');}}
-      onPlay={e=>{const video=e.currentTarget;if(length!=null&&(video.currentTime>=trim+length-.04||video.currentTime<trim))video.currentTime=trim;}}
-      onTimeUpdate={e=>{const video=e.currentTarget;if(length!=null&&video.currentTime>=trim+length)video.pause();}}
-      onError={()=>setStatus('error')}/>:
-    asset?<img src={mediaPath(asset)} alt={asset.name} onLoad={()=>setStatus('ready')} onError={()=>setStatus('error')}/>:null;
-  return <div className="preview" data-format={format}>
-    {presentation??<div className="preview-empty"><div className="orb"><Film size={28}/></div><h3>Your scene goes here</h3><p>Add a scene and import a local preview to start.</p></div>}
-    {status==='loading'&&<div className="preview-status"><Progress label="Loading preview"/></div>}
-    {status==='error'&&<div className="preview-status" role="alert">This preview cannot be played or displayed in this browser.</div>}
-  </div>;
-}
-
 // What the provider itself said ran. It arrives only with a successful result, and some providers never report the reasoning level.
 function reportedModel(job:Job){
   const model=job.resultMeta?.actualModel,reasoning=job.resultMeta?.actualReasoning,provider=job.route?.provider??'The provider';
   if(job.state==='running')return 'Model used: reported when the run finishes.';
-  if(!model)return job.state==='completed'?`Model used: ${provider} did not report it.`:'Model used: not reported, because the run did not finish.';
+  if(!model)return job.resultMeta||job.state==='completed'?`Model used: ${provider} did not report it.`:'Model used: unavailable; the provider did not return a completed result.';
   return `Model used: ${model} · reasoning level: ${reasoning??`not reported by ${provider}`}.`;
 }
-function JobRow({job,scene,project,open,full,cancel,retry,manage}:{job:Job;scene:Scene|undefined;project:Project|undefined;open?:()=>void;full?:boolean;cancel:()=>void;retry:()=>void;manage:(action:string)=>void}) {
+function JobRow({job,scene,project,open,full,cancel,manage}:{job:Job;scene:Scene|undefined;project:Project|undefined;open?:()=>void;full?:boolean;cancel:()=>void;manage:(action:string)=>void}) {
+  const proposalReady=job.state==='completed'&&['Repair proposal ready','Repair results saved','No repair suggested'].includes(job.stage);
+  const jobTitle=proposalReady?'AI motion repair':job.name;
   return <li className="job-row">
     <div className="job-icon">{job.route?<Sparkles size={16}/>:<Upload size={16}/>}</div>
     <div className="job-content">
-      <strong className="truncate" title={job.name}>{job.name}</strong>
+      <strong className="truncate" title={jobTitle}>{jobTitle}</strong>
       <small className="job-meta">{project?.title??scene?.title??'Scene'} · {job.route?.provider??(imageEngine(job)?['ComfyUI',imageEngine(job)!.model].filter(Boolean).join(' · '):'Local')} · <Elapsed job={job}/></small>
       {!full&&job.route&&<small>Requested: {job.route.model} · {job.route.reasoning}</small>}
       {job.state==='running'?<JobProgress job={job}/>:<span className={'tag '+job.state}>{job.stage}</span>}
       {full&&<div className="job-extra">
         <details><summary>Details</summary>
           {job.route&&<small>Requested: {job.route.model} · {job.route.reasoning}</small>}
-          <p>{job.detail??(job.state==='completed'?(job.route?'The creative draft was saved.':job.name.startsWith('Native')?'The verified MP4 was saved.':'The local asset was saved.'):'No additional diagnostics.')}</p>{job.route&&<p>{reportedModel(job)}</p>}
+          <p>{proposalReady?(job.detail??'This job saved a proposal, not a draft change. Review it in Creative Studio before applying.'):job.detail??(job.state==='completed'?(job.route?'The creative draft was saved.':job.name.startsWith('Native')?'The verified MP4 was saved.':'The local asset was saved.'):'No additional diagnostics.')}</p>{job.route&&<p>{reportedModel(job)}</p>}
           {job.resultMeta?.usage&&<p>Tokens: input {job.resultMeta.usage.input??'unknown'} · output {job.resultMeta.usage.output??'unknown'} · reasoning {job.resultMeta.usage.reasoning??'unknown'}</p>}
           <small>{date(job.updated)}</small>
         </details>
@@ -140,8 +120,7 @@ function JobRow({job,scene,project,open,full,cancel,retry,manage}:{job:Job;scene
       {full&&job.nativeExport&&!!job.saved_plan&&['failed','interrupted','cancelled'].includes(job.state)&&
         <button className="subtle" onClick={()=>manage('retry')}>Retry saved export</button>}
     </div>
-    {(['queued','paused','running'].includes(job.state))?<button className="subtle" onClick={cancel}>Cancel</button>:
-      full&&job.importRetry&&['failed','cancelled','interrupted'].includes(job.state)?<button className="subtle" onClick={retry}>Choose original file to retry</button>:null}
+    {(['queued','paused','running'].includes(job.state))&&<button className="subtle" onClick={cancel}>Cancel</button>}
   </li>;
 }
 
@@ -153,24 +132,19 @@ export function Studio() {
   const [fetching,setFetching]=useState(true);
   const [page,setPage]=useState<Page>(()=>{const v=savedView().page;const id=projectFromHash();return id&&id!==unsavedId?'Workspace':id===unsavedId||isCreateVideoRoute()?'Workspace':v&&pageNames.includes(v)?v as Page:'Home';});
   const [selected,setSelected]=useState(()=>{const id=projectFromHash();return id===unsavedId||isCreateVideoRoute()?unsavedId:id;});
-  const [selectedScene,setSelectedScene]=useState(()=>{const s=savedView().scene;return s&&s.project===projectFromHash()?s.id:'';});
   const [notes,setNotes]=useState<{project:string;value:string}|null>(null);
   const [creativeRetry,setCreativeRetry]=useState<Job|null>(null);
   const [dialog,setDialog]=useState<DialogType>(null);
   const [deleteTarget,setDeleteTarget]=useState<{type:'project'|'asset';id:string;name:string}|null>(null);
   const [focusedJob,setFocusedJob]=useState('');
   const [jobFilter,setJobFilter]=useState('all');
-  const [vtab,setVtab]=useRemembered<VTab>('visualsTab','visuals',oneOf(...vtabs.map(t=>t[0])));
   const [setting,setSetting]=useState<'appearance'|'ai'|'images'>(()=>{const v=savedView().setting;return v==='ai'||v==='images'?v:'appearance';});
   const [statsSlot,setStatsSlot]=useState<HTMLDivElement|null>(null);
   const [sequenceWork,setSequenceWork]=useState<Work>(null);
   const [pending,setPending]=useState('');
   const [error,setError]=useState('');
   const [feedback,setFeedback]=useState('');
-  const [transfer,setTransfer]=useState<{scene:string; done:number;total:number}|null>(null);
   const pendingRef=useRef(false);
-  const file=useRef<HTMLInputElement>(null);
-  const target=useRef<{scene:string;retry?:string}|null>(null);
   const refresh=useRef(()=>{});
   const {look,setLook}=useSettings();
   const ai=state.aiRoutes.default;
@@ -197,7 +171,7 @@ export function Studio() {
     return()=>{alive=false;events.close();refresh.current=()=>{};};
   },[]);
   useEffect(()=>{
-    const changed=()=>{const id=projectFromHash();const creating=id===unsavedId||isCreateVideoRoute();setSelected(creating?unsavedId:id);setSelectedScene('');setPage(id&&id!==unsavedId&&!creating?'Workspace':creating?'Workspace':'Home');};
+    const changed=()=>{const id=projectFromHash();const creating=id===unsavedId||isCreateVideoRoute();setSelected(creating?unsavedId:id);setPage(id&&id!==unsavedId&&!creating?'Workspace':creating?'Workspace':'Home');};
     addEventListener('hashchange',changed);
     return()=>removeEventListener('hashchange',changed);
   },[]);
@@ -207,8 +181,8 @@ export function Studio() {
   },[selected,newProject,draftConfig[0]]);
 
   useEffect(()=>{
-    try{localStorage.setItem('wanderer.view',JSON.stringify({page:page==='Workspace'?(selected===unsavedId?'Create Video':savedView().page):page,setting,scene:selected&&selectedScene?{project:selected,id:selectedScene}:undefined}));}catch{ /* storage unavailable */ }
-  },[page,setting,selected,selectedScene]);
+    try{localStorage.setItem('wanderer.view',JSON.stringify({page:page==='Workspace'?(selected===unsavedId?'Create Video':savedView().page):page,setting}));}catch{ /* storage unavailable */ }
+  },[page,setting,selected]);
 
   const isNew=selected===unsavedId;
   const savedProject=isNew?newProject:state.projects.find(p=>p.id===selected);
@@ -218,9 +192,6 @@ export function Studio() {
   const draft=isNew?newProject.premise:notes?.project===project?.id?notes?.value??'':project?.premise??'';
   const dirty=!!project&&!isNew&&draft!==project.premise;
   const scenes=state.scenes.filter(s=>s.project_id===project?.id);
-  const scene=scenes.find(s=>s.id===selectedScene)??scenes[0];
-  const asset=state.assets.find(a=>a.id===scene?.asset_id);
-  const byScene=(s:Scene)=>state.assets.find(a=>a.id===s.asset_id);
   const running=state.jobs.filter(j=>j.state==='running');
   const work=workOf(pending,running);
   const projectJobs=state.jobs.filter(j=>j.project_id===project?.id||scenes.some(s=>s.id===j.scene_id));
@@ -234,18 +205,16 @@ export function Studio() {
   const activeLabel=localJob?`${localName} · ${localDetail} · ${running.length} active`:activeRoute&&activeAI?
     `${activeRoute.model} · ${activeRoute.reasoning} · ${activeAI.name} · ${activeAI.stage}`:
     `Idle · ${ai?.model??'Model not set'} · ${ai?.reasoning??'Reasoning not set'}`;
-  const busyScene=running.find(j=>j.scene_id===scene?.id);
   const currentJobs=jobFilter==='all'?state.jobs:state.jobs.filter(j=>j.state===jobFilter);
   const pendingNative=state.exports.filter(e=>e.state==='queued'||e.state==='paused').length;
   const shownJobs=focusedJob?[...currentJobs].sort((a,b)=>Number(b.id===focusedJob)-Number(a.id===focusedJob)):currentJobs;
-  const ready=scenes.filter(s=>!!s.asset_id).length;
   // Actual completion comes from the server's gate rules: approved plan; every scene has media and approved motion; approved composition; a finished full render.
   const stepDone=project?[gate.plan,gate.visuals,gate.compose,
     state.exports.some(e=>e.project_id===project.id&&e.state==='completed'&&!e.options.sceneId&&!e.sequenceStale)]:[false,false,false,false];
   // A step opens only when every earlier step is approved; going back is always allowed.
   const canOpen=(i:number)=>!!project&&i<=gate.max;
   const sequenceWorkspace=wantsSequences(state.creative[project?.id??'']?.config.details?.fields);
-  const readyScenes=scenes.filter(s=>{const m=state.motion[s.id];return !!byScene(s)&&!!m&&m.approved!=null&&!m.stale;}).length;
+  const legacyArchived=!!project&&!isNew&&!sequenceWorkspace;
   const composeApprove=(on:boolean)=>{if(project)void action(on?'Approving composition':'Withdrawing approval',()=>request('/projects/'+project.id+'/compose/'+(on?'approve':'revoke'),{version:state.timelines[project.id]?.version??0}));};
   const online=connected&&!fetching;
   const closeDrop=useCallback(()=>setDialog(d=>d==='jobs'||d==='notices'?null:d),[]);
@@ -253,13 +222,9 @@ export function Studio() {
     history.replaceState(null,'',location.pathname+location.search);
     setPage(p);setDialog(null);setError('');setFeedback('');
   };
-  function open(p:Project,s?:Scene) {
+  function open(p:Project) {
     history.replaceState(null,'','#project='+p.id);
-    setSelected(p.id);setSelectedScene(s?.id??'');setPage('Workspace');setDialog(null);setError('');setFeedback('');
-  }
-  function openScene(s:Scene|undefined) {
-    const p=state.projects.find(p=>p.id===s?.project_id);
-    if(p)open(p,s);
+    setSelected(p.id);setPage('Workspace');setDialog(null);setError('');setFeedback('');
   }
   async function action<T>(label:string,fn:()=>Promise<T>,after?:(value:T)=>void,success?:string) {
     if(pendingRef.current)return;
@@ -271,7 +236,7 @@ export function Studio() {
   const create=(kind?:Project['kind'])=>{
     if(pendingRef.current)return;
     if(kind)setNewProject(p=>({...p,kind}));
-    history.replaceState(null,'',location.pathname+location.search+'#create-video');setPage('Workspace');setSelected(unsavedId);setSelectedScene('');setDialog(null);setError('');setFeedback('');
+    history.replaceState(null,'',location.pathname+location.search+'#create-video');setPage('Workspace');setSelected(unsavedId);setDialog(null);setError('');setFeedback('');
   };
   const saveNewPlan=()=>{
     if(!online||pendingRef.current)return;
@@ -280,8 +245,8 @@ export function Studio() {
         title:newProject.title,format:newProject.format,kind:newProject.kind,premise:draft,config:draftConfig[0]
       });
       history.replaceState(null,'','#project='+id);
-      setSelected(id);setSelectedScene('');setPage('Workspace');setDialog(null);
-      setNewProject(newVideo);draftConfig[1](configDefault);
+      setSelected(id);setPage('Workspace');setDialog(null);
+      setNewProject(newVideo);draftConfig[1](newVideoConfigDefault);
       localStorage.removeItem('wanderer.newVideo');localStorage.removeItem('wanderer.newVideo.config');
     },undefined,'Project saved.');
   };
@@ -295,8 +260,8 @@ export function Studio() {
         await request('/projects/'+id+'/creative/generate',{version});
       } finally {
         history.replaceState(null,'','#project='+id);
-        setSelected(id);setSelectedScene('');setPage('Workspace');setDialog(null);
-        setNewProject(newVideo);draftConfig[1](configDefault);localStorage.removeItem('wanderer.newVideo');localStorage.removeItem('wanderer.newVideo.config');
+        setSelected(id);setPage('Workspace');setDialog(null);
+        setNewProject(newVideo);draftConfig[1](newVideoConfigDefault);localStorage.removeItem('wanderer.newVideo');localStorage.removeItem('wanderer.newVideo.config');
       }
     },undefined,'Creative job started. See progress and Jobs.');
   };
@@ -304,57 +269,15 @@ export function Studio() {
     if(project&&!isNew)void action(label,()=>request('/projects/'+project.id,data),()=>onSaved?.(),label==='Saving project'?'Project saved.':undefined);
   };
   const jump=(n:number)=>{if(project&&!canOpen(n)){setError(gateMessages[Math.min(n,3)-1]??'');return;}if(savedProject?.step!==n)update({step:n,...(dirty?{premise:draft}:{})},'Opening '+steps[n]);};
-  function choose(s:Scene|undefined,retry?:string) {
-    if(!s||!online||transfer||running.some(j=>j.scene_id===s.id)) return;
-    target.current={scene:s.id,retry};
-    if(file.current){file.current.value='';file.current.click();}
-  }
-  async function fileChanged(selectedFile:File|undefined) {
-    const x=target.current;target.current=null;
-    if(!x||!selectedFile)return;
-    setError('');setFeedback('');setTransfer({scene:x.scene,done:0,total:selectedFile.size});
-    try {await upload(x.scene,selectedFile,x.retry,(done,total)=>setTransfer({scene:x.scene,done,total}));setFeedback('Preview imported.');}
-    catch(e){setError(errorMessage(e));}
-    finally{setTransfer(null);refresh.current();}
-  }
   function jobRows(jobs:Job[], full=false) {
     return <ul className="jobs">{jobs.map(j=>{
       const s=state.scenes.find(s=>s.id===j.scene_id), p=state.projects.find(p=>p.id===j.project_id);
-      return <JobRow key={j.id} job={j} scene={s} project={p} full={full} open={p?()=>open(p):s?()=>openScene(s):undefined}
+      return <JobRow key={j.id} job={j} scene={s} project={p} full={full} open={p?()=>open(p):undefined}
         cancel={()=>void action('Cancelling job',()=>request('/jobs/'+j.id+'/cancel',{}))}
-        retry={()=>choose(s,j.id)}
         manage={op=>{if(op==='creative-retry'){setDialog(null);setCreativeRetry(j);}else if(op==='image-retry'){void action('Retrying unfinished images',()=>request('/jobs/'+j.id+'/image-retry',{}));}else if(op==='sequence-retry'){void action('Retrying saved sequence operation',()=>request('/jobs/'+j.id+'/sequence-retry',{}));}else void action('Updating export queue',()=>request('/jobs/'+j.id+'/native',{action:op}));}}/>;
     })}</ul>;
   }
 
-  const previewViewer=project?<>
-            <section className="viewer" aria-label="Scene preview">
-              <Preview key={(asset?.id??'blank')+':'+(project.step===2?scene?.trim_in:'')} asset={asset} format={project.format}
-                trim={project.step===2?scene?.trim_in:0} length={project.step===2?scene?.duration:null}/>
-              <footer><Film size={16}/><strong>{scene?.title??'Scene preview'}</strong><span>{asset?.mime.startsWith('video/')?'Video preview':asset?'Still preview':'No preview yet'}</span></footer>
-            </section>
-  </>:null;
-  const sceneStrip=project?<>
-          <div className="line scene-heading"><h2>Scenes <small>({scenes.length})</small></h2><span className="muted">Select a scene to preview it</span></div>
-          <div className="scenes" aria-label="Scene strip">{scenes.map((s,i)=>{
-            const a=byScene(s), job=running.find(j=>j.scene_id===s.id);
-            return <button className="scene-card" key={s.id} aria-pressed={s.id===scene?.id} onClick={()=>setSelectedScene(s.id)}>
-              <div className="scene-thumb">{a&&a.mime.startsWith('image/')?<img src={mediaPath(a)} alt=""/>:<Film size={24}/>}<span>{String(i+1).padStart(2,'0')}</span></div>
-              <strong className="truncate">{s.title}</strong><small>{job?'Importing':a?'Preview saved':'No preview'}</small>
-              {job&&<Progress label={`Import progress for ${s.title}`} done={job.stage==='Receiving file'?job.done:null} total={job.total} hiddenText/>}
-            </button>;
-          })}
-          <button className="add-scene" onClick={()=>setDialog('scene')} disabled={!online||!!pending}><Plus size={23}/> Add Scene</button></div>
-          {transfer?.scene===scene?.id&&transfer&&<div className="import-progress"><Progress label={transfer.done===transfer.total?'Saving imported asset':'Uploading selected preview'} done={transfer.done===transfer.total?null:transfer.done} total={transfer.total}/></div>}
-  </>:null;
-  const progressPanel=project?<>
-              <section className="panel production-progress">
-                <h2>Production Progress</h2>
-                <p className="muted">Local preview readiness</p>
-                {scenes.length?<Progress label={`${ready} of ${scenes.length} scenes have a preview`} done={ready} total={scenes.length}/>:<p>Create a scene to get started.</p>}
-                {busyScene&&<div className="selected-progress"><small>{scene?.title} · Selected scene</small><JobProgress job={busyScene}/></div>}
-              </section>
-  </>:null;
   const queuePanel=project?<>
               <section className="panel queue">
                 <div className="line"><h2>Job Queue <small>({projectJobs.filter(j=>j.state==='running').length} active)</small></h2><button className="text-button" onClick={()=>{setFocusedJob('');setDialog('jobs');}}>View all <ChevronRight size={15}/></button></div>
@@ -405,10 +328,9 @@ export function Studio() {
       {error&&<div className="message error" role="alert"><CircleAlert size={18}/>{error}<button className="icon" aria-label="Dismiss error" onClick={()=>setError('')}><X size={16}/></button></div>}
       {pending==='Starting creative job'&&<Progress label={pending}/>}
       {feedback&&<p className="status-message" role="status"><Check size={15}/>{feedback}</p>}
-      <input type="file" hidden ref={file} accept={accepted} aria-label="Choose preview file" onChange={e=>void fileChanged(e.target.files?.[0])}/>
       {page==='Home'&&<section>
         <div className="hero"><div className="eyebrow"><Sparkles size={16}/> YOUR LOCAL VIDEO STUDIO</div>
-          <h1>From first idea<br/> to final frame.</h1><p>Plan your story, add scene previews and keep your production together in one workspace.</p>
+          <h1>From first idea<br/> to final frame.</h1><p>Plan your story, create complete cinematic artwork, and bring each shot to life in one workspace.</p>
           <div className="inline"><button className="primary" disabled={!!pending} onClick={()=>create()}><Plus size={19}/> Create Video</button>
           {state.projects[0]&&<button onClick={()=>open(state.projects[0]!)}>Continue latest project <ArrowRight size={17}/></button>}</div></div>
         <h2 className="section-title">Recent projects</h2>
@@ -427,9 +349,7 @@ export function Studio() {
             <button className="project-tile-delete" aria-label={'Delete '+p.title} title="Delete project" onClick={()=>setDeleteTarget({type:'project',id:p.id,name:p.title})}><Trash2 size={16}/></button>
           </article>;
         })}</div>:<div className="projects-empty"><span><Clapperboard size={24}/></span><h2>No projects yet</h2><p>Create a video project to start planning your story.</p><button className="primary" disabled={!!pending} onClick={()=>create()}><Plus size={17}/> Create Video</button></div>}</section>}
-      {page==='Assets'&&<section><h1>Assets</h1><ArtworkLibrary entries={state.library} refresh={()=>refresh.current()} onDelete={entry=>setDeleteTarget({type:'asset',id:entry.asset_id,name:entry.title})}/><p className="muted">Local preview files you’ve imported into scenes.</p>
-        <div className="cards">{state.assets.map(a=><article className="panel project-card asset-card" key={a.id}><button className="asset-open" disabled={!a.scene_id} onClick={()=>openScene(state.scenes.find(s=>s.id===a.scene_id))}><Image size={21}/><strong>{a.name}</strong><small>{Math.ceil(a.bytes/1024)} KB{!a.scene_id?' · Kept from deleted project':''}</small></button><button className="icon asset-delete" aria-label={'Delete '+a.name} onClick={()=>setDeleteTarget({type:'asset',id:a.id,name:a.name})}><Trash2 size={16}/></button></article>)}</div>
-        {!state.assets.length&&<p className="muted">Import a preview under Visuals &amp; Animation to add your first asset.</p>}</section>}
+      {page==='Assets'&&<section><h1>Assets</h1><ArtworkLibrary entries={state.library} refresh={()=>refresh.current()} onDelete={entry=>setDeleteTarget({type:'asset',id:entry.asset_id,name:entry.title})}/></section>}
       {page==='Series'&&<SeriesStudio shows={state.series} projects={state.projects} library={state.library}
         refresh={()=>refresh.current()} openProject={open} createProject={()=>create('Original series')} canCreateProject={!pending}/>}
       {page==='Settings'&&<section><h1>Settings</h1><div className="segments settings-tabs"><button aria-pressed={setting==='appearance'} onClick={()=>setSetting('appearance')}>Appearance</button><button aria-pressed={setting==='ai'} onClick={()=>setSetting('ai')}>AI providers</button><button aria-pressed={setting==='images'} onClick={()=>setSetting('images')}>Image Generation</button></div>
@@ -444,11 +364,17 @@ export function Studio() {
         </div>
         <nav className="stepper" aria-label="Production steps">{steps.map((name,i)=><button key={name} aria-current={i===project.step?'step':undefined} data-done={stepDone[i]||undefined}
           disabled={!!pending||!online||!canOpen(i)} title={canOpen(i)?undefined:gateMessages[i-1]} onClick={()=>jump(i)}><b>{stepDone[i]?<Check size={14}/>:i+1}</b><span>{name}</span>{stepDone[i]&&<span className="visually-hidden"> completed</span>}</button>)}</nav>
+        {legacyArchived&&<section className="panel form" role="status" aria-label="Archived legacy project">
+          <h2>Archived production format</h2>
+          <p>This project uses Wanderer’s retired scene and layer workflow. It is not editable in the full-frame studio.</p>
+          <p>The source application is preserved on the <code>backup/legacy-production</code> branch. Existing exported videos remain available from Projects.</p>
+          <button type="button" onClick={()=>goto('Projects')}>Back to Projects</button>
+        </section>}
         {(gate.issue||stageOutdated)&&<p role="status" className="muted">{gate.issue??gateMessages[gate.max]} Saved assets and earlier renders are kept.</p>}
-        {project.step===0&&<div className="creative-studio">
+        {project.step===0&&!legacyArchived&&<div className="creative-studio">
           <div className="studio-col">
           <CreativePlanner key={project.id} project={project} document={state.creative[project.id]} routes={state.aiRoutes}
-            limits={state.aiLimits} active={activeAI?.project_id===project.id?activeAI:undefined}
+            limits={state.aiLimits} active={activeAI?.project_id===project.id?activeAI:undefined} jobs={state.jobs}
             newVideo={isNew?{config:draftConfig,generate:generateNewProject,save:saveNewPlan}:undefined}
             online={online&&(!isNew||!pending)} dirtyNotes={dirty} refresh={()=>refresh.current()} openAI={()=>{goto('Settings');setSetting('ai');}}
             work={work} library={state.library} requirements={state.imagegen.requirements.filter(x=>x.project_id===project.id)} images={state.imagegen.results} onApproved={()=>{refresh.current();}} setKind={kind=>isNew?setNewProject(p=>({...p,kind})):update({kind},'Saving content type')} setFormat={format=>isNew?setNewProject(p=>({...p,format})):update({format},'Saving aspect ratio')} onContinue={()=>{if(!pending)jump(1);}}
@@ -464,55 +390,19 @@ export function Studio() {
             </div>}/>
           </div>
         </div>}
-        {project.step>=1&&<>
-          {project.step===1&&sequenceWorkspace&&<div className="production seq-layout">
-            <SequenceProduction key={project.id} project={project} scenes={scenes} assets={state.assets} jobs={state.jobs} refresh={()=>refresh.current()} online={online} openImageSettings={()=>{goto('Settings');setSetting('images');}} statsSlot={statsSlot} onWorkChange={setSequenceWork} peek={<div className="seq-peek">{previewViewer}{sceneStrip}</div>}/>
-            <div className="production-side"><div ref={setStatsSlot}/>
-              {progressPanel}
-              {queuePanel}
-            </div>
+        {project.step>=1&&!legacyArchived&&<>
+          {project.step===1&&<div className="production seq-layout">
+            <SequenceProduction key={project.id} project={project} scenes={scenes} assets={state.assets} jobs={state.jobs} refresh={()=>refresh.current()} online={online} openImageSettings={()=>{goto('Settings');setSetting('images');}} statsSlot={statsSlot} onWorkChange={setSequenceWork}/>
+            <div className="production-side"><div ref={setStatsSlot}/>{queuePanel}</div>
           </div>}
-          {project.step<3&&!(project.step===1&&sequenceWorkspace)&&<>
-          <div className="production">
-            {previewViewer}
-            <div className="production-side">
-              {progressPanel}
-              {queuePanel}
-            </div>
-          </div>
-          {sceneStrip}
-          </>}
-          {project.step===1&&!sequenceWorkspace&&<div className="visual-tabs">
-            <div className="plan-tabs visual-tabbar" role="tablist" aria-label="Visuals and animation workspaces">{vtabs.map(([id,label,Icon,caption])=>
-              <button key={id} role="tab" aria-selected={vtab===id} aria-pressed={vtab===id} onClick={()=>setVtab(id)}><span className="plan-tab-icon"><Icon size={16}/></span><span className="plan-tab-text"><small>{caption}</small>{label}</span></button>)}</div>
-            {!scene&&vtab!=='approve'&&<p className="muted">Select or add a scene above to work on it.</p>}
-            {scene&&<>
-              <div hidden={vtab!=='visuals'}><Artwork key={scene.id+':'+(asset?.id??'empty')} scene={scene} asset={asset}
-                library={state.library} layers={state.artLayers} job={busyScene} refresh={()=>refresh.current()}
-                format={project.format} imagegen={state.imagegen} jobs={state.jobs} scenes={scenes}/></div>
-              <div hidden={vtab!=='motion'}><MotionEditor key={scene.id} project={project} scene={scene} asset={asset} library={state.library} links={state.artLayers}
-                saved={state.motion[scene.id]} sound={state.sound[scene.id]} refresh={()=>refresh.current()}/></div>
-              <div hidden={vtab!=='character'}><CharacterAnimation openTab={setVtab}/></div>
-              <div hidden={vtab!=='effects'&&vtab!=='audio'}><SoundEditor key={scene.id} scene={scene} saved={state.sound[scene.id]} seconds={state.motion[scene.id]?.spec.seconds??4}
-                job={busyScene} refresh={()=>refresh.current()} part={vtab==='audio'?'audio':'effects'}/></div>
-            </>}
-            <div hidden={vtab!=='approve'}><SceneApproval scenes={scenes} asset={byScene} motion={state.motion} sound={state.sound} current={scene?.id}
-              select={setSelectedScene} openTab={setVtab}/></div>
-          </div>}
-          {project.step===2&&sequenceWorkspace&&<SequenceProduction key={project.id+':compose'} reviewOnly onWorkChange={setSequenceWork} project={project} scenes={scenes} assets={state.assets} jobs={state.jobs} refresh={()=>refresh.current()} online={online}/>}
-          {project.step===2&&!sequenceWorkspace&&<CompositionReview scenes={scenes} timeline={state.timelines[project.id]} motion={state.motion} sound={state.sound}
-            assets={state.assets} planSeconds={state.creative[project.id]?.config.duration} exports={state.exports.filter(e=>e.project_id===project.id)}
-            current={scene?.id} select={setSelectedScene} gate={gate}/>}
-          {project.step===2&&!sequenceWorkspace&&<TimelineEditor key={project.id} project={project} scenes={scenes} scene={scene} assets={state.assets}
-            data={state.timelines[project.id]} select={setSelectedScene} refresh={()=>refresh.current()} editVisual={()=>jump(1)} openCreative={()=>jump(0)}/>}
+          {project.step===2&&<SequenceProduction key={project.id+':compose'} reviewOnly onWorkChange={setSequenceWork} project={project} scenes={scenes} assets={state.assets} jobs={state.jobs} refresh={()=>refresh.current()} online={online}/>}
           {project.step>=2&&<ExportPanel key={project.id+':'+project.step} project={project} scenes={scenes} exports={state.exports}
-            globalBusy={!online} refresh={()=>refresh.current()} timelineVersion={state.timelines[project.id]?.version} previewOnly={project.step===2} sequenceProduction={sequenceWorkspace} onWorkChange={setSequenceWork}/>}
+            globalBusy={!online} refresh={()=>refresh.current()} timelineVersion={state.timelines[project.id]?.version} previewOnly={project.step===2} sequenceProduction onWorkChange={setSequenceWork}/>}
           {project.step===3&&<PublishKitPanel key={project.id} project={project} scenes={scenes} assets={state.assets} saved={state.publish[project.id]}
             plan={state.creative[project.id]} exports={state.exports} refresh={()=>refresh.current()}/>}
           {project.step===1&&<StepBar icon={Film} step={2} title="Visuals & Animation" work={sequenceWork??work}
-            status={sequenceWorkspace?(gate.visuals?'Sequence shots approved':'Review sequence artwork and shots'):scenes.length?`${readyScenes} of ${scenes.length} scene${scenes.length===1?'':'s'} ready`:'No scenes yet'}
+            status={gate.visuals?'Sequence shots approved':'Review sequence artwork and shots'}
             back={{label:'Creative Studio',onClick:()=>jump(0)}}
-            actions={!sequenceWorkspace&&<button type="button" className="plan-bar-save" disabled={!scene||!!busyScene||!!transfer||!online} title={scene?'Import a picture or clip for the selected scene':'Select a scene first'} onClick={()=>choose(scene)}><Upload size={15}/> Import Preview</button>}
             next={{label:'Continue to Compose and Refine',onClick:()=>jump(2),disabled:!!pending||!online||!canOpen(2),title:canOpen(2)?undefined:gateMessages[1]}}/>}
           {project.step===2&&<StepBar icon={Layers} step={3} title="Compose & Refine" work={sequenceWork??work}
             status={gate.compose?'Composition approved':`${scenes.length} scene${scenes.length===1?'':'s'} · not approved yet`}
@@ -554,12 +444,11 @@ export function Studio() {
           {error&&<p className="error" role="alert">{error}</p>}
         </div>
       </Dialog>}
-      {(dialog==='scene'||dialog==='rename')&&project&&<Dialog title={dialog==='scene'?'Add Scene':'Rename project'} close={()=>setDialog(null)}>
+      {dialog==='rename'&&project&&<Dialog title="Rename project" close={()=>setDialog(null)}>
         <form className="form dialog-form" onSubmit={e=>{
           e.preventDefault();const title=new FormData(e.currentTarget).get('title');
-          if(dialog==='rename'){update({title},'Saving project',()=>setDialog(null));return;}
-          void action('Saving scene',()=>request<{id:string}>('/projects/'+project.id+'/scenes',{title}),({id})=>{setSelectedScene(id);setDialog(null);},'Scene added.');
-        }}><label>{dialog==='scene'?'Scene title':'Project title'}<input name="title" maxLength={100} required autoFocus defaultValue={dialog==='scene'?'Scene '+(scenes.length+1):project.title}/></label>
+          update({title},'Saving project',()=>setDialog(null));
+        }}><label>Project title<input name="title" maxLength={100} required autoFocus defaultValue={project.title}/></label>
         <button className="primary" disabled={!!pending} type="submit">Save</button>{pending&&<Progress label={pending}/>}
         {error&&<p className="error" role="alert">{error}</p>}</form>
       </Dialog>}

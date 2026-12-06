@@ -219,23 +219,22 @@ test('script narration edits invalidate only the linked audio and keep recording
  assert.equal((await f.post(base+'/sequences/audio-restore',{sequenceId:voice,versionId:version.id})).status,409);
 });
 
-test('Creative Plan blocks unsupported production without saving an approval',async t=>{
+test('creative approval is separate from unsupported animation and missing artwork readiness',async t=>{
   const f=await app(t);
   const one=await project(f,draft=>{
     const q=draft.scenes[0].production.shots[0];
     q.sequences.find(s=>s.kind==='character').method='rig';
   });
   const response=await one.approve();
-  assert.equal(response.status,400);
-  assert.match(JSON.stringify(response.body),/rig motion/);
-  assert.equal((await f.get(one.base+'/sequences')).status,409);
+  assert.equal(response.status,200,JSON.stringify(response.body));
+  assert.equal((await f.post(one.base+'/sequences/preview',{all:true})).status,409);
   const two=await project(f,draft=>{
     const q=draft.scenes[0].production.shots[0];
     q.sequences.find(s=>s.kind==='background').end=q.seconds-1;
   });
   const coverage=await two.approve();
-  assert.equal(coverage.status,400);
-  assert.match(JSON.stringify(coverage.body),/background sequence covering the entire shot/);
+  assert.equal(coverage.status,200,JSON.stringify(coverage.body));
+  assert.equal((await f.post(two.base+'/sequences/preview',{all:true})).status,409);
 });
 
 test('Generation Quality override drives the actual frame count and checkpoint settings',async t=>{
@@ -320,4 +319,19 @@ test('subject-aware refinement preserves the source and approved cutout',async t
   assert.ok(tightDraft?.prepared);
   assert.equal(tightDraft.meta.cutoutSource,original);
 
+});
+
+test('offline ComfyUI reports unverified capabilities and does not enqueue sequence image work',async t=>{
+  const mock=await mockComfy();
+  const f=await app(t,{mock});const {base,approve}=await project(f);
+  assert.equal((await approve()).status,200,'planning approval does not depend on generated artwork');
+  await mock.close();
+  const status=(await f.get('/imagegen/status')).body;
+  assert.equal(status.connection.ok,false);
+  assert.ok(status.localProduction.length>0&&status.localProduction.every(x=>x.state==='unverified'));
+  const before=(await f.state()).jobs.length;
+  const rejected=await f.post(base+'/sequences',{confirm:true});
+  assert.ok(rejected.status>=400,JSON.stringify(rejected.body));
+  assert.equal((await f.state()).jobs.length,before);
+  assert.equal(mock.state.submissions,0);
 });

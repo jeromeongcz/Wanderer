@@ -1,4 +1,4 @@
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, backup } from 'node:sqlite';
 
 export function createStore(file) {
   const db = new DatabaseSync(file);
@@ -68,5 +68,5 @@ export function createStore(file) {
     try { const result = fn(); db.exec('COMMIT'); return result; }
     catch (err) { db.exec('ROLLBACK'); throw err; }
   };
-  return { get, all, run, tx, exec:sql=>db.exec(sql), close: () => db.close() };
+  return { get, all, run, tx, backup:destination=>backup(db,destination), exec:sql=>db.exec(sql), close: () => db.close() };
 }

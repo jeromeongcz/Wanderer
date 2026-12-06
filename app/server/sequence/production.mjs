@@ -1,3 +1,4 @@
+import {mapSequenceLayerFrames} from '../../shared/sequence-frame.ts';
 import {applyComposition,normalizeComposition} from './composition.mjs';
 import {migrateVisualConfig,effectiveGenerationQuality} from '../../shared/image-generation-v2.ts';
 import {localLanguageRoute} from '../audio/multilingual.mjs';
@@ -854,7 +855,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     };
     const scenes=(sceneId?compile(id,{sceneId},loaded,fps):composed(id,loaded,fps)).map(q=>({
       id:q.id,seconds:q.seconds,layers:[],asset:null,fixedLength:true,motion:{seconds:q.seconds},sound:null,
-      sequence:{...q,layers:q.layers.map(l=>({...l,frames:l.frames.map(f=>({...f,asset:asset(f.src)}))})),
+      sequence:{...q,layers:q.layers.map(l=>mapSequenceLayerFrames(l,f=>({...f,asset:asset(f.src)}))),
         audio:q.audio.map(t=>({...t,asset:asset(t.src)}))}
     }));
     return {format:loaded.project.format,options:opts,scenes,sequenceVersion:exportVersion(id,opts.sceneId,status,fps)};

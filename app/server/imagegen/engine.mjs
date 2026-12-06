@@ -92,13 +92,13 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
   async function status(){
     const s=settings();
     // Keep legacy built-in keys present even when ComfyUI is down or a model is absent.
-    let connection,installed={sdxl:null,animagine:null},system=[],registry=[],diskFreeBytes=null;
+    let connection,installed={sdxl:null,animagine:null},system=[],registry=[],diskFreeBytes=null,extras=null;
     try{
       const c=client();
       const h=await c.health(),found=await c.checkpoints();
       connection={ok:true,version:h.version,ramFree:h.ramFree,ramTotal:h.ramTotal,device:h.device};
       registry=decorateRegistry(found.registry);Object.assign(installed,Object.fromEntries(registry.filter(r=>r.compatible).map(r=>[r.id,r.filename])));
-      const x=await c.extras().catch(()=>null),lists=await c.folderLists();
+      const x=extras=await c.extras().catch(()=>null),lists=await c.folderLists();
       const folders=Object.fromEntries(Object.entries(lists).map(([k,v])=>[k,v[0]]));
       if(folders.checkpoints){const disk=await statfs(folders.checkpoints).catch(()=>null);if(disk)diskFreeBytes=disk.bavail*disk.bsize;}
       system=[
@@ -114,7 +114,17 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       ];
       system=await Promise.all(system.map(async item=>({...item,setup:item.ok?null:setupFor(item.id,folders),manage:await installer.describe(item.id,lists)})));
     }catch(e){connection={ok:false,error:e instanceof ImageGenError?e.message:'Could not check ComfyUI.'};}
-    return {settings:s,connection,installed,system,registry,diskFreeBytes,capabilities:{interpolation:{available:false,reason:'No evaluated local interpolation backend configured; native keyframe playback remains available.'},separateStyleReference:{available:null,reason:'Checked before dispatch against installed IPAdapterAdvanced style transfer support.'}},imageJobs:all(`SELECT job_id,COUNT(*) AS total,SUM(state='completed') AS completed,SUM(state='failed') AS failed,SUM(state='blocked') AS blocked,SUM(state NOT IN ('completed','failed','blocked')) AS remaining FROM imagegen_image_tasks GROUP BY job_id`),busy:lock.holder(),averages:averages(),models:Object.fromEntries(modelIds.map(id=>[id,{label:models[id].label,use:models[id].use}]))};
+    const item=(label,value,reason)=>({label,state:value===null?'unverified':value?'supported':'unsupported',
+      reason:value===null?'The local dependency could not be verified.':value?'Detected in this installation. The selected recipe is checked again before generation.':reason});
+    const localProduction=[
+      item('Compatible image checkpoint',connection.ok?registry.some(r=>r.compatible):null,'No compatible checkpoint was found.'),
+      item('Reference-conditioned artwork',connection.ok&&extras?!!(extras.referenceNodes&&extras.ipadapterModel&&extras.clipVision):null,'Requires IP-Adapter Advanced and matching SDXL ViT-H and CLIP Vision models.'),
+      item('OpenPose guide image',connection.ok&&extras?!!(extras.poseGraph&&extras.poseModel):null,'Requires a compatible SDXL pose ControlNet model and nodes.'),
+      item('Extract a pose from a photo',connection.ok&&extras?!!(extras.poseGraph&&extras.poseModel&&extras.poseNode):null,'Requires the compatible pose model and a pose preprocessor.'),
+      item('Image-to-image',connection.ok&&extras?!!extras.imageToImage:null,'Requires the local image loading, scaling, and VAE encoding nodes.'),
+      item('Inpainting',connection.ok&&extras?!!extras.inpaintGraph:null,'Requires the local inpainting graph and a compatible source mask.'),
+    ];
+    return {settings:s,connection,installed,system,registry,diskFreeBytes,localProduction,capabilities:{interpolation:{available:false,reason:'No evaluated local interpolation backend configured; native keyframe playback remains available.'},separateStyleReference:{available:null,reason:'Checked before dispatch against installed IPAdapterAdvanced style transfer support.'}},imageJobs:all(`SELECT job_id,COUNT(*) AS total,SUM(state='completed') AS completed,SUM(state='failed') AS failed,SUM(state='blocked') AS blocked,SUM(state NOT IN ('completed','failed','blocked')) AS remaining FROM imagegen_image_tasks GROUP BY job_id`),busy:lock.holder(),averages:averages(),models:Object.fromEntries(modelIds.map(id=>[id,{label:models[id].label,use:models[id].use}]))};
   }
   /** Install or remove one known model file, only on the user's confirmed request. */
   async function manageModel(id,action,body){
@@ -287,9 +297,12 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     const visual=projectPolicy(project.id).visual;
     const entries=r.kind==='character'?draft?.characters:r.kind==='background'?draft?.environments:draft?.props;
     const profile=entries?.find(x=>x.name.toLowerCase()===r.name.toLowerCase()),fields=(profile?.identity??profile)?.fields??{};
+    const physicalAppearance=fields['Physical appearance']?.trim();
     const built=compileImagePrompt({kind:r.kind,environment:r.description||r.name,subject:r.description||r.name,pose:r.kind==='character'?'full body, neutral pose, plain background':'',
-      fields,role:r.kind==='character'?'character-reference':r.kind,style:visual.renderingStyle,theme:visual.visualTheme,tags:model==='animagine'});
-    return {positive:r.prompt??built.positive,negative:r.negative??built.negative};
+      fields,identityCues:physicalAppearance?[`Character physical appearance, including any stated ethnicity or race: ${physicalAppearance}. Preserve this specified identity.`]:[],role:r.kind==='character'?'character-reference':r.kind,style:visual.renderingStyle,theme:visual.visualTheme,tags:model==='animagine'});
+    const ethnicity=fields['Ethnicity and race']?.trim(),manualPrompt=r.prompt;
+    const positive=manualPrompt&&ethnicity?(`Character ethnicity and race: ${ethnicity}. Follow this specified identity consistently. `+manualPrompt).slice(0,4000):manualPrompt??built.positive;
+    return {positive,negative:r.negative??built.negative};
   }
   function itemFor(r,{quality,count,project,s,transparent}){
     const model=r.model??s.roleDefaults[r.kind];
@@ -652,13 +665,14 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     if(options.model!==undefined&&!modelIds.includes(options.model))throw err(400,'Choose a supported image model.');
     for(const key of ['checkpoint','referenceId','styleReferenceId','sourceId','maskId'])if(options[key]!==undefined&&(typeof options[key]!=='string'||options[key].length>240||/[\x00\r\n]/.test(options[key])))throw err(400,'Invalid '+key+'.');
     return Promise.all(rows.map(async row=>{
+      const fullFrame=row.fullFrame===true||row.role==='full-frame';
       const kind=['character','expression','face','mouth'].includes(row.role)?'character':row.role==='object'?'object':'background';
       const override=options.checkpoint??row.choice??options.model??row.checkpoint;
       const model=override??s.roleDefaults[kind],quality=preset.quality;
-      const referenceEnabled=kind==='character'?prefs.characterConsistency:kind==='background'?prefs.environmentConsistency:true;
+      const referenceEnabled=fullFrame?(prefs.characterConsistency||prefs.environmentConsistency):kind==='character'?prefs.characterConsistency:kind==='background'?prefs.environmentConsistency:true;
       const identityRefs=referenceEnabled?(row.identityRefs??row.refs??[]):[];
       const styleRefs=row.styleRefs??[];
-      if(identityRefs.length>1&&!options.referenceId||styleRefs.length>1&&!options.styleReferenceId)
+      if(!fullFrame&&identityRefs.length>1&&!options.referenceId||styleRefs.length>1&&!options.styleReferenceId)
         throw err(409,'This workflow needs one identity and at most one style reference. Select the compatible references explicitly.','multiple_references');
       const refId=options.referenceId||identityRefs[0];
       let reference=null;
@@ -666,7 +680,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         if(requirements?.staleLibrary(project.id,refId))throw err(409,'This identity reference is outdated. Review and approve the current reference first.','reference_stale');
         const a=get(`SELECT a.id,a.mime,a.bytes,l.role FROM library_entries l JOIN assets a ON a.id=l.asset_id WHERE l.id=? AND l.approved IS NOT NULL`,refId);
         if(!a||!['image/png','image/jpeg','image/webp'].includes(a.mime)||a.bytes>16*1024*1024)throw err(409,'An approved compatible reference is required.','reference_missing');
-        const compatibleRoles={character:['Character','Reference sheet','Expression sheet','Action sheet','Other'],background:['Background','Reference sheet','Other'],object:['Object','Reference sheet','Other']};
+        const compatibleRoles={character:['Character','Reference sheet','Expression sheet','Action sheet','Other'],background:fullFrame?['Background','Character','Object','Reference sheet','Expression sheet','Action sheet','Other']:['Background','Reference sheet','Other'],object:['Object','Reference sheet','Other']};
         if(!compatibleRoles[kind].includes(a.role))throw err(409,'The approved image has a different asset role. Choose a '+kind+' identity reference, or use the separate style reference field.','reference_role');
         reference={asset:a.id,mime:a.mime,weight:preset.referenceWeight,libraryId:refId};
       }else if(referenceEnabled){
@@ -674,9 +688,11 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         if(r)reference={...localAsset(project.id,r.chosen_asset_id,'reference'),weight:preset.referenceWeight,libraryId:r.library_id,version:r.versions.find(v=>v.asset_id===r.chosen_asset_id&&v.library_id===r.library_id)?.version??1};
       }
       const consistencySetting=kind==='character'?'characterConsistency':kind==='background'?'environmentConsistency':null;
-      const requiresReference=!!(row.subjectId&&consistencySetting&&config?.generation?.[consistencySetting]===true);
+      const requiresReference=fullFrame?!!(row.subjectId&&(prefs.characterConsistency||prefs.environmentConsistency)):
+        !!(row.subjectId&&consistencySetting&&config?.generation?.[consistencySetting]===true);
       const bypass=options.bypassConsistency===true&&rows.length===1&&Number.isSafeInteger(options.frame);
       const warnings=[];
+      if(fullFrame&&identityRefs.length>1)warnings.push('This ComfyUI workflow conditions one identity image per frame; other character and environment identities are included in the complete-shot prompt.');
       if(row.referenceOutdated)warnings.push('The saved identity reference is outdated. Previous artwork is preserved but no longer current.');
       if((requiresReference||row.referenceOutdated)&&!reference){
         if(!inspectOnly&&!bypass)throw err(409,'Approve a compatible '+kind+' reference for '+(row.subjectName||row.name)+' before generation. A one-frame bypass is available in the prompt inspector.','reference_missing');
@@ -700,7 +716,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         if(!info.alpha)throw err(400,'The inpainting mask needs an alpha channel. Transparent pixels mark the correction region.');source.mask=mask.asset;
       }
       const seed=options.seed!==undefined?number(options.seed,0,2**32-1,'Seed',true):(options.replace===true&&row.seed!==undefined?randomInt(2**32):row.seed)??stableSeed(prefs.seedMode==='sequence'?project.id+row.sequenceId:row.fingerprint,prefs.seedMode==='manual'?prefs.seed:undefined);
-      return {sceneId:row.sceneId,requirementId:null,sequenceKey:row.fingerprint,frameBaseKey:row.baseFingerprint,name:row.name,model,modelOverride:override??null,
+      return {sceneId:row.sceneId,requirementId:null,sequenceKey:row.fingerprint,frameBaseKey:row.baseFingerprint,name:row.name,model,modelOverride:override??null,fullFrame,
         quality,kind,positive,negative,width,height,seed,warnings,recipeSampling:true,transparent:row.alpha,count:1,reference,source,sourceExplicit:!!options.sourceId,dependency:!source&&prefs.frameContinuity?row.dependency:null,change:row.change,
         pose:prefs.poseGuidance==='off'?null:row.pose??null,compiler:row.compiler,denoise:options.denoise===undefined?undefined:number(options.denoise,.01,1,'Denoise'),
         actionId:row.actionId??null,actionFrame:row.actionFrame??null,actionRequirementId:row.requirementId??null,identityRevision:row.identityRevision??null,styleRevision:row.styleRevision??null,

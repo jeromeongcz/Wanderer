@@ -98,7 +98,11 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
   let savedKey=(await readFile(keyFile,'utf8').catch(()=>'')).trim();
   let changingOpenRouterKey=false;
   const openRouterKey=()=>savedKey||process.env.OPENROUTER_API_KEY||'';
-  const creative=createCreative({store,publish,adapters:creativeAdapters??createProviders({getKey:openRouterKey}),seriesContext:series.contextForProject});
+  const creative=createCreative({store,publish,adapters:creativeAdapters??createProviders({getKey:openRouterKey}),seriesContext:series.contextForProject,backupRepair:async()=>{
+    const backups=join(dir,'plan-repair-backups');
+    await mkdir(backups,{recursive:true,mode:0o700});
+    await store.backup(join(backups,randomUUID()+'.sqlite'));
+  }});
   const artwork=createArtwork({store,media,publish});
   const motion=createMotion({store,publish});
   const sound=createSound({store,media,publish});
@@ -444,10 +448,15 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       return seqAction[2]==='prepare'?reply(res,202,sequences.prepare(seqAction[1],body)):reply(res,200,sequences.approveFrames(seqAction[1],body));
     }
 
-    const planning=idRoute('projects','/creative/(config|draft|generate|approve|unlock|restore)').exec(p);
+    const scopedRepairRoute=idRoute('projects','/creative/scoped-production-repair').exec(p);
+    if(method==='POST'&&scopedRepairRoute){
+      const body=await jsonBody(req,16_000);
+      return reply(res,body.operation==='start'?202:200,await creative.scopedProductionRepair(scopedRepairRoute[1],body));
+    }
+    const planning=idRoute('projects','/creative/(config|draft|generate|approve|unlock|restore|production-repair)').exec(p);
     if(method==='POST'&&planning){
       const [,id,op]=planning;const b=await jsonBody(req,op==='draft'?650_000:40_000);
-      const map={config:'saveConfig',draft:'saveDraft',generate:'generate',approve:'approve',unlock:'unlock',restore:'restore'};
+      const map={config:'saveConfig',draft:'saveDraft',generate:'generate',approve:'approve',unlock:'unlock',restore:'restore','production-repair':'productionRepair'};
       return reply(res,op==='generate'?202:200,await creative[map[op]](id,b));
     }
     if (method==='POST'&&p==='/api/projects') {
@@ -458,13 +467,17 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       const insert=()=>run('INSERT INTO projects (id,title,format,kind,premise,step,updated,title_custom) VALUES (?,?,?,?,?,?,?,?)',id,
         typed?required(b.title,100,'title'):'Untitled video',
         member(b.format,formats,'aspect ratio'),member(b.kind,kinds,'content type'),b.premise??'',0,Date.now(),typed?1:0);
-      // Initialize the project and its brief together so invalid briefs leave no empty project.
+      // A submitted brief is a new active project, so it always enters full-frame.
+      // Historical project fixtures without a saved brief remain readable by the
+      // compatibility paths while those paths are being retired.
       if(b.config!==undefined){
-        const version=tx(()=>{insert();return creative.saveConfig(id,{version:0,config:b.config}).version;});
+        const supplied=b.config;
+        const config={...supplied,details:{...supplied.details,research:supplied.details?.research??'automatic',
+          fields:{...supplied.details?.fields,'Production plan format':'Sequences'}}};
+        const version=tx(()=>{insert();return creative.initialize(id,config).version;});
         publish();return reply(res,201,{id,version});
       }
-      insert();
-      publish();return reply(res,201,{id});
+      insert();publish();return reply(res,201,{id});
     }
     let match=idRoute('projects').exec(p);
     if (method==='POST'&&match) {

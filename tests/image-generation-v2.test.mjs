@@ -149,7 +149,7 @@ test('production resolves reference prerequisites, versions and shared physical 
 test('required conditioning fails before dispatch and paid/provider calls never occur',async t=>{
  const h=await harness(t,{nodes:false,generation:{characterConsistency:true,environmentConsistency:true}});h.requirements.sync(h.id);
  const r=h.requirements.list().find(r=>r.kind==='character'),scene=h.store.get('SELECT id FROM scenes WHERE project_id=?',h.id).id,asset='ref-local';
- await writeFile(join(h.media,asset),image());h.store.run('INSERT INTO assets VALUES (?,?,?,?,?,?)',asset,scene,'reference.png','image/png',100,Date.now());
+ await writeFile(join(h.media,asset),image());h.store.run('INSERT INTO assets (id,scene_id,name,mime,bytes,created) VALUES (?,?,?,?,?,?)',asset,scene,'reference.png','image/png',100,Date.now());
  const entry=await h.artwork.promote(asset,{title:'Reference',role:'Character',license:'Fixture',tags:[],parent:null});h.artwork.approve(entry.id);h.store.run('UPDATE asset_requirements SET chosen_asset_id=?,library_id=? WHERE id=?',asset,entry.id,r.id);
  const a=h.sequences.inspect(h.id).assets.find(a=>a.role==='character');await assert.rejects(h.sequences.generate(h.id,a.uses[0]),/IP-Adapter/);assert.equal(h.submissions.length,0);
 });

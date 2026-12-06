@@ -17,6 +17,28 @@ test('AI action subjects resolve within their category and bring registered prop
   assert.equal(repairShot(wrong,{cast:['char_mara'],props:['prop_lantern'],subjectAliases:{object:{lantern:'prop_lantern'}}}).sequences[0].actions[0].subjectId,'char_mara');
 });
 
+test('AI shot repair preserves the complete full-frame designation',()=>{
+  const sequence={...newSequence(3),id:'full-frame',kind:'background',subjectId:'room',fullFrame:true,description:'Mara in the bedroom'};
+  const saved=validateShot({id:'shot',title:'Bedroom',seconds:3,characterIds:[],objectIds:[],dialogue:[],motions:[],assets:[],sequences:[sequence]},[],[],
+    {ai:true,environment:'room'});
+  assert.equal(saved.sequences[0].fullFrame,true);
+});
+
+test('AI motion intents repair known subject aliases and fit to the final shot duration',()=>{
+  const motionIntent={id:'Mara turns toward the window',subjectId:'Mara',type:'turn',visible:'Mara turns toward the window',
+    start:0,end:7,evidence:'Shot direction',importance:'required',actionIds:[]};
+  const input={...raw,seconds:3,characterIds:[],objectIds:[],motions:[],sequences:[],motionIntents:[motionIntent]};
+  const saved=validateShot(input,['char_mara'],[],{ai:true,subjectAliases:{character:{mara:'char_mara'}}});
+  assert.deepEqual(saved.characterIds,['char_mara']);
+  assert.equal(saved.motionIntents[0].subjectId,'char_mara');
+  assert.equal(saved.motionIntents[0].end,3);
+  assert.match(saved.motionIntents[0].id,/^motion-/);
+  assert.equal(saved.motionIntents[0].visible,motionIntent.visible);
+  assert.deepEqual(input.motionIntents,[motionIntent]);
+  const manual={...input,motionIntents:[{...motionIntent,id:'mara-turn'}]};
+  assert.throws(()=>validateShot(manual,['char_mara'],[],{ai:false,subjectAliases:{character:{mara:'char_mara'}}}),/Invalid motion intent subject/);
+});
+
 const raw={id:'s1',title:'Walk',seconds:4,characterIds:['mara'],motions:[{subjectId:'mara',capability:'Procedural animation',action:'Walking',
   entranceSeconds:2,start:1,end:3,exitSeconds:9,intensity:140,speed:0,loop:false,fields:{}}]};
 const seq=(id,extra)=>({...newSequence(4),id,name:id,method:'frames',description:'d',poses:['a','b'],kind:'character',subjectId:'mara',track:'body',...extra});
@@ -27,26 +49,31 @@ test('AI motion timing is fitted into the shot instead of throwing the plan away
   assert.deepEqual([m.entranceSeconds,m.start,m.end,m.exitSeconds,m.intensity,m.speed],[1,1,3,1,100,0.1]);
   assert.throws(()=>validateShot(raw,['mara'],[]),/Invalid/);
 });
-test('AI sequences with unknown subjects, wrong methods or missing poses are repaired',()=>{
+test('AI resolves unknown subjects and audio methods without downgrading missing motion poses',()=>{
   const shot={...raw,motions:[],characterIds:['mara'],objectIds:[],sequences:[
     seq('Lamp flicker',{kind:'object',subjectId:'lamp_x',track:'a'}),
     seq('whip',{kind:'object',subjectId:'prop_whip',track:'b'}),
     seq('other',{subjectId:'nobody',track:'c'}),
-    seq('sound',{kind:'sound',subjectId:'x',track:'d'}),
-    seq('still',{poses:[],track:'e'})]};
+    seq('sound',{kind:'sound',subjectId:'x',track:'d'})]};
   const out=validateShot(shot,['mara'],['prop_whip','prop_lamp'],options);
   const by=Object.fromEntries(out.sequences.map(s=>[s.name,s]));
   assert.deepEqual([by['Lamp flicker'].kind,by['Lamp flicker'].subjectId],['foreground','hut'],'unknown object becomes a layer of the place');
   assert.ok(out.objectIds.includes('prop_whip'),'a real prop joins the shot');
   assert.equal(by.other.subjectId,'mara','the only character in the shot is meant');
-  assert.equal(by.sound.method,'audio');assert.equal(by.still.method,'static');
+  assert.equal(by.sound.method,'audio');
+  assert.throws(()=>validateShot({...shot,sequences:[...shot.sequences,seq('missing-poses',{poses:[],track:'e'})]},['mara'],['prop_whip'],options),/at least two distinct states/);
+  assert.throws(()=>validateShot({...shot,sequences:[...shot.sequences,seq('duplicate-poses',{poses:['same','same'],track:'e'})]},['mara'],['prop_whip'],options),/at least two distinct states/);
   assert.match(by['Lamp flicker'].id,/^[\w-]+$/);
   assert.throws(()=>validateShot(shot,['mara'],['prop_whip'],{environment:'hut'}),/Invalid|Unknown/,'the same mistakes are refused when typed by hand');
 });
-test('AI sequences get valid times, collisions move to separate tracks, and an empty list gets a background',()=>{
+test('AI sequences keep authored visual tracks; an empty shot gets a complete still',()=>{
   const out=validateShot({...raw,motions:[],sequences:[seq('one',{start:0,end:9}),seq('two',{start:1,end:3})]},['mara'],[],options).sequences;
   assert.deepEqual(out.map(s=>[s.start,s.end]),[[0,4],[1,3]]);assert.notEqual(out[0].track,out[1].track);
-  assert.equal(validateShot({...raw,motions:[],sequences:[]},['mara'],[],options).sequences[0].kind,'background');
+  const recovered=validateShot({...raw,motions:[],sequences:[]},['mara'],[],options).sequences;
+  assert.equal(recovered.length,1);
+  assert.deepEqual([recovered[0].kind,recovered[0].fullFrame,recovered[0].start,recovered[0].end],['background',true,0,4]);
+  const background=validateShot({...raw,motions:[],fields:{Background:'Wide view of the hut'},sequences:[]},['mara'],[],options).sequences[0];
+  assert.deepEqual([background.kind,background.start,background.end],['background',0,4]);
 });
 test('shot lengths are made to add up and duplicate IDs are separated',()=>{
   assert.deepEqual(repairLengths([{seconds:3},{seconds:6}],7).map(s=>s.seconds),[3,4]);

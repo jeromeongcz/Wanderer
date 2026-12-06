@@ -1,9 +1,17 @@
 # Four-step production workflow
 Creative Studio → Visuals & Animation → Compose and Refine → Export & Publish. The stepper shows exactly these four steps. Internal tabs are separate from the stepper and keep their unsaved state while you switch between them.
 
+## V6 target and current transition
+
+V6 Phase 2 is in progress. Create Video no longer exposes a legacy production selector and always starts full-frame shot production, even if old browser settings are present. Saved projects configured for the retired scene/layer workflow now open an archive notice rather than its editor. Legacy-only server and data paths have not yet been removed; see the phase status in `ROADMAP-PRODUCTION-SIMPLIFICATION.md`.
+
 ## Create Video
 Create Video opens Creative Studio with an unsaved draft, using the default **16:9** aspect ratio and **Original short story** content type. Confirm **Generate Creative Plan** to save the project and start generation. Edit those choices in the brief. The optional **Project title** is above Concept. A blank title follows the creative plan until you save a custom title. **Use plan title** restores automatic naming. **Story and production notes** sit in the second column on wider screens.
 Modes (Workflow mode in the brief): Automatic, Guided (approval gates), Manual. Genres, styles, language (English/Filipino/Cebuano/Taglish), quality, length and dialogue/caption toggles live in the Creative Studio brief.
+
+## V5.1 shot production model
+
+New projects use the full-frame sequence-production path. A Still Shot is a complete opaque illustration held across the shot. An Animated Shot uses complete images for its scheduled visual states. New manually added scenes and shots start with a complete still-image requirement. Saved legacy scene/layer projects are currently archived from editing in this app and have not been migrated or cleaned up. Full-frame use does not prove visual consistency: approved references and inherited continuity instructions are technical mechanisms, while artistic consistency remains unverified absent human review. Creative approval is distinct from image-generation, animation and export readiness.
 
 ## 1 Creative Studio
 One confirmed **Generate Creative Plan** request returns a versioned script, storyboard, art direction, identities, per-shot movement, audio and asset instructions. The plan is editable without AI. Targeted AI refinement uses only the selected narration, scene, shot or visual specification.
@@ -12,20 +20,19 @@ One confirmed **Generate Creative Plan** request returns a versioned script, sto
 - **Scene & Shot Planning**: scene-level specifications and editable shot lists, cumulative timing, composition, cast and props, camera/effects/audio, motion and asset requirements. Legacy single-shot scenes are represented as an existing Main shot.
 - **Visual Identity**: character, environment and prop bibles, project art direction, references, locks and targeted historical restore. Scene and shot overrides inherit unchanged style properties.
 - **Review & Approval**: production readiness, asset dependencies, local resource estimates and version-specific approval. **Approve & Continue to Visuals** is server-gated.
-Output: approved pre-production instructions. The existing downstream renderer is scene-based and does not execute V2 shot directions automatically. See the [V2 roadmap and evidence](ROADMAP-CREATIVE-STUDIO-V2.md).
+Output: approved creative plan and shot production instructions. Full-frame sequence generation, readiness, timing, preview and native rendering use the existing sequence production path. See the [V2 roadmap and evidence](ROADMAP-CREATIVE-STUDIO-V2.md) and V6 roadmap.
 
 ## 2 Visuals & Animation
-Scene navigator, large preview, then six internal workspaces (same scene selection throughout):
-- **Generate Visuals**: local raster, ChatGPT/manual import, procedural and asset-based artwork; library reuse and layers; approval, replacement and selective regeneration.
-- **Motion Editor**: canvas with drag-to-position subjects, play/pause/scrub, per-subject action, position, size, intensity, speed, **entrance and exit per subject**, camera preset, add/duplicate/remove track, **undo/redo**, save draft and approve.
-- **Character Animation**: states exactly what is real (rig actions, per-subject entrance/exit, prototype talking mouth) and what is not (facial expressions, blinking, head/body/hair/clothing motion, non-English lip sync).
-- **Camera & Effects**: effect preset (None, Fog, Embers, Rain, Runes, Snow) with color, intensity, speed, scale, position, start and duration. Camera moves are set in the Motion Editor.
-- **Voice & Audio**: narration, ambience, sound effect, voice offset, gains, ducking, captions; local English voice or imported recordings.
-- **Scene Preview & Approval**: per-scene readiness from saved data (artwork, approved *current* motion, audio optional), shortcuts to correct a scene.
+The active full-frame workspace is organized around References, Artwork, Animation and Scene Preview, with sequence/action details available as advanced production controls. The old scene-picture editor, layer Motion Editor, scene timeline and related client components have been removed. Legacy server handlers and stored formats remain under dependency review; old-format saved projects are archived from editing.
+- **References**: character, environment and object identities, approved guides and reusable artwork.
+- **Artwork**: complete still illustrations and ordered full-frame states organized by scene and shot; missing-image generation, approval, targeted replacement and version history.
+- **Animation**: shared sequence preview, timing, state ordering, camera controls, procedural effects, and audio preparation.
+- **Scene Preview**: assembled scene playback and shot readiness with direct links back to the selected shot or state.
+
 Do not label camera-only motion or parallax full character animation. Local presets are preferred over AI requests. HyperFrames composition and rendering are reused as built.
 
 ## 3 Compose and Refine
-Composition overview (proportional timeline strip, total length) and a **local quality review**: media present, motion approved, duration vs plan, pacing, caption timing, narration coverage, render freshness. These are technical checks on saved data and do not rate visual consistency, character continuity or story quality. The existing timeline editor provides drag/drop reorder, move earlier/later, trim, scene length, duplicate, remove, undo/redo, versions and restore, and returns to Visuals & Animation or Creative Studio for scene-level changes. Never regenerate unaffected assets.
+Composition uses the approved shot order, sequence preview and existing HyperFrames preparation. Technical readiness checks saved timing, assets, narration, captions and render freshness; they do not rate visual consistency, character continuity or story quality. The old scene-based multitrack editor is not mounted for active projects. Never regenerate unaffected assets.
 
 ## 4 Export & Publish
 - **Final render**: 720p/1080p, 24/30 fps, quality (draft/cinematic/high), captions (embed/separate SRT/off), scene cuts, whole project or one scene; native HyperFrames pipeline, real progress, cancel/retry/queue in Jobs, playable result with duration, resolution, fps, audio and file size, technical output checks, MP4 and SRT download. No AI call.

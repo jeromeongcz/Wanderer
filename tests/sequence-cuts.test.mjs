@@ -16,3 +16,23 @@ test('a clip cut entirely inside a held pose uses one image instead of invalid d
  assert.equal(clip.method,'static');assert.equal(clip.frameHint,1);
  assert.match(clip.positive,/look down/);
 });
+test('splitting rebases retained action events to the new sequence start',()=>{
+ const action={id:'event-1',timing:{type:'event',at:3,eventKind:'trigger'}};
+ const sequence={...newSequence(7),kind:'environment',actionSchemaVersion:1,actions:[action]};
+ const [clip]=cutSequences([sequence],2,5);
+ assert.equal(clip.actions[0].timing.at,1);
+ assert.equal(sequence.actions[0].timing.at,3);
+});
+test('copying sequences remaps action identities and cross-sequence dependencies',()=>{
+ const deps={previous:[],next:[],concurrent:[],requires:[],conflicts:[]};
+ const first={id:'a1',dependencies:{...deps,next:['a2']},timing:{type:'event',at:1,eventKind:'trigger'}};
+ const second={id:'a2',dependencies:{...deps,previous:['a1']},timing:{type:'event',at:2,eventKind:'trigger'}};
+ const source=[{...newSequence(4),id:'s1',actionSchemaVersion:1,actions:[first]},{...newSequence(4),id:'s2',actionSchemaVersion:1,actions:[second]}];
+ const actionMap=new Map(),copies=cutSequences(source,0,4,true,actionMap);
+ const copiedIds=copies.flatMap(s=>s.actions.map(a=>a.id));
+ assert.equal(new Set(copiedIds).size,2);
+ assert.equal(copies[0].actions[0].dependencies.next[0],copies[1].actions[0].id);
+ assert.equal(copies[1].actions[0].dependencies.previous[0],copies[0].actions[0].id);
+ assert.equal(actionMap.get('a1'),copies[0].actions[0].id);
+ assert.equal(actionMap.get('a2'),copies[1].actions[0].id);
+});

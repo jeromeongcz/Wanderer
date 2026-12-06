@@ -133,7 +133,7 @@ test('limits persist, no fallback or automatic retry; existing draft survives in
     attempts++;
     assert.equal(provider,'Codex');
     if(attempts===1)throw new CreativeError(429,'Provider usage limit reached.','limit');
-    return result({...fakeDraft(),scenes:[fakeShot('Output with wrong duration',5)]});
+    return result({...fakeDraft(),scenes:[{...fakeShot('Output with unknown environment',5),environment:'Unknown'}]});
   }));
   const id=await f.project();
   await f.c(id,'draft',{version:0,draft:fakeDraft()});

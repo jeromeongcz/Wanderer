@@ -4,8 +4,6 @@ import {validateActionCollection,validateActionExtension,actionOccurrences,analy
 import {roundHalfUpMilliseconds} from '../app/shared/actions.ts';
 import {generationScope,planAssets} from '../app/server/sequence/assets.mjs';
 import {repairShot} from '../app/server/creative/repair.mjs';
-import {repairScenePlan} from '../app/shared/scene-plan-repair.ts';
-import {sequenceReadiness} from '../app/shared/sequence-readiness.ts';
 import {forestPlan} from '../benchmarks/sequence-v3/plan.mjs';
 import {configDefault,validatePlan} from '../app/server/creative/schema.mjs';
 
@@ -34,6 +32,19 @@ test('unknown action versions remain opaque and are not rewritten',()=>{
   const future={actions:{opaque:'payload'},actionSchemaVersion:7,actionCycle:{future:true}};
   assert.deepEqual(validateActionExtension(future),future);
   assert.throws(()=>validateActionExtension({...future}, {ai:true}),/unsupported/);
+});
+
+test('AI repairs a missing action cycle on a repeating structured sequence; manual validation stays strict',()=>{
+  const repeating=sequence([action('gait',{type:'interval',start:0,end:3})],{loop:true,end:3});
+  delete repeating.actionCycle;
+  const raw={id:'shot',seconds:3,characterIds:['traveler'],objectIds:[],dialogue:[],motions:[],assets:[],sequences:[repeating]};
+  const repaired=repairShot(raw,{cast:['traveler'],props:[],environment:'forest'}).sequences[0];
+  repaired.characters=['traveler'];
+  assert.deepEqual(repaired.actionCycle,{duration:3,phase:0,finalBehavior:'truncate'});
+  assert.doesNotThrow(()=>validateActionExtension(repaired,{ai:true}));
+  assert.throws(()=>validateActionExtension(repeating,{ai:false}),/explicit action cycle/);
+  const withNull=structuredClone(raw);withNull.sequences[0].actionCycle=null;
+  assert.equal(repairShot(withNull,{cast:['traveler'],props:[],environment:'forest'}).sequences[0].actionCycle.duration,3);
 });
 
 test('AI converts absolute progression points to elapsed action time and manual saves remain strict',()=>{
@@ -114,27 +125,25 @@ test('editing one explicit visual state keeps other artwork requirements stable'
   assert.equal(before[2],after[2]);
 });
 
-test('plan readiness rejects a walking shot without a character action',()=>{
+test('creative plan retains walking direction without requiring a predefined character action',()=>{
   const input=forestPlan({withActions:true});
   const shot=input.scenes[0].production.shots[0];
   shot.fields.Poses='Traveler walks toward the trees.';
   shot.sequences=shot.sequences.filter(sequence=>sequence.kind!=='character');
-  assert.throws(()=>validatePlan(input,{...configDefault,duration:8},'Folklore',true,
-    {production:true,requireV2:true,requireSequences:true,requireMovementCoverage:true}),
-  /walking shot|character movement/i);
+  const plan=validatePlan(input,{...configDefault,duration:8},'Folklore',true,
+    {production:true,requireV2:true,requireSequences:true,requireMovementCoverage:true});
+  assert.equal(plan.scenes[0].production.shots[0].fields.Poses,'Traveler walks toward the trees.');
 });
 
-test('AI shot normalization supplies a full background alongside movement',()=>{
+test('AI shot normalization leaves missing coverage for explicit review',()=>{
   const shot=forestPlan({withActions:true}).scenes[0].production.shots[0];
   const withoutBackground={...shot,sequences:shot.sequences.filter(sequence=>sequence.kind!=='background')};
   const repaired=repairShot(withoutBackground,{cast:['traveler'],environment:'forest',complete:true});
-  assert.equal(repaired.sequences[0].kind,'background');
-  assert.equal(repaired.sequences[0].start,0);
-  assert.equal(repaired.sequences[0].end,shot.seconds);
+  assert.ok(repaired.sequences.every(sequence=>sequence.kind!=='background'));
   assert.ok(repaired.sequences.some(sequence=>sequence.kind==='character'));
 });
 
-test('AI shot normalization keeps visual states when converting unsupported motion',()=>{
+test('AI shot normalization preserves visual states and unsupported motion for explicit review',()=>{
   const shot=forestPlan({withActions:true}).scenes[0].production.shots[0];
   const walk=shot.sequences.find(s=>s.kind==='character');
   walk.method='rig';
@@ -146,27 +155,10 @@ test('AI shot normalization keeps visual states when converting unsupported moti
   ];
   const repaired=repairShot(shot,{cast:['traveler'],environment:'forest',complete:true});
   const output=repaired.sequences.find(s=>s.id===walk.id);
-  assert.equal(output.method,'frames');
-  assert.equal(output.actions[0].productionMethod,'frames');
+  assert.equal(output.method,'rig');
+  assert.equal(output.actions[0].productionMethod,'rig');
   assert.deepEqual(output.actions[0].visualStates,walk.actions[0].visualStates);
-  assert.deepEqual(output.poses.slice(0,3),walk.actions[0].visualStates.map(s=>s.description));
   assert.equal(walk.method,'rig');
-});
-
-test('one-click scene repair resolves missing backgrounds and unsupported motion without changing action states',()=>{
-  const original=forestPlan({withActions:true});
-  const shot=original.scenes[0].production.shots[0];
-  shot.sequences=shot.sequences.filter(sequence=>sequence.kind!=='background');
-  const walk=shot.sequences.find(sequence=>sequence.kind==='character');
-  walk.method='rig';walk.actions[0].productionMethod='rig';
-  const before=structuredClone(original),result=repairScenePlan(original);
-  const fixed=result.draft.scenes[0].production.shots[0];
-  assert.deepEqual([result.backgrounds,result.motions],[1,1]);
-  assert.deepEqual(sequenceReadiness(fixed,'Draft'),[]);
-  assert.deepEqual(fixed.sequences.find(sequence=>sequence.id===walk.id).actions[0].visualStates,walk.actions[0].visualStates);
-  assert.deepEqual(original,before);
-  const again=repairScenePlan(result.draft);
-  assert.deepEqual([again.backgrounds,again.motions],[0,0]);
 });
 
 test('compatible action states share artwork across action IDs while preserving action and frame scopes',()=>{

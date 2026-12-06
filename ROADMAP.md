@@ -1,5 +1,8 @@
 # Master Development Roadmap V1
-All requirements are proposed, not implemented. Output first; no mandatory SVG or paid API. See linked documents for detailed workflow, UI, progress and acceptance criteria.
+This is the original master scope; its checkboxes are not a complete statement of current implementation status. See `PROGRESS.md` and the linked specialized roadmaps for recorded implementation and verification evidence. Output first; no mandatory SVG or paid API.
+
+## Production Simplification V6 — Full-Frame Only
+See [ROADMAP-PRODUCTION-SIMPLIFICATION.md](ROADMAP-PRODUCTION-SIMPLIFICATION.md). V6 supersedes conflicting V5/V5.1 requirements. The source baseline is archived at `backup/legacy-production`. Phase 2 is in progress: new projects use full-frame shots and legacy-format projects display an archive notice, while legacy-only server paths remain. The user authorized cleanup of project records and project-bound media; global settings and credentials are to be retained. No production database or default workspace is mounted in this Cloud checkout, so none has been cleaned. Current implementation and phase evidence are summarized in `PROGRESS.md`.
 
 ## Phases
 - [ ] 0 — feature/quality-validation: native HyperFrames, deterministic procedural scene, cinematic raster artwork, visible character movement, talking character/lip sync, render performance and measured AI/image usage. Gate: actual playable short samples.

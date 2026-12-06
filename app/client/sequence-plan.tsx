@@ -1,5 +1,7 @@
+import {motionTypes} from '../shared/motion-intent.ts';
 import { ComputeConfirmDialog } from './ai-confirm.tsx';
-import { Images, Layers } from 'lucide-react';
+import {canProposeSequenceRepair} from '../shared/production-capabilities.ts';
+import { Images, Layers, Wrench } from 'lucide-react';
 import {useState} from 'react';
 import { newSequence, plannedFrames, trimSequence, sequenceKinds, sequenceMethods } from '../shared/sequences.ts';
 import type { Sequence } from '../shared/sequences.ts';
@@ -25,7 +27,7 @@ function PoseList({poses,change}:{poses:string[];change:(poses:string[])=>void})
   }}/></label>;
 }
 
-export function SequencePlan({seconds,items,subjects,change,quality,refine,sceneId,shotId,compatibility=[]}:{quality:string;seconds:number;items:Sequence[];subjects:{id:string;name:string}[];change:(items:Sequence[])=>void;refine?:(t:RefineTarget)=>void;sceneId:string;shotId:string;compatibility?:ActionCompatibility[]}){
+export function SequencePlan({seconds,items,subjects,change,quality,refine,sceneId,shotId,compatibility=[],repair,repairDisabled,repairResults,resultsDisabled}:{repairResults?:(opener:HTMLElement)=>void;resultsDisabled?:boolean;repair?:(opener:HTMLElement)=>void;repairDisabled?:boolean;quality:string;seconds:number;items:Sequence[];subjects:{id:string;name:string}[];change:(items:Sequence[])=>void;refine?:(t:RefineTarget)=>void;sceneId:string;shotId:string;compatibility?:ActionCompatibility[]}){
   const [selected,setSelected]=useState('');
   const [removing,setRemoving]=useState('');
   const [actionInstruction,setActionInstruction]=useState('');
@@ -64,7 +66,7 @@ export function SequencePlan({seconds,items,subjects,change,quality,refine,scene
     </div></details>
     {items.map(s=>{const plan=plannedFrames(s,quality),actionStatus=actionPlanningStatus(s),count=imageCount(s);return <details className="soft-details action-plan-editor" key={s.id} open={selected===s.id}><summary><span>Edit {s.name||'Untitled sequence'}</span><span className={'image-count'+(count?'':' none')}><Images size={12}/> {count?images(count):'No images'}</span></summary>
       <p className="frame-note" role="status"><strong>{count?images(count)+' planned.':'No generated image requirements.'}</strong> {count&&s.actions?.some(a=>a.visualStates?.length)?'Each frame action uses its ordered states.':plan.why}</p>
-      {(s.method==='rig'||s.method==='layered'||s.actions?.some(a=>a.productionMethod==='rig'||a.productionMethod==='layered'))&&<p className="warn-text" role="status">Rigged and layered production need a supported capability before this sequence can generate artwork or play.</p>}
+      {(s.method==='rig'||s.method==='layered'||s.actions?.some(a=>a.productionMethod==='rig'||a.productionMethod==='layered'))&&<div className="inline ready-issue-actions"><p className="warn-text" role="status">Rigged and layered production need a supported capability before this sequence can generate artwork or play.</p>{repair&&canProposeSequenceRepair(s)&&<button type="button" disabled={repairDisabled} onClick={e=>repair(e.currentTarget)}><Wrench size={14}/> Repair</button>}{repairResults&&canProposeSequenceRepair(s)&&<button type="button" disabled={resultsDisabled} onClick={e=>repairResults(e.currentTarget)}>Repair results</button>}</div>}
       {compatibility.filter(x=>x.firstSequenceId===s.id||x.secondSequenceId===s.id).map(x=><p className="frame-note" role="status" key={x.firstActionId+x.secondActionId}>Movement compatibility: {x.status.replaceAll('-',' ')}. Tracks do not establish composition compatibility.</p>)}
       <div className="direction-grid">
         <label>Name<input value={s.name} maxLength={100} onChange={e=>patch(s.id,{name:e.target.value})}/></label>
@@ -79,6 +81,8 @@ export function SequencePlan({seconds,items,subjects,change,quality,refine,scene
         <PoseList poses={s.poses} change={poses=>patch(s.id,{poses})}/>
       {!!s.actions?.length&&<details className="soft-details"><summary>Structured action phases · {s.actions.length}</summary><label>Action refinement instruction<input maxLength={500} value={actionInstruction} onChange={e=>setActionInstruction(e.target.value)} placeholder="Optional focused change"/></label>{s.actions.map((a:StructuredAction,i:number)=><fieldset className="form" key={a.id}><legend>{i+1}. {a.name} · {a.channel}</legend>
         <div className="direction-grid"><label>Action name<input value={a.name} onChange={e=>patch(s.id,{actions:s.actions!.map((x,j)=>j===i?{...x,name:e.target.value}:x)})}/></label>
+          <label>Motion type<select value={a.motionType??''} onChange={e=>patch(s.id,{actions:s.actions!.map((x,j)=>j===i?{...x,motionType:(e.target.value||undefined) as StructuredAction['motionType']}:x)})}>
+            <option value="">Not classified</option>{motionTypes.map(x=><option key={x}>{x}</option>)}</select></label>
           <label>Movement description<textarea value={a.description} onChange={e=>patch(s.id,{actions:s.actions!.map((x,j)=>j===i?{...x,description:e.target.value}:x)})}/></label>
           <label>Initial state<input value={a.initialState} onChange={e=>patch(s.id,{actions:s.actions!.map((x,j)=>j===i?{...x,initialState:e.target.value}:x)})}/></label>
           <label>Final state<input value={a.finalState} onChange={e=>patch(s.id,{actions:s.actions!.map((x,j)=>j===i?{...x,finalState:e.target.value}:x)})}/></label>
@@ -96,6 +100,10 @@ export function SequencePlan({seconds,items,subjects,change,quality,refine,scene
           <label>Time in action (s)<input type="number" min="0" step=".001" value={state.at} onChange={e=>patch(s.id,{actions:s.actions!.map((x,j)=>j===i?{...x,visualStates:x.visualStates!.map((v,k)=>k===stateIndex?{...v,at:Number(e.target.value)}:v)}:x)})}/></label>
           <label>Visual state<textarea value={state.description} onChange={e=>patch(s.id,{actions:s.actions!.map((x,j)=>j===i?{...x,visualStates:x.visualStates!.map((v,k)=>k===stateIndex?{...v,description:e.target.value}:v)}:x)})}/></label>
           <label>Image prompt<textarea value={state.prompt} onChange={e=>patch(s.id,{actions:s.actions!.map((x,j)=>j===i?{...x,visualStates:x.visualStates!.map((v,k)=>k===stateIndex?{...v,prompt:e.target.value}:v)}:x)})}/></label>
+          {['character','object'].includes(a.category)&&<>
+            <label><input type="checkbox" checked={!!state.anchor} onChange={e=>patch(s.id,{actions:s.actions!.map((x,j)=>j===i?{...x,visualStates:x.visualStates!.map((v,k)=>k===stateIndex?{...v,anchor:e.target.checked?{x:.5,y:.88}:undefined}:v)}:x)})}/> Set placement for this pose</label>
+            {state.anchor&&(['x','y','contactX','contactY'] as const).map(axis=><label key={axis}>{{x:'Tread position X',y:'Tread position Y',contactX:'Source foot X',contactY:'Source foot Y'}[axis]} (0–1)<input type="number" min="0" max="1" step=".01" value={state.anchor?.[axis]??''} onChange={e=>patch(s.id,{actions:s.actions!.map((x,j)=>j===i?{...x,visualStates:x.visualStates!.map((v,k)=>k===stateIndex?{...v,anchor:{...v.anchor!,[axis]:e.target.value===''?v.anchor?.[axis]:Number(e.target.value)}}:v)}:x)})}/></label>)}
+          </>}
           <button type="button" disabled={stateIndex===0} onClick={()=>patch(s.id,{actions:s.actions!.map((x,j)=>j===i?{...x,visualStates:x.visualStates!.map((v,k)=>k===stateIndex-1?{...state,at:v.at}:k===stateIndex?{...x.visualStates![stateIndex-1]!,at:state.at}:v)}:x)})}>Move earlier</button>
           <button type="button" disabled={a.productionMethod==='frames'&&(a.visualStates?.length??0)<=2} onClick={()=>patch(s.id,{actions:s.actions!.map((x,j)=>j===i?{...x,visualStates:x.visualStates!.filter(v=>v.id!==state.id)}:x)})}>Remove state</button>
         </div>)}

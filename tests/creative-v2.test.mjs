@@ -22,6 +22,15 @@ function plan(){
 }
 const routes={default:{provider:'Codex',model:'fixture',reasoning:'default'},overrides:{script:{provider:'Claude Code',model:'fixture',reasoning:'low'}}};
 const model={id:'fixture',label:'Local test fixture',reasoning:['default','low']};
+test('new shots in sequence mode start with one complete full-frame still while legacy plans stay unchanged',()=>{
+  const current=newShot(4,'Lantern room',true),legacy=newShot(4,'Old room');
+  assert.equal(current.sequences?.length,1);
+  assert.equal(current.sequences?.[0]?.kind,'background');
+  assert.equal(current.sequences?.[0]?.fullFrame,true);
+  assert.equal(current.sequences?.[0]?.method,'static');
+  assert.equal(current.sequences?.[0]?.end,4);
+  assert.equal(legacy.sequences,undefined);
+});
 async function setup(t,generate,dir){
   const workspace=dir??await mkdtemp(join(tmpdir(),'creative-v2-'));
   const adapter={catalog:async()=>[model],generate};let server=await start({port:0,dir:workspace,creativeAdapters:{Codex:adapter,'Claude Code':adapter}});
@@ -30,7 +39,20 @@ async function setup(t,generate,dir){
     const r=await fetch(`http://127.0.0.1:${server.port}/api`+path,body===undefined?undefined:{method:'POST',headers:{'x-wanderer':'1','content-type':'application/json'},body:JSON.stringify(body)});
     return {status:r.status,body:await r.json()};
   };
-  const project=(kind='Folklore')=>call('/projects',{title:'Mira',kind,format:'16:9',premise:'Follow Mira through an ancient grove.'});
+  // Most fixtures in this file exercise historical project compatibility. Seed
+  // the old workflow marker directly; public creation with a submitted brief selects full-frame.
+  const project=async(kind='Folklore')=>{
+    const created=await call('/projects',{title:'Mira',kind,format:'16:9',premise:'Follow Mira through an ancient grove.',
+      config:{...configDefault,details:{research:'automatic',fields:{'Production plan format':'Legacy'}}}});
+    if(created.status!==201)return created;
+    const db=new DatabaseSync(join(workspace,'wanderer.sqlite'));
+    try{
+      const row=db.prepare('SELECT config FROM creative_plans WHERE project_id=?').get(created.body.id);
+      const config=JSON.parse(row.config);delete config.details.fields['Production plan format'];
+      db.prepare('UPDATE creative_plans SET config=? WHERE project_id=?').run(JSON.stringify(config),created.body.id);
+    }finally{db.close();}
+    return created;
+  };
   const doc=(id,op,body)=>call('/projects/'+id+'/creative/'+op,body);
   const state=()=>call('/state').then(x=>x.body);
   const wait=async(jobId,status)=>{
@@ -40,6 +62,15 @@ async function setup(t,generate,dir){
   };
   return {call,project,doc,state,wait,workspace,restart:async()=>{await server.close();server=await start({port:0,dir:workspace,creativeAdapters:{Codex:adapter,'Claude Code':adapter}});}};
 }
+
+test('new projects with a submitted brief always enter the full-frame sequence workflow',async t=>{
+  const f=await setup(t);
+  const config={...configDefault,details:{research:'automatic',fields:{'Production plan format':'Legacy'}}};
+  const created=await f.call('/projects',{title:'Full-frame project',kind:'Folklore',format:'9:16',config});
+  assert.equal(created.status,201,JSON.stringify(created.body));
+  const saved=(await f.state()).creative[created.body.id];
+  assert.equal(saved.config.details.fields['Production plan format'],'Sequences');
+});
 
 test('V2 plan validates stable identities, summed shot lengths, timed motion and schemas',()=>{
   const p=plan(),opts={production:true,requireV2:true};
@@ -69,7 +100,7 @@ test('planning estimates, style overrides and selective invalidation are determi
   assert.ok(shotIds.includes(next.scenes[0].production.shots[0].id));
   assert.equal(result.time,result.newImages*180);
   assert.ok(result.issues.some(x=>x.severity==='Warning'&&x.text.includes('budget')));
-  assert.ok(result.issues.some(x=>x.severity==='Unsupported'&&x.text.includes('Forest depth')));
+  assert.ok(result.issues.some(x=>x.severity==='Unverified'&&x.text.includes('Forest depth')));
   assert.ok(result.assets.some(x=>x.status==='Existing'&&x.compatible.includes('ref')));
 });
 
@@ -183,7 +214,7 @@ test('opt-in sequence planning uses one structured request and rejects an incomp
   const {forestPlan}=await import('../benchmarks/sequence-v3/plan.mjs');
   let calls=0;
   const x=await setup(t,async (_route,prompt,schema)=>{
-    assert.match(prompt,/Add sequences to every shot/);
+    assert.match(prompt,/Add sequence plans and motionIntents to every shot/);
     assert.ok(schema.properties.scenes.items.properties.production.properties.shots.items.properties.sequences);
     const result=forestPlan();
     // Provider responses use temporary relationship keys. Persistent action IDs are assigned when the server saves the validated draft.
@@ -226,4 +257,145 @@ test('review flags independently authored timed speech without modifying legacy 
   shot.fields.Narration='Recorded   narration';
   shot.dialogue[0].line='Recorded dialogue';
   assert.equal(inspect().filter(x=>/timed (narration|dialogue).*differs?/.test(x.text)).length,0);
+});
+
+test('scoped repairs can be requested again; duplicate starts and superseded proposals are rejected',async t=>{
+  const {forestPlan}=await import('../benchmarks/sequence-v3/plan.mjs');
+  const draft=forestPlan({withActions:true}), shot=draft.scenes[0].production.shots[0];
+  const walk=shot.sequences.find(s=>s.kind==='character'), a=walk.actions[0];
+  walk.method='rig';a.productionMethod='rig';
+  const close=draft.scenes[0].production.shots[1], closeWalk=close.sequences.find(s=>s.kind==='character');
+  Object.assign(closeWalk,{method:'rig',actionSchemaVersion:1,actionCycle:structuredClone(walk.actionCycle),actions:[{...structuredClone(a),id:'forest-close-walk'}]});
+  let spend=0;
+  const f=await setup(t,async(route,prompt)=>{
+    spend++;assert.equal(route.provider,'Codex');
+    assert.match(prompt,/scope|targeted/);
+    assert.equal(prompt.includes('Concerned close-up'),spend===3);
+    if(spend===2)throw new Error('Fixture provider failure');
+    const targets=spend===3?[walk,closeWalk]:[walk];
+    return {result:{replacements:targets.map(seq=>({sequenceId:seq.id,method:'frames',effect:'',actions:seq.actions.map(action=>({
+      actionId:action.id,motionType:action.motionType??'walk',
+      visualStates:[{at:0,description:'Plant left heel',prompt:'Left heel contacts ground'},{at:.5,description:'Pass right foot during weight transfer',prompt:'Right boot passes'}],
+    }))}))},
+      actualModel:'fixture',usage:{inputTokens:100,outputTokens:80}};
+  });
+  const id=(await f.project()).body.id;
+  assert.equal((await f.call('/ai/routes',routes)).status,200);
+  const config={...configDefault,duration:8,details:{research:'disabled',fields:{'Production plan format':'Sequences'}}};
+  const configured=await f.doc(id,'config',{version:0,config});
+  assert.equal(configured.status,200,JSON.stringify(configured.body));
+  const saved=await f.doc(id,'draft',{version:configured.body.version,draft});
+  assert.equal(saved.status,200,JSON.stringify(saved.body));
+  const version=saved.body.version, op='scoped-production-repair';
+  const preview=await f.doc(id,op,{version,operation:'review'});
+  assert.equal(preview.status,200,JSON.stringify(preview.body));assert.equal(preview.body.candidates.length,2);assert.equal(spend,0);
+  const request={version,operation:'start',shotIds:[shot.id],route:preview.body.route};
+  assert.equal((await f.doc(id,op,request)).status,400);
+  assert.equal((await f.doc(id,op,{...request,confirm:true,route:{...request.route,model:'changed'}})).status,409);
+  const started=await f.doc(id,op,{...request,confirm:true});
+  assert.equal(started.status,202,JSON.stringify(started.body));
+  const job=await f.wait(started.body.id,'completed');assert.equal(job.stage,'Repair proposal ready');assert.equal(spend,1);
+  await f.restart();
+  const review=await f.doc(id,op,{version,operation:'review'});
+  assert.equal(review.body.attempt.proposal.length,1);
+  assert.deepEqual((await f.state()).creative[id].draft,saved.body.draft);
+  assert.equal((await f.doc(id,op,{...request,confirm:true})).status,409);
+  assert.equal((await f.doc(id,op,{version,operation:'apply',jobId:started.body.id})).status,409);
+  const second=await f.doc(id,op,{...request,confirm:true,previousJobId:started.body.id});
+  assert.equal(second.status,202,JSON.stringify(second.body));
+  await f.wait(second.body.id,'failed');
+  const failed=await f.doc(id,op,{version,operation:'review'});
+  assert.equal(failed.body.attempt.proposal,null);
+  assert.equal(failed.body.attempt.jobId,second.body.id);
+  assert.equal(spend,2);
+  const third=await f.doc(id,op,{...request,confirm:true,previousJobId:second.body.id,shotIds:[shot.id,close.id]});
+  assert.equal(third.status,202,JSON.stringify(third.body));
+  await f.wait(third.body.id,'completed');
+  assert.equal((await f.doc(id,op,{version,operation:'apply',jobId:started.body.id,confirm:true})).status,409);
+  assert.equal((await f.doc(id,op,{version,operation:'apply',jobId:third.body.id,confirm:true,sequenceId:'unknown'})).status,409);
+  const firstApproval=await f.doc(id,op,{version,operation:'apply',jobId:third.body.id,confirm:true,sequenceId:walk.id});
+  assert.equal(firstApproval.status,200,JSON.stringify(firstApproval.body));
+  assert.equal(firstApproval.body.approved,null);
+  assert.equal(firstApproval.body.draft.scenes[0].production.shots[0].sequences.find(s=>s.id===walk.id).method,'frames');
+  assert.deepEqual(firstApproval.body.draft.scenes[0].production.shots[1],saved.body.draft.scenes[0].production.shots[1]);
+  await f.restart();
+  const pending=await f.doc(id,op,{version:firstApproval.body.version,operation:'review'});
+  assert.deepEqual(pending.body.attempt.proposal.map(c=>c.sequenceId),[closeWalk.id]);
+  assert.equal((await f.doc(id,op,{version,operation:'apply',jobId:third.body.id,confirm:true})).status,409);
+  const applied=await f.doc(id,op,{version:firstApproval.body.version,operation:'apply',jobId:third.body.id,confirm:true});
+  assert.equal(applied.status,200,JSON.stringify(applied.body));assert.equal(applied.body.approved,null);
+  assert.equal(applied.body.draft.scenes[0].production.shots[0].sequences.find(s=>s.id===walk.id).method,'frames');
+  const repairedClose=applied.body.draft.scenes[0].production.shots[1];
+  assert.equal(repairedClose.sequences.find(s=>s.id===closeWalk.id).method,'frames');
+  assert.deepEqual(repairedClose.fields,saved.body.draft.scenes[0].production.shots[1].fields);
+  const rescanned=await f.doc(id,op,{version:applied.body.version,operation:'review'});
+  assert.equal(rescanned.status,200);
+  assert.deepEqual(rescanned.body.candidates,[]);
+  assert.equal((await f.doc(id,op,{version,operation:'apply',jobId:started.body.id,confirm:true})).status,409);
+  assert.equal(spend,3);
+});
+
+test('a partial repair keeps valid changes but leaves incomplete, duplicated and out-of-scope actions untouched',async()=>{
+  const {forestPlan}=await import('../benchmarks/sequence-v3/plan.mjs');
+  const {scopedRepair}=await import('../app/server/creative/scoped-repair.mjs');
+  const draft=forestPlan({withActions:true}),[wide,close]=draft.scenes[0].production.shots;
+  const first=wide.sequences.find(s=>s.kind==='character'),second=close.sequences.find(s=>s.kind==='character');
+  first.method='rig';first.actions[0].productionMethod='rig';
+  Object.assign(second,{method:'rig',actionSchemaVersion:1,actionCycle:structuredClone(first.actionCycle),actions:[{...structuredClone(first.actions[0]),id:'close-gait'}]});
+  const initial=structuredClone(draft);
+  const replacement={sequenceId:first.id,method:'frames',effect:'',actions:[{actionId:first.actions[0].id,motionType:'walk',
+    visualStates:[{at:0,description:'Heel lands',prompt:'Front foot makes contact'},{at:.5,description:'Opposite boot passes',prompt:'Weight transfers'}]}]};
+  const invalid={...replacement,sequenceId:second.id,actions:[]};
+  const repair=scopedRepair(draft,[wide.id,close.id]);
+  const partial=repair.apply({replacements:[replacement,invalid,{...replacement,sequenceId:'unknown'}]});
+  assert.deepEqual(partial.changes.map(c=>c.sequenceId),[first.id]);
+  assert.deepEqual(partial.skipped.map(c=>c.sequenceId),[second.id]);
+  assert.match(partial.skipped[0].reason,/omitted authored actions/);
+  assert.deepEqual(partial.draft.scenes[0].production.shots[1],initial.scenes[0].production.shots[1]);
+  assert.deepEqual(draft,initial);
+  const rejected=repair.apply({replacements:[replacement,replacement,invalid]});
+  assert.deepEqual(rejected.changes,[]);
+  assert.deepEqual(rejected.draft,initial);
+  assert.equal(rejected.results.length,3);
+  assert.ok(rejected.results.every(r=>!r.usable));
+  assert.equal(rejected.results[0].actions[0].states[0].description,'Heel lands');
+  assert.equal(partial.results.at(-1).reason,'This result is outside the selected repair scope.');
+});
+
+test('unusable scoped results are saved, reviewable after restart and impossible to approve',async t=>{
+  const {forestPlan}=await import('../benchmarks/sequence-v3/plan.mjs');
+  const draft=forestPlan({withActions:true}), shot=draft.scenes[0].production.shots[0];
+  const walk=shot.sequences.find(s=>s.kind==='character');
+  walk.method='rig';walk.actions[0].productionMethod='rig';
+  let spend=0;
+  const states=[{at:0,description:'Left foot plants',prompt:'Left boot touches ground'},
+    {at:.5,description:'Right foot passes',prompt:'Right boot passes the left'},
+    {at:1,description:'Right foot lands',prompt:'Right boot touches ground'}];
+  const f=await setup(t,async()=>{
+    spend++;
+    return {result:{replacements:[{sequenceId:walk.id,method:'procedural',effect:'rain',actions:walk.actions.map(a=>({
+      actionId:a.id,motionType:a.motionType??'walk',visualStates:states,
+    }))}]}};
+  });
+  const id=(await f.project()).body.id, op='scoped-production-repair';
+  assert.equal((await f.call('/ai/routes',routes)).status,200);
+  const configured=await f.doc(id,'config',{version:0,config:{...configDefault,duration:8,details:{research:'disabled',fields:{'Production plan format':'Sequences'}}}});
+  const saved=await f.doc(id,'draft',{version:configured.body.version,draft});
+  assert.equal(saved.status,200,JSON.stringify(saved.body));
+  const version=saved.body.version;
+  const preview=await f.doc(id,op,{version,operation:'review'});
+  const start=await f.doc(id,op,{version,operation:'start',route:preview.body.route,confirm:true,shotIds:[shot.id]});
+  assert.equal(start.status,202);
+  assert.equal((await f.wait(start.body.id,'completed')).stage,'Repair results saved');
+  await f.restart();
+  const review=await f.doc(id,op,{version,operation:'review'});
+  assert.deepEqual(review.body.attempt.proposal,[]);
+  assert.equal(review.body.attempt.results[0].usable,false);
+  assert.match(review.body.attempt.results[0].reason,/original category/);
+  assert.deepEqual(review.body.attempt.results[0].actions[0].states,states);
+  for(const sequenceId of [undefined,walk.id]){
+    assert.equal((await f.doc(id,op,{version,operation:'apply',jobId:start.body.id,confirm:true,sequenceId})).status,409);
+  }
+  assert.deepEqual((await f.state()).creative[id].draft,saved.body.draft);
+  assert.equal(spend,1);
 });
