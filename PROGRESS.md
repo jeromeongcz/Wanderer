@@ -1,4 +1,10 @@
 # Development progress
+## Creative action count control and identity repair — 2026-12-06
+
+- Added Format choices for AI-decided, at least two, or at least three distinct structured actions per shot in sequence plans. The creative prompt requests the selected minimum, and review flags each short shot before approval while keeping the generated draft available for manual editing. Visual states remain separate from action count.
+- AI response normalization removes an unused character-roster copy of the same named prop or environment only when the identity ID also matches. Referenced or ambiguous duplicates still fail validation; manual draft saves remain strict.
+- Verification: focused planning/action tests and local creative API tests passed, TypeScript typecheck and production build passed. No AI request, artwork generation, or saved project data change was made.
+
 ## Creative plan state-count validation fix — 2026-12-05
 
 - Aligned the AI-facing sequence output schema with the existing server contract: `frames` sequences require at least two distinct pose strings, while static sequences may keep an empty pose list. The schema now also communicates the existing 24-pose maximum. Strengthened the sequence prompt to explain when to choose `frames` versus `static`; server validation remains authoritative.

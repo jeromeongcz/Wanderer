@@ -18,6 +18,24 @@ const audioKinds=['narration','dialogue','music','ambience','sound'];
 export function repairPlanReferences(raw){
   if(!raw||!Array.isArray(raw.characters)||!Array.isArray(raw.scenes))return raw;
   const out=structuredClone(raw);
+  const entries=value=>Array.isArray(value)?value:[];
+  const same=(value,member)=>value===member.name||value===member.identity?.id;
+  const usedAsCharacter=member=>out.scenes.some(scene=>{
+    if(!scene||typeof scene!=='object')return false;
+    if(entries(scene.characters).some(value=>same(value,member))||entries(scene.dialogue).some(line=>same(line?.speaker,member)))return true;
+    return entries(scene.production?.shots).some(shot=>
+      entries(shot?.characterIds).some(value=>same(value,member))||
+      entries(shot?.dialogue).some(line=>same(line?.speakerId,member))||
+      entries(shot?.sequences).some(sequence=>
+        (['character','expression','face','mouth','dialogue'].includes(sequence?.kind)&&same(sequence.subjectId,member))||
+        entries(sequence?.actions).some(action=>action?.category==='character'&&same(action.subjectId,member))));
+  });
+  const otherIdentities=[...(Array.isArray(out.environments)?out.environments:[]).map(x=>({id:x?.identity?.id,name:x?.name})),
+    ...(Array.isArray(out.props)?out.props:[]).map(x=>({id:x?.id,name:x?.name}))];
+  // Some plans repeat an environment or prop in the character roster with the
+  // same ID and name. Drop only an unused duplicate; referenced or ambiguous
+  // identities still fail validation rather than changing a subject's role.
+  out.characters=out.characters.filter(member=>!otherIdentities.some(x=>x.id&&x.id===member?.identity?.id&&x.name===member?.name)||usedAsCharacter(member));
   const resolve=value=>{
     if(typeof value!=='string')return value;
     const key=value.trim().toLowerCase();

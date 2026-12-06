@@ -1,9 +1,20 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { validateShot } from '../app/server/creative/production.mjs';
-import { repairLengths, uniqueIds } from '../app/server/creative/repair.mjs';
+import { repairLengths, repairPlanReferences, uniqueIds } from '../app/server/creative/repair.mjs';
 import { newSequence } from '../app/shared/sequences.ts';
 import {repairShot} from '../app/server/creative/repair.mjs';
+
+test('AI drops unused prop or environment copies from the character roster but keeps ambiguous references',()=>{
+  const raw={characters:[{name:'Mateo',identity:{id:'char_mateo'}},{name:'Office tower',identity:{id:'env_tower'}},{name:'Phone',identity:{id:'prop_phone'}}],
+    environments:[{name:'Office tower',identity:{id:'env_tower'}}],props:[{name:'Phone',id:'prop_phone'}],
+    scenes:[{characters:['Mateo'],dialogue:[],production:{shots:[{characterIds:['char_mateo'],objectIds:['prop_phone'],sequences:[]}]}}]};
+  const before=structuredClone(raw),fixed=repairPlanReferences(raw);
+  assert.deepEqual(fixed.characters.map(x=>x.name),['Mateo']);
+  assert.deepEqual(raw,before);
+  const ambiguous=structuredClone(raw);ambiguous.scenes[0].production.shots[0].characterIds.push('env_tower');
+  assert.deepEqual(repairPlanReferences(ambiguous).characters.map(x=>x.name),['Mateo','Office tower']);
+});
 
 test('AI action subjects resolve within their category and bring registered props into the shot',()=>{
   const raw={id:'shot',seconds:3,characterIds:['char_mara'],objectIds:[],dialogue:[],motions:[],assets:[],sequences:[{id:'seq',name:'Lantern',kind:'object',subjectId:'lantern',start:0,end:3,speed:1,method:'static',poses:[],actions:[{category:'object',subjectId:'lantern',name:'Core pulse'}]}]};

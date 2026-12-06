@@ -442,6 +442,9 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
           <label>Shots per scene<select aria-label="Shots per scene" value={config.shotsPerScene??0} onChange={e=>patch('shotsPerScene',Number(e.target.value))}>
             <option value={0}>AI decides (usually 2–3)</option>{[1,2,3,4,5,6].map(n=><option key={n} value={n}>{n} shot{n===1?'':'s'}</option>)}</select>
             <small className="muted">Used when the AI writes the plan. More shots mean more images to generate.</small></label>
+          <label>Actions per shot<select aria-label="Actions per shot" value={config.minActionsPerShot??0} disabled={!wantsSequences(config.details?.fields)} onChange={e=>patch('minActionsPerShot',Number(e.target.value))}>
+            <option value={0}>AI decides</option><option value={2}>At least 2 actions</option><option value={3}>At least 3 actions</option></select>
+            <small className="muted">For sequence plans. Each action is a distinct story or visual beat; one action can have multiple visual states. A selected minimum is checked before plan approval.</small></label>
           <label>Language<select value={config.language} onChange={e=>patch('language',e.target.value)}>{select(languages)}</select></label>
           <label>Production quality target<select value={config.quality} onChange={e=>patch('quality',e.target.value)}>{select(['Draft','Cinematic','Premium'])}</select>
             <small>Guides the creative plan. Artwork follows this level unless you choose a different image generation quality below.</small></label>
