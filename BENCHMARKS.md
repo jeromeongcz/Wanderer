@@ -1,4 +1,6 @@
 # Video benchmarks
+V6 preserves the historical fixtures and evidence below and adds no sample production, live artwork benchmark, artistic score or reference-video comparison. Full-frame coverage and prompt behavior are verified with fixture/synthetic tests; they do not establish live ComfyUI behavior or professional artistic quality. The project database/media workspace is not mounted in this Cloud checkout; no project-data cleanup or Mac operation is claimed.
+
 B01–B04 have [verified native playable outputs](benchmarks/phase0/RESULTS.md). B06 has a verified 60-second 1080p/30 production-pipeline sample. B05, B07, and B08 have playable 720p/24 previews with [measured results](docs/PHASE-10.md); their full-resolution and human cinematic acceptance remain open. Screenshots are not benchmark substitutes.
 - B01 Swimming Koi, 3s: native HyperFrames, procedural motion, deterministic timing.
 - B02 Balete Watcher, 4s: dark folklore, detail, atmosphere, layers, lighting.

@@ -219,23 +219,22 @@ test('script narration edits invalidate only the linked audio and keep recording
  assert.equal((await f.post(base+'/sequences/audio-restore',{sequenceId:voice,versionId:version.id})).status,409);
 });
 
-test('Creative Plan blocks unsupported production without saving an approval',async t=>{
+test('creative approval is separate from unsupported animation and missing artwork readiness',async t=>{
   const f=await app(t);
   const one=await project(f,draft=>{
     const q=draft.scenes[0].production.shots[0];
     q.sequences.find(s=>s.kind==='character').method='rig';
   });
   const response=await one.approve();
-  assert.equal(response.status,400);
-  assert.match(JSON.stringify(response.body),/rig motion/);
-  assert.equal((await f.get(one.base+'/sequences')).status,409);
+  assert.equal(response.status,200,JSON.stringify(response.body));
+  assert.equal((await f.post(one.base+'/sequences/preview',{all:true})).status,409);
   const two=await project(f,draft=>{
     const q=draft.scenes[0].production.shots[0];
     q.sequences.find(s=>s.kind==='background').end=q.seconds-1;
   });
   const coverage=await two.approve();
-  assert.equal(coverage.status,400);
-  assert.match(JSON.stringify(coverage.body),/background sequence covering the entire shot/);
+  assert.equal(coverage.status,200,JSON.stringify(coverage.body));
+  assert.equal((await f.post(two.base+'/sequences/preview',{all:true})).status,409);
 });
 
 test('Generation Quality override drives the actual frame count and checkpoint settings',async t=>{

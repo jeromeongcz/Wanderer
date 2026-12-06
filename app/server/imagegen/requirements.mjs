@@ -30,17 +30,19 @@ export function createRequirements({store,publish,artwork}){
   const draftFor=id=>{const row=get('SELECT draft FROM creative_plans WHERE project_id=?',id);return row?.draft?JSON.parse(row.draft):null;};
   const normalize=value=>String(value??'').trim().replace(/\s+/g,' ');
   const physical={
-    character:['Physical appearance','Anatomy and proportions','Facial characteristics','Hair','Clothing','Accessories','Appearance restrictions'],
+    character:['Ethnicity and race','Physical appearance','Anatomy and proportions','Facial characteristics','Hair','Clothing','Accessories','Appearance restrictions'],
     background:['Location description','Architecture','Landscape','Color palette','Environmental details'],
     object:['Materials','Colors','Relative scale'],
   };
   function revision(row,draft=draftFor(row.project_id)){
     const roster=row.kind==='character'?draft?.characters:row.kind==='background'?draft?.environments:draft?.props;
     const subject=roster?.find(x=>keyOf(row.kind,x.name)===row.key),spec=subject?.identity??subject;
-    const fields=physical[row.kind]??[];
-    return createHash('sha256').update(JSON.stringify([row.kind,spec?.id??row.id,
-      normalize(subject?.description),normalize(row.edited||!subject?row.description:''),normalize(row.prompt),normalize(row.negative),
-      fields.map(k=>normalize(spec?.fields?.[k]))])).digest('hex').slice(0,32);
+    const fields=physical[row.kind]??[],legacyFields=row.kind==='character'?fields.filter(k=>k!=='Ethnicity and race'):fields;
+    const identity=[row.kind,spec?.id??row.id,normalize(subject?.description),normalize(row.edited||!subject?row.description:''),
+      normalize(row.prompt),normalize(row.negative),legacyFields.map(k=>normalize(spec?.fields?.[k]))];
+    const ethnicity=normalize(spec?.fields?.['Ethnicity and race']);
+    if(ethnicity)identity.push(ethnicity);
+    return createHash('sha256').update(JSON.stringify(identity)).digest('hex').slice(0,32);
   }
   const versionsFor=id=>all('SELECT * FROM imagegen_reference_versions WHERE requirement_id=? ORDER BY version DESC',id)
     .map(v=>({...v,metadata:JSON.parse(v.metadata)}));

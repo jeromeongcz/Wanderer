@@ -22,6 +22,15 @@ function plan(){
 }
 const routes={default:{provider:'Codex',model:'fixture',reasoning:'default'},overrides:{script:{provider:'Claude Code',model:'fixture',reasoning:'low'}}};
 const model={id:'fixture',label:'Local test fixture',reasoning:['default','low']};
+test('new shots in sequence mode start with one complete full-frame still while legacy plans stay unchanged',()=>{
+  const current=newShot(4,'Lantern room',true),legacy=newShot(4,'Old room');
+  assert.equal(current.sequences?.length,1);
+  assert.equal(current.sequences?.[0]?.kind,'background');
+  assert.equal(current.sequences?.[0]?.fullFrame,true);
+  assert.equal(current.sequences?.[0]?.method,'static');
+  assert.equal(current.sequences?.[0]?.end,4);
+  assert.equal(legacy.sequences,undefined);
+});
 async function setup(t,generate,dir){
   const workspace=dir??await mkdtemp(join(tmpdir(),'creative-v2-'));
   const adapter={catalog:async()=>[model],generate};let server=await start({port:0,dir:workspace,creativeAdapters:{Codex:adapter,'Claude Code':adapter}});
@@ -30,7 +39,20 @@ async function setup(t,generate,dir){
     const r=await fetch(`http://127.0.0.1:${server.port}/api`+path,body===undefined?undefined:{method:'POST',headers:{'x-wanderer':'1','content-type':'application/json'},body:JSON.stringify(body)});
     return {status:r.status,body:await r.json()};
   };
-  const project=(kind='Folklore')=>call('/projects',{title:'Mira',kind,format:'16:9',premise:'Follow Mira through an ancient grove.'});
+  // Most fixtures in this file exercise historical project compatibility. Seed
+  // the old workflow marker directly; public creation with a submitted brief selects full-frame.
+  const project=async(kind='Folklore')=>{
+    const created=await call('/projects',{title:'Mira',kind,format:'16:9',premise:'Follow Mira through an ancient grove.',
+      config:{...configDefault,details:{research:'automatic',fields:{'Production plan format':'Legacy'}}}});
+    if(created.status!==201)return created;
+    const db=new DatabaseSync(join(workspace,'wanderer.sqlite'));
+    try{
+      const row=db.prepare('SELECT config FROM creative_plans WHERE project_id=?').get(created.body.id);
+      const config=JSON.parse(row.config);delete config.details.fields['Production plan format'];
+      db.prepare('UPDATE creative_plans SET config=? WHERE project_id=?').run(JSON.stringify(config),created.body.id);
+    }finally{db.close();}
+    return created;
+  };
   const doc=(id,op,body)=>call('/projects/'+id+'/creative/'+op,body);
   const state=()=>call('/state').then(x=>x.body);
   const wait=async(jobId,status)=>{
@@ -40,6 +62,15 @@ async function setup(t,generate,dir){
   };
   return {call,project,doc,state,wait,workspace,restart:async()=>{await server.close();server=await start({port:0,dir:workspace,creativeAdapters:{Codex:adapter,'Claude Code':adapter}});}};
 }
+
+test('new projects with a submitted brief always enter the full-frame sequence workflow',async t=>{
+  const f=await setup(t);
+  const config={...configDefault,details:{research:'automatic',fields:{'Production plan format':'Legacy'}}};
+  const created=await f.call('/projects',{title:'Full-frame project',kind:'Folklore',format:'9:16',config});
+  assert.equal(created.status,201,JSON.stringify(created.body));
+  const saved=(await f.state()).creative[created.body.id];
+  assert.equal(saved.config.details.fields['Production plan format'],'Sequences');
+});
 
 test('V2 plan validates stable identities, summed shot lengths, timed motion and schemas',()=>{
   const p=plan(),opts={production:true,requireV2:true};
@@ -69,7 +100,7 @@ test('planning estimates, style overrides and selective invalidation are determi
   assert.ok(shotIds.includes(next.scenes[0].production.shots[0].id));
   assert.equal(result.time,result.newImages*180);
   assert.ok(result.issues.some(x=>x.severity==='Warning'&&x.text.includes('budget')));
-  assert.ok(result.issues.some(x=>x.severity==='Unsupported'&&x.text.includes('Forest depth')));
+  assert.ok(result.issues.some(x=>x.severity==='Unverified'&&x.text.includes('Forest depth')));
   assert.ok(result.assets.some(x=>x.status==='Existing'&&x.compatible.includes('ref')));
 });
 
@@ -183,7 +214,7 @@ test('opt-in sequence planning uses one structured request and rejects an incomp
   const {forestPlan}=await import('../benchmarks/sequence-v3/plan.mjs');
   let calls=0;
   const x=await setup(t,async (_route,prompt,schema)=>{
-    assert.match(prompt,/Add sequences to every shot/);
+    assert.match(prompt,/Add sequence plans and motionIntents to every shot/);
     assert.ok(schema.properties.scenes.items.properties.production.properties.shots.items.properties.sequences);
     const result=forestPlan();
     // Provider responses use temporary relationship keys. Persistent action IDs are assigned when the server saves the validated draft.

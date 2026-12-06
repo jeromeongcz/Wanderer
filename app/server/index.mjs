@@ -467,13 +467,17 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       const insert=()=>run('INSERT INTO projects (id,title,format,kind,premise,step,updated,title_custom) VALUES (?,?,?,?,?,?,?,?)',id,
         typed?required(b.title,100,'title'):'Untitled video',
         member(b.format,formats,'aspect ratio'),member(b.kind,kinds,'content type'),b.premise??'',0,Date.now(),typed?1:0);
-      // Initialize the project and its brief together so invalid briefs leave no empty project.
+      // A submitted brief is a new active project, so it always enters full-frame.
+      // Historical project fixtures without a saved brief remain readable by the
+      // compatibility paths while those paths are being retired.
       if(b.config!==undefined){
-        const version=tx(()=>{insert();return creative.saveConfig(id,{version:0,config:b.config}).version;});
+        const supplied=b.config;
+        const config={...supplied,details:{...supplied.details,research:supplied.details?.research??'automatic',
+          fields:{...supplied.details?.fields,'Production plan format':'Sequences'}}};
+        const version=tx(()=>{insert();return creative.initialize(id,config).version;});
         publish();return reply(res,201,{id,version});
       }
-      insert();
-      publish();return reply(res,201,{id});
+      insert();publish();return reply(res,201,{id});
     }
     let match=idRoute('projects').exec(p);
     if (method==='POST'&&match) {

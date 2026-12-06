@@ -1,7 +1,7 @@
 import type { Sequence } from './sequences.ts';
 
 export type Capability = 'supported' | 'unsupported' | 'unverified';
-type Span = Pick<Sequence,'kind'|'method'|'start'|'end'>;
+type Span = Pick<Sequence,'kind'|'method'|'start'|'end'> & Pick<Sequence,'fullFrame'>;
 export const nativeSequenceMethods=['static','frames','procedural','audio'] as const;
 export const sequenceMethodCapability = (method:string):Capability =>
   nativeSequenceMethods.some(value=>value===method) ? 'supported' : 'unsupported';
@@ -11,8 +11,9 @@ export function canProposeSequenceRepair(s:Sequence):boolean{
     !!s.actions?.length&&(sequenceMethodCapability(s.method)==='unsupported'||s.actions.some(a=>sequenceMethodCapability(a.productionMethod)==='unsupported'));
 }
 
-// The renderer evaluates half-open intervals. Touching background clips are valid cuts;
-// a positive gap is not. Never count a procedural effect as background artwork.
+// Complete full-frame artwork or legacy background layers can provide coverage.
+// The renderer evaluates half-open intervals, so touching clips are valid and gaps are not.
+// Procedural effects never count as visual coverage.
 export function hasBackgroundCoverage(seconds:number, sequences:readonly Span[]):boolean {
   if(!Number.isFinite(seconds)||seconds<=0)return false;
   let cursor=0;
@@ -24,6 +25,14 @@ export function hasBackgroundCoverage(seconds:number, sequences:readonly Span[])
     if(cursor>=seconds)return true;
   }
   return false;
+}
+
+const visualKinds=new Set(['background','midground','foreground','character','expression','face','mouth','object','environment','lighting']);
+export function fullFrameCompositionIssue(sequences:readonly Pick<Sequence,'id'|'name'|'kind'|'method'|'fullFrame'>[]):string|undefined{
+  if(!sequences.some(s=>s.fullFrame))return;
+  const separate=sequences.find(s=>!s.fullFrame&&visualKinds.has(s.kind)&&
+    !(['environment','lighting'].includes(s.kind)&&s.method==='procedural'));
+  return separate?`Complete shot artwork cannot be mixed with the separate visual layer “${separate.name}”. Add its visual changes to the complete-frame sequence.`:undefined;
 }
 
 // These names correspond to the active sequence renderer, not the older motion editor.

@@ -2,8 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {chromium} from 'playwright-core';
 import {app,mockComfy,until,job} from './helpers/imagegen-fixtures.mjs';
-import {decodePng,encodePng} from '../app/server/imagegen/matte.mjs';
+import {encodePng} from '../app/server/imagegen/matte.mjs';
 import {sequenceControlFixture} from './helpers/sequence-control-fixture.mjs';
+
+async function openMoreTools(panel){
+  const tools=panel.locator('.sequence-more-tools');
+  await tools.waitFor();
+  if(!(await tools.evaluate(el=>el.open)))await tools.locator('summary').click();
+}
 
 async function generationDialog(page){
   const dialog=page.getByRole('dialog');
@@ -21,6 +27,7 @@ for(const viewport of [{width:1280,height:900},{width:390,height:844}]){
       await page.goto(f.url()+'/#project='+setup.id,{waitUntil:'domcontentloaded'});
       const panel=page.getByRole('region',{name:'Automatic sequence production'});
       await panel.getByRole('button',{name:'Animation',exact:true}).click();
+      await openMoreTools(panel);
       await panel.getByRole('button',{name:'Review & Approval',exact:true}).click();
       await panel.getByLabel('Shot',{exact:true}).selectOption(setup.shot.id);
       const preview=panel.getByRole('button',{name:'Preview selected shot',exact:true});
@@ -49,6 +56,7 @@ test('prompt inspector requires fresh successful inspection after a targeted cor
     const page=await browser.newPage({viewport:{width:390,height:844}});
     await page.goto(f.url()+'/#project='+setup.id,{waitUntil:'domcontentloaded'});
     const panel=page.getByRole('region',{name:'Automatic sequence production'});
+    await openMoreTools(panel);
     await panel.getByRole('button',{name:'Generate Artwork',exact:true}).click();
     await panel.getByText('Frame details and versions',{exact:true}).click();
     const gallery=panel.getByRole('group',{name:'Frame gallery status'});
@@ -169,6 +177,7 @@ test('required references send the user directly to review without losing shot s
     await page.goto(f.url()+'/#project='+setup.id,{waitUntil:'domcontentloaded'});
     const panel=page.getByRole('region',{name:'Automatic sequence production'});
     await panel.getByLabel('Shot',{exact:true}).selectOption(setup.shot.id);
+    await openMoreTools(panel);
     const tabs=panel.getByRole('navigation',{name:'Workspace sections'});
     const generateTab=tabs.getByRole('button',{name:'Generate Artwork',exact:true});
     assert.equal(await panel.getByRole('button',{name:'Artwork generation',exact:true}).count(),0);
@@ -255,6 +264,7 @@ test('Scene Assets keeps scope and model filters across workspaces and reviews a
     const page=await browser.newPage({viewport:{width:390,height:844}});
     await page.goto(f.url()+'/#project='+setup.id,{waitUntil:'domcontentloaded'});
     const panel=page.getByRole('region',{name:'Automatic sequence production'});
+    await openMoreTools(panel);
     await panel.getByRole('button',{name:'Scene Assets',exact:true}).click();
     await panel.getByLabel('Scene',{exact:true}).selectOption(setup.sceneId);
     await panel.getByLabel('Shot',{exact:true}).selectOption(setup.shot.id);
@@ -318,12 +328,12 @@ test('Scene Assets keeps scope and model filters across workspaces and reviews a
     assert.equal(mock.state.submissions,1);
     const width=await page.evaluate(()=>document.documentElement.scrollWidth);
     assert.equal(width,390);
-    await panel.getByRole('button',{name:'Visuals',exact:true}).click();
+    await panel.getByRole('button',{name:'Artwork',exact:true}).click();
     await gallery.getByRole('article',{name:/Approved/}).waitFor();
   }finally{await browser.close();}
 });
 
-test('the first history click adds earlier images and the eraser saves only a draft',async t=>{
+test('the first history click adds earlier images while full-frame production hides layer tools',async t=>{
   const f=await app(t),setup=await sequenceControlFixture(f,{prepare:false,character:true});
   const initial=(await f.get(setup.scope)).body;
   const row=initial.assets.find(a=>a.alpha&&a.uses.some(u=>u.shotId===setup.shot.id));
@@ -349,6 +359,7 @@ test('the first history click adds earlier images and the eraser saves only a dr
     await panel.getByLabel('Scene',{exact:true}).selectOption(setup.sceneId);
     await panel.getByLabel('Shot',{exact:true}).selectOption(setup.shot.id);
     const glyph=row.uses.find(u=>u.shotId===setup.shot.id).sequenceId;
+    await openMoreTools(panel);
     await panel.getByLabel('Sequence',{exact:true}).selectOption(glyph);
     await panel.getByRole('button',{name:'Scene Assets',exact:true}).click();
     const assets=panel.getByRole('region',{name:'Scene Assets gallery'});
@@ -359,27 +370,14 @@ test('the first history click adds earlier images and the eraser saves only a dr
     await assets.getByRole('article').nth(10).waitFor();
     assert.equal(await assets.getByRole('article').count(),11);
     assert.equal(await assets.getByRole('button',{name:'Load earlier versions',exact:true}).count(),0);
-    await card.getByRole('button',{name:'Erase background'}).click();
-    const erase=page.getByRole('dialog',{name:'Erase leftover background'});
-    const canvas=erase.getByLabel('Cutout eraser canvas');
-    await canvas.waitFor({state:'visible'});
-    const box=await canvas.boundingBox();
-    assert.ok(box);
-    await page.touchscreen.tap(box.x+box.width*.5,box.y+box.height*.5);
-    await erase.getByRole('button',{name:'Undo',exact:true}).click();
-    assert.equal(await erase.getByRole('button',{name:'Save as draft'}).isDisabled(),true);
-    await page.touchscreen.tap(box.x+box.width*.5,box.y+box.height*.5);
-    await erase.getByRole('button',{name:'Save as draft'}).click();
-    await panel.getByText('Edited cutout saved as a draft. Existing approvals are unchanged.',{exact:true}).waitFor();
-    const current=(await f.get(setup.scope)).body.assets.find(a=>a.fingerprint===row.fingerprint);
-    const edited=current.candidates.find(c=>c.meta.matteMethod==='manual-erase-v1');
-    assert.equal(current.binding.original_id,original);
-    assert.ok(edited?.prepared);
-    const out=decodePng(await f.file('/assets/'+edited.id));
-    assert.equal(out.rgba[(32*64+32)*4+3],0);
-    assert.equal(out.rgba[(13*64+13)*4+3],255);
-    const before=decodePng(await f.file('/assets/'+original));
-    assert.equal(before.rgba[(32*64+32)*4+3],255);
+    assert.equal(await assets.getByRole('button',{name:'Erase background'}).count(),0);
+    assert.equal(await assets.getByRole('button',{name:'Refine cutout'}).count(),0);
+    assert.equal(await assets.getByRole('button',{name:'Refine selected cutouts'}).count(),0);
+    await panel.getByRole('button',{name:'Animation',exact:true}).click();
+    await openMoreTools(panel);
+    await panel.getByRole('button',{name:'Generate Motion',exact:true}).click();
+    assert.equal(await panel.getByText('Automatic face and hand tracking',{exact:true}).count(),0);
+    assert.equal(await panel.getByRole('button',{name:'Analyze approved frames locally'}).count(),0);
   }finally{await browser.close();}
 });
 
@@ -426,7 +424,7 @@ test('sequence workspace lines up with the project header and stepper',async t=>
   }finally{await browser.close();}
 });
 
-test('phone header gives Sequence Production copy its own row above the preview toggle',async t=>{
+test('phone sequence header stays within the viewport without the retired scene preview toggle',async t=>{
   const f=await app(t),setup=await sequenceControlFixture(f,{prepare:false});
   const browser=await chromium.launch({executablePath:process.env.WANDERER_BROWSER,args:['--no-sandbox','--disable-dev-shm-usage']});
   try{
@@ -435,13 +433,10 @@ test('phone header gives Sequence Production copy its own row above the preview 
       await page.goto(f.url()+'/#project='+setup.id,{waitUntil:'domcontentloaded'});
       const panel=page.getByRole('region',{name:'Automatic sequence production'});
       const header=panel.locator('.seq-head');
-      const toggle=header.getByRole('button',{name:'Show preview & scenes'});
-      await toggle.waitFor();
+      await header.getByRole('heading',{name:'Sequence Production'}).waitFor();
+      assert.equal(await header.getByRole('button',{name:/preview & scenes/}).count(),0);
       const copy=await header.locator('p').boundingBox();
-      const action=await toggle.boundingBox();
-      assert.ok(copy&&action&&copy.width>=width*.52&&copy.y+copy.height<=action.y+1,JSON.stringify({width,copy,action}));
-      await toggle.click();
-      assert.equal(await header.getByRole('button',{name:'Hide preview & scenes'}).getAttribute('aria-expanded'),'true');
+      assert.ok(copy&&copy.width>0&&copy.x+copy.width<=width,JSON.stringify({width,copy}));
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
       await page.close();
     }

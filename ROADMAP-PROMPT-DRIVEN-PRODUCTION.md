@@ -1,5 +1,9 @@
 # Wanderer: automated sequence-based production V3
 
+Status: historical roadmap and evidence. V6 in [ROADMAP-PRODUCTION-SIMPLIFICATION.md](ROADMAP-PRODUCTION-SIMPLIFICATION.md) supersedes conflicting standard-workflow requirements and targets one full-frame-only active workflow. V6 retires legacy editing after phase gates; the current app still contains sequence/action execution and legacy layered paths during the transition.
+
+The current full-frame-only transition is tracked separately in [ROADMAP-PRODUCTION-SIMPLIFICATION.md](ROADMAP-PRODUCTION-SIMPLIFICATION.md). This file preserves the historical V3 implementation and verification record; its former opt-in/legacy selection guidance is superseded by V6.
+
 Goal: topic → approved creative plan → timed scenes, shots and parallel sequences → local asset generation and preparation → automatic animation and audio → review → native HyperFrames MP4. Manual layer placement, rigging and keyframes are not part of the supported default workflow.
 
 ## Baseline and compatibility

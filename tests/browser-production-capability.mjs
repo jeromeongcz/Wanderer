@@ -5,7 +5,7 @@ import {configDefault} from '../app/server/creative/schema.mjs';
 import {forestPlan} from '../benchmarks/sequence-v3/plan.mjs';
 import {app} from './helpers/imagegen-fixtures.mjs';
 
-for(const [width,format] of [[390,'9:16'],[1440,'16:9']])test('reviewed background repair on '+format,async t=>{
+for(const [width,format] of [[390,'9:16'],[1440,'16:9']])test('reviewed visual coverage repair on '+format,async t=>{
   const f=await app(t),draft=forestPlan(),shot=draft.scenes[0].production.shots[0];
   shot.fields.Background='A forest clearing';
   shot.sequences=shot.sequences.filter(s=>s.kind!=='background');
@@ -22,10 +22,11 @@ for(const [width,format] of [[390,'9:16'],[1440,'16:9']])test('reviewed backgrou
   const page=await browser.newPage({viewport:{width,height:900}});
   await page.goto(f.url()+'/#project='+id);
   await page.getByRole('tab',{name:/Scene & Shot Planning/i}).click();
-  const sceneWarning=page.locator('.scene-block-row').filter({hasText:'Supply a background sequence covering the entire shot.'}).first();
+  const sceneWarning=page.locator('.scene-block-row').filter({hasText:'Add a complete shot image or background sequence covering the entire shot.'}).first();
   await sceneWarning.getByText('Scene 1 · Shot 1',{exact:true}).waitFor();
   assert.equal(await sceneWarning.getByRole('button',{name:'Show shot'}).count(),1);
   const plan=page.getByRole('region',{name:'Shot production plan'}).filter({visible:true});
+  await page.locator('.shot-card:visible details.advanced-shot > summary').click();
   await plan.getByRole('heading',{name:'What happens in this shot'}).waitFor();
   await plan.getByRole('button',{name:'Edit',exact:true}).first().click();
   assert.equal(await plan.locator('details.action-plan-editor[open]').count(),1);
@@ -42,7 +43,7 @@ for(const [width,format] of [[390,'9:16'],[1440,'16:9']])test('reviewed backgrou
   await sceneWarning.getByRole('button',{name:'Repair',exact:true}).click();
   await repair.getByText(/A forest clearing/).waitFor();
   assert.equal((await f.state()).creative[id].version,saved.body.version);
-  const approve=repair.getByRole('button',{name:'Approve background repair'});
+  const approve=repair.getByRole('button',{name:'Approve visual coverage repair'});
   const endpoint='**/creative/production-repair';
   await page.route(endpoint,r=>r.fulfill({status:409,json:{error:'Background approval could not save.'}}),{times:1});
   await approve.click();
@@ -55,6 +56,7 @@ for(const [width,format] of [[390,'9:16'],[1440,'16:9']])test('reviewed backgrou
   assert.equal(applied.version,saved.body.version+1);
   assert.equal(applied.approved,null);
   assert.equal(applied.draft.scenes[0].production.shots[0].sequences[0].kind,'background');
+  assert.equal(applied.draft.scenes[0].production.shots[0].sequences[0].fullFrame,false);
   assert.deepEqual(applied.draft.scenes[0].production.shots[1],saved.body.draft.scenes[0].production.shots[1]);
   assert.equal(await page.getByRole('tab',{name:/Scene & Shot Planning/i}).getAttribute('aria-selected'),'true');
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
@@ -167,7 +169,7 @@ test('bulk repair skips prior unusable shots and bulk approval applies only revi
   await page.getByRole('tab',{name:/Scene & Shot Planning/i}).click();
   await page.getByRole('button',{name:'Repair all',exact:true}).click();
   const repair=page.getByRole('dialog',{name:'Repair all',exact:true});
-  await repair.getByText(/1 safe background repair/).waitFor();
+  await repair.getByText(/1 safe visual coverage repair/).waitFor();
   await repair.getByText(/1 shot in this batch/).waitFor();
   assert.equal(starts,0);
   await repair.getByRole('button',{name:'Request repair proposals'}).click();

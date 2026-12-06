@@ -3,7 +3,18 @@ import test from 'node:test';
 import {forestPlan} from '../benchmarks/sequence-v3/plan.mjs';
 import {configDefault,validatePlan,buildPrompt,sequencePlanSchema,planSchema} from '../app/server/creative/schema.mjs';
 import {cutSequences} from '../app/shared/sequences.ts';
-const verify=(p,duration=8)=>validatePlan(p,{...configDefault,duration},'Folklore',true,{production:true,requireV2:true,requireSequences:true});
+const verify=(p,duration=8,options={})=>validatePlan(p,{...configDefault,duration},'Folklore',true,{production:true,requireV2:true,requireSequences:true,...options});
+test('open-ended movement without structured action phases remains valid creative direction',()=>{
+  const p=forestPlan({withActions:true});
+  const movement=p.scenes[0].production.shots[0].sequences.find(s=>s.kind==='character');
+  movement.actions=[];
+  movement.fullFrame=false;
+  movement.action='The diver swims toward the sunken cemetery and turns to look back.';
+  const checked=verify(p,8,{ai:true});
+  const saved=checked.scenes[0].production.shots[0].sequences.find(s=>s.kind==='character');
+  assert.equal(saved.action,movement.action);
+  assert.deepEqual(saved.actions,[]);
+});
 test('sequence plans support overlapping independent tracks and a 60-second contract',()=>{
   for(const length of [8,60]){
     const checked=verify(forestPlan({minutes:length===60}),length);
@@ -29,8 +40,19 @@ test('sequence generation has its own output schema and legacy contracts still l
   assert.equal(parsed.scenes[0].production.shots[0].sequences,undefined);
   const schema=s=>s.properties.scenes.items.properties.production.properties.shots.items.properties;
   assert.ok(schema(sequencePlanSchema).sequences);
+  const sequenceVariants=schema(sequencePlanSchema).sequences.items.anyOf;
+  const frameVariant=sequenceVariants.find(v=>v.properties.method.enum.includes('frames'));
+  const stillVariant=sequenceVariants.find(v=>!v.properties.method.enum.includes('frames'));
+  assert.deepEqual(frameVariant.properties.method.enum,['frames']);
+  assert.equal(frameVariant.properties.poses.minItems,2);
+  assert.equal(frameVariant.properties.poses.uniqueItems,undefined);
+  assert.equal(frameVariant.properties.poses.maxItems,24);
+  assert.equal(stillVariant.properties.poses.minItems,undefined);
+  assert.equal(stillVariant.properties.poses.maxItems,24);
   assert.equal(schema(planSchema).sequences,undefined);
-  assert.match(buildPrompt({title:'Forest',kind:'Folklore',format:'16:9',premise:'Travel'}, {...configDefault,details:{fields:{'Production plan format':'Sequences'}}},null,null,null,null),/Add sequences to every shot/);
+  const prompt=buildPrompt({title:'Forest',kind:'Folklore',format:'16:9',premise:'Travel'}, {...configDefault,details:{fields:{'Production plan format':'Sequences'}}},null,null,null,null);
+  assert.match(prompt,/Add sequence plans and motionIntents to every shot/);
+  assert.match(prompt,/For every sequence with method "frames", provide at least two distinct, ordered pose descriptions/);
 });
 
 import {planAssets,generationScope} from '../app/server/sequence/assets.mjs';
