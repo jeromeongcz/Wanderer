@@ -29,6 +29,7 @@ function PoseList({poses,change}:{poses:string[];change:(poses:string[])=>void})
 
 export function SequencePlan({seconds,items,subjects,change,quality,refine,sceneId,shotId,compatibility=[],repair,repairDisabled,repairResults,resultsDisabled}:{repairResults?:(opener:HTMLElement)=>void;resultsDisabled?:boolean;repair?:(opener:HTMLElement)=>void;repairDisabled?:boolean;quality:string;seconds:number;items:Sequence[];subjects:{id:string;name:string}[];change:(items:Sequence[])=>void;refine?:(t:RefineTarget)=>void;sceneId:string;shotId:string;compatibility?:ActionCompatibility[]}){
   const [selected,setSelected]=useState('');
+  const [selectedAction,setSelectedAction]=useState('');
   const [removing,setRemoving]=useState('');
   const [actionInstruction,setActionInstruction]=useState('');
   const patch=(id:string,p:Partial<Sequence>)=>change(items.map(s=>s.id===id?{...s,...p}:s));
@@ -39,13 +40,32 @@ export function SequencePlan({seconds,items,subjects,change,quality,refine,scene
     ?s.actions.reduce((sum,a)=>sum+(a.productionMethod==='frames'?a.visualStates?.length??0:0),0)
     :plannedFrames(s,quality).count;
   const total=items.reduce((sum,s)=>sum+imageCount(s),0);
+  const actionRows=items.flatMap(sequence=>(sequence.actions??[]).map(action=>({sequence,action})));
+  const currentAction=actionRows.some(row=>row.action.id===selectedAction)?selectedAction:actionRows[0]?.action.id;
+  const chooseAction=(sequenceId:string,actionId:string)=>{setSelected(sequenceId);setSelectedAction(actionId);};
+  const addAction=()=>{
+    const sequence=items.find(s=>s.id===selected&&actionPlanningStatus(s)!=='unsupported-version')??items.find(s=>actionPlanningStatus(s)!=='unsupported-version');
+    if(!sequence)return;
+    const action=actionFor(sequence);
+    patch(sequence.id,{actionSchemaVersion:1,actions:[...(sequence.actions??[]),action],...(sequence.loop?{actionCycle:sequence.actionCycle??{duration:Math.min(1,sequence.end-sequence.start),phase:0,finalBehavior:'truncate' as const}}:{})});
+    chooseAction(sequence.id,action.id);
+  };
   return <section className="action-plan" aria-label="Shot production plan">
     <header className="action-plan-head"><div><h4>What happens in this shot</h4><p>{items.length} sequences · {actionCount} actions · {stateCount} visual states</p></div>{total>0&&<span className="image-count"><Images size={12}/> {images(total)} planned</span>}</header>
-    {items.length===0?<p className="muted">Add a sequence to plan a subject, background, or effect for this shot.</p>:<div className="action-plan-overview">{items.map(s=><div className="action-plan-overview-item" key={s.id}>
+    <div className="action-tabs-head"><strong>Actions in this shot</strong><button type="button" disabled={!items.some(s=>actionPlanningStatus(s)!=='unsupported-version')} onClick={addAction}>Add action</button></div>
+    {actionRows.length?<div className="action-tabs" role="tablist" aria-label="Actions in this shot">{actionRows.map(({sequence,action},i)=>{
+      const timing=action.timing.type==='interval'?`${action.timing.start}–${action.timing.end}s`:`${action.timing.at}s`;
+      return <button type="button" key={action.id} id={`action-tab-${shotId}-${action.id}`} role="tab" aria-controls={`action-panel-${shotId}-${action.id}`} aria-selected={action.id===currentAction} tabIndex={action.id===currentAction?0:-1}
+        onClick={()=>chooseAction(sequence.id,action.id)} onKeyDown={e=>{
+          const next=e.key==='Home'?0:e.key==='End'?actionRows.length-1:e.key==='ArrowRight'?(i+1)%actionRows.length:e.key==='ArrowLeft'?(i-1+actionRows.length)%actionRows.length:-1;
+          if(next<0)return;e.preventDefault();chooseAction(actionRows[next]!.sequence.id,actionRows[next]!.action.id);(e.currentTarget.parentElement?.querySelectorAll('[role="tab"]')[next] as HTMLElement)?.focus();
+        }}><strong>{action.name||`Action ${i+1}`}</strong><small>{sequence.name||sequence.kind} · {timing} · {action.productionMethod}</small><small>{action.visualStates?.length??0} visual states</small></button>;
+    })}</div>:<p className="muted">No structured actions yet. Add one to plan its visual states.</p>}
+    {items.length===0?<p className="muted">Add a sequence to plan a subject, background, or effect for this shot.</p>:<details className="soft-details"><summary><Layers size={15}/> Sequences and tracks · {items.length}</summary><div className="action-plan-overview">{items.map(s=><div className="action-plan-overview-item" key={s.id}>
       <div><strong>{s.name||'Untitled sequence'}</strong><small>{s.kind} · {s.start}–{s.end}s</small></div>
       <div className="action-plan-overview-actions">{s.actions?.length?s.actions.map(a=><span key={a.id}>{a.name} <small>· {a.visualStates?.length??0} states · {a.productionMethod}</small></span>):<small>No actions planned</small>}</div>
-      <button type="button" onClick={()=>setSelected(s.id)}>Edit</button>
-    </div>)}</div>}
+      <button type="button" onClick={()=>setSelected(s.id)}>Edit sequence</button>
+    </div>)}</div></details>}
     <details className="soft-details"><summary><Layers size={15}/> Timing and tracks</summary><p>Sequences on different tracks can play together. Times are relative to this shot.</p>
     <div aria-label="Planning timeline" className="form">
       {[...new Set(items.map(s=>s.track))].map(track=><div key={track}>
@@ -64,7 +84,7 @@ export function SequencePlan({seconds,items,subjects,change,quality,refine,scene
       </div>)}
       <small>0s to {seconds}s. Select a clip, then adjust its start and end below.</small>
     </div></details>
-    {items.map(s=>{const plan=plannedFrames(s,quality),actionStatus=actionPlanningStatus(s),count=imageCount(s);return <details className="soft-details action-plan-editor" key={s.id} open={selected===s.id}><summary><span>Edit {s.name||'Untitled sequence'}</span><span className={'image-count'+(count?'':' none')}><Images size={12}/> {count?images(count):'No images'}</span></summary>
+    {items.map(s=>{const plan=plannedFrames(s,quality),actionStatus=actionPlanningStatus(s),count=imageCount(s);return <details className="soft-details action-plan-editor" key={s.id} open={selected===s.id||s.actions?.some(a=>a.id===currentAction)}><summary><span>Edit {s.name||'Untitled sequence'}</span><span className={'image-count'+(count?'':' none')}><Images size={12}/> {count?images(count):'No images'}</span></summary>
       <p className="frame-note" role="status"><strong>{count?images(count)+' planned.':'No generated image requirements.'}</strong> {count&&s.actions?.some(a=>a.visualStates?.length)?'Each frame action uses its ordered states.':plan.why}</p>
       {(s.method==='rig'||s.method==='layered'||s.actions?.some(a=>a.productionMethod==='rig'||a.productionMethod==='layered'))&&<div className="inline ready-issue-actions"><p className="warn-text" role="status">Rigged and layered production need a supported capability before this sequence can generate artwork or play.</p>{repair&&canProposeSequenceRepair(s)&&<button type="button" disabled={repairDisabled} onClick={e=>repair(e.currentTarget)}><Wrench size={14}/> Repair</button>}{repairResults&&canProposeSequenceRepair(s)&&<button type="button" disabled={resultsDisabled} onClick={e=>repairResults(e.currentTarget)}>Repair results</button>}</div>}
       {compatibility.filter(x=>x.firstSequenceId===s.id||x.secondSequenceId===s.id).map(x=><p className="frame-note" role="status" key={x.firstActionId+x.secondActionId}>Movement compatibility: {x.status.replaceAll('-',' ')}. Tracks do not establish composition compatibility.</p>)}
@@ -79,7 +99,7 @@ export function SequencePlan({seconds,items,subjects,change,quality,refine,scene
         {([['description','Description',500],['action','Action',160],['perspective','Perspective',160],['positive','Visual guidance',650],['negative','Avoid',400],['continuity','Continuity',400],['reuseKey','Reuse key',80]] as const).map(([k,label,max])=>
           <label key={k}>{label}<textarea rows={2} maxLength={max} value={s[k]} onChange={e=>patch(s.id,{[k]:e.target.value})}/></label>)}
         <PoseList poses={s.poses} change={poses=>patch(s.id,{poses})}/>
-      {!!s.actions?.length&&<details className="soft-details"><summary>Structured action phases · {s.actions.length}</summary><label>Action refinement instruction<input maxLength={500} value={actionInstruction} onChange={e=>setActionInstruction(e.target.value)} placeholder="Optional focused change"/></label>{s.actions.map((a:StructuredAction,i:number)=><fieldset className="form" key={a.id}><legend>{i+1}. {a.name} · {a.channel}</legend>
+      {!!s.actions?.length&&<details className="soft-details" open={s.actions.some(a=>a.id===currentAction)}><summary>Structured action phases · {s.actions.length}</summary><label>Action refinement instruction<input maxLength={500} value={actionInstruction} onChange={e=>setActionInstruction(e.target.value)} placeholder="Optional focused change"/></label>{s.actions.map((a:StructuredAction,i:number)=>a.id===currentAction?<fieldset className="form" key={a.id} id={`action-panel-${shotId}-${a.id}`} role="tabpanel" aria-labelledby={`action-tab-${shotId}-${a.id}`}><legend>{i+1}. {a.name} · {a.channel}</legend>
         <div className="direction-grid"><label>Action name<input value={a.name} onChange={e=>patch(s.id,{actions:s.actions!.map((x,j)=>j===i?{...x,name:e.target.value}:x)})}/></label>
           <label>Motion type<select value={a.motionType??''} onChange={e=>patch(s.id,{actions:s.actions!.map((x,j)=>j===i?{...x,motionType:(e.target.value||undefined) as StructuredAction['motionType']}:x)})}>
             <option value="">Not classified</option>{motionTypes.map(x=><option key={x}>{x}</option>)}</select></label>
@@ -115,9 +135,9 @@ export function SequencePlan({seconds,items,subjects,change,quality,refine,scene
         })})}>Add visual state</button>
         <small>Depends on: {[...a.dependencies.requires,...a.dependencies.previous].join(', ')||'none'} · concurrent: {a.dependencies.concurrent.join(', ')||'none'}</small>
         <button type="button" disabled={i===0} onClick={()=>patch(s.id,{actions:s.actions!.map((item,j)=>j===i-1?a:j===i?s.actions![i-1]!:item)})}>Move action earlier</button>
-        <button type="button" onClick={()=>patch(s.id,{actions:s.actions!.filter((_,j)=>j!==i)})}>Remove action</button>{refine&&<button type="button" onClick={()=>refine({type:'action',sceneId,shotId,sequenceId:s.id,actionId:a.id,instruction:actionInstruction})}>Refine this action with AI</button>}</fieldset>)}</details>}
+        <button type="button" onClick={()=>patch(s.id,{actions:s.actions!.filter((_,j)=>j!==i)})}>Remove action</button>{refine&&<button type="button" onClick={()=>refine({type:'action',sceneId,shotId,sequenceId:s.id,actionId:a.id,instruction:actionInstruction})}>Refine this action with AI</button>}</fieldset>:null)}</details>}
       {actionStatus==='unsupported-version'&&<p role="status">These actions use an unsupported schema version and are preserved without interpretation.</p>}
-      <button type="button" disabled={actionStatus==='unsupported-version'} onClick={()=>patch(s.id,{actionSchemaVersion:1,actions:[...(s.actions??[]),actionFor(s)],...(s.loop?{actionCycle:s.actionCycle??{duration:Math.min(1,s.end-s.start),phase:0,finalBehavior:'truncate' as const}}:{})})}>Add structured action</button>
+      <button type="button" disabled={actionStatus==='unsupported-version'} onClick={()=>{const action=actionFor(s);patch(s.id,{actionSchemaVersion:1,actions:[...(s.actions??[]),action],...(s.loop?{actionCycle:s.actionCycle??{duration:Math.min(1,s.end-s.start),phase:0,finalBehavior:'truncate' as const}}:{})});chooseAction(s.id,action.id);}}>Add structured action</button>
         {([['loop','Loop'],['hold','Hold last state'],['alpha','Transparent artwork']] as const).map(([k,label])=><label key={k}><input type="checkbox" checked={s[k]} onChange={e=>{
           const value=e.target.checked,next={...s,[k]:value};if(k==='loop'){if(value&&s.actions?.length)next.actionCycle=s.actionCycle??{duration:Math.min(1,s.end-s.start),phase:0,finalBehavior:'truncate'};else if(!value)delete next.actionCycle;}change(items.map(x=>x.id===s.id?next:x));
         }}/>{label}</label>)}

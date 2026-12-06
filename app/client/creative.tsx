@@ -595,9 +595,14 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
             {!!shotSkipped.filter(x=>!shotResultIds.has(x.sequenceId)).length&&<ul>{shotSkipped.filter(x=>!shotResultIds.has(x.sequenceId)).map(x=><li key={x.sequenceId}>{x.title}: {x.reason}</li>)}</ul>}
           </>}
         </ShotRepairDialog>}
-        <div className="scene-picker" role="group" aria-label="Storyboard scene">{draft.scenes.map((s,i)=>
-          <button type="button" key={i} aria-pressed={i===selected} className={sceneBlocks.some(x=>x.sceneId===s.production?.id)?'has-block':undefined} onClick={()=>{setSelected(i);setChange('');}}>
-            <span className="num">{i+1}</span><span className="scene-picker-text"><b>{s.title}</b><small>{s.seconds}s · {s.production?.shots.length??0} shots · {s.production?.shots.reduce((total,shot)=>total+(shot.sequences??[]).reduce((count,sequence)=>count+(sequence.actions?.length??0),0),0)??0} actions</small></span>{(()=>{const n=sceneBlocks.filter(x=>x.sceneId===s.production?.id).length;return n?<span className="block-badge" title={`${n} blocking ${n===1?'issue':'issues'}`}><OctagonAlert size={12}/> {n}</span>:null;})()}</button>)}</div>
+        <div className="scene-picker" role="tablist" aria-label="Scenes">{draft.scenes.map((s,i)=>
+          <button type="button" key={s.production?.id??i} id={`scene-plan-tab-${i}`} role="tab" aria-selected={i===selected} aria-controls="scene-plan-panel" tabIndex={i===selected?0:-1}
+            className={sceneBlocks.some(x=>x.sceneId===s.production?.id)?'has-block':undefined} onClick={()=>{setSelected(i);setChange('');}} onKeyDown={e=>{
+              const next=e.key==='Home'?0:e.key==='End'?draft.scenes.length-1:e.key==='ArrowRight'?(i+1)%draft.scenes.length:e.key==='ArrowLeft'?(i-1+draft.scenes.length)%draft.scenes.length:-1;
+              if(next<0)return;e.preventDefault();setSelected(next);setChange('');(e.currentTarget.parentElement?.querySelectorAll('[role="tab"]')[next] as HTMLElement)?.focus();
+            }}>
+            <span className="scene-tab-number">Scene {i+1}</span><span className="scene-picker-text"><b>{s.title}</b><small>{s.seconds}s · {s.production?.shots.length??0} shots · {s.production?.shots.reduce((total,shot)=>total+(shot.sequences??[]).reduce((count,sequence)=>count+(sequence.actions?.length??0),0),0)??0} actions</small><small>{s.environment}</small></span>{(()=>{const n=sceneBlocks.filter(x=>x.sceneId===s.production?.id).length;return n?<span className="block-badge" title={`${n} blocking ${n===1?'issue':'issues'}`}><OctagonAlert size={12}/> {n}</span>:null;})()}</button>)}</div>
+        <div id="scene-plan-panel" role="tabpanel" aria-labelledby={`scene-plan-tab-${selected}`} className="scene-tab-panel">
         <fieldset className="scene-detail" disabled={disabled||locked||stale}>
           {shot&&<>
             <div className="scene-detail-head">
@@ -628,6 +633,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
           <label>What should change? <small className="muted">(optional)</small><textarea value={change} maxLength={500} rows={2} placeholder="Leave empty and the AI decides what to improve, or tell it, e.g. make the camera move slower and the mood darker." onChange={e=>setChange(e.target.value)}/></label>
           <button className="primary ai-button" title="Uses AI tokens. You'll be asked to confirm first." disabled={genDisabled||!persisted.draft||!refinement||!!refineLimited}><Sparkles size={15}/> {change.trim()?'Refine with my instruction':'Let AI improve this scene'}</button>
         </form>}
+        </div>
       </>}
     </div>
     <div hidden={tab!=='identity'} className="form">{draft?<VisualIdentity draft={draft} change={setDraft} library={library} disabled={disabled||locked||stale} refine={refineTarget} history={persisted.history??[]} restore={(restoreVersion,key,id)=>{
