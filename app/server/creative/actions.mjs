@@ -159,7 +159,13 @@ function validateAction(raw,{sequence,cycle,ai,existingIdsByKey,actionsById}){
   const deps=asObject(v.dependencies,'action dependencies');
   const dependencyKeys=['previous','next','concurrent','requires','conflicts'];
   const references=Object.fromEntries(dependencyKeys.map(key=>[key,textList(deps[key]??[],'action '+key+' dependencies',32,100)]));
-  const details=validateDetails(v.details,category);
+  const rawDetails=asObject(v.details,'category-specific action details');
+  const misplaced=ai?Object.entries(rawDetails).filter(([key,value])=>
+    value!=null&&!actionDetailKeys[category].includes(key)&&Object.values(actionDetailKeys).some(keys=>keys.includes(key))):[];
+  const details=validateDetails(ai?Object.fromEntries(Object.entries(rawDetails).filter(([key])=>
+    !misplaced.some(([moved])=>moved===key))):rawDetails,category);
+  const description=asText(asText(v.description,'action description',800,true)+(misplaced.length?' '+misplaced.map(([key,value])=>
+    key+': '+asText(value,'action detail '+key,500)).join('; '):''),'action description',800,true);
   const subjectId=asText(v.subjectId??'','action subject',100);
   const members=category==='character'?sequence.characters:category==='object'?sequence.objects:category==='environment'?sequence.environments:null;
   if(members&&subjectId&&!members.includes(subjectId))fail('Action “'+asText(v.name,'action name',100,true)+'” uses subject “'+subjectId+'” outside its '+category+' category. Use a registered '+category+' subject.');
@@ -215,10 +221,17 @@ function validateAction(raw,{sequence,cycle,ai,existingIdsByKey,actionsById}){
         ...(entry.anchor.contactX==null?{}:{contactX:asNumber(entry.anchor.contactX,'source contact x',0,1)}),
         ...(entry.anchor.contactY==null?{}:{contactY:asNumber(entry.anchor.contactY,'source contact y',0,1)})}})};
   });
+  if(ai&&method==='frames'&&timing.type==='interval'&&visualStates.length>1){
+    const last=visualStates.at(-1),earlier=visualStates.at(-2);
+    if(last.at===normalizeSeconds(maximum,'visual state time')){
+      const visibleAt=normalizeSeconds(maximum-Math.min(.1,maximum/4),'visual state time');
+      if(visibleAt>earlier.at)last.at=visibleAt;
+    }
+  }
   if(new Set(visualStates.map(x=>x.id)).size!==visualStates.length||visualStates.some((x,i)=>i>0&&x.at<=visualStates[i-1].at))fail('Visual states need unique IDs and increasing times.');
   if(method==='frames'&&v.visualStates!==undefined&&visualStates.length<2)fail('Frame-based actions need at least two visual states.');
   const common={id,name:asText(v.name,'action name',100,true),category,subjectId,channel,timing,
-    objective:asText(v.objective,'action objective',500,true),description:asText(v.description,'action description',800,true),
+    objective:asText(v.objective,'action objective',500,true),description,
     initialState,progression,finalState,direction:asText(v.direction??'','action direction',240),speed,intensity,
     transition:{duration:normalizeSeconds(asNumber(transition.duration??0,'transition duration',0,60),'transition duration'),easing:asText(transition.easing??'linear','action easing',80,true)},
     hold:v.hold===undefined?false:v.hold,productionMethod:method,keyStates:textList(v.keyStates??[],'action key states'),

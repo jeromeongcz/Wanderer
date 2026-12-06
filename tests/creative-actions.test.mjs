@@ -24,6 +24,21 @@ test('AI frame actions recover missing visual states from described movement onl
   assert.throws(()=>validateActionExtension(noEnding,{ai:true}),/at least two visual states/);
 });
 
+test('AI preserves misplaced known details and shows a final pose before the action ends',()=>{
+  const input=sequence([action('doors',{type:'interval',start:0,end:8},{category:'environment',subjectId:'forest',channel:'environment',
+    details:{position:'closed then open',orientation:'facing the corridor',lightingChange:'flicker'},
+    visualStates:[{at:0,description:'Doors closed'},{at:8,description:'Doors open'}]})],{end:8});
+  const before=structuredClone(input);
+  const result=validateActionExtension(input,{ai:true}).actions[0];
+  assert.deepEqual(result.details,{lightingChange:'flicker'});
+  assert.match(result.description,/position: closed then open/);
+  assert.match(result.description,/orientation: facing the corridor/);
+  assert.deepEqual(result.visualStates.map(s=>s.at),[0,7.9]);
+  assert.deepEqual(input,before);
+  const manual={...input,actions:input.actions.map(({key,...a})=>({...a,id:key}))};
+  assert.throws(()=>validateActionExtension(manual),/does not apply/);
+});
+
 test('AI fits shot-relative phases into the authored cycle without mutating the source',()=>{
   const input=sequence([action('one',{type:'interval',start:0,end:1.5}),action('two',{type:'interval',start:1.5,end:3})],{loop:true,end:3,actionCycle:{duration:1.5,phase:0,finalBehavior:'continue'}});
   const before=structuredClone(input);
@@ -79,7 +94,7 @@ test('AI rebases clearly absolute visual-state times within a later action, whil
   const input=sequence([action('press',{type:'interval',start:2,end:5},{visualStates:states})],{end:5});
   const before=structuredClone(input);
   const repaired=validateActionCollection(input.actions,{sequence:input,ai:true});
-  assert.deepEqual(repaired[0].visualStates.map(s=>s.at),[0,3]);
+  assert.deepEqual(repaired[0].visualStates.map(s=>s.at),[0,2.9]);
   assert.deepEqual(input,before);
   const manual={...input,actions:input.actions.map(({key,...a})=>({...a,id:'press'}))};
   assert.throws(()=>validateActionCollection(manual.actions,{sequence:manual}),/Invalid visual state time/);

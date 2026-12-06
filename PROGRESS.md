@@ -1,3 +1,9 @@
+## AI action detail and final-pose recovery — 2026-12-06
+
+- AI actions with known detail fields from another category retain those fields in the action description while valid category details remain structured. Manual action edits still reject misplaced fields.
+- An AI frame action whose final visual state lands exactly at its action end moves that state 0.1 seconds earlier, or by one quarter of a shorter action, only when it remains after the preceding state. This lets the final pose appear in output frames without changing the action duration. Ambiguous timing remains subject to validation.
+- Focused action tests: 24 passed. TypeScript typecheck and diff check passed. No provider request, artwork generation, or project data change was made; the reported saved response has not been imported here.
+
 ## AI frame-state recovery — 2026-12-06
 
 - For AI-generated frame actions with an explicit empty visual-state list, derive ordered, visible states from distinct initial, progression and final descriptions when the action interval can show them. Keep manually edited actions strict and leave ambiguous or too-short actions blocked.
