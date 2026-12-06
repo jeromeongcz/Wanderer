@@ -1,3 +1,8 @@
+## AI frame-state recovery — 2026-12-06
+
+- For AI-generated frame actions with an explicit empty visual-state list, derive ordered, visible states from distinct initial, progression and final descriptions when the action interval can show them. Keep manually edited actions strict and leave ambiguous or too-short actions blocked.
+- Existing actions without an explicit visual-state list retain their established artwork requirement behavior. Focused action tests: 23 passed; TypeScript typecheck and diff check passed. No provider request or saved project data was changed. The reported 200-second response remains on the user's Mac and has not been recovered here.
+
 ## Creative plan timing and local recovery — 2026-12-06
 
 - Rebase unambiguously shot-relative action intervals onto the sequence clock before timing validation. Preserve elapsed visual-state times and reject ambiguous non-cycle timing rather than compressing the action. A static hold can normalize an AI-generated zero speed; moving and manually authored actions remain strict.

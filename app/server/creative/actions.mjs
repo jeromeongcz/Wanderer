@@ -179,7 +179,22 @@ function validateAction(raw,{sequence,cycle,ai,existingIdsByKey,actionsById}){
   const finalState=asText(v.finalState??'','final action state',500);
   const initialState=asText(v.initialState??'','initial action state',500);
   if(timing.type==='interval'&&(!initialState||!finalState))fail('Duration-based actions need initial and final states.');
-  const proposedStates=v.visualStates??[];
+  // Recover an AI frame action only when it already describes both endpoints.
+  // Keep manual edits strict and never invent a missing movement description.
+  let proposedStates=v.visualStates??[];
+  if(ai&&method==='frames'&&Array.isArray(v.visualStates)&&proposedStates.length===0&&
+    timing.type==='interval'&&initialState&&finalState&&initialState!==finalState&&maximum>=.067){
+    const beats=progression.filter(p=>p.state&&p.state!==initialState&&p.state!==finalState);
+    const lastVisible=normalizeSeconds(maximum-Math.min(.1,maximum/4),'visual state time');
+    const availableMs=secMs(lastVisible,'visual state time');
+    if(availableMs>=beats.length+1){
+      // These are inferred display times; keep the authored descriptions and
+      // order while leaving the final pose visible before the action ends.
+      proposedStates=[{at:0,description:initialState},...beats.map((p,i)=>({
+        at:msSeconds(Math.round((i+1)*availableMs/(beats.length+1))),
+        description:p.state})),{at:lastVisible,description:finalState}];
+    }
+  }
   if(!Array.isArray(proposedStates)||proposedStates.length>48)fail('An action needs at most 48 visual states.');
   // AI sometimes uses shot-relative timestamps for states of an action that
   // begins later in the shot. Rebase only when every state fits that action's
@@ -208,7 +223,7 @@ function validateAction(raw,{sequence,cycle,ai,existingIdsByKey,actionsById}){
     transition:{duration:normalizeSeconds(asNumber(transition.duration??0,'transition duration',0,60),'transition duration'),easing:asText(transition.easing??'linear','action easing',80,true)},
     hold:v.hold===undefined?false:v.hold,productionMethod:method,keyStates:textList(v.keyStates??[],'action key states'),
     guidance:validateGuidance(v.guidance),dependencies:references,details,
-    ...(v.visualStates===undefined?{}:{visualStates}),...(v.motionType?{motionType:v.motionType}:{})};
+    ...(v.visualStates===undefined&&visualStates.length===0?{}:{visualStates}),...(v.motionType?{motionType:v.motionType}:{})};
   if(typeof common.hold!=='boolean')fail('Invalid action hold behavior.');
   if(temporaryKey)common.key=temporaryKey;
   return common;

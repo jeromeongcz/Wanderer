@@ -10,6 +10,20 @@ import {configDefault,validatePlan} from '../app/server/creative/schema.mjs';
 const action=(key='walk',timing={type:'interval',start:0,end:1},extra={})=>({key,name:'Walk phase',category:'character',subjectId:'traveler',channel:'legs',timing,objective:'Advance through the forest',description:'Transfer weight and move the leading foot forward',initialState:'right foot planted',progression:[{at:.25,state:'weight over right foot',note:''}],finalState:'left foot planted',direction:'forward',speed:1,intensity:50,transition:{duration:.05,easing:'ease-in-out'},hold:false,productionMethod:'frames',keyStates:['right foot contact','passing position','left foot contact'],guidance:{positive:'preserve full-body identity',negative:'no scenery',framing:'full body',perspective:'side',lighting:'moonlit',transparency:'transparent',generationBackground:'white',alignment:'ground contact'},dependencies:{previous:[],next:[],concurrent:[],requires:[],conflicts:[]},details:{weightTransfer:'right to left',groundContact:'alternating'},...extra});
 const sequence=(actions,{loop=false,speed=1,start=0,end=2,actionCycle}={})=>({id:'seq',name:'Walk',kind:'character',subjectId:'traveler',track:'a',start,end,speed,loop,hold:false,method:'frames',perspective:'side',description:'A traveler walks',action:'walking',positive:'',negative:'',alpha:true,poses:['contact','pass'],frameHint:2,continuity:'',reuseKey:'',characters:['traveler'],objects:[],environments:['forest'],actions,actionSchemaVersion:1,...(actionCycle?{actionCycle}:{})});
 
+test('AI frame actions recover missing visual states from described movement only',()=>{
+  const input=sequence([action('look',{type:'interval',start:0,end:1},{visualStates:[]})]);
+  const before=structuredClone(input);
+  const recovered=validateActionExtension(input,{ai:true}).actions[0].visualStates;
+  assert.deepEqual(recovered.map(s=>s.description),['right foot planted','weight over right foot','left foot planted']);
+  assert.equal(recovered[0].at,0);
+  assert.ok(recovered.at(-1).at<1);
+  assert.deepEqual(input,before);
+  const manual={...input,actions:input.actions.map(({key,...a})=>({...a,id:key}))};
+  assert.throws(()=>validateActionExtension(manual),/at least two visual states/);
+  const noEnding=sequence([action('unclear',undefined,{visualStates:[],finalState:'right foot planted'})]);
+  assert.throws(()=>validateActionExtension(noEnding,{ai:true}),/at least two visual states/);
+});
+
 test('AI fits shot-relative phases into the authored cycle without mutating the source',()=>{
   const input=sequence([action('one',{type:'interval',start:0,end:1.5}),action('two',{type:'interval',start:1.5,end:3})],{loop:true,end:3,actionCycle:{duration:1.5,phase:0,finalBehavior:'continue'}});
   const before=structuredClone(input);
