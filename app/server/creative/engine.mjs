@@ -202,11 +202,11 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     const shotId=body.shotId;
     if(shotId!==undefined&&(typeof shotId!=='string'||!c.draft.scenes.some(s=>s.production?.shots.some(q=>q.id===shotId))))
       throw error(400,'Choose a shot from the current draft.');
-    const {draft,changes}=proposeSafeBackgrounds(c.draft,shotId);
+    const {draft,changes}=proposeSafeBackgrounds(c.draft,shotId,{fullFrame:true});
     const proposal=hash(shotId===undefined?[id,c.version,changes,draft]:[id,c.version,shotId,changes,draft]);
     if(body.proposal===undefined)return {version:c.version,proposal,changes};
     if(body.proposal!==proposal)throw conflict();
-    if(!changes.length)throw error(409,'There are no safe background repairs to apply.');
+    if(!changes.length)throw error(409,'There are no safe complete-frame repairs to apply.');
     if(!backupRepair)throw error(503,'The plan could not be backed up; no repairs were applied.');
     await backupRepair();
     // saveDraft rechecks the reviewed revision after the online backup completes.
@@ -403,8 +403,10 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
         update('Waiting for '+route.provider);
         const request=(input,schema)=>{
           // Full-plan scene counts can be constrained before inference; continuation batches have their own count.
-          const responseSchema=!continued&&c.config.sceneCount>0&&(schema===planSchema||schema===sequencePlanSchema)
-            ?{...schema,properties:{...schema.properties,scenes:{...schema.properties.scenes,minItems:c.config.sceneCount,maxItems:c.config.sceneCount}}}:schema;
+          const fullPlan=schema===planSchema||schema===sequencePlanSchema;
+          const responseSchema=!continued&&fullPlan
+            ?{...schema,properties:{...schema.properties,scenes:{...schema.properties.scenes,
+              ...(c.config.sceneCount>0?{minItems:c.config.sceneCount}:{}),maxItems:c.config.sceneCount||Math.min(24,c.config.duration)}}}:schema;
           return adapters[route.provider].generate(route,input,responseSchema,null,controller.signal);
         };
         const result=continued?await generateLongSequencePlan({generate:request,prompt,config:c.config,signal:controller.signal,progress:update}):
@@ -458,6 +460,8 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
         }
         const rawPlan=scene===null&&!target?decodePlan(parsed):null;
         const partial=!!rawPlan&&rawPlan.schemaVersion===undefined;
+        const recoveredPlanGaps=!!rawPlan&&Array.isArray(rawPlan.scenes)&&rawPlan.scenes.some(s=>
+          !Number.isSafeInteger(s?.seconds)||s.seconds<1||!Array.isArray(s?.production?.shots)||s.production.shots.length===0);
         const draft=target?guardVisual(c.draft,target.apply(parsed),true):scene===null?guardVisual(c.draft,validatePlan(rawPlan,c.config,p.kind,true,validation(id,{ai:true,baseline:c.draft,requireV2:requireSequences||!partial,requireSequences})),true):
           validateScene(result.result,c.draft,scene,c.config,p.kind);
         const latest=read(id),current=projectBy(id);
@@ -467,7 +471,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
           persist(id,{...c,draft,version:c.version+1});
           run('INSERT OR REPLACE INTO creative_cache VALUES (?,?,?)',key,stringify(target?parsed:scene===null?draft:draft.scenes[scene]),now());
           run("UPDATE creative_jobs SET state='completed',stage='Draft saved',result_meta=?,updated=? WHERE id=?",stringify(resultMeta),now(),job);
-          notice(job,'Creative draft ready',partial?'Recovered a valid legacy script and storyboard. Review and complete the missing V2 production guidance before approval.':'Review the new draft in Creative Studio before approving.');
+          notice(job,'Creative draft ready',partial?'Recovered a valid legacy script and storyboard. Review and complete the missing V2 production guidance before approval.':recoveredPlanGaps?'Recovered incomplete scene timing or missing shot details from the scene direction. Review affected shots before approval.':'Review the new draft in Creative Studio before approving.');
         });
       }catch(e){
         const status=controller.signal.aborted?'cancelled':e.code==='limit'?'limit':'failed';

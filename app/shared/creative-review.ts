@@ -121,8 +121,9 @@ export function inspectProduction(input:Inputs){
       if(wantsSequences(config.details?.fields))for(const issue of sequenceReadiness(q,effectiveGenerationQuality(config.quality,{quality:config.generation?.quality??'project'}))){
         const sequence=q.sequences?.find(s=>s.id===issue.sequenceId);
         const environments=issue.missingBackground?draft.environments.filter(e=>e.name===scene.environment&&e.identity?.id):[];
-        const environmentId=environments.length===1?environments[0]?.identity?.id:undefined;
-        const background=environmentId&&safeBackground(q,environmentId);
+        const environmentId=(environments.length===1?environments[0]?.identity?.id:undefined)??'';
+        const background=issue.missingBackground&&wantsSequences(config.details?.fields)?
+          safeBackground(q,environmentId,new Set(),{fullFrame:true}):environmentId?safeBackground(q,environmentId):null;
         const repair=background?'background':sequence&&canProposeSequenceRepair(sequence)?'motion':undefined;
         add('Unverified','scenes','Production readiness: '+tag+q.title+' · '+issue.text,id,q.id,repair,issue.sequenceId);
       }

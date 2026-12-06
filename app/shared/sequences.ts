@@ -18,6 +18,7 @@ export type Sequence={
 export const wantsSequences=(fields?:Record<string,string>)=>fields?.['Production plan format']?.trim().toLowerCase()==='sequences';
 export const newSequence=(seconds:number):Sequence=>({id:crypto.randomUUID(),name:'Background',kind:'background',subjectId:'',track:'background',start:0,end:seconds,speed:1,loop:false,hold:false,method:'static',perspective:'',description:'',action:'',positive:'',negative:'',alpha:false,poses:[],frameHint:1,continuity:'',reuseKey:''});
 const timedLine=/^\s*(\d+(?:\.\d+)?)\s*s?\s*[-:—]\s*(.+)$/;
+export const visualStateDescription=(pose:string)=>pose.trim().replace(timedLine,'$2').trim();
 export function trimSequence(s:Sequence,from:number,to:number,offset=0):Sequence{
   const first=Math.max(s.start,from),last=Math.min(s.end,to);
   const clip={...s,start:first-offset,end:last-offset};
@@ -62,6 +63,10 @@ const actionFrames=(s:Sequence)=>/walk|run/.test(s.action.toLowerCase())?8:/idle
 export function plannedFrames(s:Sequence,quality:string):{count:number;why:string}{
   if(s.method==='static')return {count:1,why:'A static sequence uses one image.'};
   if(s.method!=='frames')return {count:0,why:s.method==='unsupported'?'This method cannot be produced here.':`The ${s.method} method asks for no separate frame images.`};
+  if(s.fullFrame){
+    const count=new Set(s.poses.map(p=>visualStateDescription(p).toLowerCase())).size;
+    return {count,why:'A complete shot uses every authored visual state.'};
+  }
   const poses=new Set(s.poses).size,cap=qualityCaps[quality]??8,asked=s.frameHint||actionFrames(s),length=Math.max(2,Math.ceil((s.end-s.start)*s.speed*8));
   const count=Math.min(Math.max(2,poses),cap,Math.max(2,asked),length);
   const why=count===Math.max(2,poses)&&count<Math.max(2,asked)?(poses<2?'Add one different pose line per image (two images is the minimum).':`Limited by your ${poses} different pose lines. Identical lines count once.`)

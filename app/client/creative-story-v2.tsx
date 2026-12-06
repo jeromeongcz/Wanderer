@@ -16,7 +16,7 @@ type Edit=(next:Draft)=>void;
 export type RefineTarget={type:'text';sceneId:string;start:number;end:number;instruction:string}|{type:'shot';sceneId:string;shotId:string;instruction:string}|{type:'action';sceneId:string;shotId:string;sequenceId:string;actionId:string;instruction:string}|{type:'identity';kind:'character'|'environment'|'object'|'style';id:string;instruction:string};
 export function Fields({keys,value,onChange}:{keys:readonly string[];value:DirectionFields;onChange:(next:DirectionFields)=>void}){
   return <div className="direction-grid">{keys.map(k=><label key={k}>{k}<textarea rows={2} maxLength={800} value={value[k]??''}
-    onChange={e=>{const next={...value};if(e.target.value)next[k]=e.target.value;else delete next[k];onChange(next);}}/></label>)}</div>;
+    onChange={e=>{const next={...value};if(e.target.value)next[k]=e.target.value;else delete next[k];onChange(next);}}/>{k==='Ethnicity and race'&&<small>When specified, this is treated as character continuity. Leave blank rather than infer.</small>}</label>)}</div>;
 }
 export function Selection({options,value,onChange,label}:{options:{id:string;name:string}[];value:string[];onChange:(ids:string[])=>void;label:string}){
   return <fieldset className="pick-chips"><legend>{label}</legend>{options.length?options.map(x=><label key={x.id} className={'pick-chip'+(value.includes(x.id)?' on':'')}><input type="checkbox" checked={value.includes(x.id)}
@@ -41,7 +41,12 @@ function drag(from:number,move:(to:number)=>void,ref:{current:number|null},reado
 function copyShot(q:ShotSpec):ShotSpec{
   const actionMap=new Map<string,string>();
   const sequences=cutSequences(q.sequences,0,q.seconds,true,actionMap);
-  return {...structuredClone(q),id:newId(),sequences,motionIntents:q.motionIntents?.map(intent=>({...intent,id:newId(),actionIds:intent.actionIds.map(id=>actionMap.get(id)??id)}))};
+  const sequenceMap=new Map<string,string>();let copied=0;
+  for(const source of q.sequences??[])if(source.start<q.seconds&&source.end>0){
+    const target=sequences?.[copied++];if(target)sequenceMap.set(source.id,target.id);
+  }
+  return {...structuredClone(q),id:newId(),sequences,motionIntents:q.motionIntents?.map(intent=>({...intent,id:newId(),
+    actionIds:intent.actionIds.map(id=>actionMap.get(id)??id),sequenceIds:intent.sequenceIds?.map(id=>sequenceMap.get(id)??id)}))};
 }
 const cloneScene=(s:Shot,sequenceMode=false):Shot=>({...structuredClone(s),title:s.title.slice(0,92)+' (copy)',production:s.production?{...structuredClone(s.production),id:newId(),shots:s.production.shots.map(copyShot)}:newScene(s.seconds,sequenceMode)});
 const planCounts=(shots:ShotSpec[])=>{
@@ -223,10 +228,11 @@ export function ShotEditor({quality,scene,draft,library,change,disabled,refine,d
 function MotionRequirements({shot,subjects,change}:{shot:ShotSpec;subjects:{id:string;name:string}[];change:(value:MotionIntent[])=>void}){
   const items=shot.motionIntents??[];
   const actions=shot.sequences?.flatMap(s=>s.actions??[])??[];
+  const visualSequences=(shot.sequences??[]).filter(s=>s.fullFrame&&s.method==='frames');
   const patch=(id:string,part:Partial<MotionIntent>)=>change(items.map(r=>r.id===id?{...r,...part,coverage:'unresolved',reason:'Save the edited draft to recheck coverage.'}:r));
   return <section className="shot-motion form">
     <h4>Required movement · {items.length}</h4>
-    <p className="muted">Describe what the viewer should see. Link actions that match the subject, motion type and timing. Saving checks coverage without AI.</p>
+    <p className="muted">Describe what the viewer should see. Link matching actions or complete visual-state sequences. Saving checks coverage without AI.</p>
     {items.map(r=><fieldset key={r.id} className="form">
       <legend>{r.visible||'Motion requirement'}</legend>
       <div className="direction-grid">
@@ -239,9 +245,10 @@ function MotionRequirements({shot,subjects,change}:{shot:ShotSpec;subjects:{id:s
         <label><input type="checkbox" checked={r.importance==='required'} onChange={e=>patch(r.id,{importance:e.target.checked?'required':'optional'})}/> Required in the finished shot</label>
       </div><datalist id={'motion-types-'+r.id}>{motionTypes.map(x=><option key={x} value={x}/>)}</datalist>
       <Selection label="Linked actions" options={actions} value={r.actionIds} onChange={actionIds=>patch(r.id,{actionIds})}/>
-      <small>{r.coverage==='covered'?'Covered by planned actions, not yet visually verified.':r.reason}</small>
+      <Selection label="Linked full-frame visual states" options={visualSequences} value={r.sequenceIds??[]} onChange={sequenceIds=>patch(r.id,{sequenceIds})}/>
+      <small>{r.coverage==='covered'?'Covered by scheduled production states or actions, not yet visually verified.':r.reason}</small>
       <button type="button" onClick={()=>change(items.filter(x=>x.id!==r.id))}>Remove motion requirement</button>
     </fieldset>)}
-    <button type="button" disabled={!subjects.length||items.length>=32} onClick={()=>change([...items,{id:newId(),subjectId:subjects[0]!.id,type:'other',visible:'',start:0,end:shot.seconds,evidence:'',importance:'required',actionIds:[],coverage:'unresolved',reason:'Describe the movement and link applicable actions.'}])}>Add motion requirement</button>
+    <button type="button" disabled={!subjects.length||items.length>=32} onClick={()=>change([...items,{id:newId(),subjectId:subjects[0]!.id,type:'other',visible:'',start:0,end:shot.seconds,evidence:'',importance:'required',actionIds:[],sequenceIds:[],coverage:'unresolved',reason:'Describe the movement and link applicable actions or complete visual states.'}])}>Add motion requirement</button>
   </section>;
 }

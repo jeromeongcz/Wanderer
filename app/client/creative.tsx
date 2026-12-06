@@ -225,13 +225,13 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
   }
   const refineLimited=refinement&&limits.includes(refinement.provider);
   async function inspectBackgrounds(shotId?:string){
-    setBusy('Checking safe background repairs');setError('');setBackgroundProposal(null);
+    setBusy('Checking visual coverage repairs');setError('');setBackgroundProposal(null);
     try{
       const next=await request<NonNullable<typeof backgroundProposal>>(
         `/projects/${project.id}/creative/production-repair`,{version:seenVersion,shotId});
       setBackgroundProposal({...next,shotId});
     }
-    catch(e){setError(e instanceof Error?e.message:'Could not check background repairs.');}
+    catch(e){setError(e instanceof Error?e.message:'Could not check visual coverage repairs.');}
     finally{setBusy('');}
   }
   async function inspectLocalProduction(){
@@ -533,7 +533,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
               </div>
               <div className="inline ready-issue-actions">
                 {at>=0&&<button type="button" onClick={()=>{setSelected(at);setChange('');showShot(shotId);}}>{shotId?'Show shot':'Show scene'} <ArrowRight size={14}/></button>}
-                {repairVisible&&shotId&&repairs.map(kind=><button type="button" key={kind} disabled={repairUnavailable} onClick={e=>openRepair(kind,shotId,e.currentTarget)}><Wrench size={14}/> {repairs.length===1?'Repair':kind==='motion'?'Repair motion':'Repair background'}</button>)}
+                {repairVisible&&shotId&&repairs.map(kind=><button type="button" key={kind} disabled={repairUnavailable} onClick={e=>openRepair(kind,shotId,e.currentTarget)}><Wrench size={14}/> {repairs.length===1?'Repair':kind==='motion'?'Repair motion':'Repair visual coverage'}</button>)}
                 {repairVisible&&shotId&&repairs.includes('motion')&&<button type="button" disabled={resultsUnavailable} onClick={e=>openRepair('results',shotId,e.currentTarget)}>Repair results</button>}
               </div>
             </li>;
@@ -543,7 +543,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
           {feedback&&<p className="status-message" role="status">{feedback}</p>}
           {busy&&<p role="status">{busy}…</p>}
           {!!bulkBackground?.changes.length&&<>
-            <strong>{bulkBackground.changes.length} safe background {bulkBackground.changes.length===1?'repair':'repairs'} · No AI</strong>
+          <strong>{bulkBackground.changes.length} safe visual coverage {bulkBackground.changes.length===1?'repair':'repairs'} · No AI</strong>
             <ul>{bulkBackground.changes.map(c=><li key={c.shotId}><b>{c.title}</b> · {c.seconds}s · {c.description}</li>)}</ul>
             {bulkRepair==='repair'&&<p>Use Approve all to apply these after review.</p>}
           </>}
@@ -575,7 +575,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
               <button type="button" className="primary" disabled={repairUnavailable} onClick={()=>{
                 const {version,proposal,shotId}=scopedBackground;
                 void send('production-repair','Applying the background repair',{version,proposal,shotId},true,closeSceneRepair);
-              }}>Approve background repair</button></>:<p>{busy?'Checking the saved background…':'No background repair is needed for this shot.'}</p>}
+              }}>Approve visual coverage repair</button></>:<p>{busy?'Checking the saved visual coverage…':'No visual coverage repair is needed for this shot.'}</p>}
           </>:sceneRepair.kind==='motion'?<>
             <p>Request a proposal for this shot. Your draft will not change until you approve a usable result.</p>
             {busy&&<p role="status">Checking repair scope…</p>}
@@ -653,16 +653,16 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
             {draft.environments.length>0&&<div><small className="muted">Places</small>{draft.environments.map(c=><span className="mini-tag" key={c.name} title={c.description}>{c.name}</span>)}</div>}
           </div>}
         </section>
-        {!locked&&!newVideo&&report?.issues.some(x=>x.text.includes('Supply a background sequence'))&&
-          <section id="safe-background-repair" tabIndex={-1} className="panel form" aria-label="Safe background repairs">
-            <button type="button" disabled={disabled||stale||draftDirty||configDirty} onClick={()=>void inspectBackgrounds()}>Preview safe background repairs</button>
+        {!locked&&!newVideo&&report?.issues.some(x=>x.text.includes('complete shot image or background sequence'))&&
+          <section id="safe-background-repair" tabIndex={-1} className="panel form" aria-label="Visual coverage repairs">
+            <button type="button" disabled={disabled||stale||draftDirty||configDirty} onClick={()=>void inspectBackgrounds()}>Preview safe visual coverage repairs</button>
             {backgroundProposal&&!backgroundProposal.shotId&&backgroundProposal.version===seenVersion&&!draftDirty&&!configDirty&&<>
-              <p>{backgroundProposal.changes.length?'These shots have no background sequence. Add the described background for the full shot. Existing motion and artwork are not replaced.':'No unambiguous background can be added automatically. Review the affected shots.'}</p>
+              <p>{backgroundProposal.changes.length?'These shots have incomplete visual coverage. Add the described image using the shot’s current production format. Existing motion and artwork are not replaced.':'No unambiguous visual-coverage repair can be added automatically. Review the affected shots.'}</p>
               <ul>{backgroundProposal.changes.map(c=><li key={c.shotId}><strong>{c.title}</strong> · {c.seconds}s · {c.description}</li>)}</ul>
               {!!backgroundProposal.changes.length&&<button type="button" disabled={disabled||stale} onClick={()=>{
                 const {version,proposal}=backgroundProposal;setBackgroundProposal(null);
                 void send('production-repair','Backing up and applying reviewed backgrounds',{version,proposal});
-              }}>Apply reviewed backgrounds</button>}
+              }}>Apply reviewed visual-coverage repairs</button>}
               <button type="button" onClick={()=>setBackgroundProposal(null)}>Close repair preview</button>
             </>}
           </section>}

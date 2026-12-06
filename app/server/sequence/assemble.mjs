@@ -1,4 +1,4 @@
-import {hasBackgroundCoverage,sequenceCameraCapability} from '../../shared/production-capabilities.ts';
+import {fullFrameCompositionIssue,hasBackgroundCoverage,sequenceCameraCapability} from '../../shared/production-capabilities.ts';
 import {effectKind} from '../../shared/sequence-readiness.ts';
 import {poseDurations} from '../../shared/image-generation-v2.ts';
 import {assembleShots} from './playback.mjs';
@@ -26,17 +26,32 @@ export function compileShots(draft,plan,frames,{sceneId,shotId,allowAudio=false,
         return a?.start===undefined?s:{...s,start:a.start,end:a.end};
       }),ready=selected.has(shot.id);
       if(ready&&!hasBackgroundCoverage(shot.seconds,layers))
-        fail('Supply a background sequence covering the entire shot: '+shot.title+'.');
+        fail('Add a complete shot image or background sequence covering the entire shot: '+shot.title+'.');
+      const compositionIssue=fullFrameCompositionIssue(layers);
+      if(ready&&compositionIssue)fail(compositionIssue);
+      const missingMotion=(shot.motionIntents??[]).find(intent=>intent.importance==='required'&&intent.coverage!=='covered');
+      if(ready&&missingMotion)fail('Required movement is not covered by scheduled visual states or actions: '+missingMotion.visible+'.');
       const cast=layers.filter(entity).filter(s=>s.kind==='character'||s.kind==='object');
       const ids=[...new Set(cast.filter(s=>s.kind==='character').map(s=>s.subjectId))];
       const camera=layers.find(s=>s.kind==='camera'&&s.method==='procedural');
       if(ready&&!camera&&sequenceCameraCapability(shot.camera).state==='unsupported')
         fail('No local camera implementation is available for '+shot.camera+'. Preserve the direction and choose an executable camera treatment before animation.');
-      const camText=camera?.action??shot.camera, amount=adjustments.get(camera?.id)?.intensity??1;
+      const camText=[camera?.action,shot.camera].filter(Boolean).join(' '), amount=adjustments.get(camera?.id)?.intensity??1;
       const close=/close.up|upper.body/i.test(shot.fields.Framing??'');
       if(ready&&layers.filter(s=>s.kind==='camera').length>1)fail('Use one camera sequence per supported shot: '+shot.title+'.');
-      const cam={pan:/track|pan|dolly|parallax/i.test(camText)?(/left/i.test(camText)?-.19:.19)*amount:0,tilt:/tilt/i.test(camText)?.11*amount:0,
-        zoom:/pull.out/i.test(camText)?-.08*amount:/zoom|push.in|dolly/i.test(camText)?.20*amount:0,shake:mainMove(camText,'shake')?.012*amount:0,focus:/focus/i.test(camText)?2.4*amount:0,start:camera?.start??0,end:camera?.end??shot.seconds};
+      const panMove=/\b(?:pan|track|tracking|parallax|drift)\b/i.test(camText),tiltMove=/\btilt\b/i.test(camText);
+      const panDirection=/\bleft\b/i.test(camera?.action??'')?-1:/\bright\b/i.test(camera?.action??'')?1:1;
+      const tiltDirection=/\bup\b/i.test(camera?.action??'')?-1:/\bdown\b/i.test(camera?.action??'')?1:1;
+      const pullBack=/\b(?:pull(?:[- ]?(?:back|out))?|zoom\s*out|dolly\s*out|withdraw|back\s*away)\b/i.test(camText);
+      const pushIn=/\b(?:push(?:[- ]?in)?|zoom\s*in|dolly\s*in|approach)\b/i.test(camText);
+      const cinematic=/\bcinematic\b/i.test(camText);
+      let zoom=0;
+      if(pullBack)zoom=-.08*amount;
+      else if(pushIn||/\b(?:zoom|dolly)\b/i.test(camText))zoom=.12*amount;
+      else if(cinematic)zoom=.065*amount;
+      const cam={pan:panMove?(panDirection===-1?-.09:.09)*amount:0,tilt:tiltMove?(tiltDirection===-1?-.065:.065)*amount:0,
+        zoom,
+        shake:mainMove(camText,'shake')?.005*amount:0,focus:/\bfocus\b/i.test(camText)?.8*amount:0,start:camera?.start??0,end:camera?.end??shot.seconds};
       const effects=[];
       const actionEvents=[],actionWarnings=[];
       shot.sequences=layers.flatMap(s=>{

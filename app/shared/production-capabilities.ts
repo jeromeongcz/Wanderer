@@ -27,6 +27,14 @@ export function hasBackgroundCoverage(seconds:number, sequences:readonly Span[])
   return false;
 }
 
+const visualKinds=new Set(['background','midground','foreground','character','expression','face','mouth','object','environment','lighting']);
+export function fullFrameCompositionIssue(sequences:readonly Pick<Sequence,'id'|'name'|'kind'|'method'|'fullFrame'>[]):string|undefined{
+  if(!sequences.some(s=>s.fullFrame))return;
+  const separate=sequences.find(s=>!s.fullFrame&&visualKinds.has(s.kind)&&
+    !(['environment','lighting'].includes(s.kind)&&s.method==='procedural'));
+  return separate?`Complete shot artwork cannot be mixed with the separate visual layer “${separate.name}”. Add its visual changes to the complete-frame sequence.`:undefined;
+}
+
 // These names correspond to the active sequence renderer, not the older motion editor.
 // Tracking is a fixed screen-space pan. Dolly and parallax do not imply a 3D camera.
 export function sequenceCameraCapability(camera:string):{state:Capability; approximation?:string}{

@@ -23,7 +23,7 @@ export function mapSequenceLayerFrames(layer:Layer,map:(frame:PreparedFrame)=>Pr
   }}:{})};
 }
 export type Effect={start:number;end:number;kind:'fog'|'rain'|'snow'|'embers'|'wind'|'water'|'fire'|'shadow'|'light';intensity:number};
-export type SequenceShot={id:string;seconds:number;start:number;end:number;fps?:number;sourceOffset?:number;layers:Layer[];camera:{pan:number;tilt:number;zoom:number;shake:number;focus?:number;start:number;end:number};effects:Effect[];actionEvents?:ActionEventCue[];actionWarnings?:{actionId:string;state:string;fps:number;detail:string}[]};
+export type SequenceShot={id:string;seconds:number;start:number;end:number;fps?:number;sourceOffset?:number;transition?:string;layers:Layer[];camera:{pan:number;tilt:number;zoom:number;shake:number;focus?:number;start:number;end:number};effects:Effect[];actionEvents?:ActionEventCue[];actionWarnings?:{actionId:string;state:string;fps:number;detail:string}[]};
 export type DisplayFrame={frame:PreparedFrame;alpha:number;index:number};
 const easing=(name:string,p:number)=>{const x=Math.max(0,Math.min(1,p));if(name==='ease-in')return x*x;if(name==='ease-out')return 1-(1-x)*(1-x);if(name==='ease-in-out')return x<.5?2*x*x:1-((-2*x+2)**2)/2;return x;};
 function baseFrameAt(layer:Layer,time:number):PreparedFrame|null{
@@ -76,11 +76,12 @@ function drawMouthPatch(ctx:CanvasRenderingContext2D,patch:MouthPatch,cue:number
   ctx.restore();
 }
 export function drawSequence(ctx:CanvasRenderingContext2D,w:number,h:number,shot:SequenceShot,images:ReadonlyMap<string,CanvasImageSource>,time:number){
+  const localTime=time;
   time+=shot.sourceOffset??0;
   ctx.fillStyle='#101922';ctx.fillRect(0,0,w,h);
   const cam=shot.camera;
-  const p=limit((time-cam.start)/Math.max(.001,cam.end-cam.start),0,1);
-  const scale=1+cam.zoom*p, jitter=Math.sin((time+shot.start)*19)*cam.shake;
+  const linear=limit((time-cam.start)/Math.max(.001,cam.end-cam.start),0,1),p=linear*linear*(3-2*linear);
+  const scale=1+cam.zoom*p, jitter=Math.sin((time+shot.start)*19)*cam.shake*Math.sin(Math.PI*linear);
   const pan=(cam.pan*(p-.5)+jitter)*w, tilt=cam.tilt*(p-.5)*h;
   const placements=new Map<string,{x:number;y:number;width:number;height:number;index:number}>();
   for(const l of shot.layers){
@@ -99,7 +100,7 @@ export function drawSequence(ctx:CanvasRenderingContext2D,w:number,h:number,shot
       const height=parent.height*l.attach.scale,width=height*g.width/g.height;
       ctx.drawImage(image,g.x,g.y,g.width,g.height,parent.x+parent.width*anchor.x-width/2,parent.y+parent.height*anchor.y-height/2,width,height);
     }else if(l.fit==='cover'){
-      const size=Math.max(w/g.width,h/g.height)*Math.max(1.15,scale*1.15), iw=g.width*size,ih=g.height*size;
+      const size=Math.max(w/g.width,h/g.height)*Math.max(1.02,scale*1.12), iw=g.width*size,ih=g.height*size;
       const dx=limit(pan*(.25+l.z/100),-(iw-w)/2,(iw-w)/2);
       const dy=limit(tilt,-(ih-h)/2,(ih-h)/2);
       const x=(w-iw)/2-dx, y=(h-ih)/2-dy;
@@ -166,5 +167,10 @@ export function drawSequence(ctx:CanvasRenderingContext2D,w:number,h:number,shot
       }
     }
     ctx.restore();
+  }
+  if(shot.transition==='Dip to black'){
+    const length=Math.min(.22,shot.seconds/3);
+    const mask=Math.max(1-localTime/length,1-(shot.seconds-localTime)/length,0);
+    if(mask>0){ctx.fillStyle='rgba(0,0,0,'+mask+')';ctx.fillRect(0,0,w,h);}
   }
 }

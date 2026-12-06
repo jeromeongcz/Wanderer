@@ -1,5 +1,5 @@
 import {validateMotionIntents} from './motion-intent.mjs';
-import { repairLengths, repairShot, uniqueIds } from './repair.mjs';
+import { repairPlanLengths, repairShot, uniqueIds } from './repair.mjs';
 import { sequencesSchema, structuredActionSchema, validateSequences } from './sequences.mjs';
 import { analyzeActionCompatibility } from './actions.mjs';
 import { validateActionCollection } from './actions.mjs';
@@ -33,15 +33,15 @@ export function briefInput(raw){
   return {research:pick(v.research,['automatic','manual','disabled'],'research mode'),fields:f};
 }
 
-const str={type:'string'}, number={type:'number'}, integer={type:'integer'}, boolean={type:'boolean'};
+const str={type:'string'}, number={type:'number'}, integer={type:'integer'}, positiveSeconds={type:'integer',minimum:1,maximum:600}, boolean={type:'boolean'};
 const array=items=>({type:'array',items}), shape=properties=>({type:'object',properties,required:Object.keys(properties),additionalProperties:false});
 const choice=values=>({type:'string',enum:[...values]});
 const keyValues=keys=>array(shape({key:choice(keys),value:str}));
 const motionSchema=shape({subjectId:str,capability:str,action:str,entranceSeconds:number,start:number,end:number,exitSeconds:number,intensity:number,speed:number,loop:boolean,fields:keyValues(motionFields)});
-export const shotSpecSchema=shape({id:str,title:str,seconds:integer,fields:keyValues(shotFields),characterIds:array(str),objectIds:array(str),camera:choice(cameraMoves),dialogue:array(shape({speakerId:str,line:str})),motions:array(motionSchema),assets:array(shape({kind:choice(assetKinds),name:str})),reuseIds:array(str),style:keyValues(artFields)});
-const motionIntentSchema=shape({id:str,subjectId:str,type:str,visible:str,start:number,end:number,evidence:str,importance:choice(['required','optional']),actionIds:array(str)});
-export const productionSchema=shape({id:str,objective:str,emotion:str,style:keyValues(artFields),shots:array(shotSpecSchema)});
-export const sequenceProductionSchema=shape({...productionSchema.properties,shots:array(shape({...shotSpecSchema.properties,camera:choice(cameraMoves),sequences:sequencesSchema,motionIntents:array(motionIntentSchema)}))});
+export const shotSpecSchema=shape({id:str,title:str,seconds:positiveSeconds,fields:keyValues(shotFields),characterIds:array(str),objectIds:array(str),camera:choice(cameraMoves),dialogue:array(shape({speakerId:str,line:str})),motions:array(motionSchema),assets:array(shape({kind:choice(assetKinds),name:str})),reuseIds:array(str),style:keyValues(artFields)});
+const motionIntentSchema=shape({id:str,subjectId:str,type:str,visible:str,start:number,end:number,evidence:str,importance:choice(['required','optional']),actionIds:array(str),sequenceIds:array(str)});
+export const productionSchema=shape({id:str,objective:str,emotion:str,style:keyValues(artFields),shots:{...array(shotSpecSchema),minItems:1}});
+export const sequenceProductionSchema=shape({...productionSchema.properties,shots:{...array(shape({...shotSpecSchema.properties,camera:choice(cameraMoves),sequences:sequencesSchema,motionIntents:array(motionIntentSchema)})),minItems:1}});
 const identitySchema=keys=>shape({id:str,fields:keyValues(keys),referenceUses:array(choice(referenceUses))});
 export const expandedProfile=(kind,base)=>shape({...base.properties,identity:identitySchema(identityFields[kind])});
 export const extendedPlan=base=>shape({...base,schemaVersion:{type:'integer',enum:[2]},script:keyValues(scriptFields),props:array(shape({id:str,name:str,description:str,fields:keyValues(identityFields.object),referenceUses:array(choice(referenceUses))})),artDirection:shape({fields:keyValues(artFields)}),continuity:str});
@@ -104,15 +104,29 @@ export function validateProduction(raw,plan,{namespace='legacy',sceneLinks=[],ba
   const subjectAliases={character:aliases(characters),object:aliases(props),environment:aliases(environments)};
   const scenes=plan.scenes.map((s,i)=>{
     const legacy=raw.scenes[i].production==null;
-    if(requireV2&&legacy)bad('Missing shot plan for '+s.title+'.');
+    if(requireV2&&legacy&&!ai)bad('Missing shot plan for '+s.title+'.');
     const cast=s.characters.map(name=>characters.find(c=>c.name===name).identity.id);
     const matches=baseline?.scenes.filter(x=>x.title===s.title)??[];
     const id=matches.length===1&&matches[0]?.production?.id?matches[0].production.id:sceneLinks[i]??fallbackId(namespace,'scene:'+i+':'+s.title);
     const v=legacy?{id,objective:s.beat,emotion:'',shots:[{
       id:fallbackId(id,'shot:0'),title:'Main shot',seconds:s.seconds,characterIds:cast,camera:'Static',
-      fields:{Objective:s.beat,Framing:s.shot,'Image generation instructions':s.art,'Ambient audio':s.audio,Transition:s.transition},
+      dialogue:s.dialogue.map(line=>({speakerId:characters.find(c=>c.name===line.speaker)?.identity.id,line:line.line})).filter(line=>line.speakerId),
+      fields:{Objective:s.beat,Framing:s.shot,Poses:s.motion,Narration:s.narration,'Image generation instructions':s.art,'Ambient audio':s.audio,Transition:s.transition},
+      ...(requireSequences?{sequences:[]}:{}),
     }]}:obj(raw.scenes[i].production,'scene production');
-    const shots=list(ai?repairLengths(v.shots,s.seconds):v.shots,24,'shots',x=>validateShot(x,cast,props.map(p=>p.id),{ai,subjectAliases,editing:allowTimingMismatch,complete:requireSequences,environment:environments.find(e=>e.name===s.environment)?.identity.id}),1);
+    const originalShots=Array.isArray(v.shots)?v.shots:[];
+    const recoverMissingShots=ai&&originalShots.length===0;
+    const shotsForValidation=recoverMissingShots?[{
+      id:fallbackId(id,'shot:recovered-main'),title:(s.title+' — Main shot').slice(0,100),seconds:s.seconds,
+      characterIds:cast,objectIds:[],camera:'Static',dialogue:s.dialogue.map(line=>({speakerId:characters.find(c=>c.name===line.speaker)?.identity.id,line:line.line})).filter(line=>line.speakerId),
+      motions:[],assets:[],reuseIds:[],style:{},
+      fields:{Objective:s.beat,Framing:s.shot,Poses:s.motion,Narration:s.narration,'Image generation instructions':s.art,'Ambient audio':s.audio,Transition:s.transition},
+      ...(requireSequences?{sequences:[]}:{}),
+    }]:originalShots;
+    const shotRows=list(ai?repairPlanLengths(shotsForValidation,s.seconds):v.shots,24,'shots',(x,index)=>validateShot(x,cast,props.map(p=>p.id),
+      {ai,subjectAliases,editing:allowTimingMismatch,complete:requireSequences,environment:environments.find(e=>e.name===s.environment)?.identity.id,
+        ...(ai&&Number.isFinite(shotsForValidation[index]?.seconds)?{sourceSeconds:shotsForValidation[index].seconds}:{})}),1);
+    const shots=shotRows;
     if(!allowTimingMismatch&&shots.reduce((a,b)=>a+b.seconds,0)!==s.seconds)bad('Shot lengths must add up to the scene duration for '+s.title+'.');
     return {...s,production:{id:ident(ai&&matches.length===1&&matches[0]?.production?.id?matches[0].production.id:v.id,'scene'),objective:text(v.objective??'',600,'scene objective'),emotion:text(v.emotion??'',400,'scene emotion'),
       style:asFields(v.style,artFields,'scene override'),shots}};

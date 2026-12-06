@@ -213,7 +213,7 @@ export async function renderNative(snapshot,{dir,media,signal,progress}){
         }
       }else if(s.kind==='raster')drawMotion(ctx,${w},${h},s.motion,loaded[index]!,q);
       else drawEffects(ctx,${w},${h},s.sound,q);
-      if(${JSON.stringify(snapshot.options.transition)}==='Dip to black'||s.sequence?.transition==='Dip to black'){
+      if(${JSON.stringify(snapshot.options.transition)}==='Dip to black'&&s.sequence?.transition!=='Dip to black'){
         const length=Math.min(.22,s.seconds/3);
         const mask=Math.max(index>0?1-q/length:0,index+1<sceneData.length?1-(s.seconds-q)/length:0,0);
         if(mask>0){ctx.fillStyle='rgba(0,0,0,'+mask+')';ctx.fillRect(0,0,${w},${h});}

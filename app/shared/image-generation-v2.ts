@@ -31,7 +31,7 @@ const banned=/\b(?:captions?|subtitles?|publishing|publish|export|fps|timestamps
 const styleWords=/\b(?:anime|photorealistic|photorealism|documentary|painterly|illustrated|illustration|stylized 3d)\b/gi;
 const fragments=(value:unknown)=>String(value??'').split(/[,;\n.]+/).map(s=>s.replace(/\b\d+(?:\.\d+)?\s*(?:s|seconds?)\b/gi,'').replace(/\b\d+:\d+(?::\d+)?\b/g,'').trim()).filter(s=>s&&!banned.test(s));
 const compact=(parts:unknown[],budget:number)=>{const out:string[]=[];let size=0;for(const p of parts.flatMap(fragments)){const key=p.toLowerCase();if(out.some(s=>s.toLowerCase()===key||(key.length>4&&s.toLowerCase().includes(key))))continue;const words=p.split(/\s+/).length;if(size>=budget)break;const clipped=p.split(/\s+/).slice(0,budget-size).join(' ');out.push(clipped);size+=Math.min(words,budget-size);}return out.join(', ');};
-export function compileImagePrompt({subject='',fields={},environment='',pose='',perspective='',positive='',negative='',theme='',style='Illustrated',kind='character',role='',format='single',tags=false,budget=72,fullFrame=false}:{subject?:string;fields?:Record<string,string>;environment?:string;pose?:string;perspective?:string;positive?:string;negative?:string;theme?:string;style?:string;kind?:string;role?:string;format?:'single'|'sheet';tags?:boolean;budget?:number;fullFrame?:boolean}){
+export function compileImagePrompt({subject='',fields={},identityCues=[],environment='',pose='',perspective='',positive='',negative='',theme='',style='Illustrated',kind='character',role='',format='single',tags=false,budget=72,fullFrame=false}:{subject?:string;fields?:Record<string,string>;identityCues?:string[];environment?:string;pose?:string;perspective?:string;positive?:string;negative?:string;theme?:string;style?:string;kind?:string;role?:string;format?:'single'|'sheet';tags?:boolean;budget?:number;fullFrame?:boolean}){
   const clean=(s:string)=>s.replace(styleWords,'').trim();
   const relevant=Object.entries(fields).filter(([k])=>!banned.test(k)&&!/(narrative|personality|body language|expressions?|poses?|variations?|requirements?|prompt|Art style|Illustration technique|design rules)/i.test(k)).map(([,v])=>v);
   const base=fullFrame?['complete full-frame cinematic composition',subject,pose,...relevant]:kind==='background'?['environment only','no people',environment,...relevant]:[kind==='character'?'single person':'single object',subject,pose,...relevant];
@@ -53,13 +53,15 @@ export function compileImagePrompt({subject='',fields={},environment='',pose='',
   };
   const limit=(v:string,n:number)=>compact([clean(v)],n);
   const identity=kind==='background'?environment:subject;
+  const explicitEthnicity=fields['Ethnicity and race']?.trim();
+  const identityGuidance=[...(explicitEthnicity?[`Character ethnicity and race: ${explicitEthnicity}. Follow this specified identity and keep it consistent.`]:[]),...identityCues];
   // Reserve space for pose and framing. One long identity paragraph cannot displace them.
   const pos=fullFrame?compact([
-    ...prefix,'complete full-frame cinematic illustration, show all specified subjects together',
+    ...prefix,...identityGuidance.map(v=>limit(v,24)),'complete full-frame cinematic illustration, show all specified subjects together',
     limit(pose,11),limit(perspective,8),limit(positive,Math.max(cap,160)),...relevant.map(v=>limit(v,7)),limit(theme,8),
     'consistent lighting, detailed texture, no text',
   ],Math.max(cap,160)):Object.hasOwn(guide,role)?compact([
-    ...prefix,limit(pose,11),limit(perspective,8),guide[role],limit(identity,19),
+    ...prefix,...identityGuidance.map(v=>limit(v,24)),limit(pose,11),limit(perspective,8),guide[role],limit(identity,19),
     ...relevant.map(v=>limit(v,7)),limit(positive,13),limit(theme,8),'consistent lighting, detailed texture, no text',
   ],cap):previousPositive;
 

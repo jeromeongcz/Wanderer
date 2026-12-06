@@ -40,11 +40,11 @@ test('AI repairs a missing action cycle on a repeating structured sequence; manu
   const raw={id:'shot',seconds:3,characterIds:['traveler'],objectIds:[],dialogue:[],motions:[],assets:[],sequences:[repeating]};
   const repaired=repairShot(raw,{cast:['traveler'],props:[],environment:'forest'}).sequences[0];
   repaired.characters=['traveler'];
-  assert.deepEqual(repaired.actionCycle,{duration:1,phase:0,finalBehavior:'truncate'});
+  assert.deepEqual(repaired.actionCycle,{duration:3,phase:0,finalBehavior:'truncate'});
   assert.doesNotThrow(()=>validateActionExtension(repaired,{ai:true}));
   assert.throws(()=>validateActionExtension(repeating,{ai:false}),/explicit action cycle/);
   const withNull=structuredClone(raw);withNull.sequences[0].actionCycle=null;
-  assert.equal(repairShot(withNull,{cast:['traveler'],props:[],environment:'forest'}).sequences[0].actionCycle.duration,1);
+  assert.equal(repairShot(withNull,{cast:['traveler'],props:[],environment:'forest'}).sequences[0].actionCycle.duration,3);
 });
 
 test('AI converts absolute progression points to elapsed action time and manual saves remain strict',()=>{

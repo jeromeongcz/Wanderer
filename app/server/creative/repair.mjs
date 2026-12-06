@@ -42,12 +42,22 @@ export function repairPlanReferences(raw){
   return out;
 }
 
-export function repairShot(raw,{cast=[],props=[],environment='',complete=false,subjectAliases={}}={}){
+export function repairShot(raw,{cast=[],props=[],environment='',complete=false,subjectAliases={},sourceSeconds}={}){
   if(!raw||typeof raw!=='object'||Array.isArray(raw))return raw;
   const seconds=Math.round(fit(raw.seconds,1,600,3));
+  const sourceDuration=Number.isFinite(sourceSeconds)&&sourceSeconds>0?sourceSeconds:Number.isFinite(raw.seconds)&&raw.seconds>0?raw.seconds:seconds;
+  const timeScale=seconds/sourceDuration,scaleTime=value=>Number.isFinite(value)?Math.round(value*timeScale*1000)/1000:value;
   const characterIds=new Set((Array.isArray(raw.characterIds)?raw.characterIds:[]).filter(id=>cast.includes(id)));
   const objectIds=new Set((Array.isArray(raw.objectIds)?raw.objectIds:[]).filter(id=>props.includes(id)));
   const resolve=(value,category)=>subjectAliases[category]?.[String(value).trim().toLowerCase()]??value;
+  const scaleAction=action=>{
+    if(!action||typeof action!=='object'||Array.isArray(action))return action;
+    const timing=action.timing&&typeof action.timing==='object'?action.timing:null;
+    return {...action,...(timing?{timing:timing.type==='interval'?{...timing,start:scaleTime(timing.start),end:scaleTime(timing.end)}:{...timing,at:scaleTime(timing.at)}}:{}),
+      ...(Array.isArray(action.progression)?{progression:action.progression.map(x=>({...x,at:scaleTime(x.at)}))}:{}),
+      ...(Array.isArray(action.visualStates)?{visualStates:action.visualStates.map(x=>({...x,at:scaleTime(x.at)}))}:{}),
+      ...(action.transition&&typeof action.transition==='object'?{transition:{...action.transition,duration:scaleTime(action.transition.duration)}}:{})};
+  };
   const repairedSequences=Array.isArray(raw.sequences)?raw.sequences.map(s=>{
     const category=characterKinds.includes(s.kind)?'character':s.kind==='object'?'object':placeKinds.includes(s.kind)?'environment':s.kind;
     const subjectId=resolve(s.subjectId,category);
@@ -55,17 +65,17 @@ export function repairShot(raw,{cast=[],props=[],environment='',complete=false,s
       const subjectId=resolve(a.subjectId,a.category);
       if(a.category==='character'&&cast.includes(subjectId))characterIds.add(subjectId);
       if(a.category==='object'&&props.includes(subjectId))objectIds.add(subjectId);
-      return {...a,subjectId};
+      return {...scaleAction(a),subjectId};
     }):s.actions;
-    return {...s,subjectId,...(actions===undefined?{}:{actions})};
+    return {...s,subjectId,...(actions===undefined?{}:{actions}),...(s.actionCycle&&typeof s.actionCycle==='object'?{actionCycle:{...s.actionCycle,duration:scaleTime(s.actionCycle.duration),phase:scaleTime(s.actionCycle.phase)}}:{})};
   }):raw.sequences;
   // A real character or prop that is referred to but not listed on the shot joins the shot.
   const join=id=>{if(cast.includes(id))characterIds.add(id);else if(props.includes(id))objectIds.add(id);else return false;return true;};
   const dialogue=rows(raw.dialogue,12).filter(d=>cast.includes(d.speakerId)&&clip(d.line,500).trim()).map(d=>{characterIds.add(d.speakerId);return {speakerId:d.speakerId,line:clip(d.line,500)};});
   const motions=rows(raw.motions,16).filter(m=>typeof m.capability==='string'&&typeof m.action==='string'&&join(m.subjectId)).map(m=>{
     m={...m,capability:clip(m.capability,120),action:clip(m.action,120)};
-    const start=fit(m.start,0,seconds),end=fit(m.end,start,seconds,seconds);
-    return {...m,start,end,entranceSeconds:fit(m.entranceSeconds,0,start),exitSeconds:fit(m.exitSeconds,0,seconds-end),intensity:fit(m.intensity,0,100,35),speed:fit(m.speed,.1,8,1),loop:!!m.loop};
+    const start=fit(scaleTime(m.start),0,seconds),end=fit(scaleTime(m.end),start,seconds,seconds);
+    return {...m,start,end,entranceSeconds:fit(scaleTime(m.entranceSeconds),0,start),exitSeconds:fit(scaleTime(m.exitSeconds),0,seconds-end),intensity:fit(m.intensity,0,100,35),speed:fit(m.speed,.1,8,1),loop:!!m.loop};
   });
   const intentIds=new Set();
   const repairedMotionIntents=Array.isArray(raw.motionIntents)?raw.motionIntents.map((intent,i)=>{
@@ -77,7 +87,7 @@ export function repairShot(raw,{cast=[],props=[],environment='',complete=false,s
     };
     const subjectId=resolveIntentSubject(intent.subjectId);
     if(typeof subjectId==='string')join(subjectId);
-    let start=fit(intent.start,0,seconds),end=fit(intent.end,start,seconds,seconds);
+    let start=fit(scaleTime(intent.start),0,seconds),end=fit(scaleTime(intent.end),start,seconds,seconds);
     if(end<=start){start=0;end=seconds;}
     const rawId=typeof intent.id==='string'?intent.id.trim():'';
     let id=/^[\w-]{1,80}$/.test(rawId)?rawId:`motion-${String(raw.id??'shot').replace(/[^\w-]/g,'').slice(0,48)||'shot'}-${i+1}`;
@@ -87,7 +97,9 @@ export function repairShot(raw,{cast=[],props=[],environment='',complete=false,s
     const clipped=(value,max)=>clip(value,max).trim();
     const type=clipped(intent.type,120)||'movement';
     return {...intent,id,subjectId,type,visible:clipped(intent.visible,500)||type,evidence:clipped(intent.evidence,700)||'Shot direction',start,end,
-      actionIds:Array.isArray(intent.actionIds)?intent.actionIds.filter(x=>typeof x==='string'&&/^[\w-]{1,80}$/.test(x)).slice(0,32):[]};
+      importance:intent.importance==='optional'?'optional':'required',
+      actionIds:Array.isArray(intent.actionIds)?intent.actionIds.filter(x=>typeof x==='string'&&/^[\w-]{1,80}$/.test(x)).slice(0,32):[],
+      sequenceIds:Array.isArray(intent.sequenceIds)?intent.sequenceIds.filter(x=>typeof x==='string'&&/^[\w-]{1,80}$/.test(x)).slice(0,32):[]};
   }):raw.motionIntents;
   const sequences=!Array.isArray(repairedSequences)?repairedSequences:rows(repairedSequences,32).map((s,i)=>{
     let kind=sequenceKinds.includes(s.kind)?s.kind:'environment',subjectId=typeof s.subjectId==='string'?s.subjectId:'';
@@ -108,14 +120,25 @@ export function repairShot(raw,{cast=[],props=[],environment='',complete=false,s
       if(audioKinds.includes(kind))method='audio';
       else if(method==='audio')method='static';
     }
-    const poses=(Array.isArray(s.poses)?s.poses:[]).map(p=>clip(p,200).trim()).filter(Boolean).slice(0,24);
+    const poses=(Array.isArray(s.poses)?s.poses:[]).map(p=>{
+      const value=clip(p,200).trim(),timed=/^\s*(\d+(?:\.\d+)?)\s*s?\s*([-:—]\s*.+)$/.exec(value);
+      return timed?`${scaleTime(Number(timed[1]))}s ${timed[2]}`:value;
+    }).filter(Boolean).slice(0,24);
     const name=clip(s.name,100).trim()||kind;
-    let start=fit(s.start,0,seconds),end=fit(s.end,start,seconds,seconds);
+    let start=fit(scaleTime(s.start),0,seconds),end=fit(scaleTime(s.end),start,seconds,seconds);
     if(end<=start){start=0;end=seconds;}
     const loop=!!s.loop,actions=Array.isArray(s.actions)?s.actions:[];
     let actionCycle=s.actionCycle;
     if(loop&&actions.length){
-      const fallbackDuration=Math.max(.001,Math.min(1,end-start)),cycle=actionCycle&&typeof actionCycle==='object'&&!Array.isArray(actionCycle)?actionCycle:{};
+      const sequenceDuration=Math.max(.001,Math.min(600,(end-start)*fit(s.speed,.1,8,1)));
+      const authoredTimes=actions.flatMap(action=>[
+        action?.timing?.type==='interval'?action.timing.end:action?.timing?.type==='event'?action.timing.at:null,
+        ...(Array.isArray(action?.progression)?action.progression.map(p=>p?.at):[]),
+        ...(Array.isArray(action?.visualStates)?action.visualStates.map(p=>p?.at):[]),
+      ]).filter(Number.isFinite);
+      const latestAuthored=Math.max(0,...authoredTimes);
+      const fallbackDuration=Math.max(.001,Math.min(sequenceDuration,latestAuthored>0?latestAuthored:sequenceDuration));
+      const cycle=actionCycle&&typeof actionCycle==='object'&&!Array.isArray(actionCycle)?actionCycle:{};
       const duration=fit(cycle.duration,.001,600,fallbackDuration);
       actionCycle={duration,phase:fit(cycle.phase,0,Math.max(0,duration-.001),0),
         finalBehavior:['truncate','exit','continue'].includes(cycle.finalBehavior)?cycle.finalBehavior:'truncate'};
@@ -128,8 +151,14 @@ export function repairShot(raw,{cast=[],props=[],environment='',complete=false,s
       ...(actionCycle!==undefined?{actionCycle}:{})};
   });
   if(complete&&Array.isArray(sequences)){
-    const bg=safeBackground({id:String(raw.id??'shot'),seconds,fields:Array.isArray(raw.fields)?Object.fromEntries(raw.fields.filter(f=>f&&f.key==='Background').map(f=>[f.key,f.value])):raw.fields,sequences},environment);
-    if(bg)sequences.unshift(bg);
+    const background=sequences.find(s=>s.kind==='background'&&['static','frames'].includes(s.method));
+    if(background){
+      background.fullFrame=true;background.alpha=false;
+      if(background.name==='Background')background.name='Complete shot';
+    }else{
+      const bg=safeBackground({id:String(raw.id??'shot'),seconds,fields:Array.isArray(raw.fields)?Object.fromEntries(raw.fields.filter(f=>f&&f.key==='Background').map(f=>[f.key,f.value])):raw.fields,sequences},environment,new Set(),{fullFrame:true});
+      if(bg)sequences.unshift(bg);
+    }
   }
   return {...raw,seconds,characterIds:[...characterIds],objectIds:[...objectIds],dialogue,motions,sequences,
     ...(repairedMotionIntents===undefined?{}:{motionIntents:repairedMotionIntents}),
@@ -147,12 +176,45 @@ export function repairLengths(shots,total){
   return out;
 }
 
+/** Reconcile AI-authored scene/shot durations to the requested total while preserving their relative pacing. */
+export function repairPlanLengths(rows,total){
+  if(!Array.isArray(rows)||!rows.length||!Number.isSafeInteger(total)||total<rows.length)return rows;
+  const durations=rows.map(row=>Number.isSafeInteger(row?.seconds)&&row.seconds>0&&row.seconds<=600?row.seconds:null);
+  const missing=durations.reduce((indices,value,index)=>value===null?(indices.push(index),indices):indices,[]);
+  // A zero or absent duration is usually an omitted scene/shot, not evidence that
+  // its neighbors should absorb the time. Allocate the unclaimed remainder to
+  // those entries first, preserving the durations the model did provide.
+  if(missing.length){
+    const specified=durations.reduce((sum,value)=>sum+(value??0),0),remainder=total-specified;
+    if(remainder>=missing.length){
+      const each=Math.floor(remainder/missing.length),extra=remainder%missing.length;
+      let offset=0;
+      return rows.map((row,index)=>({...row,seconds:durations[index]??(each+(offset++<extra?1:0))}));
+    }
+  }
+  const nearby=missing.length?rows:repairLengths(rows,total);
+  if(!missing.length&&nearby.reduce((sum,row)=>sum+row.seconds,0)===total)return nearby;
+  const out=rows.map(row=>({...row,seconds:Math.round(fit(row?.seconds,1,600,1))}));
+  const extra=total-out.length,weights=out.map(row=>Math.max(1,row.seconds)),weightTotal=weights.reduce((sum,n)=>sum+n,0);
+  const shares=weights.map(weight=>extra*weight/weightTotal),allocated=shares.map(Math.floor);
+  let left=extra-allocated.reduce((sum,n)=>sum+n,0);
+  const order=shares.map((share,index)=>({index,fraction:share-allocated[index]})).sort((a,b)=>b.fraction-a.fraction||a.index-b.index);
+  for(let i=0;i<left;i++)allocated[order[i].index]++;
+  return out.map((row,index)=>({...row,seconds:1+allocated[index]}));
+}
+
 /** Two shots or sequences with the same ID get distinct ones. */
 export function uniqueIds(scenes){
   const used={shot:new Set(),sequence:new Set()};
   const own=(set,id)=>{let next=id,n=1;while(set.has(next))next=`${id.slice(0,74)}-${++n}`;set.add(next);return next;};
   for(const scene of scenes)for(const shot of scene.production.shots){
     shot.id=own(used.shot,shot.id);
-    for(const q of shot.sequences??[])q.id=own(used.sequence,q.id);
+    const sequenceIds=new Map();
+    for(const q of shot.sequences??[]){
+      const before=q.id;q.id=own(used.sequence,q.id);
+      if(!sequenceIds.has(before))sequenceIds.set(before,q.id);
+    }
+    for(const intent of shot.motionIntents??[])if(Array.isArray(intent.sequenceIds))
+      intent.sequenceIds=[...new Set(intent.sequenceIds.map(id=>sequenceIds.get(id)??id))];
   }
 }
