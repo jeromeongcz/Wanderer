@@ -1,0 +1,82 @@
+import {renderingStyleByName,renderingStyleRegistryVersion} from '../../shared/rendering-styles.ts';
+
+const text=v=>typeof v==='string'?v.replace(/\s+/g,' ').trim():'';
+const words=v=>v.split(/\s+/).filter(Boolean).length;
+const pairs=(fields,keys)=>keys.flatMap(key=>text(fields?.[key])?[{label:key,value:text(fields[key])}]:[]);
+const identityKeys={
+ character:['Ethnicity and race','Physical appearance','Anatomy and proportions','Facial characteristics','Hair','Clothing','Accessories','Appearance restrictions'],
+ background:['Location description','Architecture','Landscape','Atmosphere','Lighting','Color palette','Environmental details'],
+ object:['Materials','Colors','Relative scale'],
+};
+/** Explicit current-state and stable shot fields are not filtered by keywords.
+ * Legacy mixed-purpose instructions remain optional, not authoritative. */
+export function compileFullFrameVisual({shot,sequence,scene,subjects,style,visual,state,draft}){
+ const fields=shot.fields??{},animated=sequence.method==='frames',fragments=[];
+ const add=(label,value,required=false)=>{
+   const v=text(value);if(v)fragments.push({label,value:v,required});
+ };
+ add('Composition','complete full-frame cinematic composition; single finished shot, not a reference sheet',true);
+ add('Current visual state',state||(!animated?sequence.action:''),true);
+ add('Shot description',shot.description,true);
+ add('Shot composition',shot.composition,true);
+ add('Shot framing',shot.shot,true);
+ for(const p of pairs(fields,['Visual focus','Framing','Camera angle','Subject placement','Foreground','Midground','Background','Visible subjects']))add(p.label,p.value,true);
+ add('Perspective',sequence.perspective,true);
+ add('Complete artwork direction',sequence.description,true);
+ add('Visible text',fields['Visible text'],true);
+ // Camera movement describes an authored shot, not the preceding reference pose.
+ add('Camera direction',shot.camera);
+ for(const p of pairs(fields,['Lighting','Atmosphere']))add(p.label,p.value);
+ for(const {kind,subject} of subjects){
+   const identity=subject.identity??subject;
+   const value=[text(subject.name),text(subject.description),...pairs(identity.fields,identityKeys[kind]??[]).map(p=>p.label+': '+p.value)].filter(Boolean).join('; ');
+   add(kind==='background'?'Location appearance':kind==='character'?'Character identity if visible':'Object identity if visible',value);
+ }
+ add('Continuity','Preserve identity, established clothing, camera perspective, location and unaffected details; depict only the current visible state.');
+ add('Shot continuity',fields.Continuity);
+ add('State continuity',sequence.continuity);
+ add('Project continuity',draft.continuity);
+ const technique=renderingStyleByName(visual.renderingStyle);
+ add('Rendering style',visual.renderingStyle+'; '+(technique?.positive??''));
+ for(const p of pairs(style,['Color palette','Lighting style','Shading technique','Texture preferences','Contrast','Composition preferences','Camera aesthetic','Character design rules','Environment design rules','Visual restrictions']))add(p.label,p.value);
+ add('Visual theme',visual.visualTheme);
+ // Legacy free text can contain future events or operational notes. Do not
+ // inherit whole-action/pose lists into every animated state. A still has no
+ // future frame; its existing explicit instructions remain useful.
+ if(!animated){
+   for(const p of pairs(fields,['Poses','Expressions','Clothing variations','Image generation instructions']))add(p.label,p.value);
+   add('Artwork instructions',sequence.positive);
+ }else if(!state){
+   // The existing validator handles malformed empty state lists; report rather
+   // than invent a visual state.
+   add('Artwork instructions',sequence.positive);
+ }
+ add('Style guidance',style['Positive prompt']);
+ const cap=3800,wordCap=300,selected=[],omissions=[],seen=new Set();let n=0,w=0;
+ for(const f of fragments){
+   const key=f.value.toLowerCase();
+   if(seen.has(key))continue;seen.add(key);
+   const value=f.label+': '+f.value,chars=value.length+(selected.length?2:0),count=words(value);
+   if(n+chars>cap||w+count>wordCap){omissions.push({field:f.label,required:f.required,reason:'Complete fragment exceeds remaining prompt budget'});continue;}
+   selected.push(value);n+=chars;w+=count;
+ }
+ const visibleText=text(fields['Visible text']);
+ const negativeParts=[technique?.negative,'comic panels, storyboard grid, character sheet, expression sheet, collage, duplicate subjects, split screen, multiple views',
+  'lowres, watermark, deformed anatomy',visibleText?'':'unwanted text',style['Negative prompt'],sequence.negative].map(text).filter(Boolean);
+ // Authored negatives may still contradict exact text; surface the conflict,
+ // do not silently remove a user's explicit restriction.
+ const textConflict=!!visibleText&&/\b(?:no text|illegible text|text|letters|numbers|typography)\b/i.test([style['Negative prompt'],sequence.negative].filter(Boolean).join(' '));
+ const negative=[];let size=0;
+ for(const value of [...new Set(negativeParts)]){
+   const cost=value.length+(negative.length?2:0);
+   if(size+cost>cap){omissions.push({field:'Negative guidance',required:false,reason:'Complete negative fragment exceeds remaining prompt budget'});continue;}
+   negative.push(value);size+=cost;
+ }
+ return {positive:selected.join(', '),negative:negative.join(', '),compiler:{
+   version:6,styleRegistryVersion:renderingStyleRegistryVersion,styleGuidance:technique?.positive??visual.renderingStyle,negativeStyleGuidance:technique?.negative??'',
+   wordBudget:wordCap,conditioning:'Complete visual fragments; actual checkpoint tokenizer usage is unknown.',omissions,
+   requiredOmissions:omissions.filter(o=>o.required).map(o=>o.field),
+   visibleText:visibleText||null,textConflict,textLimitation:visibleText?'Exact text is requested but its legibility is not verified by the image model. Inspect the result; no perspective-tracked overlay is implemented.':null,
+   mixedLegacyInstructionsOmitted:animated&&!!(sequence.action||sequence.positive||fields.Poses||fields.Expressions||fields['Image generation instructions'])
+ }};
+}

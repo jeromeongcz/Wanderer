@@ -1,4 +1,5 @@
 import {compileImagePrompt,migrateVisualConfig,timedPose,poseDurations} from '../../shared/image-generation-v2.ts';
+import {compileFullFrameVisual} from './visual-spec.mjs';
 import { plannedFrames,visualStateDescription } from '../../shared/sequences.ts';
 import {CreativeError} from '../creative/providers.mjs';
 import {createHash} from 'node:crypto';
@@ -86,7 +87,7 @@ export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSe
             [...fullFrameSubjects.flatMap(x=>(x.identity??x).referenceIds??[]),...(spec?.referenceIds??[])]:
             [...(spec?.referenceIds??[])])],styleRefs=[...new Set(draft.artDirection?.referenceIds??[])].filter(x=>!identityRefs.includes(x));
           const refs=[...identityRefs,...styleRefs];
-          const visualContext=s.fullFrame?{framing:compact(shot.shot,shot.composition,shot.fields?.Framing,s.perspective),
+          const visualContext=s.fullFrame?{framing:compact(shot.shot,shot.composition,shot.fields?.Framing,s.perspective),focus:shot.fields?.['Visual focus']??'',
             state:timedPose(pose,i,count,s.start,s.end).pose,
             identities:fullFrameSubjects.map(x=>({name:x.name,kind:shot.characterIds?.includes((x.identity??x).id)?'character':shot.objectIds?.includes((x.identity??x).id)?'object':'background',referenceIds:(x.identity??x).referenceIds??[]}))}:null;
 
@@ -102,10 +103,11 @@ export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSe
           const compiled=compileImagePrompt({subject:fullFrameContext||subject?.description||subject?.name||s.name,fields:{...spec?.fields,...style},identityCues:characterIdentityCues,environment:subject?.description||s.description,fullFrame:s.fullFrame===true,
             pose:timedPose(pose,i,count,s.start,s.end).pose,perspective:s.perspective,positive:compact(fullFrameContext,s.description,s.positive,spec?.fields?.['Positive prompt'],style['Positive prompt'],s.alpha?'isolated complete subject on plain background':''),
             negative:compact(spec?.fields?.['Negative prompt'],style['Negative prompt'],s.negative),theme:visual.visualTheme,style:visual.renderingStyle,kind,role:s.kind,tags:visual.renderingStyle==='Anime'});
-          const prompt=config?compiled.positive:legacyPrompt,negative=config?compiled.negative:legacyNegative;
+          const fullCompiled=config&&s.fullFrame?compileFullFrameVisual({shot,sequence:s,scene,style,visual,state:visualContext.state,draft,subjects:fullFrameSubjects.map((subject,index)=>({subject,kind:visualContext.identities[index].kind}))}):null;
+          const prompt=config?(fullCompiled??compiled).positive:legacyPrompt,negative=config?(fullCompiled??compiled).negative:legacyNegative;
           // Preserve stored artwork fingerprints across compiler migration. Changed creative specifications still invalidate them.
           const currentFingerprint=id([s.reuseKey||s.id,s.kind,...(s.fullFrame?['full-frame']:[]),s.subjectId,s.perspective,s.alpha,s.method,format,prompt,negative,refs,i,count]);
-          const earlierKeys=[compiled.negative,compiled.previousNegative].map(n=>id([s.reuseKey||s.id,s.kind,...(s.fullFrame?['full-frame']:[]),s.subjectId,s.perspective,s.alpha,s.method,format,compiled.previousPositive,n,refs,i,count]));
+          const earlierKeys=[...(fullCompiled?[id([s.reuseKey||s.id,s.kind,'full-frame',s.subjectId,s.perspective,s.alpha,s.method,format,compiled.positive,compiled.negative,refs,i,count])]:[]),...([compiled.negative,compiled.previousNegative].map(n=>id([s.reuseKey||s.id,s.kind,...(s.fullFrame?['full-frame']:[]),s.subjectId,s.perspective,s.alpha,s.method,format,compiled.previousPositive,n,refs,i,count])))];
           const baseFingerprint=preservedFingerprints.has(currentFingerprint)?currentFingerprint:
             ([...earlierKeys,legacyFingerprint,...historicalKeys].find(key=>preservedFingerprints.has(key))??(config?currentFingerprint:legacyFingerprint));
           const consistency=kind==='character'?visual.generation.characterConsistency:kind==='background'?visual.generation.environmentConsistency:true;
@@ -115,7 +117,7 @@ export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSe
           const fingerprint=adopted?.version??baseFingerprint;
           const existing=assets.get(fingerprint);
           if(existing)existing.uses.push({...use,frame:i});
-          else assets.set(fingerprint,{visualContext,fingerprint,baseFingerprint:adopted?.base??baseFingerprint,referenceOutdated:referenceRevision?.startsWith('stale:')??false,role:s.fullFrame?'full-frame':s.kind,fullFrame:s.fullFrame===true,alpha:s.alpha,prompt,negative,refs,identityRefs,styleRefs,subjectId:s.subjectId,subjectName:subject?.name??'',frame:i,change:compact(s.action,pose),sequenceId:s.id,duration:durations?.[i]??null,compiler:config?compiled.compiler:null,assetId:approved.get(fingerprint)??null,uses:[{...use,frame:i}]});
+          else assets.set(fingerprint,{visualContext,fingerprint,baseFingerprint:adopted?.base??baseFingerprint,referenceOutdated:referenceRevision?.startsWith('stale:')??false,role:s.fullFrame?'full-frame':s.kind,fullFrame:s.fullFrame===true,alpha:s.alpha,prompt,negative,refs,identityRefs,styleRefs,subjectId:s.subjectId,subjectName:subject?.name??'',frame:i,change:compact(s.action,pose),sequenceId:s.id,duration:durations?.[i]??null,compiler:config?(fullCompiled??compiled).compiler:null,assetId:approved.get(fingerprint)??null,uses:[{...use,frame:i}]});
           row.assets.push(fingerprint);
         }
         }

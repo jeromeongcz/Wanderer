@@ -7,15 +7,16 @@ Supersedes overlapping unfinished V3 prompt/reference work, not Creative Studio 
 - [x] Preserve observed preview failure and source-level findings in docs/VISUAL-PRODUCTION-V4-EVIDENCE.md.
 - [x] Add local read-only evidence collector with regression test.
 - [ ] Capture actual project generation-time records and available historical ComfyUI graph on Mac. No fabricated parameters or inferred graph labeled as observed. Live access unavailable here.
-- [ ] Verify CI for this phase.
+- [x] Phase 1 typecheck/build and unit tests passed; five existing merged-main browser regressions remain (run 47782535406).
 
 ## 2 — Purpose-specific references
-- [x] Add conservative automatic whole-image conditioning caps and delayed windows for character/object references; retain explicit choices and environment style guidance. Check style capability before dispatch, and expose purpose/weight/window/reason. No claim of isolated identity or live artistic success. CI pending.
+- [x] Add conservative automatic whole-image conditioning caps and delayed windows for character/object references; retain explicit choices and environment style guidance. Check style capability before dispatch, and expose purpose/weight/window/reason. No claim of isolated identity or live artistic success. Phase 2 typecheck/build passed, one mock capability fixture failed (run 47783041900); corrected in Phase 3.
 - [ ] Separate readiness from actual conditioning suitability. Character identity, location, object, style and composition are distinct purposes.
 - [ ] Verify installed node capabilities; use supported modes/crops/masks only with evidence. One identity branch is a real constraint. Expose omissions, purpose, actual weight and limitation; never silently drop a requested reference.
 - [ ] Keep explicit selection and consistency preferences independent; do not force a portrait or hallway composition. Test both failure families.
 
 ## 3 — Structured composition-first compiler
+- [x] Implement a separate full-frame compiler with current-state priority, explicit shot fields, complete-fragment budgeting and omissions, visible text diagnostics, explicit visual focus and legacy fingerprint aliases. Legacy mixed action prose is not inherited into animated states. Test coverage added; CI pending.
 - [ ] Explicit visible subjects, placement/scale, environment, camera/framing, current state, unchanged continuity, style/light; preserve open-ended creative motion. State-specific prompts, no future action or audio notes. Complete fragments and record omissions; do not clip critical fields.
 - [ ] Distinguish visible exact text from captions and narrative; don't contradict authored indicator/text. Only use deterministic overlays where placement/perspective is actually supported; otherwise disclose.
 - [ ] Preserve historical artwork/version compatibility; effective prompt and compiler version are inspectable, no global invalidation.

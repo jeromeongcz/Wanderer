@@ -22,7 +22,7 @@ import {renderingStyleRegistry,renderingStyles,renderingStyleRegistryVersion} fr
 
 function image(w=32,h=32,n=1){const rgba=Buffer.alloc(w*h*4);for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=(y*w+x)*4;rgba[i]=n*20;rgba[i+1]=y%255;rgba[i+2]=x%255;rgba[i+3]=x>w*.25&&x<w*.75&&y>h*.1&&y<h*.9?255:0;}return encodePng({width:w,height:h,rgba});}
 const wait=async(fn)=>{for(let i=0;i<200;i++){const r=fn();if(r)return r;await new Promise(r=>setTimeout(r,5));}assert.fail('Timed out');};
-async function harness(t,{nodes=true,style='Photorealistic',quality='Draft',generation={},checkpoints=['sd_xl_base_1.0.safetensors','animagine-xl-3.1.safetensors'],modify=()=>{}}={}){
+async function harness(t,{nodes=true,styleTransfer=false,style='Photorealistic',quality='Draft',generation={},checkpoints=['sd_xl_base_1.0.safetensors','animagine-xl-3.1.safetensors'],modify=()=>{}}={}){
  const dir=await mkdtemp(join(tmpdir(),'wanderer-v2-')),media=join(dir,'media');await mkdir(media);
  const store=createStore(join(dir,'db.sqlite')),events=[],jobs=new Map(),submissions=[];
  const publish=()=>events.push(store.all('SELECT stage,state,done,total FROM jobs'));
@@ -33,7 +33,7 @@ async function harness(t,{nodes=true,style='Photorealistic',quality='Draft',gene
   if(path==='/system_stats')data={system:{comfyui_version:'mock-v2',ram_total:16e9,ram_free:4e9}};
   else if(path==='/object_info/CheckpointLoaderSimple')data={CheckpointLoaderSimple:{input:{required:{ckpt_name:[checkpoints]}}}};
   else if(path.startsWith('/object_info/')){
-   const node=path.split('/').at(-1),opts={ipadapter_file:[['ip-adapter-plus_sdxl_vit-h.safetensors']],clip_name:[['CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors']],control_net_name:[['openpose-sdxl.safetensors']]};
+   const node=path.split('/').at(-1),opts={ipadapter_file:[['ip-adapter-plus_sdxl_vit-h.safetensors']],clip_name:[['CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors']],control_net_name:[['openpose-sdxl.safetensors']],...(styleTransfer?{weight_type:[['linear','style transfer']]}:{})};
    if(!nodes)return Response.json({}, {status:404});data={[node]:{input:{required:opts}}};
   }else if(path==='/upload/image')data={name:opt.body.get('image').name,type:'temp',subfolder:''};
   else if(path==='/prompt'){
@@ -197,7 +197,7 @@ test('Night Office Tower and Mateo readiness includes outdated and missing full-
 });
 
 test('automatic full-frame environment reference guides style without fixing camera geometry',async t=>{
- const h=await harness(t,{generation:{environmentConsistency:true}});
+ const h=await harness(t,{styleTransfer:true,generation:{environmentConsistency:true}});
  const scene=h.store.get('SELECT id FROM scenes WHERE project_id=?',h.id).id,asset='environment-ref';
  await writeFile(join(h.media,asset),image());
  h.store.run('INSERT INTO assets (id,scene_id,name,mime,bytes,created) VALUES (?,?,?,?,?,?)',asset,scene,'tower.png','image/png',100,Date.now());
@@ -545,4 +545,22 @@ test('complete-shot identity conditioning reduces whole-image influence without 
  const flow=buildWorkflow({...base,reference});
  assert.equal(flow[11].inputs.weight,.3);assert.equal(flow[11].inputs.start_at,.25);assert.equal(flow[11].inputs.end_at,.85);
  assert.throws(()=>buildWorkflow({...base,reference:{...reference,startAt:.9,endAt:.2}}),/end after/);
+});
+
+test('composition-first state prompts preserve complete state and visible text without inheriting future action lists',()=>{
+ const draft=forestPlan(),shot=draft.scenes[0].production.shots[0],sequence=shot.sequences.find(s=>s.kind==='background');
+ sequence.fullFrame=true;sequence.alpha=false;sequence.method='frames';sequence.poses=['0s - The dial shows 2:15 above a closed hatch','1s - The hatch opens to reveal a bronze compass'];sequence.frameHint=2;
+ sequence.action='Future explosion in the next shot';sequence.positive='Later the compass vanishes';
+ shot.fields={Framing:'Wide view across the brass cabin',Foreground:'Closed metal hatch', 'Visible text':'2:15','Visual focus':'environment',Narration:'A narrator describes a dragon',Poses:'Then a dragon appears','Sound effects':'Loud thunder'};
+ const plan=planAssets(draft,{quality:'Draft',config:{renderingStyle:'Illustrated'}}),assets=plan.assets.filter(a=>a.sequenceId===sequence.id);
+ assert.equal(assets.length,2);assert.match(assets[0].prompt,/The dial shows 2:15 above a closed hatch/);assert.match(assets[1].prompt,/hatch opens to reveal a bronze compass/);
+ assert.doesNotMatch(assets[0].prompt,/bronze compass|Future explosion|compass vanishes|narrator|dragon|Loud thunder/);
+ assert.match(assets[0].prompt,/Visible text: 2:15/);assert.doesNotMatch(assets[0].negative,/unwanted text|no text/);
+ assert.equal(assets[0].compiler.version,6);assert.ok(assets[0].compiler.textLimitation);assert.equal(assets[0].visualContext.focus,'environment');
+ const refs=[{id:'character',kind:'character',name:'Traveler',enabled:true,available:true},{id:'environment',kind:'background',name:'Cabin',enabled:true,available:true}];
+ assert.equal(selectShotReference(refs,'Medium shot of Traveler','environment').selectedId,'environment');
+ sequence.poses[0]='0s - '+('Long visual state with a visible detail '.repeat(120));
+ const oversized=planAssets(draft,{quality:'Draft',config:{renderingStyle:'Illustrated'}}).assets.find(a=>a.sequenceId===sequence.id);
+ assert.ok(oversized.compiler.requiredOmissions.includes('Current visual state'));
+ assert.doesNotMatch(oversized.prompt,/Long visual state/);
 });

@@ -1,3 +1,9 @@
+## Visual Production V4 — composition-first prompt compilation (phase 3)
+
+- Phase 1 unit tests/typecheck/build passed, with five merged-main browser regressions involving V3 reference readiness/UI (run 47782535406). Phase 2 typecheck/build passed but the mock environment style capability was missing; explicitly declare it in the positive test while retaining rejection coverage (run 47783041900).
+- Add a full-frame compiler that prioritizes authored current visual state, composition, framing and placement, then visual identities, environment, continuity and style. Preserve complete fragments, record omissions, reject missing essential fragments unless a user explicitly corrects the prompt. Do not feed the entire animated action into every image. Exact visible text retains punctuation and avoids the default unwanted-text negative; legibility remains unverified, and authored conflicts are reported. Explicit visual focus can override heuristic reference ranking.
+- Preserve old compiler fingerprints as aliases and do not regenerate saved media. Add targeted synthetic tests. CI pending; real project metadata and ComfyUI artistic results remain unavailable.
+
 ## Visual Production V4 — purpose-aware reference conditioning (phase 2)
 
 - Automatic full-frame character/object conditioning uses conservative weights and a delayed bounded sampling window; environment references retain style guidance. Explicit overrides and legacy isolated asset recipes remain available. The second style reference is not silently discarded when an environment identity is selected.

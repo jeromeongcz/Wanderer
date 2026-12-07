@@ -689,7 +689,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
               available:!!entry&&roles.includes(entry.role)&&['image/png','image/jpeg','image/webp'].includes(entry.mime)&&entry.bytes<=16*1024*1024&&!requirements?.staleLibrary(project.id,id)};
           });
         });
-        referenceSelection=selectShotReference(candidates,row.visualContext.framing);
+        referenceSelection=selectShotReference(candidates,row.visualContext.framing,row.visualContext.focus);
         if(options.referenceId)referenceSelection={...referenceSelection,selectedId:options.referenceId,
           references:referenceSelection.references.map(r=>({...r,selected:r.id===options.referenceId,reason:r.id===options.referenceId?'Explicit user selection':'Omitted in favor of explicit user selection'}))};
       }
@@ -733,6 +733,14 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       }
       const [width,height]=dimensions(quality,project.format,kind);
       const positive=options.positive??row.prompt,negative=options.negative??row.negative;
+      if(row.compiler?.omissions?.length)warnings.push('Prompt compiler omitted: '+row.compiler.omissions.map(o=>o.field).join(', ')+'. Review the effective text.');
+      if(row.compiler?.mixedLegacyInstructionsOmitted)warnings.push('Whole-action and mixed legacy artwork directions are excluded from animated states. Review the current state and explicit composition fields.');
+      if(row.compiler?.textLimitation)warnings.push(row.compiler.textLimitation);
+      if(row.compiler?.textConflict)warnings.push('Visible text and authored negative guidance may conflict. Review the negative prompt.');
+      if(row.compiler?.requiredOmissions?.length&&options.positive===undefined){
+        if(!inspectOnly)throw err(409,'Essential visual instructions exceed the prompt budget. Inspect and explicitly correct the positive prompt before generation.','prompt_budget');
+        warnings.push('Essential visual instructions exceed the prompt budget; generation requires an explicit corrected positive prompt.');
+      }
       if(typeof positive!=='string'||!positive.trim()||typeof negative!=='string'||positive.length>4000||negative.length>4000)throw err(400,'Prompts must be text up to 4000 characters, with a positive prompt.');
       let source=(options.sourceId?localAsset(project.id,options.sourceId,'source'):row.previous&&prefs.frameContinuity?localAsset(project.id,row.previous,'preceding accepted frame'):null);
       if(options.maskId){
