@@ -531,7 +531,9 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     const stage=body.stage??null;
     if(stage!==null&&!['script','scene-shots'].includes(stage))throw error(400,'Unknown staged creative operation.');
     if(stage&&(sourcesMode||body.target||body.scene!=null||repairShotIds!==null))throw error(400,'Choose one creative operation.');
-    const stageScene=stage==='scene-shots'?c.draft?.scenes.find(s=>s.production?.id===body.sceneId):null;
+    const batchIds=stage==='scene-shots'&&body.sceneIds!==undefined?body.sceneIds:null;
+    if(batchIds!==null&&(!Array.isArray(batchIds)||batchIds.length<1||batchIds.length>3||new Set(batchIds).size!==batchIds.length||batchIds.some(id=>typeof id!=='string'||!c.staging?.scenes.some(s=>s.id===id&&!s.planned))))throw error(400,'Choose one to three distinct missing scenes for a bounded batch.');
+    const stageScene=stage==='scene-shots'?c.draft?.scenes.find(s=>s.production?.id===(batchIds?.[0]??body.sceneId)):null;
     if(stage==='scene-shots'&&(!c.staging?.scriptApproved||!stageScene))throw error(409,'Approve the current script and select a scene before planning shots.');
     if(stage==='scene-shots'&&c.config.minActionsPerShot)throw error(400,'Staged full-frame planning does not generate redundant technical actions. Remove the minimum structured-action count in the brief or use manual action editing.');
     const visual=migrateVisualConfig(c.config,(c.previousApproved?.artDirection??(c.draft?.artDirection?.approved?c.draft.artDirection:null))?.fields);
@@ -592,6 +594,39 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
               ...(c.config.sceneCount>0?{minItems:c.config.sceneCount}:{}),maxItems:c.config.sceneCount||Math.min(24,c.config.duration)}}}:schema;
           return adapters[route.provider].generate(route,input,responseSchema,null,controller.signal);
         };
+        // One deliberate batch can plan up to three missing scenes. Each
+        // completed scene is atomically persisted before the next request.
+        // A failed scene retains its exact input revision for no-token recovery.
+        if(batchIds&&batchIds.length>1){
+          let expected=c.version,totalUsage=null,model=null,reasoning=null;
+          const sumUsage=(a,b)=>Object.fromEntries(['input','output','reasoning'].map(k=>[k,Number.isFinite(a?.[k])&&Number.isFinite(b?.[k])?a[k]+b[k]:null]));
+          for(const [index,sceneId] of batchIds.entries()){
+            controller.signal.throwIfAborted();received=null;
+            const current=read(id),project=projectBy(id);
+            if(current.version!==expected||current.approved||!current.staging?.scriptApproved||project.premise!==p.premise||project.kind!==p.kind||project.format!==p.format)throw conflict();
+            const selected=current.draft.scenes.find(s=>s.production?.id===sceneId);
+            if(!selected)throw conflict();
+            const input=scenePlanningPrompt(current.draft,selected,project,current.config);
+            if(Buffer.byteLength(input)>28_000)throw error(400,'Selected scene context is too long. Shorten its production brief.');
+            const fingerprint=hash(['creative-staged-v4:scene-shots',id,route,input]);
+            run('UPDATE creative_job_inputs SET spec=?,fingerprint=? WHERE job_id=?',stringify({version:current.version,stage:'scene-shots',sceneId}),fingerprint,job);
+            update('Planning scene '+(index+1)+' of '+batchIds.length+' · '+selected.title);
+            const answer=await request(input,scenePlanningSchema);
+            controller.signal.throwIfAborted();
+            received=answer.result;
+            totalUsage=index===0?answer.usage??null:sumUsage(totalUsage,answer.usage);
+            model=index===0?answer.actualModel??null:model===answer.actualModel?model:null;
+            reasoning=index===0?answer.actualReasoning??null:reasoning===answer.actualReasoning?reasoning:null;
+            resultMeta={actualModel:model,actualReasoning:reasoning,usage:totalUsage};
+            const proposed=compileScene(received,current.draft,selected,project,current.config,id);
+            const latest=read(id),after=projectBy(id);
+            if(latest.version!==expected||latest.approved||after.premise!==project.premise||after.kind!==project.kind||after.format!==project.format)throw conflict();
+            tx(()=>{persist(id,{...current,draft:proposed,version:expected+1});run('UPDATE creative_jobs SET result_meta=?,updated=? WHERE id=?',stringify(resultMeta),now(),job);});
+            expected++;received=null;publish();
+          }
+          tx(()=>{run("UPDATE creative_jobs SET state='completed',stage='Scene batch saved',result_meta=?,updated=? WHERE id=?",stringify(resultMeta),now(),job);notice(job,'Scene planning batch saved',batchIds.length+' scenes saved independently. Review them before approval.');});
+          return;
+        }
         const result=continued?await generateLongSequencePlan({generate:request,prompt,config:c.config,signal:controller.signal,progress:update}):
           await request(prompt,stage==='script'?narrativeSchema:stage==='scene-shots'?scenePlanningSchema:target?.schema??(sourcesMode?sourcesSchema:scene===null?(requireSequences?sequencePlanSchema:planSchema):sceneSchema));
         controller.signal.throwIfAborted();
