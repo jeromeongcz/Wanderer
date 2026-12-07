@@ -68,7 +68,9 @@ export function resolveFullFrameVisual({shot,sequence,scene,subjects,style,visua
  // Authored negatives may still contradict exact text; surface the conflict,
  // do not silently remove a user's explicit restriction.
  const textConflict=!!visibleText&&/\b(?:no text|illegible text|text|letters|numbers|typography)\b/i.test([style['Negative prompt'],sequence.negative].filter(Boolean).join(' '));
- return {fragments,overrides,negativeParts,visibleText,textConflict,technique,renderingStyle:visual.renderingStyle,
+ const framing=fragments.filter(f=>['Shot composition','Shot framing','Framing','Camera angle','Perspective'].includes(f.label)).map(f=>f.value).join('. ');
+ const focus=text(effectiveFields['Visual focus']);
+ return {fragments,overrides,negativeParts,visibleText,textConflict,technique,renderingStyle:visual.renderingStyle,framing,focus,primaryConditioningId:stateDirection?.primaryConditioningId??null,
    mixedLegacyInstructionsOmitted:animated&&!!(sequence.action||sequence.positive||fields.Poses||fields.Expressions||fields['Image generation instructions'])};
 }
 /** Keep V4 fingerprints compatible: the resolver is inspectable independently,
@@ -78,7 +80,8 @@ export function compileFullFrameVisual(input){
  const specification=resolveFullFrameVisual(input);
  const {fragments,overrides,negativeParts,visibleText,textConflict,technique,renderingStyle,mixedLegacyInstructionsOmitted}=specification;
  const cap=3800,wordCap=300,selected=[],omissions=[],seen=new Set();let n=0,w=0;
- const unique=fragments.filter((f,i)=>fragments.findIndex(x=>x.value.toLowerCase()===f.value.toLowerCase())===i);
+ const keyOf=f=>legacyBudget?f.value.toLowerCase():f.label+'\0'+f.value.toLowerCase();
+ const unique=fragments.filter((f,i)=>fragments.findIndex(x=>keyOf(x)===keyOf(f))===i);
  const estimated=unique.map(f=>f.label+': '+f.value).join(', ');
  // Preserve existing order when everything fits. Under pressure reserve room
  // for every essential category before optional prose; never cut fragments.
@@ -86,7 +89,7 @@ export function compileFullFrameVisual(input){
  const order=pressure?[...unique.filter(f=>f.required),...unique.filter(f=>!f.required)]:fragments;
  const kept=new Set();
  for(const f of order){
-   const key=f.value.toLowerCase();
+   const key=keyOf(f);
    if(seen.has(key))continue;seen.add(key);
    const value=f.label+': '+f.value,chars=value.length+(selected.length?2:0),count=words(value);
    if(n+chars>cap||w+count>wordCap){omissions.push({field:f.label,required:f.required,reason:'Complete fragment exceeds remaining prompt budget'});continue;}
@@ -99,11 +102,11 @@ export function compileFullFrameVisual(input){
    negative.push(value);size+=cost;
  }
  return {positive:(pressure?fragments.filter(f=>kept.has(f)).map(f=>f.label+': '+f.value):selected).join(', '),negative:negative.join(', '),compiler:{
-   version:legacyBudget?6:7,overrides,styleRegistryVersion:renderingStyleRegistryVersion,styleGuidance:technique?.positive??renderingStyle,negativeStyleGuidance:technique?.negative??'',
+   version:legacyBudget?6:8,overrides,styleRegistryVersion:renderingStyleRegistryVersion,styleGuidance:technique?.positive??renderingStyle,negativeStyleGuidance:technique?.negative??'',
    wordBudget:wordCap,conditioning:'Complete visual fragments; actual checkpoint tokenizer usage is unknown.',omissions,
    requiredOmissions:omissions.filter(o=>o.required).map(o=>o.field),
    visibleText:visibleText||null,textConflict,textLimitation:visibleText?'Exact text is requested but its legibility is not verified by the image model. Inspect the result; no perspective-tracked overlay is implemented.':null,
-   mixedLegacyInstructionsOmitted,resolvedSpecification:{fragments,overrides,visibleText:visibleText||null}
+   mixedLegacyInstructionsOmitted,resolvedSpecification:{fragments,overrides,visibleText:visibleText||null,framing:specification.framing,focus:specification.focus,primaryConditioningId:specification.primaryConditioningId}
  }};
 }
 
