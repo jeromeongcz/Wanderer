@@ -1,3 +1,9 @@
+## Creative Studio V4.1 — validation and motion hardening
+
+- Prior exact-head combined CI 47930479683 passed at 8139787; CI 47930873182 passed at dbdef72.
+- Unified legacy pre-normalization guard calls across fresh generation, cache and recovery, plus strict manual production validation. Preserve editable work-in-progress behavior. Validate targeted action refinement against the entire shot and actual registered identity scope, preserving sibling dependency IDs and rejecting cross-sequence collisions.
+- Full-frame temporal motion coverage excludes transitions where the intended subject is explicitly absent on both sides. Added regressions at 24/30 fps, strict hierarchy and targeted refinement. Latest combined CI pending; semantic/artistic acceptance and full structured finding/repair registry remain open. No Mac sync, live inference, media edits or merge.
+
 ## Creative Studio V4.1 — collision repair scope isolation
 
 - Verified prior branch head db78064 (combined CI 47926811614 passed). Restrict local action-schedule collision repair to directly conflicting actions and dependents of actually shifted actions; unrelated ordering issues are left untouched. Preserve existing authored motion safeguards and full-shot conflict checks.
