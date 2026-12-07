@@ -26,7 +26,7 @@ export function resolveFullFrameVisual({shot,sequence,scene,subjects,style,visua
  const effectiveFields={...fields,...(stateDirection?.focus?{'Visual focus':stateDirection.focus}:{}),...(stateDirection?.placement?{'Subject placement':stateDirection.placement}:{}),...(stateDirection?.framing?{Framing:stateDirection.framing,'Camera angle':''}:{}),...(Array.isArray(stateDirection?.visibleSubjectIds)?{'Visible subjects':subjects.length?subjects.map(x=>x.subject.name).join(', '):'No registered subjects visible'}:{})};
  for(const key of ['foreground','midground','background']){const label=key[0].toUpperCase()+key.slice(1);effectiveFields[label]=override(key,effectiveFields[label]);}
  for(const p of pairs(effectiveFields,['Visual focus','Framing','Camera angle','Subject placement','Foreground','Midground','Background','Visible subjects']))add(p.label,p.value,true);
- add('Perspective',overridesEnabled&&stateDirection?.framing?'':sequence.perspective,true);
+ add('Perspective',override('perspective',overridesEnabled&&stateDirection?.framing?'':sequence.perspective),true);
  if(!legacyBudget&&(animated&&(hasOverride('composition')||stateDirection?.changes)||hasOverride('shotDescription'))){
    overrides.push('mixed complete artwork direction');
    add('State precedence','Depict the current visual state. Keep only unaffected shot details; current changes override earlier states.',true);
@@ -36,17 +36,16 @@ export function resolveFullFrameVisual({shot,sequence,scene,subjects,style,visua
  add('Elements changing now',stateDirection?.changes,true);
  add('Preserve in this state',stateDirection?.preserve,true);
  // Camera movement describes an authored shot, not the preceding reference pose.
- add('Camera direction',overridesEnabled&&stateDirection?.framing?'':shot.camera);
- for(const p of pairs(fields,['Lighting','Atmosphere']))add(p.label,p.value,!legacyBudget);
+ add('Camera direction',override('cameraDirection',overridesEnabled&&stateDirection?.framing?'':shot.camera));
+ for(const key of ['lighting','atmosphere']){const label=key[0].toUpperCase()+key.slice(1);add(label,override(key,fields[label]),!legacyBudget);}
  for(const {kind,subject} of subjects){
    const identity=subject.identity??subject;
-   const value=[text(subject.name),text(subject.description),...pairs(identity.fields,identityKeys[kind]??[]).map(p=>p.label+': '+p.value)].filter(Boolean).join('; ');
+   const value=[text(subject.name),text(subject.description),...pairs(identity.fields,(identityKeys[kind]??[]).filter(key=>kind!=='background'||!hasOverride(key==='Lighting'?'lighting':key==='Atmosphere'?'atmosphere':'__none__'))).map(p=>p.label+': '+p.value)].filter(Boolean).join('; ');
    add(kind==='background'?'Location appearance':kind==='character'?'Character identity if visible':'Object identity if visible',value,!legacyBudget);
  }
  add('Continuity','Preserve identity, established clothing, camera perspective, location and unaffected details; depict only the current visible state.');
- add('Shot continuity',fields.Continuity);
- add('State continuity',sequence.continuity);
- add('Project continuity',draft.continuity);
+ if(hasOverride('continuity'))add('State continuity',override('continuity',sequence.continuity),true);
+ else{add('Shot continuity',fields.Continuity);add('State continuity',sequence.continuity);add('Project continuity',draft.continuity);}
  const technique=renderingStyleByName(visual.renderingStyle);
  add('Rendering style',visual.renderingStyle+'; '+(technique?.positive??''),!legacyBudget);
  for(const p of pairs(style,['Color palette','Lighting style','Shading technique','Texture preferences','Contrast','Composition preferences','Camera aesthetic','Character design rules','Environment design rules','Visual restrictions']))add(p.label,p.value);
