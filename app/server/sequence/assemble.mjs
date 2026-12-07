@@ -85,7 +85,7 @@ export function compileShots(draft,plan,frames,{sceneId,shotId,allowAudio=false,
         const baseDuration=s.method==='static'?(s.end-s.start)*(s.fullFrame?1:s.speed):
           s.loop?1/8:(s.end-s.start)*(s.fullFrame?1:s.speed)/ordered.length;
         const attach=attachments.get(s.id);
-        const durations=poseDurations([...new Set(s.poses)],ordered.length,s.start,s.end);
+        const durations=poseDurations(s.fullFrame?s.poses:[...new Set(s.poses)],ordered.length,s.start,s.end);
         const e={...(attach?{attach,z:35}:{}),frames:ordered.map((f,i)=>({src:f.assetId,crop:f.geometry,digest:f.digest,duration:durations?durations[i]*(s.fullFrame?1:s.speed):baseDuration})),
           index,count:Math.max(1,ids.length),fit,zoom:isCharacter?(close?1.36:.69):.31,
           scroll:fit==='cover'&&/scroll|parallax|track/i.test(s.action)?(s.kind==='foreground'?.15:s.kind==='midground'?.085:.038)*(/right/i.test(s.action)?-1:1):0,
