@@ -1,4 +1,4 @@
-import {narrativeSchema,scenePlanningSchema,narrativePrompt,scenePlanningPrompt,compileNarrative,compileScene,stagedStatus,retainStaging,approveNarrative} from './staged.mjs';
+import {narrativeSchema,scenePlanningSchema,narrativePrompt,scenePlanningPrompt,compileNarrative,compileScene,stagedStatus,retainStaging,approveNarrative,inspectNestedProduction} from './staged.mjs';
 import {repairCandidates,scopedRepair,reviewRepairResults} from './scoped-repair.mjs';
 import { proposeSafeBackgrounds } from '../../shared/scene-plan-repair.ts';
 import {proposeLocalRepairs} from '../../shared/local-plan-repair.ts';
@@ -11,7 +11,7 @@ import { wantsSequences } from '../../shared/sequences.ts';
 import { inspectProduction } from '../../shared/creative-review.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { guardVisual, targetedRefinement, validateProduction } from './production.mjs';
-import { CreativeError, providers, createProviders } from './providers.mjs';
+import { CreativeError, throwValidation, providers, createProviders } from './providers.mjs';
 import { buildPrompt, buildSourcePrompt, decodePlan, validateSuggestedSources, sourcesSchema, configDefault, factualKinds, planSchema, sequencePlanSchema, processes, sceneSchema, settingsInput, validatePlan, validateScene } from './schema.mjs';
 
 const error=(status,message,code)=>new CreativeError(status,message,code);
@@ -463,6 +463,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
   function validateRecovery({id,p,c,raw,spec,stageScene}){
     if(spec?.stage==='script')return compileNarrative(raw,c.draft,p,c.config,id);
     if(spec?.stage==='scene-shots')return compileScene(raw,c.draft,stageScene,p,c.config,id);
+    throwValidation(inspectNestedProduction(raw,c.config));
     const requireSequences=wantsSequences(c.config.details?.fields);
     const draft=guardVisual(c.draft,validatePlan(raw,c.config,p.kind,true,
       validation(id,{ai:true,baseline:c.draft,requireV2:requireSequences||raw.schemaVersion!==undefined,requireSequences})),true);
@@ -640,6 +641,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
           return;
         }
         const rawPlan=!stage&&scene===null&&!target?decodePlan(parsed):null;
+        if(rawPlan)throwValidation(inspectNestedProduction(rawPlan,c.config));
         const partial=!!rawPlan&&rawPlan.schemaVersion===undefined;
         const recoveredPlanGaps=!!rawPlan&&Array.isArray(rawPlan.scenes)&&rawPlan.scenes.some(s=>
           !Number.isSafeInteger(s?.seconds)||s.seconds<1||!Array.isArray(s?.production?.shots)||s.production.shots.length===0);
