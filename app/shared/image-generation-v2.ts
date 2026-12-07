@@ -92,6 +92,14 @@ export function selectShotReference(candidates:{id:string;name:string;kind:strin
     references:scored.map(c=>({id:c.id,name:c.name,kind:c.kind,selected:c.id===selected?.id,
       reason:!c.enabled?'Identity consistency disabled':!c.available?'No compatible approved image available':c.id===selected?.id?'Best available match for the shot framing and visible subjects':'Lower shot relevance; one identity image supported'}))};
 }
+/** Select a primary identity before checking image availability. Guided
+ * production then waits for that intended identity instead of silently
+ * substituting an unrelated but already-approved reference. */
+export function preferredShotIdentity<T extends {id:string;name:string;kind:string}>(identities:T[],prefs:Pick<GenerationPreferences,'characterConsistency'|'environmentConsistency'>,framing='',focus=''):T|undefined{
+  const candidates=identities.map(i=>({...i,enabled:i.kind==='character'?prefs.characterConsistency:i.kind==='background'?prefs.environmentConsistency:true,available:true}));
+  const choice=selectShotReference(candidates,framing,focus).selectedId;
+  return identities.find(i=>i.id===choice);
+}
 /** A single whole-image adapter cannot isolate physical identity from composition.
  * Restrict automatic influence, not creative intent. Explicit user choices remain
  * available, and these conservative defaults require live artistic acceptance. */
