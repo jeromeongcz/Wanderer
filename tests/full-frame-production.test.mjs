@@ -293,3 +293,33 @@ test('V5 guided dependency planning chooses primary visible focus without requir
  revisions.set('background:cabin','reference:new-room');
  assert.notEqual(planAssets(draft,{config,identityDependencies:revisions}).assets[0].fingerprint,row.fingerprint);
 });
+
+
+test('V5 explicit state lighting, atmosphere, perspective and continuity replace inherited structured instructions',()=>{
+ const sequence=fullFrame({subjectId:'cabin',method:'frames',poses:['0s - The lamp burns','2s - The lamp extinguishes'],frameHint:2,perspective:'Overhead camera',continuity:'Keep lamp burning',stateDirections:[{state:'The lamp extinguishes',change:'structural',preserve:'Same geometry',lighting:'Moonlight only',atmosphere:'Cold and silent',perspective:'Eye-level view',cameraDirection:'Fixed view',continuity:'Keep the lamp extinguished'}]});
+ const draft={characters:[],environments:[{name:'Cabin',description:'Brass cabin',identity:{id:'cabin',fields:{Lighting:'Bright amber lantern',Atmosphere:'Warm haze'},referenceIds:[]}}],props:[],artDirection:{fields:{}},continuity:'Keep lamp burning',scenes:[{title:'One',environment:'Cabin',production:{id:'scene',shots:[{id:'shot',title:'Lamp',seconds:4,fields:{Lighting:'Bright amber lantern',Atmosphere:'Warm haze',Continuity:'Keep lamp burning'},characterIds:[],objectIds:[],camera:'Slow push',sequences:[sequence]}]}}]};
+ const planned=planAssets(draft,{config:{renderingStyle:'Illustrated'}});
+ assert.match(planned.assets[0].prompt,/Bright amber lantern/);
+ assert.match(planned.assets[1].prompt,/Moonlight only/);assert.match(planned.assets[1].prompt,/Cold and silent/);
+ assert.doesNotMatch(planned.assets[1].prompt,/Bright amber lantern|Warm haze|Overhead camera|Keep lamp burning|Slow push/);
+ assert.match(planned.assets[1].prompt,/Eye-level view/);
+ assert.ok(planned.assets[1].compiler.resolvedSpecification.overrides.includes('lighting'));
+});
+
+test('V5 provider occurrence index disambiguates repeated states and preserves exact identity after regeneration',async()=>{
+ const {validateSequences}=await import('../app/server/creative/sequences.mjs');
+ const {reconcileVisualOccurrences}=await import('../app/server/creative/production.mjs');
+ const seq=fullFrame({method:'frames',poses:['0s - Closed hatch','1s - Open hatch','2s - Closed hatch'],frameHint:3,stateDirections:[{state:'Closed hatch',stateIndex:2,change:'structural',preserve:'Same brass hinges'}]});
+ const options={seconds:4,characters:[],objects:[],environment:'',ai:true};
+ const [saved]=validateSequences([seq],options);
+ assert.deepEqual(saved.visualStateIds,['state-1','state-2','state-3']);
+ assert.equal(saved.stateDirections[0].stateId,'state-3');
+ assert.equal(stateDirectionAt(saved,0),undefined);
+ assert.equal(stateDirectionAt(saved,2).preserve,'Same brass hinges');
+ assert.throws(()=>validateSequences([{...seq,stateDirections:[{...seq.stateDirections[0],stateIndex:1}]}],options),/exactly one authored occurrence/);
+ const [updated]=validateSequences([{...seq,poses:['0s - Closed hatch','1s - Open hatch','2s - Closed hatch','3s - Empty hallway']}],options);
+ const result=reconcileVisualOccurrences(saved,updated);
+ assert.deepEqual(result.visualStateIds.slice(0,3),saved.visualStateIds);
+ assert.equal(new Set(result.visualStateIds).size,4);
+ assert.equal(stateDirectionAt(result,2).stateId,'state-3');
+});
