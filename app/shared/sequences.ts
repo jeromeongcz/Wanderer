@@ -5,7 +5,8 @@ export const sequenceMethods=['static','frames','procedural','layered','rig','au
 export type SequenceKind=typeof sequenceKinds[number];
 export type SequenceMethod=typeof sequenceMethods[number];
 export const visualChangeMagnitudes=['unknown','subtle','structural','new-composition'] as const;
-export type VisualStateDirection={state:string;change:typeof visualChangeMagnitudes[number];preserve:string;visibleSubjectIds?:string[];focus?:string;placement?:string;framing?:string;visibleText?:string;expression?:string;changes?:string;composition?:string;foreground?:string;midground?:string;background?:string};
+export const staticVisualState='Static composition';
+export type VisualStateDirection={state:string;shotDescription?:string;change:typeof visualChangeMagnitudes[number];preserve:string;visibleSubjectIds?:string[];focus?:string;placement?:string;framing?:string;visibleText?:string;expression?:string;changes?:string;composition?:string;foreground?:string;midground?:string;background?:string};
 export type Sequence={
   id:string; name:string; kind:SequenceKind; subjectId:string; track:string;
   /** A background-kind sequence whose images contain the complete shot composition. */
@@ -45,7 +46,7 @@ export function trimSequence(s:Sequence,from:number,to:number,offset=0):Sequence
   if(keys[0]!.at!==s.start||keys.some((k,i)=>k.at>=s.end||i>0&&k.at<=keys[i-1]!.at))return clip;
   const active=keys.filter(k=>k.at<=first).at(-1)!;
   const retained=[{...active,at:first},...keys.filter(k=>k.at>first&&k.at<last)];
-  if(retained.length===1)return {...clip,stateDirections:undefined,method:'static',frameHint:1,poses:[active.pose],
+  if(retained.length===1)return {...clip,stateDirections:s.stateDirections?.filter(d=>d.state===active.pose.trim()).map(d=>({...d,state:staticVisualState})),method:'static',frameHint:1,poses:[active.pose],
     positive:[active.pose,s.positive].filter(Boolean).join(', ').slice(0,650),loop:false};
   return {...clip,poses:retained.map(k=>`${k.at-offset}s - ${k.pose}`),frameHint:retained.length,...(s.stateDirections?{stateDirections:s.stateDirections.filter(d=>retained.some(k=>k.pose.trim()===d.state))}:{})};
 }
