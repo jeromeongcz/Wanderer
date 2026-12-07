@@ -312,6 +312,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
           if(table==='assets'||!rowids.size)continue;
           const ids=[...rowids];run('DELETE FROM "'+table+'" WHERE rowid IN ('+ids.map(()=>'?').join(',')+')',...ids);
         }
+        run('DELETE FROM creative_rejected WHERE job NOT IN (SELECT id FROM creative_jobs)');
         run('DELETE FROM projects WHERE id=?',project.id);
       });
       publish();return reply(res,200,{id});
