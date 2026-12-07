@@ -459,7 +459,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     const prefs=migrateVisualConfig(loaded.config).generation, rows=new Map(references.map(r=>[r.key,r])), owners=new Map(references.map(r=>[r.id,r]));
     const result=new Map();
     for(const frame of frames){
-      const dependencies=conditioningOnly&&frame.fullFrame&&frame.guidedReview?(frame.conditioningIdentity?[frame.conditioningIdentity]:[]):frame.fullFrame&&frame.visualContext?.explicitVisibility?frame.visualContext.identities:frame.fullFrame?loaded.draft.scenes.flatMap(scene=>scene.production.shots.filter(shot=>frame.uses.some(use=>use.shotId===shot.id)).flatMap(shot=>[
+      const dependencies=conditioningOnly&&frame.fullFrame&&(frame.guidedReview||frame.visualContext?.primaryConditioningId)?(frame.conditioningIdentity?[frame.conditioningIdentity]:[]):frame.fullFrame&&frame.visualContext?.explicitVisibility?frame.visualContext.identities:frame.fullFrame?loaded.draft.scenes.flatMap(scene=>scene.production.shots.filter(shot=>frame.uses.some(use=>use.shotId===shot.id)).flatMap(shot=>[
         ...(prefs.characterConsistency?loaded.draft.characters.filter(c=>shot.characterIds?.includes(c.identity?.id)).map(c=>({kind:'character',name:c.name})):[]),
         ...(prefs.environmentConsistency?[{kind:'background',name:scene.environment}]:[]),
         ...(loaded.draft.props??[]).filter(p=>shot.objectIds?.includes(p.id)).map(p=>({kind:'object',name:p.name}))
@@ -587,7 +587,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       const action=chosen.actionId?seq.actions?.find(a=>a.id===chosen.actionId):null;
       const link=get('SELECT scene_id FROM creative_scene_keys WHERE project_id=? AND plan_id=? AND present=1',id,chosen.sceneId);
       if(!link)throw err(409,'The production scene is no longer available.');
-      if(pose&&seq.kind!=='character')throw err(400,'Pose guidance is supported for character frames.');
+      if(pose&&seq.kind!=='character'&&!(x.fullFrame&&x.visualContext?.identities.some(i=>i.kind==='character')))throw err(400,'Pose guidance requires a visible character in this frame.');
       const sequence=plan.sequences.find(s=>s.sequenceId===chosen.sequenceId);
       const previousActionFrame=chosen.actionId&&chosen.actionFrame>0?plan.assets.find(asset=>asset.uses.some(use=>use.sequenceId===chosen.sequenceId&&use.actionId===chosen.actionId&&use.actionFrame===chosen.actionFrame-1)):null;
       const previousKey=chosen.actionId?previousActionFrame?.fingerprint:sequence?.assets[chosen.frame-1],previous=bindings.get(previousKey);
