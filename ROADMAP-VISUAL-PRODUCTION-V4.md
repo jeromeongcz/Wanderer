@@ -40,6 +40,7 @@ Supersedes overlapping unfinished V3 prompt/reference work, not Creative Studio 
 - [ ] Version-specific inspection for intended composition, identity/clothing, location, framing, action, cropping, unwanted reference composition, required readable text. Keep technical readiness and subjective review separate.
 
 ## 8 — Existing production UI
+- [x] Add candidate-specific visual assessment and recorded effective prompt/settings/graph details to Frame Details and Scene Assets; show authored state/preserve direction. Restore explicit reference-review navigation, scoped headings and accessible generation controls. CI pending.
 - [ ] Effective prompt/graph and reference selection/omission, dependency, version comparison and selective regeneration in existing Frame Details/Artwork/Animation. Mobile responsive, real progress and explicit approvals. Preserve old assets and candidates.
 
 ## 9 — Acceptance

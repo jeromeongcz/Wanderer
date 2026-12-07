@@ -1570,3 +1570,5 @@ div.shot-strip>button .shot-tab-counts{grid-column:2;align-self:end;justify-self
   .shot-motion :is(input,select,textarea){min-width:0;max-width:100%}
 }
 @media(prefers-reduced-motion:reduce){.scene-picker button,div.shot-strip>button,.action-tabs>button{transition:none}}
+
+.visual-assessment,.recorded-generation{min-width:0;max-width:100%;overflow-wrap:anywhere}.visual-assessment fieldset{min-width:0;padding:.5rem}.visual-assessment select{width:100%;max-width:100%}.recorded-generation pre{max-width:100%;max-height:20rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.75rem}.reference-selection-counts strong{display:block;margin-bottom:.35rem}

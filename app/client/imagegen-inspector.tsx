@@ -94,7 +94,7 @@ export function ReferenceWorkspace({projectId,rows,focusIds=[],results,onChange,
         <img loading="lazy" className="reference-alpha-preview" src={media(current.chosen_asset_id)} alt={current.name+' approved reference'}/>
       </details>}
       {!owner&&<div className="inline"><button type="button" className={!ready&&!pending.length?'primary':undefined} disabled={busy||!!work} onClick={()=>void planReference(r)}>{pending.length||ready?'Generate another reference':'Generate reference candidate'}</button></div>}
-      {!!pending.length&&<div className="reference-candidate-list">
+      {!!pending.length&&<div className="reference-candidate-list"><small>Ready to review</small>
         {pending.slice(0,1).map(c=>candidateCard(c,true))}
         {pending.length>1&&<details><summary>More candidates ({pending.length-1})</summary>{pending.slice(1).map(c=>candidateCard(c,true))}</details>}
       </div>}

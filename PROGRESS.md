@@ -1,3 +1,8 @@
+## Visual Production V4 — production workspace integration (phase 8)
+
+- Present exact saved candidate visual assessment and recorded generation evidence in Frame Details and Scene Assets, including current state, conditioning, source, effective prompt and confirmed workflow JSON. Unknown historical workflow remains unknown. No automatic approval or regeneration.
+- Restore reference-review navigation and scoped heading/accessibility, clarify missing-reference and artwork counts, and keep no-missing reference feedback. Phase 4/5 CI passed unit tests/typecheck/build and resolved the missing-reference-after-approval regression; four preexisting browser regressions were stale/missing control names/navigation. UI integration targets these while preserving reference readiness logic. CI pending.
+
 ## Visual Production V4 — separate visual acceptance records (phase 7)
 
 - Add conservative sampled uniform/blank artwork warnings; keep exact/near duplicate signals and distinguish pixel checks from subjective image quality. No inference or AI requests.
