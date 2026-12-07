@@ -1,4 +1,5 @@
 import {narrativeSchema,scenePlanningSchema,narrativePrompt,scenePlanningPrompt,compileNarrative,compileScene,stagedStatus,retainStaging,approveNarrative,inspectNestedProduction,scriptFingerprint} from './staged.mjs';
+import {proposeLegacyRecovery,missingContentIssue} from './recovery-proposals.mjs';
 import {repairCandidates,scopedRepair,reviewRepairResults} from './scoped-repair.mjs';
 import { proposeSafeBackgrounds } from '../../shared/scene-plan-repair.ts';
 import {proposeLocalRepairs} from '../../shared/local-plan-repair.ts';
@@ -464,7 +465,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
   function validateRecovery({id,p,c,raw,spec,stageScene}){
     if(spec?.stage==='script')return compileNarrative(raw,c.draft,p,c.config,id);
     if(spec?.stage==='scene-shots')return compileScene(raw,c.draft,stageScene,p,c.config,id);
-    throwValidation(inspectNestedProduction(raw,c.config));
+    throwValidation([...new Set([...inspectNestedProduction(raw,c.config),missingContentIssue(raw,c.config)].filter(Boolean))]);
     const requireSequences=wantsSequences(c.config.details?.fields);
     const draft=guardVisual(c.draft,validatePlan(raw,c.config,p.kind,true,
       validation(id,{ai:true,baseline:c.draft,requireV2:requireSequences||raw.schemaVersion!==undefined,requireSequences})),true);
@@ -506,7 +507,8 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
         ...(body.candidate===undefined?{candidate:raw}:{})};
     }catch(e){
       if(!(e instanceof CreativeError)||e.status!==400&&e.status!==409)throw e;
-      return {issues:e.issues??[e.message],corrections:[],...(body.candidate===undefined?{candidate:raw}:{})};
+      const proposal=!input.spec?.stage?proposeLegacyRecovery(raw):null;
+      return {issues:e.issues??[e.message],corrections:[],...(proposal?{proposedCandidate:proposal.candidate,proposalCorrections:proposal.corrections}:{}),...(body.candidate===undefined?{candidate:raw}:{})};
     }
   }
   function recoverRejected(job,body={}){
