@@ -298,7 +298,7 @@ export function Studio() {
         title:newProject.title,format:newProject.format,kind:newProject.kind,premise:draft,config
       });
       try {
-        await request('/projects/'+id+'/creative/generate',{version});
+        await request('/projects/'+id+'/creative/generate',{version,stage:'script'});
       } finally {
         history.replaceState(null,'','#project='+id);
         setSelected(id);setPage('Workspace');setDialog(null);
