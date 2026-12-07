@@ -1,5 +1,5 @@
 import {renderingStyleRegistryVersion,renderingStyleByName} from '../../shared/rendering-styles.ts';
-import {compileImagePrompt,migrateVisualConfig,generationPreset,stableSeed,chooseGenerationMethod,selectShotReference,shotReferenceConditioning,renderingStyles} from '../../shared/image-generation-v2.ts';
+import {compileImagePrompt,migrateVisualConfig,generationPreset,stableSeed,chooseGenerationMethod,chooseFullFrameMethod,selectShotReference,shotReferenceConditioning,renderingStyles} from '../../shared/image-generation-v2.ts';
 import {routeCheckpoint} from './registry.mjs';
 import {inspectArtwork} from './inspection.mjs';
 import { createHash, randomInt, randomUUID } from 'node:crypto';
@@ -55,6 +55,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     );
     CREATE TABLE IF NOT EXISTS imagegen_job_retries (parent_id TEXT PRIMARY KEY, retry_id TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS imagegen_image_tasks (job_id TEXT NOT NULL, task_index INTEGER NOT NULL, state TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, result_id TEXT, error TEXT, PRIMARY KEY(job_id,task_index));
+    CREATE TABLE IF NOT EXISTS imagegen_dispatch_evidence (prompt_id TEXT PRIMARY KEY,job_id TEXT NOT NULL,task_index INTEGER NOT NULL,workflow TEXT NOT NULL,created INTEGER NOT NULL,accepted INTEGER);
     CREATE TABLE IF NOT EXISTS imagegen_results (
       id TEXT PRIMARY KEY REFERENCES assets(id), job_id TEXT NOT NULL, scene_id TEXT NOT NULL, project_id TEXT NOT NULL,
       state TEXT NOT NULL, meta TEXT NOT NULL, created INTEGER NOT NULL
@@ -221,10 +222,17 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         if(ref?.renderingStyle&&ref.renderingStyle!==item.renderingStyle)throw err(409,'The approved reference uses another rendering style. Choose a compatible reference.','reference_style');
       }
       if(item.source){const prior=get('SELECT meta FROM imagegen_results WHERE id=?',item.source.asset);if(prior&&JSON.parse(prior.meta).renderingStyle&&JSON.parse(prior.meta).renderingStyle!==item.renderingStyle)throw err(409,'The source frame has a different rendering style. Choose another source.','source_style');}
-      item.method=chooseGenerationMethod({previous:!!item.source||!!item.dependency,reference:!!item.reference,pose:!!item.pose,mask:!!item.source?.mask,change:item.change??'',continuity:visual.generation.frameContinuity}).method;
+      const inputs={previous:!!item.source||!!item.dependency,reference:!!item.reference,pose:!!item.pose,mask:!!item.source?.mask,continuity:visual.generation.frameContinuity,sourceExplicit:item.sourceExplicit};
+      const decision=item.fullFrame?chooseFullFrameMethod({...inputs,change:item.stateChange??'unknown'}):chooseGenerationMethod({...inputs,change:item.change??''});
+      item.method=decision.method;
       if(!['image-to-image','expression-guided'].includes(item.method)||item.source)item.dependency=null;
-      if(item.source&&!['image-to-image','expression-guided','inpainting'].includes(item.method)){if(item.sourceExplicit){item.method=item.pose?'pose-guided':'image-to-image';item.denoise??=.45;}else item.source=null;}
-      item.denoise??=chooseGenerationMethod({previous:!!item.source||!!item.dependency,reference:!!item.reference,pose:!!item.pose,mask:!!item.source?.mask,change:item.change??'',continuity:visual.generation.frameContinuity}).denoise;
+      if(item.source&&!['image-to-image','expression-guided','inpainting'].includes(item.method)){
+        if(item.sourceExplicit&&!(item.fullFrame&&item.stateChange==='new-composition')){item.method=item.pose?'pose-guided':'image-to-image';item.denoise??=.45;}
+        else {item.source=null;item.compositionReference=null;}
+      }
+      item.denoise??=decision.denoise;
+      if(item.fullFrame){item.continuityDecision={...decision,method:item.method,denoise:item.denoise,change:item.stateChange??'unknown',explicitDenoise:item.denoiseExplicit===true};item.warnings.push(decision.reason);}
+      if(!item.source&&!item.dependency&&item.denoise!==1){if(item.denoiseExplicit)throw err(400,'Denoise below 1 needs a source image.');item.denoise=1;}
       if(!item.reference&&!item.requirementId&&['character','background'].includes(item.kind)&&config&&visual.generation[item.kind==='character'?'characterConsistency':'environmentConsistency'])item.warnings.push('No approved compatible identity reference is available; review continuity or generate references first.');
       if(visual.generation.poseGuidance==='auto'&&!item.pose&&/walk|run|gesture/i.test(item.change??''))item.warnings.push('This action benefits from a pose guide. Choose a local guide in frame details; automatic text guidance does not guarantee body pose.');
       item.maxRetries??=config?Math.min(visual.generation.maxRetries,preset.retries):0;
@@ -368,7 +376,8 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     try{await fd.writeFile(bytes);await fd.sync();}finally{await fd.close();}
     await rename(staged,file);
     const seed=(item.seed+index)>>>0,label=item.label??models[item.model]?.label??item.model;
-    const meta={visualTheme:item.visualTheme??null,requestedCheckpoint:item.requestedCheckpoint??null,actualCheckpoint:item.checkpoint,requestedRenderingStyle:item.renderingStyle,effectiveRenderingStyle:item.renderingStyle,renderingStyleRegistryVersion,stylePrompt:renderingStyleByName(item.renderingStyle)?.positive??null,negativeStylePrompt:renderingStyleByName(item.renderingStyle)?.negative??null,referenceSelection:item.referenceSelection??null,visualContext:item.visualContext??null,identityRevision:item.identityRevision,styleRevision:item.styleRevision,effectiveSettings:item.effectiveSettings,checkpoint:item.checkpoint,renderingStyle:item.renderingStyle,method:item.method,routing:item.routing,denoise:item.denoise,reference:item.reference,source:item.source,compositionReference:item.compositionReference??null,pose:item.pose,inspectionPolicy:item.inspectionPolicy,compiler:item.compiler,inspection,version:2,model:item.model,label,kind:item.kind,quality:item.quality,seed,width:info.width,height:info.height,steps:item.steps,cfg:item.cfg,
+    const evidence=get('SELECT workflow,accepted FROM imagegen_dispatch_evidence WHERE prompt_id=? AND job_id=?',promptId,job);
+    const meta={fullFrame:item.fullFrame===true,continuityDecision:item.continuityDecision??null,dispatchedWorkflow:evidence?.accepted?JSON.parse(evidence.workflow):null,dispatchEvidence:evidence?.accepted?'confirmed':evidence?'submission-unconfirmed':'not-recorded',visualTheme:item.visualTheme??null,requestedCheckpoint:item.requestedCheckpoint??null,actualCheckpoint:item.checkpoint,requestedRenderingStyle:item.renderingStyle,effectiveRenderingStyle:item.renderingStyle,renderingStyleRegistryVersion,stylePrompt:renderingStyleByName(item.renderingStyle)?.positive??null,negativeStylePrompt:renderingStyleByName(item.renderingStyle)?.negative??null,referenceSelection:item.referenceSelection??null,visualContext:item.visualContext??null,identityRevision:item.identityRevision,styleRevision:item.styleRevision,effectiveSettings:item.effectiveSettings,checkpoint:item.checkpoint,renderingStyle:item.renderingStyle,method:item.method,routing:item.routing,denoise:item.denoise,reference:item.reference,source:item.source,compositionReference:item.compositionReference??null,pose:item.pose,inspectionPolicy:item.inspectionPolicy,compiler:item.compiler,inspection,version:2,model:item.model,label,kind:item.kind,quality:item.quality,seed,width:info.width,height:info.height,steps:item.steps,cfg:item.cfg,
       sampler:item.sampler,scheduler:item.scheduler,positive:item.positive,negative:item.negative,seconds,promptId,comfyVersion:version,alpha:info.alpha,
       name:item.name,...(item.sequenceKey?{sequenceKey:item.sequenceKey,frameBaseKey:item.frameBaseKey,needsAlpha:item.transparent}:{}),
       ...(item.actionId?{actionId:item.actionId,actionFrame:item.actionFrame,actionRequirementId:item.actionRequirementId}:{}),
@@ -430,7 +439,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
               run('UPDATE imagegen_jobs SET current_index=?,prompt_id=NULL WHERE job_id=?',i+1,job);
               continue;
             }
-            item={...item,source:{asset:source.id,mime:source.mime,provisional:true}};
+            item={...item,source:{asset:source.id,mime:source.mime,provisional:true},compositionReference:{asset:source.id,mime:source.mime,kind:'provisional preceding state'}};
           }
           const resumed=!!(resume&&i===resume.index&&resume.promptId&&prior?.state!=='retry');
           const attempt=prior?.attempts??0;
@@ -476,7 +485,9 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
                 const workflow=buildWorkflow({checkpoint:item.checkpoint,positive:item.positive,negative:item.negative,width:item.width,height:item.height,
                   seed:(item.seed+c)>>>0,steps:item.steps,cfg:item.cfg,sampler:item.sampler,scheduler:item.scheduler,reference,pose,source,denoise:item.denoise??1,verifiedCheckpoint:item.verifiedCheckpoint});
                 setProgress(job,total,offset,`${label} · queued in ComfyUI`);
+                run('INSERT INTO imagegen_dispatch_evidence VALUES (?,?,?,?,?,NULL)',promptId,job,i,JSON.stringify(workflow),Date.now());
                 await submitSafely({comfy,workflow,promptId,clientId,signal:controller.signal});
+                run('UPDATE imagegen_dispatch_evidence SET accepted=? WHERE prompt_id=?',Date.now(),promptId);
               }
               setProgress(job,total,offset,`${label} · sampling`);
               outcome=await watchSafely({comfy,promptId,clientId,signal:controller.signal,listener});
@@ -488,6 +499,8 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
             if(!images.length)throw err(502,error?`ComfyUI reported an error: ${String(error).slice(0,160)}`:'ComfyUI finished without an image.','no_image');
             // PreviewImage output lives in ComfyUI's temp folder, so it is fetched and persisted right away.
             const bytes=await comfy.fetchImage(images[0]);
+            // A completed, identified ComfyUI result proves acceptance even after a restart.
+            run('UPDATE imagegen_dispatch_evidence SET accepted=COALESCE(accepted,?) WHERE prompt_id=? AND job_id=?',Date.now(),promptId,job);
             const resultId=await saveImage({job,item,index:c,promptId,bytes,seconds:(Date.now()-started)/1000,version});
             run("UPDATE imagegen_image_tasks SET state='completed',result_id=?,error=NULL WHERE job_id=? AND task_index=?",resultId,job,i);
             saved++;
@@ -665,6 +678,8 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     const s=settings(),{config,visual,preset}=projectPolicy(project.id),prefs=visual.generation;
     if(options.bypassConsistency!==undefined&&typeof options.bypassConsistency!=='boolean')throw err(400,'Choose whether to allow a frame without a reference.');
     if(options.model!==undefined&&!modelIds.includes(options.model))throw err(400,'Choose a supported image model.');
+    if(options.stateChange!==undefined&&!['unknown','subtle','structural','new-composition'].includes(options.stateChange))throw err(400,'Choose a valid visual change magnitude.');
+    if(options.stateChange==='new-composition'&&(options.sourceId||options.maskId))throw err(400,'A new composition cannot also request a source or mask.');
     for(const key of ['checkpoint','referenceId','styleReferenceId','sourceId','maskId'])if(options[key]!==undefined&&(typeof options[key]!=='string'||options[key].length>240||/[\x00\r\n]/.test(options[key])))throw err(400,'Invalid '+key+'.');
     return Promise.all(rows.map(async row=>{
       const fullFrame=row.fullFrame===true||row.role==='full-frame';
@@ -752,7 +767,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       const seed=options.seed!==undefined?number(options.seed,0,2**32-1,'Seed',true):(options.replace===true&&row.seed!==undefined?randomInt(2**32):row.seed)??stableSeed(prefs.seedMode==='sequence'?project.id+row.sequenceId:row.fingerprint,prefs.seedMode==='manual'?prefs.seed:undefined);
       return {sceneId:row.sceneId,requirementId:null,sequenceKey:row.fingerprint,frameBaseKey:row.baseFingerprint,name:row.name,model,modelOverride:override??null,fullFrame,
         quality,kind,positive,negative,width,height,seed,warnings,recipeSampling:true,transparent:row.alpha,count:1,reference,source,sourceExplicit:!!options.sourceId,dependency:!source&&prefs.frameContinuity?row.dependency:null,change:row.change,
-        pose:prefs.poseGuidance==='off'?null:row.pose??null,compiler:row.compiler,denoise:options.denoise===undefined?undefined:number(options.denoise,.01,1,'Denoise'),
+        pose:prefs.poseGuidance==='off'?null:row.pose??null,compiler:row.compiler,stateChange:fullFrame?options.stateChange??'unknown':undefined,denoiseExplicit:options.denoise!==undefined,denoise:options.denoise===undefined?undefined:number(options.denoise,.01,1,'Denoise'),
         actionId:row.actionId??null,actionFrame:row.actionFrame??null,actionRequirementId:row.requirementId??null,identityRevision:row.identityRevision??null,styleRevision:row.styleRevision??null,
         compositionReference:source?{asset:source.asset,mime:source.mime,kind:options.sourceId?'selected source':row.actionId?'accepted action frame':'accepted sequence frame'}:null,
         referenceSelection,visualContext:row.visualContext??null,maxRetries:Math.min(prefs.maxRetries,preset.retries),...checkSampling({...s.models[model]??s.models.sdxl,steps:preset.steps,cfg:preset.cfg},models[model]?.label??model)};

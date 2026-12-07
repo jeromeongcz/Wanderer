@@ -26,6 +26,7 @@ Supersedes overlapping unfinished V3 prompt/reference work, not Creative Studio 
 - [ ] Independent composition for each new shot. Optional approve-opening-frame-first setting, including batch mode off/on, exact dependencies, pause on failure and selective regeneration. Never auto-approve.
 
 ## 5 — Adaptive continuity
+- [x] Full-frame-specific generation policy with explicit subtle/structural/new composition override, conservative unknown magnitude, no action-keyword routing for complete shots. Record the finalized graph by prompt ID before dispatch, confirm on acceptance/result, retain resolved source and expose choice. Existing isolated asset policy remains compatible. Tests added; CI pending.
 - [ ] State-aware reference selection/weight, source image, denoise, seed, graph method using authored visual change rather than keyword whitelist. Keep explicit overrides; validate capabilities and expose unsupported choices.
 - [ ] Persist requested recipe and finalized dispatched graph/parameters, including resolved dependency, effective conditioning and actual checkpoint. Unknown historical fields stay unknown. No extra automatic generation.
 

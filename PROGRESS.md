@@ -1,3 +1,8 @@
+## Visual Production V4 — adaptive continuity and dispatch evidence (phase 5)
+
+- Complete shots use a state-change policy rather than action regexes. Unknown magnitude permits more meaningful change; explicit subtle/structural/new composition and denoise remain available. Defaults are not calibrated on the actual Mac. No automatic interpolation or live generation.
+- Persist exact finalized graph by prompt ID before dispatch, distinguish accepted evidence from unknown history, preserve resolved provisional source and graph on completed results. Inspector exposes change magnitude and rationale; tests added. CI pending.
+
 ## Visual Production V4 — optional opening-frame approval (phase 4)
 
 - Add validated opt-in opening-frame gate; legacy projects retain batch mode by default. Gate all missing/deferred full-frame states server-side, including direct targeted generation, while preview inspection remains read-only. Opening candidates must be prepared and explicitly approved. A bulk replacement queues only the opening while deferring dependents; no existing approval/media is automatically removed. Surface eligible/deferred image counts and use only approved sources in guided continuation.

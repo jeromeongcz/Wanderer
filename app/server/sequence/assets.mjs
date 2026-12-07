@@ -88,7 +88,7 @@ export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSe
             [...(spec?.referenceIds??[])])],styleRefs=[...new Set(draft.artDirection?.referenceIds??[])].filter(x=>!identityRefs.includes(x));
           const refs=[...identityRefs,...styleRefs];
           const visualContext=s.fullFrame?{framing:compact(shot.shot,shot.composition,shot.fields?.Framing,s.perspective),focus:shot.fields?.['Visual focus']??'',
-            state:timedPose(pose,i,count,s.start,s.end).pose,
+            state:timedPose(pose,i,count,s.start,s.end).pose,previousState:i>0?timedPose(states[Math.floor((i-1)*states.length/count)]??'',i-1,count,s.start,s.end).pose:null,stateIndex:i,stateCount:count,
             identities:fullFrameSubjects.map(x=>({name:x.name,kind:shot.characterIds?.includes((x.identity??x).id)?'character':shot.objectIds?.includes((x.identity??x).id)?'object':'background',referenceIds:(x.identity??x).referenceIds??[]}))}:null;
 
           // Never let an arbitrary reuse label override changed content, framing/perspective or identity.

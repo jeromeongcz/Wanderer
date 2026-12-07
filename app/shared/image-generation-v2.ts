@@ -113,6 +113,17 @@ export function chooseGenerationMethod({previous=false,reference=false,pose=fals
   if(previous&&continuity&&!/wide|close.?up|perspective|walk|run|turn around|new shot/i.test(change))return {method:/expression|eyes|smile|frown/i.test(change)?'expression-guided':'image-to-image',denoise:.32};
   return {method:reference?'reference-to-image':'text-to-image',denoise:1};
 }
+/** For a complete shot, change intent is explicit or unknown, not inferred from action keywords.
+ * Defaults are conservative uncalibrated settings; only visual review confirms them. */
+export function chooseFullFrameMethod({previous=false,reference=false,pose=false,mask=false,continuity=true,change='unknown',sourceExplicit=false}:{previous?:boolean;reference?:boolean;pose?:boolean;mask?:boolean;continuity?:boolean;change?:string;sourceExplicit?:boolean}){
+ if(mask)return {method:'inpainting',denoise:.45,reason:'Explicit regional correction mask'};
+ if(pose)return {method:'pose-guided',denoise:1,reason:'Explicit supported pose guidance'};
+ if(previous&&(continuity||sourceExplicit)&&change!=='new-composition'){
+   const denoise=change==='subtle'?.4:change==='structural'?.75:.68;
+   return {method:'image-to-image',denoise,reason:change==='unknown'?'Unspecified change magnitude: allow meaningful structural change; review the resulting state.':'Authored '+change+' change; retain source composition while permitting change.'};
+ }
+ return {method:reference?'reference-to-image':'text-to-image',denoise:1,reason:change==='new-composition'?'New composition requested: do not inherit preceding pixels.':'Independent complete-shot composition.'};
+}
 export function timedPose(value:string,index:number,count:number,start:number,end:number){
   const m=/^\s*(\d+(?:\.\d+)?)\s*s?\s*[-:—]\s*(.+)$/.exec(value);
   return {pose:m?.[2]??value,time:m?Math.max(start,Math.min(end,Number(m[1]))):start+(end-start)*index/Math.max(1,count)};

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,writeFile,rm,readFile,symlink} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {compileImagePrompt,migrateVisualConfig,chooseGenerationMethod,selectShotReference,shotReferenceConditioning,generationPreset,stableSeed,poseDurations,workload} from '../app/shared/image-generation-v2.ts';
+import {compileImagePrompt,migrateVisualConfig,chooseGenerationMethod,chooseFullFrameMethod,selectShotReference,shotReferenceConditioning,generationPreset,stableSeed,poseDurations,workload} from '../app/shared/image-generation-v2.ts';
 import {discoverRegistry,routeCheckpoint} from '../app/server/imagegen/registry.mjs';
 import {buildWorkflow,models,validateWorkflow} from '../app/server/imagegen/workflow.mjs';
 import {inspectArtwork} from '../app/server/imagegen/inspection.mjs';
@@ -587,4 +587,24 @@ test('optional opening-frame gate permits only openings until exact artwork appr
  assert.equal(result.filter(a=>a.binding).length,1);
  assert.ok(result.slice(1).every(a=>a.candidates.length===1&&!a.binding));
  const replacement=await h.sequences.generate(h.id,{...scope,replace:true,confirm:true});assert.equal(replacement.deferred,2);await wait(()=>h.job(replacement.id).state!=='running');assert.equal(h.submissions.length,4);
+});
+
+test('full-frame generation policy does not depend on action vocabulary',()=>{
+ const defaults=chooseFullFrameMethod({previous:true});assert.equal(defaults.method,'image-to-image');assert.equal(defaults.denoise,.68);
+ assert.equal(chooseFullFrameMethod({previous:true,change:'structural'}).denoise,.75);
+ assert.equal(chooseFullFrameMethod({previous:true,change:'subtle'}).denoise,.4);
+ assert.equal(chooseFullFrameMethod({previous:true,reference:true,change:'new-composition'}).method,'reference-to-image');
+ assert.equal(chooseFullFrameMethod({previous:true,mask:true}).method,'inpainting');
+ assert.equal(chooseFullFrameMethod({previous:false}).denoise,1);
+});
+test('saved generation metadata contains confirmed finalized workflow and resolved source',async t=>{
+ const h=await harness(t,{modify:d=>{const s=d.scenes[0].production.shots[0].sequences.find(s=>s.kind==='background');s.fullFrame=true;s.method='frames';s.poses=['0s - A sealed aperture','1s - The aperture uncovers a prism'];s.frameHint=2;s.alpha=false;}});
+ const seq=h.draft.scenes[0].production.shots[0].sequences.find(s=>s.fullFrame);
+ const job=await h.sequences.generate(h.id,{sequenceId:seq.id,confirm:true});
+ await wait(()=>h.job(job.id).state!=='running');assert.equal(h.job(job.id).state,'completed',h.job(job.id).detail);
+ const results=h.imagegen.results().filter(r=>r.job_id===job.id);
+ assert.equal(results.length,2);
+ for(const result of results){assert.equal(result.meta.dispatchEvidence,'confirmed');assert.deepEqual(result.meta.dispatchedWorkflow,h.submissions.find(s=>s.prompt_id===result.meta.promptId).prompt);}
+ const dependent=results.find(r=>r.meta.source?.provisional);assert.ok(dependent);assert.equal(dependent.meta.dispatchedWorkflow[5].inputs.denoise,.68);
+ assert.equal(dependent.meta.compositionReference.asset,dependent.meta.source.asset);
 });
