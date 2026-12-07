@@ -129,3 +129,10 @@ test('full-frame temporal coverage does not count transitions explicitly excludi
    assert.equal(evaluateMotionCoverage(intent,[legacy],fps).coverage,'covered');
  }
 });
+
+test('strict manual production validation shares the legacy nested-composition guard',async()=>{
+ const {validatePlan}=await import('../app/server/creative/schema.mjs');
+ const candidate=structuredClone(raw);
+ candidate.scenes[0].production={shots:[{title:'Nested',sequences:[{name:'First',fullFrame:true,kind:'background',start:0,end:8},{name:'Second',fullFrame:true,kind:'background',start:0,end:8}]}]};
+ assert.throws(()=>validatePlan(candidate,config,p.kind,false,{production:true}),/overlapping complete-shot compositions/);
+});
