@@ -471,11 +471,10 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       const owner=owners.get(row?.identity_source)??row;
       const roster=kind==='character'?loaded.draft.characters:kind==='background'?loaded.draft.environments:loaded.draft.props;
       const identity=roster?.find(x=>x.name===dependency.name),spec=identity?.identity??identity;
-      const approved=!!imagegen.requirements?.referenceFor(id,kind,dependency.name)||!!spec?.referenceIds?.some(ref=>{
-        const entry=get('SELECT l.role,a.mime,a.bytes FROM library_entries l JOIN assets a ON a.id=l.asset_id WHERE l.id=? AND l.approved IS NOT NULL',ref);
-        const roles=kind==='character'?['Character','Reference sheet','Expression sheet','Action sheet','Other']:kind==='object'?['Object','Reference sheet','Other']:['Background','Reference sheet','Other'];
-        return entry&&roles.includes(entry.role)&&['image/png','image/jpeg','image/webp'].includes(entry.mime)&&entry.bytes<=16*1024*1024&&!imagegen.requirements?.staleLibrary(id,ref);
-      });
+      const current=imagegen.requirements?.referenceFor(id,kind,dependency.name);
+      const referenceIds=[...new Set([...(spec?.referenceIds??[]),...(current?.library_id?[current.library_id]:[])])];
+      const renderingStyle=migrateVisualConfig(loaded.config,loaded.draft.artDirection?.fields).renderingStyle;
+      const approved=referenceIds.some(ref=>imagegen.referenceCompatibility?.(id,ref,kind,renderingStyle).ok);
       if(approved&&!includeApproved)continue;
       if(missingOnly&&owner&&owner.referenceStatus!=='missing')continue;
       const ownerKey=owner?.key??key;
@@ -483,7 +482,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       if(!need){
         const matching=owner&&candidates.some(x=>x.requirement_id===owner.id&&!x.meta.inspection?.blocking?.length
           &&(x.meta.identityRevision?x.meta.identityRevision===owner.identityRevision:!owner.referenceStale));
-        need={key:ownerKey,id:owner?.id??null,name:owner?.name??dependency.name,kind,stage:approved?'approved':owner?.referenceStatus??(matching?'review':'missing'),frames:[]};
+        need={key:ownerKey,id:owner?.id??null,name:owner?.name??dependency.name,kind,stage:approved?'approved':owner?.referenceStatus==='approved'?'outdated':owner?.referenceStatus??(matching?'review':'missing'),frames:[]};
         result.set(ownerKey,need);
       }
       if(!need.frames.includes(frame.fingerprint))need.frames.push(frame.fingerprint);
