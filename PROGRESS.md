@@ -1,3 +1,9 @@
+## Rendering thumbnail accuracy — 2026-12-07
+
+- Replaced all 18 schematic previews with licensed photographic/artistic examples matching the existing technique guidance: photography, digital painting, CGI, ink work, anime/cartoon illustration, watercolor, vector, clay, pixel and paper artwork. Sources include Wikimedia Commons and Pexels; author/license/source/crop/checksum records are bundled in public/rendering-styles/sources.json and human-readable credits.html. Each adapted thumbnail retains its source license.
+- Standardized 640×360 crops and local optimized WebP payloads within existing SVG asset paths. Reviewed a contact sheet and adjusted portrait crops for face readability. The selector links to local credits and explains that examples do not guarantee checkpoint results. Stored style values, generation guidance, checkpoint recommendations and selection behavior are unchanged.
+- Verified all 18 mappings, licenses and checksums; typecheck, production build and the focused 18-style mapping/compilation test passed. Desktop (1440px) and mobile (390px) browser checks passed for all image decodes, selection, expansion and overflow. Build retains its existing chunk advisory. No ComfyUI, AI generation, models or paid services were used.
+
 ## Rendering style library and selector — 2026-12-07
 
 - Centralized 18 rendering techniques in a versioned registry, preserving the original six stored names. Creative Studio uses the existing SampleGrid with six featured styles and three expandable categories. Bundled original schematic thumbnails are technique previews, not verified model-output samples.
