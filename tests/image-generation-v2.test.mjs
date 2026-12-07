@@ -303,6 +303,17 @@ test('accepted previous frame drives img2img for small changes while determinist
  const final=h.sequences.inspect(h.id).assets.find(a=>a.fingerprint===second.fingerprint);
  assert.equal(final.binding.original_id,fresh.id);assert.equal(final.lifecycle.approved,true);assert.equal(final.lifecycle.status,'approved');
  assert.ok(final.candidates.some(c=>c.id===secondCandidate.id&&c.sourceOutdated));
+ // A targeted correction using the currently approved version of the same
+ // state must remain current after replacing that version.
+ const edited=await h.sequences.generate(h.id,{sequenceId:seq.id,frame:1,replace:true,confirm:true,sourceId:fresh.id});await wait(()=>h.job(edited.id).state!=='running');
+ assert.equal(h.job(edited.id).state,'completed',h.job(edited.id).detail);
+ const corrected=h.sequences.inspect(h.id).assets.find(a=>a.fingerprint===second.fingerprint).candidates.find(c=>c.id!==fresh.id&&c.id!==secondCandidate.id);
+ assert.equal(corrected.meta.source.asset,fresh.id);
+ const prepCorrection=h.sequences.prepare(h.id,{fingerprint:second.fingerprint,candidateId:corrected.id});await wait(()=>h.job(prepCorrection.id).state!=='running');
+ assert.equal(h.sequences.approveFrames(h.id,{fingerprint:second.fingerprint,candidateId:corrected.id}).approved,1);
+ const editedFinal=h.sequences.inspect(h.id).assets.find(a=>a.fingerprint===second.fingerprint);
+ assert.equal(editedFinal.lifecycle.approved,true);assert.equal(editedFinal.binding.original_id,corrected.id);
+ assert.equal(editedFinal.candidates.find(c=>c.id===corrected.id).sourceOutdated,false);
 });
 
 test('cancel and duplicate prevention share the render lock and preserve completed assets',async t=>{

@@ -175,7 +175,9 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     for(const [candidate,info] of lineage){
       if(!info.source)continue;
       const source=lineage.get(info.source),bound=source&&bindings.get(source.key);
-      if(bound&&(!bound.approved||bound.original_id!==info.source))staleSources.add(candidate);
+      // Editing a version of the SAME frame is not a dependency on another
+      // frame's active binding; still propagate any stale ancestors across this edge.
+      if(source?.key!==info.key&&bound&&(!bound.approved||bound.original_id!==info.source))staleSources.add(candidate);
       const list=children.get(info.source)??[];list.push(candidate);children.set(info.source,list);
     }
     const queue=[...staleSources];
@@ -658,7 +660,8 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
         const old=[...replaced];replaced.clear();
         for(const originalId of old)for(const child of all(`SELECT f.fingerprint,f.original_id FROM sequence_frames f
           JOIN imagegen_results r ON r.id=f.original_id WHERE f.project_id=? AND f.approved IS NOT NULL
-          AND json_extract(r.meta,'$.source.asset')=?`,id,originalId)){
+          AND json_extract(r.meta,'$.source.asset')=?
+          AND f.fingerprint<>COALESCE((SELECT json_extract(parent.meta,'$.sequenceKey') FROM imagegen_results parent WHERE parent.id=?),'')`,id,originalId,originalId)){
           run('UPDATE sequence_frames SET approved=NULL WHERE project_id=? AND fingerprint=?',id,child.fingerprint);
           replaced.add(child.original_id);dependentFrames++;
         }

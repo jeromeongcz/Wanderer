@@ -1,7 +1,7 @@
 ## Visual Production V4 — integration hardening A: artwork lifecycle
 
 - Baseline 6cae6d8 failed CI run 47786321512 (281 passed, one uniform-image test failure, two skips); corrected the fixture to separately exercise a genuinely uniform opaque image.
-- Shared lifecycle distinguishes historical binding, technical approval, current candidates, known stale source lineage, visual review and per-image job state. Missing generation can replace stale-only candidates without deleting versions. Bulk approval cannot silently revive a revoked binding; explicitly reviewed current candidates can be approved. Known obsolete source candidates must be regenerated or have their source restored. Regression exercises replacement, regeneration, preparation and reapproval.
+- Shared lifecycle distinguishes historical binding, technical approval, current candidates, known stale source lineage, visual review and per-image job state. Missing generation can replace stale-only candidates without deleting versions. Bulk approval cannot silently revive a revoked binding; explicitly reviewed current candidates can be approved. Known obsolete source candidates must be regenerated or have their source restored. Regression exercises replacement, regeneration, preparation and reapproval. Same-state source edits remain current when approved; cross-state obsolete source lineage remains invalidated.
 - Client consumes server lifecycle, labels and counts. Visual review remains advisory until Phase G. Complete multi-identity/style revision lineage, unified readiness and actual Mac acceptance remain later phases. CI pending. No live generation, project edits or main merge.
 
 ## Visual Production V4 — acceptance coverage (phase 9)
