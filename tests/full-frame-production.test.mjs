@@ -339,3 +339,25 @@ test('V5 stable occurrence artwork keys retain unchanged states after an adjacen
  sequence.visualStateIds.splice(1,1);sequence.poses.splice(1,1);
  assert.deepEqual(planAssets(draft,{config}).assets.map(a=>a.fingerprint),[newKeys[0],newKeys[2]]);
 });
+
+
+test('V5.1 conditioning selection consumes resolved framing and explicit visible identity',()=>{
+ const sequence=fullFrame({subjectId:'cabin',method:'frames',poses:['0s - Traveler waits','2s - Hatch opens'],frameHint:2,stateDirections:[{state:'Hatch opens',change:'structural',preserve:'Brass cabin',composition:'Wide establishing view of cabin',framing:'Empty wide environment',perspective:'Eye level',primaryConditioningId:'cabin'}]});
+ const draft={characters:[{name:'Traveler',description:'Blue coat',identity:{id:'traveler',fields:{},referenceIds:[]}}],environments:[{name:'Cabin',description:'Brass cabin',identity:{id:'cabin',fields:{},referenceIds:[]}}],props:[],artDirection:{fields:{}},scenes:[{title:'Reveal',environment:'Cabin',production:{id:'scene',shots:[{id:'shot',title:'Reveal',seconds:4,shot:'Portrait of Traveler',composition:'Portrait of Traveler',fields:{Framing:'Portrait of Traveler'},characterIds:['traveler'],objectIds:[],camera:'Static',sequences:[sequence]}]}}]};
+ const config={renderingStyle:'Illustrated',generation:{productionMode:'guided',characterConsistency:true,environmentConsistency:true}};
+ const [first,last]=planAssets(draft,{config}).assets;
+ assert.equal(first.conditioningIdentity.id,'traveler');assert.equal(last.conditioningIdentity.id,'cabin');
+ assert.equal(last.visualContext.framing,last.compiler.resolvedSpecification.framing);
+ assert.doesNotMatch(last.visualContext.framing,/Portrait of Traveler/);
+ assert.match(last.visualContext.framing,/Empty wide environment/);
+});
+
+test('V5.1 AI reconciliation preserves protected manual state instructions or rejects removal',async()=>{
+ const {reconcileVisualOccurrences}=await import('../app/server/creative/production.mjs');
+ const old=fullFrame({method:'frames',poses:['0s - Closed hatch','2s - Open hatch'],visualStateIds:['a','b'],stateDirections:[{state:'Open hatch',stateId:'b',manualOverride:true,change:'structural',preserve:'Brass hinge',lighting:'Blue light'}]});
+ const next={...old,stateDirections:[{state:'Open hatch',stateId:'b',change:'subtle',preserve:'New hinge',lighting:'Red light'}]};
+ const result=reconcileVisualOccurrences(old,next);
+ assert.equal(stateDirectionAt(result,1).lighting,'Blue light');
+ assert.equal(stateDirectionAt(result,1).manualOverride,true);
+ assert.throws(()=>reconcileVisualOccurrences(old,{...next,poses:['0s - Closed hatch','2s - New hallway'],stateDirections:[]}),/manually directed visual state/);
+});
