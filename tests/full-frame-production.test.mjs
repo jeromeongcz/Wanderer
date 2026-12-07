@@ -279,3 +279,17 @@ test('V5 visual occurrence identity survives text edits, insertions, deletion an
  assert.equal(trimmed.method,'static');assert.deepEqual(trimmed.visualStateIds,['ending']);
  assert.equal(stateDirectionAt(trimmed,0).preserve,'Same hinges');
 });
+
+
+test('V5 guided dependency planning chooses primary visible focus without requiring unused identity revisions',()=>{
+ const sequence=fullFrame({subjectId:'cabin',stateDirections:[{state:'Static composition',change:'new-composition',preserve:'Same brass architecture',focus:'environment'}]});
+ const draft={characters:[{name:'Traveler',description:'Blue coat',identity:{id:'traveler',fields:{},referenceIds:['person']}}],environments:[{name:'Cabin',description:'Brass cabin',identity:{id:'cabin',fields:{},referenceIds:['location']}}],props:[],artDirection:{fields:{}},scenes:[{title:'One',environment:'Cabin',production:{id:'scene',shots:[{id:'shot',title:'Reveal',seconds:4,fields:{Framing:'Wide view'},characterIds:['traveler'],objectIds:[],camera:'Static',sequences:[sequence]}]}}]};
+ const config={renderingStyle:'Illustrated',generation:{productionMode:'guided',characterConsistency:true,environmentConsistency:true}};
+ const revisions=new Map([['background:cabin','reference:room'],['character:traveler','stale:portrait']]);
+ const row=planAssets(draft,{config,identityDependencies:revisions}).assets[0];
+ assert.equal(row.conditioningIdentity.id,'cabin');assert.deepEqual(row.referenceDependencies.identities,[['background:cabin','reference:room']]);assert.equal(row.referenceOutdated,false);assert.match(row.prompt,/Traveler/);
+ revisions.set('character:traveler','reference:new');
+ assert.equal(planAssets(draft,{config,identityDependencies:revisions}).assets[0].fingerprint,row.fingerprint);
+ revisions.set('background:cabin','reference:new-room');
+ assert.notEqual(planAssets(draft,{config,identityDependencies:revisions}).assets[0].fingerprint,row.fingerprint);
+});
