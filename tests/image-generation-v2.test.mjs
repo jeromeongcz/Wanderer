@@ -815,3 +815,25 @@ test('V5.1 pure text recipe omits all image conditioning even when a preceding s
  assert.equal(items[0].reference,null);assert.equal(items[0].source,null);assert.equal(items[0].dependency,null);assert.equal(items[0].pose,null);
  assert.equal(items[0].method,'text-to-image');assert.equal(items[0].denoise,1);
 });
+
+
+test('V5.2 conservative final prompt evidence never claims token measurement',async()=>{
+ const {formatCheckpointPrompt,promptBudgetEvidence}=await import('../app/server/sequence/visual-spec.mjs');
+ const prompt=Array.from({length:300},()=> 'detail').join(' ');
+ assert.equal(formatCheckpointPrompt(prompt,{model:'animagine',renderingStyle:'Anime'}).positive,prompt);
+ const measured=promptBudgetEvidence(prompt,'avoid duplicate subjects',{checkpoint:'actual.safetensors'});
+ assert.equal(measured.positiveWords,300);assert.equal(measured.tokenizer,'unverified');assert.equal(measured.overConservativeBudget,false);
+});
+
+test('V5.2 scoped retry survives unrelated approved library addition',async t=>{
+ const h=await harness(t,{generation:{maxRetries:0}});
+ const row=h.sequences.inspect(h.id).assets.find(a=>a.role==='character');
+ h.fail(1);const first=await h.sequences.generate(h.id,row.uses[0]);await wait(()=>h.job(first.id).state!=='running');
+ assert.equal(h.job(first.id).state,'failed');
+ const scene=h.store.get('SELECT id FROM scenes WHERE project_id=?',h.id).id,asset='unrelated-reference';
+ await writeFile(join(h.media,asset),image());
+ h.store.run('INSERT INTO assets (id,scene_id,name,mime,bytes,created) VALUES (?,?,?,?,?,?)',asset,scene,'unrelated.png','image/png',100,Date.now());
+ const entry=await h.artwork.promote(asset,{title:'Unrelated object',role:'Object',license:'Fixture',tags:[],parent:null});h.artwork.approve(entry.id);
+ const retry=await h.imagegen.retryJob(first.id);await wait(()=>h.job(retry.id).state!=='running');
+ assert.equal(h.job(retry.id).state,'completed',h.job(retry.id).detail);
+});
