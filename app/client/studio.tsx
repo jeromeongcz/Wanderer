@@ -17,6 +17,7 @@ import { JobToasts } from './job-toast.tsx';
 import { imageEngine } from './job-engine.ts';
 import { PublishKitPanel } from './publish.tsx';
 import { configDefault } from '../shared/creative.ts';
+import { generationDefaults } from '../shared/image-generation-v2.ts';
 import type { CreativeConfig } from '../shared/creative.ts';
 import { CreativePlanner } from './creative.tsx';
 import { Settings, useSettings } from './settings.tsx';
@@ -37,7 +38,7 @@ const savedView=():{page?:string;setting?:string}=>{
 const projectFromHash=()=>location.hash.startsWith('#project=')?location.hash.slice(9):'';
 const isCreateVideoRoute=()=>location.hash==='#create-video';
 const loadNewVideo=():Project=>{try{const saved=JSON.parse(localStorage.getItem('wanderer.newVideo')||'null');return saved&&typeof saved==='object'?{...newVideo,...saved}:newVideo;}catch{return newVideo;}};
-const newVideoConfigDefault:CreativeConfig={...configDefault,details:{research:'automatic',fields:{'Production plan format':'Sequences','Preferred asset reuse level':'Reuse compatible approved artwork first'}}};
+const newVideoConfigDefault:CreativeConfig={...configDefault,generation:{...generationDefaults,productionMode:'guided'},details:{research:'automatic',fields:{'Production plan format':'Sequences','Preferred asset reuse level':'Reuse compatible approved artwork first'}}};
 const loadNewVideoConfig=():CreativeConfig=>{try{const saved=JSON.parse(localStorage.getItem('wanderer.newVideo.config')||'null');const config=saved&&typeof saved==='object'?{...newVideoConfigDefault,...saved}:newVideoConfigDefault;return {...config,details:{...config.details,fields:{...config.details?.fields,'Production plan format':'Sequences'}}};}catch{return newVideoConfigDefault;}}
 const errorMessage=(e:unknown)=>e instanceof Error?e.message:'Something went wrong.';
 
