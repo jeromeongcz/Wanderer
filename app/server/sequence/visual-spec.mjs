@@ -23,10 +23,10 @@ export function resolveFullFrameVisual({shot,sequence,scene,subjects,style,visua
  add('Shot description',override('shotDescription',shot.description),true);
  add('Shot composition',override('composition',shot.composition),true);
  add('Shot framing',hasOverride('composition')||overridesEnabled&&stateDirection?.framing?'':shot.shot,true);
- const effectiveFields={...fields,...(stateDirection?.focus?{'Visual focus':stateDirection.focus}:{}),...(stateDirection?.placement?{'Subject placement':stateDirection.placement}:{}),...(stateDirection?.framing?{Framing:stateDirection.framing,'Camera angle':''}:{}),...(Array.isArray(stateDirection?.visibleSubjectIds)?{'Visible subjects':subjects.length?subjects.map(x=>x.subject.name).join(', '):'No registered subjects visible'}:{})};
+ const effectiveFields={...fields,...(hasOverride('composition')?{Framing:'','Camera angle':'','Visual focus':''}:{}),...(stateDirection?.focus?{'Visual focus':stateDirection.focus}:{}),...(stateDirection?.placement?{'Subject placement':stateDirection.placement}:{}),...(stateDirection?.framing?{Framing:stateDirection.framing,'Camera angle':''}:{}),...(Array.isArray(stateDirection?.visibleSubjectIds)?{'Visible subjects':subjects.length?subjects.map(x=>x.subject.name).join(', '):'No registered subjects visible'}:{})};
  for(const key of ['foreground','midground','background']){const label=key[0].toUpperCase()+key.slice(1);effectiveFields[label]=override(key,effectiveFields[label]);}
  for(const p of pairs(effectiveFields,['Visual focus','Framing','Camera angle','Subject placement','Foreground','Midground','Background','Visible subjects']))add(p.label,p.value,true);
- add('Perspective',override('perspective',overridesEnabled&&stateDirection?.framing?'':sequence.perspective),true);
+ add('Perspective',override('perspective',overridesEnabled&&(stateDirection?.framing||hasOverride('composition'))?'':sequence.perspective),true);
  if(!legacyBudget&&(animated&&(hasOverride('composition')||stateDirection?.changes)||hasOverride('shotDescription'))){
    overrides.push('mixed complete artwork direction');
    add('State precedence','Depict the current visual state. Keep only unaffected shot details; current changes override earlier states.',true);
@@ -36,7 +36,7 @@ export function resolveFullFrameVisual({shot,sequence,scene,subjects,style,visua
  add('Elements changing now',stateDirection?.changes,true);
  add('Preserve in this state',stateDirection?.preserve,true);
  // Camera movement describes an authored shot, not the preceding reference pose.
- add('Camera direction',override('cameraDirection',overridesEnabled&&stateDirection?.framing?'':shot.camera));
+ add('Camera direction',override('cameraDirection',overridesEnabled&&(stateDirection?.framing||hasOverride('composition'))?'':shot.camera));
  for(const key of ['lighting','atmosphere']){const label=key[0].toUpperCase()+key.slice(1);add(label,override(key,fields[label]),!legacyBudget);}
  for(const {kind,subject} of subjects){
    const identity=subject.identity??subject;
@@ -70,7 +70,8 @@ export function resolveFullFrameVisual({shot,sequence,scene,subjects,style,visua
  const textConflict=!!visibleText&&/\b(?:no text|illegible text|text|letters|numbers|typography)\b/i.test([style['Negative prompt'],sequence.negative].filter(Boolean).join(' '));
  const framing=fragments.filter(f=>['Shot composition','Shot framing','Framing','Camera angle','Perspective'].includes(f.label)).map(f=>f.value).join('. ');
  const focus=text(effectiveFields['Visual focus']);
- return {fragments,overrides,negativeParts,visibleText,textConflict,technique,renderingStyle:visual.renderingStyle,framing,focus,primaryConditioningId:stateDirection?.primaryConditioningId??null,
+ const reviewWarnings=!legacyBudget&&overrides.length?['Structured overrides have precedence. Review retained identity descriptions, style guidance and other free text for contradictory instructions; semantic compatibility is not automatically verified.']:[];
+ return {fragments,overrides,negativeParts,visibleText,textConflict,technique,renderingStyle:visual.renderingStyle,framing,focus,primaryConditioningId:stateDirection?.primaryConditioningId??null,reviewWarnings,
    mixedLegacyInstructionsOmitted:animated&&!!(sequence.action||sequence.positive||fields.Poses||fields.Expressions||fields['Image generation instructions'])};
 }
 /** Keep V4 fingerprints compatible: the resolver is inspectable independently,
@@ -81,19 +82,19 @@ export function compileFullFrameVisual(input){
  const {fragments,overrides,negativeParts,visibleText,textConflict,technique,renderingStyle,mixedLegacyInstructionsOmitted}=specification;
  const cap=3800,wordCap=300,selected=[],omissions=[],seen=new Set();let n=0,w=0;
  const keyOf=f=>legacyBudget?f.value.toLowerCase():f.label+'\0'+f.value.toLowerCase();
- const unique=fragments.filter((f,i)=>fragments.findIndex(x=>keyOf(x)===keyOf(f))===i);
+ const unique=fragments.filter((f,i)=>fragments.findIndex(x=>keyOf(x)===keyOf(f))===i).map(f=>legacyBudget?f:{...f,required:fragments.some(x=>keyOf(x)===keyOf(f)&&x.required)});
  const estimated=unique.map(f=>f.label+': '+f.value).join(', ');
  // Preserve existing order when everything fits. Under pressure reserve room
  // for every essential category before optional prose; never cut fragments.
  const pressure=!legacyBudget&&(estimated.length>cap||words(estimated)>wordCap);
- const order=pressure?[...unique.filter(f=>f.required),...unique.filter(f=>!f.required)]:fragments;
+ const order=pressure?[...unique.filter(f=>f.required),...unique.filter(f=>!f.required)]:legacyBudget?fragments:unique;
  const kept=new Set();
  for(const f of order){
    const key=keyOf(f);
    if(seen.has(key))continue;seen.add(key);
    const value=f.label+': '+f.value,chars=value.length+(selected.length?2:0),count=words(value);
    if(n+chars>cap||w+count>wordCap){omissions.push({field:f.label,required:f.required,reason:'Complete fragment exceeds remaining prompt budget'});continue;}
-   selected.push(value);kept.add(f);n+=chars;w+=count;
+   selected.push(value);kept.add(keyOf(f));n+=chars;w+=count;
  }
  const negative=[];let size=0;
  for(const value of [...new Set(negativeParts)]){
@@ -101,12 +102,12 @@ export function compileFullFrameVisual(input){
    if(size+cost>cap){omissions.push({field:'Negative guidance',required:false,reason:'Complete negative fragment exceeds remaining prompt budget'});continue;}
    negative.push(value);size+=cost;
  }
- return {positive:(pressure?fragments.filter(f=>kept.has(f)).map(f=>f.label+': '+f.value):selected).join(', '),negative:negative.join(', '),compiler:{
+ return {positive:(pressure?unique.filter(f=>kept.has(keyOf(f))).map(f=>f.label+': '+f.value):selected).join(', '),negative:negative.join(', '),compiler:{
    version:legacyBudget?6:8,overrides,styleRegistryVersion:renderingStyleRegistryVersion,styleGuidance:technique?.positive??renderingStyle,negativeStyleGuidance:technique?.negative??'',
    wordBudget:wordCap,conditioning:'Complete visual fragments; actual checkpoint tokenizer usage is unknown.',omissions,
    requiredOmissions:omissions.filter(o=>o.required).map(o=>o.field),
    visibleText:visibleText||null,textConflict,textLimitation:visibleText?'Exact text is requested but its legibility is not verified by the image model. Inspect the result; no perspective-tracked overlay is implemented.':null,
-   mixedLegacyInstructionsOmitted,resolvedSpecification:{fragments,overrides,visibleText:visibleText||null,framing:specification.framing,focus:specification.focus,primaryConditioningId:specification.primaryConditioningId}
+   mixedLegacyInstructionsOmitted,reviewWarnings:specification.reviewWarnings,resolvedSpecification:{fragments,overrides,visibleText:visibleText||null,framing:specification.framing,focus:specification.focus,primaryConditioningId:specification.primaryConditioningId}
  }};
 }
 
