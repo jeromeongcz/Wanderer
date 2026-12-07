@@ -1,3 +1,8 @@
+## Visual Production V4 — integration hardening B: reference dependencies
+
+- Full-frame keys include all enabled identity revisions and explicit reference/style asset versions, not only the primary sequence subject. Preserve legacy single-primary keys, keep unproven older multi-reference artwork in history instead of asserting its dependency currency. Record the dependency vector in new image metadata. Check actual selected library assets and prior-state source keys against current approvals; include library state in shot approval cache invalidation.
+- Added multi-identity selective invalidation and style-revision test. Historical multi-reference evidence may be incomplete; no automatic regeneration or destructive migration. Phase A typecheck/build/unit suite passed, two browser locator regressions remained. CI pending.
+
 ## Visual Production V4 — integration hardening A: artwork lifecycle
 
 - Baseline 6cae6d8 failed CI run 47786321512 (281 passed, one uniform-image test failure, two skips); corrected the fixture to separately exercise a genuinely uniform opaque image.

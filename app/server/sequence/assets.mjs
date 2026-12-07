@@ -34,7 +34,7 @@ export function historicalPoseVariants(snapshots){
   return variants;
 }
 
-export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSeconds,format='16:9',fps=30,approvedAssets=[],layered=false,rig=false,config=null,preservedFingerprints=new Set(),identityDependencies=new Map(),attachments=new Map(),historicalPoses=new Map()}={}){
+export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSeconds,format='16:9',fps=30,approvedAssets=[],layered=false,rig=false,config=null,preservedFingerprints=new Set(),identityDependencies=new Map(),libraryRevisions=null,attachments=new Map(),historicalPoses=new Map()}={}){
   const identities=new Map([...draft.characters,...draft.environments,...(draft.props??[])].map(x=>[(x.identity??x).id,x]));
   const assets=new Map(), sequences=[],combinedRequirements=[];
   const approved=new Map(approvedAssets.filter(x=>x.approved&&x.assetId&&x.fingerprint).map(x=>[x.fingerprint,x.assetId]));
@@ -114,13 +114,24 @@ export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSe
           const baseFingerprint=preservedFingerprints.has(currentFingerprint)?currentFingerprint:
             (aliases.find(key=>preservedFingerprints.has(key))??(config?currentFingerprint:legacyFingerprint));
           const consistency=kind==='character'?visual.generation.characterConsistency:kind==='background'?visual.generation.environmentConsistency:true;
-          const referenceRevision=consistency&&subject?.name?identityDependencies.get(kind+':'+subject.name.trim().toLowerCase()):null;
+          const primaryKey=kind+':'+(subject?.name??'').trim().toLowerCase();
+          const enabled=k=>k==='character'?visual.generation.characterConsistency:k==='background'?visual.generation.environmentConsistency:true;
+          const identityKeys=s.fullFrame?[...new Set(visualContext.identities.filter(x=>enabled(x.kind)).map(x=>x.kind+':'+x.name.trim().toLowerCase()))].sort():consistency&&subject?.name?[primaryKey]:[];
+          const revisions=identityKeys.flatMap(key=>identityDependencies.has(key)?[[key,identityDependencies.get(key)]]:[]);
+          const explicitIds=s.fullFrame?visualContext.identities.filter(x=>enabled(x.kind)).flatMap(x=>x.referenceIds):consistency?identityRefs:[];
+          const libraryKeys=[...new Set([...explicitIds,...styleRefs])].sort();
+          const libraries=libraryRevisions?libraryKeys.map(key=>[key,libraryRevisions.get(key)??'stale:missing']):[];
+          const referenceDependencies={identities:revisions,libraries};
+          // Preserve the historical single-primary-identity key exactly. A multi-identity
+          // recipe without recorded complete dependency evidence cannot be assumed current.
+          const referenceRevision=revisions.length===1&&revisions[0][0]===primaryKey&&!libraries.length?revisions[0][1]:revisions.length||libraries.length?'dependencies-v2:'+id(referenceDependencies):null;
+          const referenceOutdated=[...revisions,...libraries].some(([,value])=>value.startsWith('stale:'));
           const revised=referenceRevision?[baseFingerprint,...aliases].map(key=>({base:key,version:id([key,referenceRevision])})):null;
           const adopted=revised?.find(x=>preservedFingerprints.has(x.version))??revised?.[0];
           const fingerprint=adopted?.version??baseFingerprint;
           const existing=assets.get(fingerprint);
           if(existing)existing.uses.push({...use,frame:i});
-          else assets.set(fingerprint,{visualContext,fingerprint,baseFingerprint:adopted?.base??baseFingerprint,referenceOutdated:referenceRevision?.startsWith('stale:')??false,role:s.fullFrame?'full-frame':s.kind,fullFrame:s.fullFrame===true,alpha:s.alpha,prompt,negative,refs,identityRefs,styleRefs,subjectId:s.subjectId,subjectName:subject?.name??'',frame:i,change:compact(s.action,pose),sequenceId:s.id,duration:durations?.[i]??null,compiler:config?(fullCompiled??compiled).compiler:null,assetId:approved.get(fingerprint)??null,uses:[{...use,frame:i}]});
+          else assets.set(fingerprint,{visualContext,fingerprint,baseFingerprint:adopted?.base??baseFingerprint,referenceOutdated,referenceDependencies,identityRevision:referenceRevision,styleRevision:libraryRevisions?id(libraries.filter(([key])=>styleRefs.includes(key))):null,role:s.fullFrame?'full-frame':s.kind,fullFrame:s.fullFrame===true,alpha:s.alpha,prompt,negative,refs,identityRefs,styleRefs,subjectId:s.subjectId,subjectName:subject?.name??'',frame:i,change:compact(s.action,pose),sequenceId:s.id,duration:durations?.[i]??null,compiler:config?(fullCompiled??compiled).compiler:null,assetId:approved.get(fingerprint)??null,uses:[{...use,frame:i}]});
           row.assets.push(fingerprint);
         }
         }

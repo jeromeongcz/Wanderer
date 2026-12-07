@@ -143,7 +143,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       const attachment=JSON.parse(saved.settings),parent=shot.sequences.find(x=>x.id===attachment.parent);
       if(parent&&saved.fingerprint===hash([seq,parent]))attachmentSettings.set(seq.id,attachment);
     }
-    const options={format:project.format,quality:configQuality,config,fps,preservedFingerprints,identityDependencies:imagegen.requirements?.dependencyKeys(id,draft),budget,attachments:attachmentSettings,approvedAssets:stored.map(x=>({fingerprint:x.fingerprint,assetId:x.asset_id,approved:x.approved}))};
+    const options={format:project.format,quality:configQuality,config,fps,preservedFingerprints,identityDependencies:imagegen.requirements?.dependencyKeys(id,draft),libraryRevisions:libraryRevisionMap(draft),budget,attachments:attachmentSettings,approvedAssets:stored.map(x=>({fingerprint:x.fingerprint,assetId:x.asset_id,approved:x.approved}))};
     let plan=planAssets(draft,options);
     // Avoid reading historical JSON in the common fully matched case. Older
     // approved bindings may have included the literal pose timestamp in their
@@ -163,7 +163,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     for(const c of candidates){
       const meta=JSON.parse(c.meta);
       const row={id:c.id,mime:c.mime,sceneId:c.scene_id,seconds:meta.seconds,alpha:meta.alpha,model:meta.model,meta};
-      lineage.set(c.id,{key:meta.sequenceKey,source:meta.source?.asset??null});
+      lineage.set(c.id,{key:meta.sequenceKey,source:meta.source?.asset??null,reference:meta.reference??null});
       const group=byKey.get(meta.sequenceKey)??[];
       const rank=candidateCounts.get(meta.sequenceKey)??0;candidateCounts.set(meta.sequenceKey,rank+1);
       if(rank<8||bindings.get(meta.sequenceKey)?.original_id===c.id||c.id===candidateId)group.push(row);
@@ -171,13 +171,15 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     }
     // A known replaced or revoked source makes descendants obsolete. Unbound
     // provisional sources remain supported when the optional gate is disabled.
-    const staleSources=new Set(),children=new Map();
+    const staleSources=new Set(),children=new Map(),currentPlanKeys=new Set(plan.assets.map(a=>a.fingerprint)),checkedReferences=new Map();
+    const actualReferenceCurrent=ref=>{if(!ref?.libraryId)return true;const key=ref.libraryId+':'+ref.asset;if(!checkedReferences.has(key)){const entry=get('SELECT asset_id,approved FROM library_entries WHERE id=?',ref.libraryId);checkedReferences.set(key,!!entry?.approved&&entry.asset_id===ref.asset&&!imagegen.requirements?.staleLibrary(id,ref.libraryId));}return checkedReferences.get(key);};
     for(const [candidate,info] of lineage){
+      if(!actualReferenceCurrent(info.reference)||!actualReferenceCurrent(info.reference?.styleReference))staleSources.add(candidate);
       if(!info.source)continue;
       const source=lineage.get(info.source),bound=source&&bindings.get(source.key);
       // Editing a version of the SAME frame is not a dependency on another
       // frame's active binding; still propagate any stale ancestors across this edge.
-      if(source?.key!==info.key&&bound&&(!bound.approved||bound.original_id!==info.source))staleSources.add(candidate);
+      if(source?.key!==info.key&&source&&(!currentPlanKeys.has(source.key)||bound&&(!bound.approved||bound.original_id!==info.source)))staleSources.add(candidate);
       const list=children.get(info.source)??[];list.push(candidate);children.set(info.source,list);
     }
     const queue=[...staleSources];
@@ -219,6 +221,10 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       return [row.sequence_id,{frames:current?JSON.parse(row.result):null,autoMouth:!!row.auto_mouth}];
     }));
     return loaded;
+  }
+  function libraryRevisionMap(draft){
+    const ids=[...new Set([...(draft.artDirection?.referenceIds??[]),...[...(draft.characters??[]),...(draft.environments??[]),...(draft.props??[])].flatMap(x=>(x.identity??x).referenceIds??[])])];
+    const values=new Map();for(const id of ids){const row=get('SELECT l.asset_id,l.approved,a.mime FROM library_entries l JOIN assets a ON a.id=l.asset_id WHERE l.id=?',id);values.set(id,row?.approved?'approved:'+row.asset_id:'stale:missing');}return values;
   }
   function currentFrames(loaded,sequenceId){
     const keys=loaded.plan.sequences.find(s=>s.sequenceId===sequenceId)?.assets;
@@ -824,7 +830,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     if(![24,30].includes(fps))throw err(400,'Choose an output frame rate of 24 or 30 fps.');
     const creativeState=creative.read(id);
     if(!creativeState.approved||!has(id)||!isSequencePlan(creativeState.draft))return {visuals:false,compose:false,shots:[]};
-    const refs=hash([...(imagegen.requirements?.dependencyKeys(id,creativeState.draft)??[])].sort());
+    const refs=hash([[...(imagegen.requirements?.dependencyKeys(id,creativeState.draft)??[])].sort(),[...libraryRevisionMap(creativeState.draft)].sort(),all("SELECT l.id,l.asset_id,l.approved FROM library_entries l WHERE l.id IN (SELECT json_extract(meta,'$.reference.libraryId') FROM imagegen_results WHERE project_id=? UNION SELECT json_extract(meta,'$.reference.styleReference.libraryId') FROM imagegen_results WHERE project_id=?) ORDER BY l.id",id,id)]);
     const cached=approvalCache.get(id);
     if(cached?.version===creativeState.version&&cached.refs===refs&&cached.fps===fps)return cached.value;
     const loaded=load(id,{fps}),prior=new Map(all('SELECT * FROM sequence_shot_approvals WHERE project_id=?',id).map(x=>[x.shot_id,x.fingerprint]));

@@ -200,3 +200,21 @@ test('manual full-frame state direction follows exact descriptions and changes o
  assert.equal(plan.assets[0].fingerprint,old.assets[0].fingerprint);
  assert.equal(plan.assets[2].fingerprint,old.assets[2].fingerprint);
 });
+
+test('full-frame identity revisions include non-primary visible shot members and explicit style versions',()=>{
+ const draft={characters:[{name:'Traveler',description:'Coat',identity:{id:'traveler',fields:{},referenceIds:[]}}],environments:[{name:'Cabin',description:'Cabin',identity:{id:'cabin',fields:{},referenceIds:[]}}],props:[{name:'Compass',id:'compass',description:'Bronze compass',fields:{},referenceIds:[]}],artDirection:{fields:{},referenceIds:['style']},scenes:[{title:'One',environment:'Cabin',production:{id:'scene',shots:[{id:'first',title:'Traveler',seconds:4,fields:{},characterIds:['traveler'],objectIds:['compass'],camera:'Static',sequences:[fullFrame({id:'first-frame',subjectId:'cabin'})]},{id:'second',title:'Empty cabin',seconds:4,fields:{},characterIds:[],objectIds:[],camera:'Static',sequences:[fullFrame({id:'second-frame',subjectId:'cabin'})]}]}}]};
+ const config={renderingStyle:'Illustrated',generation:{characterConsistency:true,environmentConsistency:true}};
+ const revisions=new Map([['background:cabin','reference:room'],['character:traveler','reference:person-1'],['object:compass','reference:prop-1']]);
+ const style=new Map([['style','approved:style-1']]);
+ const before=planAssets(draft,{config,identityDependencies:revisions,libraryRevisions:style});
+ const approvedAssets=before.assets.map((a,i)=>({fingerprint:a.fingerprint,assetId:'image-'+i,approved:1}));
+ const options={config,preservedFingerprints:new Set(approvedAssets.map(a=>a.fingerprint)),approvedAssets,libraryRevisions:style};
+ assert.equal(before.assets[0].referenceDependencies.identities.length,3);
+ assert.equal(before.assets[1].referenceDependencies.identities.length,1);
+ const changed=new Map(revisions);changed.set('character:traveler','reference:person-2');
+ const after=planAssets(draft,{...options,identityDependencies:changed});
+ assert.notEqual(after.assets[0].fingerprint,before.assets[0].fingerprint);assert.equal(after.assets[0].assetId,null);
+ assert.equal(after.assets[1].fingerprint,before.assets[1].fingerprint);assert.equal(after.assets[1].assetId,'image-1');
+ const stale=new Map(revisions);stale.set('object:compass','stale:old');assert.equal(planAssets(draft,{...options,identityDependencies:stale}).assets[0].referenceOutdated,true);
+ assert.ok(planAssets(draft,{...options,identityDependencies:revisions,libraryRevisions:new Map([['style','approved:style-2']])}).assets.every(a=>!a.assetId));
+});

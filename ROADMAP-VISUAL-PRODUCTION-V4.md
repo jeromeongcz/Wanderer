@@ -51,7 +51,7 @@ Supersedes overlapping unfinished V3 prompt/reference work, not Creative Studio 
 
 ## Integration hardening (review of 6cae6d8)
 - Phase A — artwork lifecycle: shared status projection, separate historical binding from current approval, known source lineage staleness, exact/bulk approval safeguards, selective generation and UI counters. Unit regression fixture corrected and extended. CI pending.
-- Phase B — complete reference dependency tracking (pending).
+- Phase B — collect all enabled full-frame identity and explicit library/style revisions; persist actual dependency vector; reject changed actual reference assets and stale prior-state lineage. Existing single-primary revision keys remain compatible; unproven multi-reference legacy versions remain historical. CI pending.
 - Phase C — structured per-state visible subjects and production direction (pending).
 - Phase D — unified generation prerequisites (pending).
 - Phase E — immutable inspected production recipe receipts (pending).
