@@ -155,6 +155,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
         result={eligible:true};
       }catch(e){result={eligible:false,reason:e instanceof Error?e.message:'This stored response cannot be recovered.'};}
       recoveryChecks.set(key,result);
+      while(recoveryChecks.size>200)recoveryChecks.delete(recoveryChecks.keys().next().value);
       return result;
     };
     return {
