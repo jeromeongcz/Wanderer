@@ -6,7 +6,7 @@ import type {ArtworkLifecycle} from '../shared/artwork-lifecycle.ts';
 import {ImagePromptInspector,ReferenceWorkspace} from './imagegen-inspector.tsx';
 import {createPortal} from 'react-dom';
 import {oneOf,useRemembered} from './remember.ts';
-import {FrameViewer} from './frame-viewer.tsx';
+import {FrameViewer,ArtworkThumbnail} from './frame-viewer.tsx';
 import {ComputeConfirmDialog,localImageEstimate,localImageUsage,localImageWork} from './ai-confirm.tsx';
 import type {FrameShot} from './frame-viewer.tsx';
 import {ChevronDown,CircleCheck,CircleAlert,Clapperboard,Film,Image as ImageIcon,Images,Maximize2,Wand2,RefreshCw,BookOpen} from 'lucide-react';
@@ -305,11 +305,11 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
   const where=sequence?'this sequence':shot?'this shot':scene?'this scene':'the whole project';
   const timeText=missing?`About ${hereMinutes} min for ${where}`:rows.length?`Nothing left to generate in ${where}`:`No frames in ${where}`;
   const pictures:FrameShot[]=rows.flatMap(row=>{
-    const shown=row.candidates.find(c=>c.id===row.binding?.original_id)??row.candidates[0];
+    const shown=row.candidates.find(c=>isApprovedVersion(row,c))??row.candidates.find(currentCandidate)??row.candidates[0];
     const use=row.uses.find(u=>(!scene||u.sceneId===scene)&&(!shot||u.shotId===shot)&&(!sequence||u.sequenceId===sequence));
     if(!shown||!use)return [];
     const name=scopedShots.find(q=>q.id===use.shotId)?.sequences.find(s=>s.id===use.sequenceId)?.name??row.role;
-    return [{key:row.fingerprint,src:media(shown.prepared?.asset_id??shown.id),title:`${name} · frame ${use.frame+1}`,note:versionStatus(row,shown),alpha:row.alpha}];
+    return [{key:row.fingerprint,src:media(shown.prepared?.asset_id??shown.id),originalSrc:media(shown.id),preparedSrc:shown.prepared?media(shown.prepared.asset_id):undefined,title:`${name} · frame ${use.frame+1}`,note:versionStatus(row,shown),alpha:row.alpha}];
   });
   async function act(name:string,path:string,params:unknown,previewMode=false){
     if(operation.current)return;
@@ -478,8 +478,8 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
           </div>
         </div>
         {contactSheet&&<div className="scene-contact-sheet" role="region" aria-label="Artwork contact sheet">
-          {shownAssets.map(({row,candidate:c,name},i)=><figure key={row.fingerprint+':'+c.id}>
-            <img loading="lazy" src={media(showOriginal?c.id:c.prepared?.asset_id??c.id)} alt=""/>
+          {shownAssets.map(({row,candidate:c,name,key},i)=><figure key={row.fingerprint+':'+c.id}>
+            <button type="button" className="artwork-thumbnail" aria-label={`View ${name} contact sheet image ${i+1} full size`} onClick={()=>setViewing(key)}><img loading="lazy" decoding="async" src={media(showOriginal?c.id:c.prepared?.asset_id??c.id)} alt=""/><span className="frame-zoom"><Maximize2 size={14} aria-hidden="true"/></span></button>
             <figcaption>{i+1}. {name}{c.prepared?' · Prepared':''}</figcaption>
           </figure>)}
         </div>}
@@ -489,8 +489,10 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
           {selectedAction.visualStates?.map((state,index)=>{
             const artwork=sheet.assets.find(row=>row.uses.some(use=>use.actionId===selectedAction.id&&use.actionFrame===index));
             const status=artwork?artworkStatusLabels[artwork.lifecycle.status]:'Planned';
+            const candidate=artwork?.candidates.find(c=>isApprovedVersion(artwork,c))??artwork?.candidates.find(currentCandidate)??artwork?.candidates[0];
             return <div key={state.id} className="soft-details">
               <strong>State {index+1} · {state.at}s</strong><p>{state.description}</p>
+              {candidate&&<ArtworkThumbnail frame={{key:candidate.id,src:media(candidate.prepared?.asset_id??candidate.id),originalSrc:media(candidate.id),preparedSrc:candidate.prepared?media(candidate.prepared.asset_id):undefined,title:selectedAction.name+' state '+(index+1),note:status,alpha:candidate.alpha}}/>}
               <small>{status}</small>{state.prompt&&<p className="muted">Image prompt · {state.prompt}</p>}
             </div>;
           })}
@@ -572,7 +574,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
             const repeats=compared.length-new Set(compared.map(p=>p.digest)).size;
             return <><p>{compared.length} of {rows.length} frames available for technical comparison. {repeats>0?repeats+' duplicate prepared frame(s).':'No duplicate prepared frames found.'}
               {sizes.length>1&&Math.max(...sizes)-Math.min(...sizes)>.22?' Large change in subject height across prepared frames; inspect before approving.':''}</p>
-              <div className="sequence-gallery">{compared.map((p,i)=><img key={p.asset_id+':'+i} loading="lazy" src={media(p.asset_id)} alt={'Prepared comparison '+(i+1)}/>)}</div>
+              <div className="sequence-gallery">{compared.map((p,i)=><ArtworkThumbnail key={p.asset_id+':'+i} frame={{key:p.asset_id+':'+i,src:media(p.asset_id),title:'Prepared comparison '+(i+1),note:'Prepared artwork',alpha:false}}/>)}</div>
               <small>Technical checks cannot judge artistic or character consistency.</small></>;
           })()}
         </details>}
@@ -747,13 +749,13 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
     {!sheet&&error&&<div className="form"><p role="alert" className="error">{error}</p><button type="button" disabled={!!work||!online} onClick={async()=>{setWork('Refreshing production plan');try{await reload();setError('');}catch(e){setError((e as Error).message);}finally{setWork('');}}}>Reload production plan</button>{work&&<Progress label={work}/>}</div>}
     {viewing&&(()=>{
       if(viewing.startsWith('gallery:')){
-        const frames=shownAssets.map(({candidate:c,key,name,use,row})=>({key,src:media(c.prepared?.asset_id??c.id),title:`${name} · frame ${use.frame+1}`,note:versionStatus(row,c),alpha:c.alpha}));
+        const frames=shownAssets.map(({candidate:c,key,name,use,row})=>({key,src:media(showOriginal?c.id:c.prepared?.asset_id??c.id),originalSrc:media(c.id),preparedSrc:c.prepared?media(c.prepared.asset_id):undefined,title:`${name} · frame ${use.frame+1}`,note:versionStatus(row,c),alpha:c.alpha}));
         return <FrameViewer frames={frames} at={viewing} change={setViewing}/>;
       }
       const [fingerprint,version]=viewing.split(':');
       const row=rows.find(r=>r.fingerprint===fingerprint),picture=pictures.find(p=>p.key===fingerprint);
       const versions=version&&row?frameVersions(row,history[row.fingerprint]?.items).map((c,i)=>({
-        key:fingerprint+':'+c.id,src:media(c.prepared?.asset_id??c.id),title:(picture?.title??'Frame')+' · saved image '+(i+1),note:versionStatus(row,c),alpha:row.alpha,
+        key:fingerprint+':'+c.id,src:media(c.prepared?.asset_id??c.id),originalSrc:media(c.id),preparedSrc:c.prepared?media(c.prepared.asset_id):undefined,title:(picture?.title??'Frame')+' · saved image '+(i+1),note:versionStatus(row,c),alpha:row.alpha,
       })):pictures;
       return <FrameViewer frames={versions} at={viewing} change={setViewing}/>;
     })()}

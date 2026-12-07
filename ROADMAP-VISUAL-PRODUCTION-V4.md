@@ -58,3 +58,6 @@ Supersedes overlapping unfinished V3 prompt/reference work, not Creative Studio 
 - Phase F — prompt/reference conflict resolution (pending).
 - Phase G — visual acceptance and selective regeneration (pending).
 - Phase H — full regression and real Mac acceptance (pending).
+
+### User-requested thumbnail viewer
+- Compact clickable artwork thumbnails in reference candidates/approved/history, action states, consistency comparison, contact sheet, and existing frame/gallery views. Same exact saved asset in the modal, original/prepared toggle when both exist, keyboard and phone support. No new media or backend thumbnail derivative; CSS-sized preview. Browser regressions added; CI pending.

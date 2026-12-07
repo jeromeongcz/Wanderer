@@ -1,3 +1,8 @@
+## Visual Production V4 — artwork thumbnail popup
+
+- Extend shared full-size artwork viewer across reference review, saved reference versions, action states, comparison and contact sheet. Existing gallery/Frame Details now pass exact original and prepared assets and honor selected display. Click/tap opens saved image; Escape/Close, original/prepared and next/previous where appropriate. Compact responsive thumbnails are CSS-sized saved images, not new generated media.
+- Correct two browser-test issues identified in Phase A: duplicate reference instructions require status-scoped locator; visual assessment select now has explicit accessible label. Add phone popup regression coverage, including exact source URL and close. CI pending.
+
 ## Visual Production V4 — integration hardening B: reference dependencies
 
 - Full-frame keys include all enabled identity revisions and explicit reference/style asset versions, not only the primary sequence subject. Preserve legacy single-primary keys, keep unproven older multi-reference artwork in history instead of asserting its dependency currency. Record the dependency vector in new image metadata. Check actual selected library assets and prior-state source keys against current approvals; include library state in shot approval cache invalidation.

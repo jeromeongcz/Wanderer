@@ -12,8 +12,8 @@ function VisualAssessmentEditor({basis,review,busy,onSave}:{basis:string;review?
  return <details className="soft-details visual-assessment"><summary>Visual assessment · {review?.status==='accepted'?'Accepted by you':review?.status==='needs-correction'?'Needs correction':'Not reviewed'}</summary>
  <p className="muted">Inspect this exact image and compare with the planned state and nearby artwork. This records your visual assessment, not technical artwork or shot approval.</p>
  <fieldset className="form" disabled={busy}>
- {visualReviewCriteria.map(c=><label key={c.id}>{c.label}<select value={checks[c.id]??''} onChange={e=>setChecks(old=>({...old,[c.id]:(e.target.value||undefined) as VisualReviewChoice|undefined}))}><option value="">Not reviewed</option><option value="pass">Pass</option><option value="issue">Needs correction</option>{c.optional&&<option value="not-applicable">Not applicable</option>}</select></label>)}
- <label>Visual review notes<textarea rows={3} maxLength={1500} value={notes} onChange={e=>setNotes(e.target.value)}/></label>
+ {visualReviewCriteria.map(c=><label key={c.id}>{c.label}<select aria-label={c.label} value={checks[c.id]??''} onChange={e=>setChecks(old=>({...old,[c.id]:(e.target.value||undefined) as VisualReviewChoice|undefined}))}><option value="">Not reviewed</option><option value="pass">Pass</option><option value="issue">Needs correction</option>{c.optional&&<option value="not-applicable">Not applicable</option>}</select></label>)}
+ <label>Visual review notes<textarea aria-label="Visual review notes" rows={3} maxLength={1500} value={notes} onChange={e=>setNotes(e.target.value)}/></label>
  <button type="button" disabled={!complete||busy} onClick={()=>onSave({basis,checks:checks as Record<string,VisualReviewChoice>,notes,confirm:true})}>Save visual assessment</button>
  </fieldset>
  </details>;

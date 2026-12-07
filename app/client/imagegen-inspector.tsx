@@ -2,6 +2,7 @@ import {useEffect,useState} from 'react';
 import {request} from './api.ts';
 import {ComputeConfirmDialog,localImageEstimate,localImageUsage,localImageWork} from './ai-confirm.tsx';
 import {Progress} from './progress.tsx';
+import {ArtworkThumbnail} from './frame-viewer.tsx';
 import type {Asset,BatchPlan,ImageGenRequirement} from '../shared/model.ts';
 export type CompiledImage={continuityDecision?:{reason:string;change:string;method:string;denoise:number};compiler?:{version:number;requiredOmissions?:string[];omissions?:{field:string;required:boolean;reason:string}[];visibleText?:string|null;textLimitation?:string|null};referenceSelection?:{selectedId:string|null;limitation:string;references:{id:string;name:string;kind:string;selected:boolean;reason:string}[]}|null;positive:string;negative:string;seed:number;width:number;height:number;checkpoint:string;method:string;denoise:number;reference:{asset:string;libraryId?:string;weight?:number;purpose?:string;startAt?:number;endAt?:number;reason?:string;styleReference?:{asset:string;libraryId?:string;weight:number}}|null;source:{asset:string;mask?:string}|null;warnings:string[];routing:string;effectiveSettings?:{style:string;quality:string;poseGuidance:string;seedMode:string;frameContinuity:boolean;identityConsistency:boolean|null;inspection:string;retries:number};steps:number;cfg:number;sampler:string;scheduler:string};
 type InspectorProps={base:string;scope:Record<string,unknown>;assets:Asset[];references:ImageGenRequirement[];busy:boolean;onGenerate:(options:Record<string,unknown>)=>void};
@@ -80,7 +81,7 @@ export function ReferenceWorkspace({projectId,rows,focusIds=[],results,onChange,
     const ready=current.referenceStatus==='approved';
     const stage=({approved:'Approved and reusable',review:'Needs approval',outdated:'Outdated reference',missing:'Needs an image',failed:'Failed: retry or replace'} as const)[current.referenceStatus??'missing'];
     const candidateCard=(c:(typeof results)[number],canApprove:boolean)=><div className="reference-candidate" key={c.id}>
-      <img loading="lazy" src={media(c.id)} alt={r.name+' reference candidate'} className={c.meta.alpha?'reference-alpha-preview':undefined}/>
+      <ArtworkThumbnail className={c.meta.alpha?'checker':''} frame={{key:c.id,src:media(c.id),title:r.name+' reference candidate',note:'Saved reference candidate',alpha:!!c.meta.alpha}}/>
       <small>Candidate · seed {c.meta.seed}</small>
       {c.meta.flags?.map((flag,i)=><small key={i}>{flag}</small>)}
       <div className="inline">
@@ -91,7 +92,7 @@ export function ReferenceWorkspace({projectId,rows,focusIds=[],results,onChange,
       <header><div><small>{labels[r.kind]}</small><h4>{r.name}</h4></div><span className={'pill '+(ready?'good':'neutral')}>{stage}</span></header>
       <p>{owner?'Shares '+owner.name+'’s reference. Changes are approved on '+owner.name+'’s card.':ready?'This approved image can be reused wherever this identity appears.':pending.length?'Review the candidate below, then approve the version you want to use.':r.referenceStale?'The plan’s appearance changed. Keep the old image in history and choose a current reference.':'Create a reference candidate before generating artwork that uses this identity.'}</p>
       {current.chosen_asset_id&&<details open={ready&&!pending.length}><summary>{ready?'Approved reference':'Earlier approved reference'}</summary>
-        <img loading="lazy" className="reference-alpha-preview" src={media(current.chosen_asset_id)} alt={current.name+' approved reference'}/>
+        <ArtworkThumbnail className="checker" frame={{key:current.chosen_asset_id,src:media(current.chosen_asset_id),title:current.name+' approved reference',note:ready?'Approved reference':'Earlier approved reference',alpha:true}}/>
       </details>}
       {!owner&&<div className="inline"><button type="button" className={!ready&&!pending.length?'primary':undefined} disabled={busy||!!work} onClick={()=>void planReference(r)}>{pending.length||ready?'Generate another reference':'Generate reference candidate'}</button></div>}
       {!!pending.length&&<div className="reference-candidate-list"><small>Ready to review</small>
@@ -102,7 +103,7 @@ export function ReferenceWorkspace({projectId,rows,focusIds=[],results,onChange,
         {r.description&&<p>{r.description}</p>}
         <label>Share physical identity with<select disabled={busy||!!work} value={r.identity_source??''} onChange={e=>void act('Saving shared identity','/asset-list/'+r.id+'/update',{identitySource:e.target.value||null})}><option value="">Own identity</option>{rows.filter(x=>x.id!==r.id&&x.kind===r.kind&&!x.identity_source).map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
         {!!earlier.length&&<details><summary>Older or invalid candidates ({earlier.length})</summary>{earlier.map(c=>candidateCard(c,false))}</details>}
-        {!!r.versions?.length&&<details><summary>Reference version history</summary>{r.versions.map(v=><div key={v.version}><small>v{v.version} · seed {v.metadata.seed}</small><button type="button" disabled={busy||!!work||!!owner||r.chosen_asset_id===v.asset_id&&!r.referenceStale} onClick={()=>void act('Restoring approved reference','/asset-list/'+r.id+'/approve',{resultId:v.asset_id,confirmCurrentIdentity:r.referenceStale===true})}>{r.referenceStale?'Confirm this version matches the current identity':'Restore this reference'}</button></div>)}</details>}
+        {!!r.versions?.length&&<details><summary>Reference version history</summary>{r.versions.map(v=><div key={v.version}><ArtworkThumbnail frame={{key:v.asset_id,src:media(v.asset_id),title:r.name+' reference version '+v.version,note:'Saved reference version',alpha:false}}/><small>v{v.version} · seed {v.metadata.seed}</small><button type="button" disabled={busy||!!work||!!owner||r.chosen_asset_id===v.asset_id&&!r.referenceStale} onClick={()=>void act('Restoring approved reference','/asset-list/'+r.id+'/approve',{resultId:v.asset_id,confirmCurrentIdentity:r.referenceStale===true})}>{r.referenceStale?'Confirm this version matches the current identity':'Restore this reference'}</button></div>)}</details>}
       </details>
     </article>;
   })}</div>
