@@ -154,7 +154,7 @@ export function missingMotionDirection(shot:import('./creative-v2.ts').ShotSpec[
 /** A link-only proposal must be unique and temporally supported at both
  * export rates. Do not guess stale explicit references or replace actions. */
 export function safeMotionLink(intent:Intent,sequences:Sequence[]){
- if(intent.sequenceIds?.length||intent.actionIds.length)return null;
+ if(intent.sequenceIds?.length||!Array.isArray(intent.actionIds)||intent.actionIds.length)return null;
  const candidates=sequences.filter(s=>s.fullFrame&&s.kind==='background'&&sequences.filter(x=>x.id===s.id).length===1&&[24,30].every(fps=>evaluateMotionCoverage({...intent,sequenceIds:[s.id]},sequences,fps).coverage==='covered'));
  return candidates.length===1?candidates[0]!.id:null;
 }
