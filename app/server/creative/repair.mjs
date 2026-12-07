@@ -185,7 +185,7 @@ export function repairShot(raw,{cast=[],props=[],environment='',complete=false,s
       track:clip(s.track,60).trim()||kind,start,end,speed:fit(s.speed,.1,8,1),loop,hold:!!s.hold,method,
       perspective:clip(s.perspective,160),description:clip(s.description,500).trim()||name,action:clip(s.action,160),positive:clip(s.positive,650),
       negative:clip(s.negative,400),alpha:!!s.alpha,poses,frameHint:fullFrameHintRepair({...s,kind,method,poses})??Math.round(fit(s.frameHint,0,24)),continuity:clip(s.continuity,400),reuseKey:clip(s.reuseKey,80),
-      ...(Object.hasOwn(s,'actions')?{actions:s.actions}:{}),...(Object.hasOwn(s,'actionSchemaVersion')?{actionSchemaVersion:s.actionSchemaVersion}:{}),
+      ...(Object.hasOwn(s,'stateDirections')?{stateDirections:s.stateDirections}:{}),...(Object.hasOwn(s,'actions')?{actions:s.actions}:{}),...(Object.hasOwn(s,'actionSchemaVersion')?{actionSchemaVersion:s.actionSchemaVersion}:{}),
       ...(actionCycle!==undefined?{actionCycle}:{})};
   });
   if(complete&&Array.isArray(sequences)){

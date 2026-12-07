@@ -218,3 +218,13 @@ test('full-frame identity revisions include non-primary visible shot members and
  const stale=new Map(revisions);stale.set('object:compass','stale:old');assert.equal(planAssets(draft,{...options,identityDependencies:stale}).assets[0].referenceOutdated,true);
  assert.ok(planAssets(draft,{...options,identityDependencies:revisions,libraryRevisions:new Map([['style','approved:style-2']])}).assets.every(a=>!a.assetId));
 });
+
+test('explicit per-state visibility excludes off-screen identities and overrides visible text',()=>{
+ const sequence=fullFrame({subjectId:'cabin',method:'frames',poses:['0s - Closed hatch','2s - Open hatch'],frameHint:2,stateDirections:[{state:'Open hatch',change:'structural',preserve:'Same hatch and lighting',visibleSubjectIds:['cabin'],focus:'environment',framing:'Close view of the aperture',visibleText:'7'}]});
+ const draft={characters:[{name:'Traveler',description:'Blue coat',identity:{id:'traveler',fields:{},referenceIds:['person']}}],environments:[{name:'Cabin',description:'Brass cabin',identity:{id:'cabin',fields:{},referenceIds:['location']}}],props:[],artDirection:{fields:{}},scenes:[{title:'One',environment:'Cabin',production:{id:'scene',shots:[{id:'shot',title:'Reveal',seconds:4,fields:{Framing:'Wide view','Visible text':'4'},characterIds:['traveler'],objectIds:[],camera:'Static',sequences:[sequence]}]}}]};
+ const result=planAssets(draft,{config:{renderingStyle:'Illustrated'},identityDependencies:new Map([['character:traveler','reference:1'],['background:cabin','reference:2']])});
+ assert.ok(result.assets[0].visualContext.identities.some(x=>x.name==='Traveler'));
+ const last=result.assets[1];assert.equal(last.visualContext.explicitVisibility,true);assert.deepEqual(last.visualContext.identities.map(x=>x.name),['Cabin']);
+ assert.doesNotMatch(last.prompt,/Traveler|Blue coat|Visible text: 4/);assert.match(last.prompt,/Visible text: 7/);assert.match(last.prompt,/Close view of the aperture/);
+ assert.ok(!last.identityRefs.includes('person'));assert.ok(!last.referenceDependencies.identities.some(([key])=>key==='character:traveler'));
+});

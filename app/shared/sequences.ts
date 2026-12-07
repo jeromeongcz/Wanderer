@@ -5,7 +5,7 @@ export const sequenceMethods=['static','frames','procedural','layered','rig','au
 export type SequenceKind=typeof sequenceKinds[number];
 export type SequenceMethod=typeof sequenceMethods[number];
 export const visualChangeMagnitudes=['unknown','subtle','structural','new-composition'] as const;
-export type VisualStateDirection={state:string;change:typeof visualChangeMagnitudes[number];preserve:string};
+export type VisualStateDirection={state:string;change:typeof visualChangeMagnitudes[number];preserve:string;visibleSubjectIds?:string[];focus?:string;placement?:string;framing?:string;visibleText?:string;expression?:string;changes?:string};
 export type Sequence={
   id:string; name:string; kind:SequenceKind; subjectId:string; track:string;
   /** A background-kind sequence whose images contain the complete shot composition. */

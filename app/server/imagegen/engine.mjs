@@ -728,7 +728,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         if(r)reference={...localAsset(project.id,r.chosen_asset_id,'reference'),weight:preset.referenceWeight,libraryId:r.library_id,version:r.versions.find(v=>v.asset_id===r.chosen_asset_id&&v.library_id===r.library_id)?.version??1};
       }
       const consistencySetting=kind==='character'?'characterConsistency':kind==='background'?'environmentConsistency':null;
-      const requiresReference=fullFrame?!!(row.subjectId&&(prefs.characterConsistency||prefs.environmentConsistency)):
+      const requiresReference=fullFrame?row.visualContext?.explicitVisibility?row.visualContext.identities.some(i=>i.kind==='character'?prefs.characterConsistency:i.kind==='background'?prefs.environmentConsistency:false):!!(row.subjectId&&(prefs.characterConsistency||prefs.environmentConsistency)):
         !!(row.subjectId&&consistencySetting&&config?.generation?.[consistencySetting]===true);
       const bypass=options.bypassConsistency===true&&rows.length===1&&Number.isSafeInteger(options.frame);
       const warnings=[];

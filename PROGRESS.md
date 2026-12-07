@@ -1,3 +1,8 @@
+## Visual Production V4 — integration hardening C: visual-state specification
+
+- Add optional exact-state visible identity IDs, focus, framing, placement, expression, physical changes and visible text. Strict provider schema and AI direction prompt request these; old plans with absent directions remain valid. Preserve state directions through AI shot normalization. Validate against shot membership; explicit empty visible list differs from inherited membership. State compiler and reference readiness consume the selected visible identities. Manual editor supports choosing actual visible identities and exact text.
+- Add regression for off-screen character exclusion, changed indicator text, and selective identity dependencies. CI pending; no live provider requests or artwork edits.
+
 ## Visual Production V4 — artwork thumbnail popup
 
 - Extend shared full-size artwork viewer across reference review, saved reference versions, action states, comparison and contact sheet. Existing gallery/Frame Details now pass exact original and prepared assets and honor selected display. Click/tap opens saved image; Escape/Close, original/prepared and next/previous where appropriate. Compact responsive thumbnails are CSS-sized saved images, not new generated media.

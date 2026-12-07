@@ -84,14 +84,16 @@ export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSe
           const legacyPromptFor=state=>compact(fullFrameContext,subject?.name,subject?.description,Object.entries(spec?.fields??{}).sort().map(([k,v])=>k+': '+v).join('; '),visualStyle,s.perspective,s.description,s.action,s.positive,state,s.alpha?'Isolated complete subject with clean silhouette, for a transparent layer':'',s.continuity?'Continuity: '+s.continuity:'');
           const legacyPrompt=legacyPromptFor(pose);
           const legacyNegative=compact(style['Negative prompt'],s.negative,'illegible text, inconsistent costume, distorted anatomy');
+          const stateDirection=s.fullFrame?s.stateDirections?.find(d=>d.state===visualStateDescription(pose)):null;
+          const explicitVisibility=Array.isArray(stateDirection?.visibleSubjectIds);
+          const visibleSubjects=explicitVisibility?fullFrameSubjects.filter(x=>stateDirection.visibleSubjectIds.includes((x.identity??x).id)):fullFrameSubjects;
           const identityRefs=[...new Set(s.fullFrame?
-            [...fullFrameSubjects.flatMap(x=>(x.identity??x).referenceIds??[]),...(spec?.referenceIds??[])]:
+            [...visibleSubjects.flatMap(x=>(x.identity??x).referenceIds??[]),...(!explicitVisibility?spec?.referenceIds??[]:[])]:
             [...(spec?.referenceIds??[])])],styleRefs=[...new Set(draft.artDirection?.referenceIds??[])].filter(x=>!identityRefs.includes(x));
           const refs=[...identityRefs,...styleRefs];
-          const stateDirection=s.fullFrame?s.stateDirections?.find(d=>d.state===visualStateDescription(pose)):null;
-          const visualContext=s.fullFrame?{stateChange:i===0?'new-composition':stateDirection?.change??'unknown',preserve:stateDirection?.preserve??'',framing:compact(shot.shot,shot.composition,shot.fields?.Framing,s.perspective),focus:shot.fields?.['Visual focus']??'',
+          const visualContext=s.fullFrame?{explicitVisibility,stateChange:i===0?'new-composition':stateDirection?.change??'unknown',preserve:stateDirection?.preserve??'',framing:stateDirection?.framing||compact(shot.shot,shot.composition,shot.fields?.Framing,s.perspective),focus:stateDirection?.focus||shot.fields?.['Visual focus']||'',
             state:timedPose(pose,i,count,s.start,s.end).pose,previousState:i>0?timedPose(states[Math.floor((i-1)*states.length/count)]??'',i-1,count,s.start,s.end).pose:null,stateIndex:i,stateCount:count,
-            identities:fullFrameSubjects.map(x=>({name:x.name,kind:shot.characterIds?.includes((x.identity??x).id)?'character':shot.objectIds?.includes((x.identity??x).id)?'object':'background',referenceIds:(x.identity??x).referenceIds??[]}))}:null;
+            identities:visibleSubjects.map(x=>({id:(x.identity??x).id,name:x.name,kind:shot.characterIds?.includes((x.identity??x).id)?'character':shot.objectIds?.includes((x.identity??x).id)?'object':'background',referenceIds:(x.identity??x).referenceIds??[]}))}:null;
 
           // Never let an arbitrary reuse label override changed content, framing/perspective or identity.
           const legacyKey=state=>id([s.reuseKey||s.id,s.kind,...(s.fullFrame?['full-frame']:[]),s.subjectId,s.perspective,s.alpha,s.method,format,legacyPromptFor(state),legacyNegative,refs,i,count]);
@@ -105,12 +107,12 @@ export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSe
           const compiled=compileImagePrompt({subject:fullFrameContext||subject?.description||subject?.name||s.name,fields:{...spec?.fields,...style},identityCues:characterIdentityCues,environment:subject?.description||s.description,fullFrame:s.fullFrame===true,
             pose:timedPose(pose,i,count,s.start,s.end).pose,perspective:s.perspective,positive:compact(fullFrameContext,s.description,s.positive,spec?.fields?.['Positive prompt'],style['Positive prompt'],s.alpha?'isolated complete subject on plain background':''),
             negative:compact(spec?.fields?.['Negative prompt'],style['Negative prompt'],s.negative),theme:visual.visualTheme,style:visual.renderingStyle,kind,role:s.kind,tags:visual.renderingStyle==='Anime'});
-          const fullCompiled=config&&s.fullFrame?compileFullFrameVisual({shot,sequence:s,scene,style,visual,state:visualContext.state,stateDirection,draft,subjects:fullFrameSubjects.map((subject,index)=>({subject,kind:visualContext.identities[index].kind}))}):null;
+          const fullCompiled=config&&s.fullFrame?compileFullFrameVisual({shot,sequence:s,scene,style,visual,state:visualContext.state,stateDirection,draft,subjects:visibleSubjects.map((subject,index)=>({subject,kind:visualContext.identities[index].kind}))}):null;
           const prompt=config?(fullCompiled??compiled).positive:legacyPrompt,negative=config?(fullCompiled??compiled).negative:legacyNegative;
           // Preserve stored artwork fingerprints across compiler migration. Changed creative specifications still invalidate them.
           const currentFingerprint=id([s.reuseKey||s.id,s.kind,...(s.fullFrame?['full-frame']:[]),s.subjectId,s.perspective,s.alpha,s.method,format,prompt,negative,refs,i,count]);
           const earlierKeys=[...(fullCompiled?[id([s.reuseKey||s.id,s.kind,'full-frame',s.subjectId,s.perspective,s.alpha,s.method,format,compiled.positive,compiled.negative,refs,i,count])]:[]),...([compiled.negative,compiled.previousNegative].map(n=>id([s.reuseKey||s.id,s.kind,...(s.fullFrame?['full-frame']:[]),s.subjectId,s.perspective,s.alpha,s.method,format,compiled.previousPositive,n,refs,i,count])))];
-          const aliases=stateDirection?.preserve?[]:[...earlierKeys,legacyFingerprint,...historicalKeys];
+          const aliases=stateDirection&&(stateDirection.preserve||explicitVisibility||stateDirection.visibleText!==undefined||['focus','placement','framing','expression','changes'].some(k=>stateDirection[k]))?[]:[...earlierKeys,legacyFingerprint,...historicalKeys];
           const baseFingerprint=preservedFingerprints.has(currentFingerprint)?currentFingerprint:
             (aliases.find(key=>preservedFingerprints.has(key))??(config?currentFingerprint:legacyFingerprint));
           const consistency=kind==='character'?visual.generation.characterConsistency:kind==='background'?visual.generation.environmentConsistency:true;

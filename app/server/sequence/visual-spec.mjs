@@ -20,10 +20,13 @@ export function compileFullFrameVisual({shot,sequence,scene,subjects,style,visua
  add('Shot description',shot.description,true);
  add('Shot composition',shot.composition,true);
  add('Shot framing',shot.shot,true);
- for(const p of pairs(fields,['Visual focus','Framing','Camera angle','Subject placement','Foreground','Midground','Background','Visible subjects']))add(p.label,p.value,true);
+ const effectiveFields={...fields,...(stateDirection?.focus?{'Visual focus':stateDirection.focus}:{}),...(stateDirection?.placement?{'Subject placement':stateDirection.placement}:{}),...(stateDirection?.framing?{Framing:stateDirection.framing,'Camera angle':''}:{}),...(Array.isArray(stateDirection?.visibleSubjectIds)?{'Visible subjects':subjects.length?subjects.map(x=>x.subject.name).join(', '):'No registered subjects visible'}:{})};
+ for(const p of pairs(effectiveFields,['Visual focus','Framing','Camera angle','Subject placement','Foreground','Midground','Background','Visible subjects']))add(p.label,p.value,true);
  add('Perspective',sequence.perspective,true);
  add('Complete artwork direction',sequence.description,true);
- add('Visible text',fields['Visible text'],true);
+ add('Visible text',stateDirection?.visibleText??fields['Visible text'],true);
+ add('Current expression',stateDirection?.expression,true);
+ add('Elements changing now',stateDirection?.changes,true);
  add('Preserve in this state',stateDirection?.preserve,true);
  // Camera movement describes an authored shot, not the preceding reference pose.
  add('Camera direction',shot.camera);
@@ -61,7 +64,7 @@ export function compileFullFrameVisual({shot,sequence,scene,subjects,style,visua
    if(n+chars>cap||w+count>wordCap){omissions.push({field:f.label,required:f.required,reason:'Complete fragment exceeds remaining prompt budget'});continue;}
    selected.push(value);n+=chars;w+=count;
  }
- const visibleText=text(fields['Visible text']);
+ const visibleText=text(stateDirection?.visibleText??fields['Visible text']);
  const negativeParts=[technique?.negative,'comic panels, storyboard grid, character sheet, expression sheet, collage, duplicate subjects, split screen, multiple views',
   'lowres, watermark, deformed anatomy',visibleText?'':'unwanted text',style['Negative prompt'],sequence.negative].map(text).filter(Boolean);
  // Authored negatives may still contradict exact text; surface the conflict,
