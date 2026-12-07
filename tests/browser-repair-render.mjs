@@ -24,6 +24,7 @@ test('reviewed final-state repair survives native HyperFrames export and browser
   scene.seconds=3;scene.narration='';scene.production.shots=[shot];
   shot.seconds=3;shot.camera='Static';shot.fields={Framing:'Wide shot'};shot.motions=[];shot.dialogue=[];
   const sequence={...newSequence(3),id:'repair-native-frame',fullFrame:true,subjectId:'cedar-forest',name:'Complete shot',description:'Three successive complete views',method:'frames',frameHint:3,poses:['0s - First view','1s - Second view','3s - Final view']};
+  sequence.stateDirections=[{state:'Final view',change:'structural',preserve:'Keep the framing constant'}];
   shot.sequences=[sequence];
   shot.motionIntents=[{id:'reveal',subjectId:'cedar-forest',type:'reveal',visible:'Reveal three successive views',evidence:'Shot direction',start:0,end:3,importance:'required',actionIds:[],sequenceIds:[sequence.id]}];
   const created=await f.post('/projects',{title:'Repair timing fixture',kind:'Folklore',format:'16:9',premise:draft.logline});
@@ -35,9 +36,12 @@ test('reviewed final-state repair survives native HyperFrames export and browser
   const fixed=await post('/creative/timing-repair',{version:saved.version,proposal:repair.proposal,confirm:true,selected:repair.changes.map(c=>c.id)});
   assert.equal(fixed.approved,null);assert.equal(fixed.timingRepair.aiRequests,0);
   assert.equal(fixed.draft.scenes[0].production.shots[0].sequences[0].poses[2],'2.5s - Final view');
+  assert.deepEqual(fixed.draft.scenes[0].production.shots[0].sequences[0].stateDirections,sequence.stateDirections);
   await post('/creative/approve',{version:fixed.version,continue:true});
   const scope=(await f.get(base+'/sequences')).body;
   assert.equal(scope.assets.length,3);
+  assert.match(scope.assets[2].prompt,/Keep the framing constant/);
+  assert.doesNotMatch(scope.assets[0].prompt,/Keep the framing constant/);
   for(const asset of scope.assets){
     const response=await fetch(f.url()+'/api'+base+'/sequences/import/'+asset.fingerprint,{method:'POST',headers:{'Content-Type':'image/png','X-Wanderer':'1','X-File-Name':'fixture.png'},body:plate(asset.frame)});
     assert.equal(response.status,201,await response.clone().text());

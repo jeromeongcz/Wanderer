@@ -213,7 +213,8 @@ test('automatic full-frame environment reference guides style without fixing cam
 });
 test('local inspection compares decoded pixels, validates integrity and reports semantic uncertainty',()=>{
  const bytes=image(),first=inspectArtwork(bytes,{width:32,height:32,alpha:true}),second=inspectArtwork(bytes,{previous:first});
- assert.ok(second.warnings.some(x=>/Identical/.test(x)));assert.equal(second.unverified.length,4);
+ assert.ok(second.warnings.some(x=>/Identical/.test(x)));assert.deepEqual(second.unverified,['subject identity','pose semantics','shot composition','environment continuity','visible text legibility','comic panel layout','rendering style']);
+ assert.ok(second.warnings.some(x=>/uniform sampled luminance/.test(x)));assert.equal(second.version,2);
  assert.throws(()=>inspectArtwork(bytes,{width:64,height:64}));assert.throws(()=>inspectArtwork(bytes.subarray(0,30)));
 });
 test('integrated dispatch uses project quality/style, saves immutable routing, preserves approvals and supports targeted retry',async t=>{
@@ -627,4 +628,23 @@ test('human visual review binds to an exact candidate and current directions wit
  const next=await h.sequences.generate(h.id,{...scope,replace:true,confirm:true});await wait(()=>h.job(next.id).state!=='running');
  const newer=h.sequences.inspect(h.id).assets.find(a=>a.fingerprint===row.fingerprint).candidates.find(c=>c.id!==candidate.id);
  assert.equal(newer.visualReview,null);assert.notEqual(newer.visualReviewBasis,candidate.visualReviewBasis);
+});
+
+test('composition-first compiler preserves independent visual beats across documentary, anime and cinematic shots',async()=>{
+ const {compileFullFrameVisual}=await import('../app/server/sequence/visual-spec.mjs');
+ for(const spec of [
+   {style:'Documentary',framing:'Macro view of a laboratory instrument',state:'The engraved scale reads 12:30',next:'A liquid sample crosses the scale',focus:'object',text:'12:30',preserve:'Same instrument and scale'},
+   {style:'Anime',framing:'Wide view of a volcanic crater',state:'A bridge spans the glowing fissure',next:'The bridge folds into a ring',focus:'environment',text:'',preserve:'Same crater rim and viewpoint'},
+   {style:'Photorealistic',framing:'Low angle inside a tram',state:'A traveler reaches for the overhead rail',next:'The traveler grips the rail with both hands',focus:'character',text:'',preserve:'Same coat, rail and camera'},
+ ]){
+   const shot={fields:{Framing:spec.framing,'Visual focus':spec.focus,'Visible text':spec.text,Narration:'VOICE_ONLY_MARKER',Poses:spec.next},camera:'Static'};
+   const sequence={method:'frames',description:'A complete shot',action:spec.next,positive:'FUTURE_ONLY_MARKER',negative:'',continuity:'Stable location'};
+   const input={shot,sequence,scene:{},subjects:[],style:{},visual:{renderingStyle:spec.style,visualTheme:''},draft:{},state:spec.state,stateDirection:{preserve:spec.preserve}};
+   const first=compileFullFrameVisual(input),last=compileFullFrameVisual({...input,state:spec.next});
+   assert.ok(first.positive.includes(spec.state));assert.ok(first.positive.includes(spec.framing));assert.ok(first.positive.includes(spec.preserve));assert.ok(first.positive.includes(spec.style));
+   assert.ok(!first.positive.includes(spec.next));assert.ok(!last.positive.includes(spec.state));assert.ok(last.positive.includes(spec.next));
+   assert.doesNotMatch(first.positive,/VOICE_ONLY_MARKER|FUTURE_ONLY_MARKER/);
+   assert.deepEqual(first.compiler.requiredOmissions,[]);
+   if(spec.text){assert.ok(first.positive.includes(spec.text));assert.doesNotMatch(first.negative,/unwanted text/);assert.ok(first.compiler.textLimitation);}
+ }
 });

@@ -1,3 +1,9 @@
+## Visual Production V4 — acceptance coverage (phase 9)
+
+- Phases 3–6 passed unit tests/typecheck/build; existing merged-main browser failures persisted until the Phase 8 UI integration. Phase 7 added semantic uncertainty categories; one exact count assertion failed, corrected to verify all seven categories and the uniform-image warning. Phase 8 verification pending.
+- Added cross-style state-isolation regressions, phone visual assessment persistence/no-generation test, and native playback fixture coverage for preservation instructions surviving a timing repair. See docs/VISUAL-PRODUCTION-V4-ACCEPTANCE.md for the controlled Mac acceptance sequence. CI pending.
+- All nine phases have implementation work on the feature branch. Actual installed ComfyUI capabilities, original After Hours metadata, artistic calibration and real shot acceptance remain unverified. No live image generation, provider inference, project edits, Mac sync or main merge.
+
 ## Visual Production V4 — production workspace integration (phase 8)
 
 - Present exact saved candidate visual assessment and recorded generation evidence in Frame Details and Scene Assets, including current state, conditioning, source, effective prompt and confirmed workflow JSON. Unknown historical workflow remains unknown. No automatic approval or regeneration.
