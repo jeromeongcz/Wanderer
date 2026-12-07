@@ -27,8 +27,8 @@ const entriesFor=(sequences:Sequence[])=>{
 };
 /** Read-only conflicts, based on the actual half-open playback occurrences. */
 export function movementConflicts(sequences:Sequence[]){
- const entries=entriesFor(sequences),pairs=new Map<string,[Entry,Entry]>();
- for(let i=0;i<entries.length;i++)for(let j=i+1;j<entries.length;j++){
+ const entries=entriesFor(sequences).sort((a,b)=>a.start-b.start),pairs=new Map<string,[Entry,Entry]>();
+ for(let i=0;i<entries.length;i++)for(let j=i+1;j<entries.length&&entries[j]!.start<entries[i]!.end;j++){
    const a=entries[i]!,b=entries[j]!;
    if(a.id===b.id||!same(a,b)||!overlap(a,b))continue;
    const key=JSON.stringify([a.id,b.id].sort());
@@ -50,7 +50,7 @@ export function proposeActionSchedule(shot:Pick<ShotSpec,'seconds'|'sequences'|'
  const labels=conflicts.map(([a,b])=>a.action.name+' / '+b.action.name);
  if(!conflicts.length)return problem('',[]);
  const entries=entriesFor(sequences);
- if(entries.length>256)return problem('Too many occurrences for a bounded local repair.',labels);
+ if(entries.length>256||sequences.reduce((n,s)=>n+(s.actions?.length??0),0)!==entries.length)return problem('Too many occurrences for a bounded local repair.',labels);
  if(sequences.some(s=>s.actions?.length&&(s.loop||s.actionCycle)))return problem('Cyclic schedules require manual playback review.',labels);
  if(sequences.some(s=>s.actions?.some(a=>a.timing.type!=='interval')))return problem('Event-linked schedules require manual cue review.',labels);
  if(new Set(entries.map(e=>e.id)).size!==entries.length)return problem('Duplicate action identifiers require review.',labels);
@@ -78,7 +78,7 @@ export function proposeActionSchedule(shot:Pick<ShotSpec,'seconds'|'sequences'|'
    if(target===e.start){moved.set(e.id,e);continue;}
    const {seq,action}=e;
    if(action.timing.type!=='interval')return problem('Unsupported cue timing.',labels);
-   if(seq.fullFrame||shot.motions?.some(m=>m.subjectId===action.subjectId)||shot.motionIntents?.some(m=>m.subjectId===action.subjectId||m.actionIds.includes(e.id)||m.sequenceIds.includes(seq.id)))return problem('Retiming would affect authored full-frame artwork or motion intentions. Review them together.',labels);
+   if(seq.fullFrame||shot.motions?.some(m=>m.subjectId===action.subjectId)||shot.motionIntents?.some(m=>m.subjectId===action.subjectId||m.actionIds.includes(e.id)||m.sequenceIds?.includes(seq.id)))return problem('Retiming would affect authored full-frame artwork or motion intentions. Review them together.',labels);
    if(action.dependencies.concurrent.length||entries.some(x=>x.action.dependencies.concurrent.includes(e.id)))return problem('Retiming would change an explicit concurrent relationship.',labels);
    const lengthMs=Math.round((action.timing.end-action.timing.start)*1000);
    let startMs=Math.max(Math.round(action.timing.start*1000),Math.ceil((target/1000-seq.start)*seq.speed*1000-1e-7));
