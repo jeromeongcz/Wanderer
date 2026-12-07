@@ -759,7 +759,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
         </section>}
         {report&&<ReviewV2 draft={draft} report={report} repair={repairVisible?openRepair:undefined} repairDisabled={repairUnavailable}
           proposals={proposals} skipped={skipped} shotChecks={shotChecks}
-          approveAll={<>{repairVisible&&!!blocked&&<button type="button" className="primary" disabled={repairUnavailable||!timingCount} onClick={()=>void previewTimingRepair()}><Wrench size={14}/> Fix All Blockers ({timingCount} safe)</button>}{pending.length>0&&<button type="button" className="primary" disabled={repairUnavailable} onClick={()=>void applyAiRepair(jobId!)}>Approve all ({pending.length})</button>}</>}
+          approveAll={<>{repairVisible&&!!blocked&&<button type="button" className="primary" disabled={repairUnavailable||!timingCount} onClick={()=>void previewTimingRepair()}><Wrench size={14}/> Fix All Blockers ({timingCount} safe)</button>}</>}
           repairToolbar={showMotionReview?<div id="scoped-motion-repair" tabIndex={-1} className="ready-repair-toolbar form" role="region" aria-label="Motion planning review">
             <h4>Motion planning review</h4><p>{motionConcerns.length} motion or capability concerns</p>
             <div className="soft-details form"><strong>Safe local repairs · No AI tokens</strong><small>{safeMotionCount?safeMotionCount+' unambiguous link repairs available. Preview the changes before applying.':'No safe local corrections available. Existing creative directions are unchanged.'}</small><button type="button" disabled={repairUnavailable||safeMotionCount===0} onClick={()=>void previewTimingRepair('motion')}><Wrench size={14}/> Preview safe local repairs ({safeMotionCount})</button></div>
@@ -768,6 +768,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
             {!!allResults.length&&<details className="soft-details" open={!pending.length}><summary>Saved repair results ({allResults.length})</summary>
               <RepairResults results={allResults} approve={id=>proposals.get(id)?.button}/></details>}
             {repairJob?.stage==='No repair suggested'&&<p role="status">The provider returned no suggestions. Nothing changed.</p>}
+            {pending.length>0&&<button type="button" className="primary" disabled={repairUnavailable} onClick={()=>void applyAiRepair(jobId!)}>Approve all AI proposals ({pending.length})</button>}
             {!!pending.length&&<p role="status">{pending.length} repair proposal{pending.length===1?'':'s'} ready for approval. {viewRepair?.attempt?.recovered?'Recovered without an AI request. ':''}Review the changes on each row before approving.</p>}
             {appliedRepairVersion===seenVersion&&<p role="status">Approved changes saved. Artwork and playback still need verification.</p>}
             {viewRepair?.attempt&&!pending.length&&repairJob?.state==='limit'&&<p role="status">{repairJob.route?.provider??'The provider'} reached its usage limit. No proposal was saved.</p>}
