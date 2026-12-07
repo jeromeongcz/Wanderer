@@ -584,6 +584,8 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     const libraries=all('SELECT id,asset_id,approved FROM library_entries ORDER BY id');
     return createHash('sha256').update(JSON.stringify([project,plan,refs,bindings,libraries,settings()])).digest('hex');
   };
+  // Include candidate availability in the short-lived compilation lease, without changing persisted retry signatures.
+  const generationRevision=projectId=>createHash('sha256').update(JSON.stringify([signatureOf(projectId),all('SELECT id,state,meta FROM imagegen_results WHERE project_id=? ORDER BY id',projectId)])).digest('hex');
   const retryableJobs=()=>new Set(all(`SELECT DISTINCT r.job_id FROM imagegen_jobs r JOIN jobs j ON j.id=r.job_id
     JOIN imagegen_image_tasks t ON t.job_id=r.job_id AND t.state!='completed' LEFT JOIN imagegen_job_retries u ON u.parent_id=r.job_id
     WHERE u.parent_id IS NULL AND j.state IN ('failed','interrupted','cancelled','completed') AND json_extract(r.request,'$.signature') IS NOT NULL`).map(x=>x.job_id));
@@ -594,15 +596,18 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     const keys=['sceneId','sequenceKey','frameBaseKey','model','checkpoint','renderingStyle','positive','negative','width','height','seed','count','steps','cfg','sampler','scheduler','method','denoise','reference','source','pose','dependency','stateChange','referenceDependencies','identityRevision','styleRevision','transparent','maxRetries'];
     return createHash('sha256').update(JSON.stringify(['inspected-sequence-recipe-v1',projectId,signature,keys.map(k=>[k,item[k]??null])])).digest('hex');
   }
-  async function startJob(items,{name,retry=null,inspectionReceipt=null}){
+  async function startJob(items,{name,retry=null,inspectionReceipt=null,expectedRevision=null}){
     const comfy=client();
     let health,found;
     try{health=await comfy.health();found=await comfy.checkpoints();}
     catch(e){throw e instanceof ImageGenError?e:err(503,'ComfyUI is not reachable.','unreachable');}
-    const beforeResolve=signatureOf(projectOf(items[0].sceneId).project.id);
+    const projectId=projectOf(items[0].sceneId).project.id;
+    if(expectedRevision!==null&&expectedRevision!==generationRevision(projectId))throw err(409,'Production inputs changed before generation preparation. Inspect and try again.','recipe_changed');
+    const beforeResolve=signatureOf(projectId);
     if(!retry)await resolveItems(items,{found,comfy});
     if(beforeResolve!==signatureOf(projectOf(items[0].sceneId).project.id))throw err(409,'Production inputs changed during generation preparation. Inspect and try again.','recipe_changed');
-    if(inspectionReceipt){const projectId=projectOf(items[0].sceneId).project.id;if(items.length!==1||inspectionReceipt!==recipeReceipt(projectId,items[0],beforeResolve))throw err(409,'The inspected generation recipe changed. Re-inspect this frame before generating.','recipe_changed');}
+    if(expectedRevision!==null&&expectedRevision!==generationRevision(projectId))throw err(409,'Production inputs changed during recipe resolution. Inspect and try again.','recipe_changed');
+    if(inspectionReceipt){if(items.length!==1||inspectionReceipt!==recipeReceipt(projectId,items[0],beforeResolve))throw err(409,'The inspected generation recipe changed. Re-inspect this frame before generating.','recipe_changed');}
     if(retry){
       // Keep the exact saved model/prompt/seed, and reject changed settings rather than silently rerouting.
       const current=signatureOf(projectOf(items[0].sceneId).project.id);
@@ -789,17 +794,19 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         referenceSelection,visualContext:row.visualContext??null,maxRetries:Math.min(prefs.maxRetries,preset.retries),...checkSampling({...s.models[model]??s.models.sdxl,steps:preset.steps,cfg:preset.cfg},models[model]?.label??model)};
     }));
   }
-  async function inspectSequences(project,rows,options={}){
+  async function inspectSequences(project,rows,options={},expectedRevision=generationRevision(project.id)){
+    if(expectedRevision!==generationRevision(project.id))throw err(409,'Production inputs changed before inspection. Inspect again.','recipe_changed');
     const signature=signatureOf(project.id),items=await resolveItems(await sequenceItems(project,rows,options,true));
-    if(signature!==signatureOf(project.id))throw err(409,'Production inputs changed during inspection. Inspect again.','recipe_changed');
+    if(expectedRevision!==generationRevision(project.id)||signature!==signatureOf(project.id))throw err(409,'Production inputs changed during inspection. Inspect again.','recipe_changed');
     return items.map(item=>({...item,inspectionReceipt:recipeReceipt(project.id,item,signature)}));
   }
-  async function generateSequences(project,rows,{confirm=false,...options}={}){
+  async function generateSequences(project,rows,{confirm=false,...options}={},expectedRevision=generationRevision(project.id)){
     if(!rows.length)throw err(409,'No missing frames match this selection.','nothing');
     if(rows.length>120)throw err(409,'Generate up to 120 selected images at a time. Choose a smaller scope.','scope_size');
     if(rows.length>3&&!confirm)throw err(409,'Confirm before generating '+rows.length+' images locally.','confirm_required');
     if(options.inspectionReceipt!==undefined&&(typeof options.inspectionReceipt!=='string'||!/^[a-f0-9]{64}$/.test(options.inspectionReceipt)))throw err(400,'Invalid inspected generation receipt.');
-    return startJob(await sequenceItems(project,rows,options),{name:'Sequence visuals · '+rows.length+' images',inspectionReceipt:options.inspectionReceipt??null});
+    if(expectedRevision!==generationRevision(project.id))throw err(409,'Production inputs changed before recipe construction. Inspect and try again.','recipe_changed');
+    return startJob(await sequenceItems(project,rows,options),{name:'Sequence visuals · '+rows.length+' images',inspectionReceipt:options.inspectionReceipt??null,expectedRevision});
   }
 
   async function segmentFrame(bytes,signal){
@@ -979,7 +986,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     run("UPDATE imagegen_results SET state='discarded' WHERE id=?",r.id);
     publish();return {id:r.id};
   }
-  return {requirements,status,manageModel,deleteCheckpoint,saveSettings,settings,prompt,generate,generateSequences,inspectSequences,segmentFrame,batch,planBatch,recover,use,unuse,discard,removeBackground,editCutout,results,jobIds,retryJob,retryableJobs,
+  return {generationRevision,requirements,status,manageModel,deleteCheckpoint,saveSettings,settings,prompt,generate,generateSequences,inspectSequences,segmentFrame,batch,planBatch,recover,use,unuse,discard,removeBackground,editCutout,results,jobIds,retryJob,retryableJobs,
     cancel(id){const t=active.get(id);if(!t)return false;t.controller.abort(err(409,'Cancelled.','cancelled'));return true;},
     async close(){closing=true;await installer.close();const tasks=[...active.values()];for(const t of tasks)t.controller.abort();await Promise.allSettled(tasks.map(t=>t.promise));},
   };
