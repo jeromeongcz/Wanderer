@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {hasBackgroundCoverage} from '../app/shared/production-capabilities.ts';
 import {sequenceReadiness} from '../app/shared/sequence-readiness.ts';
-import {newSequence} from '../app/shared/sequences.ts';
+import {newSequence,editVisualState,stateDirectionAt,trimSequence,visualStateId} from '../app/shared/sequences.ts';
 import {compileShots} from '../app/server/sequence/assemble.mjs';
 import {planAssets,historicalPoseVariants} from '../app/server/sequence/assets.mjs';
 import {sequenceFramesAt} from '../app/shared/sequence-frame.ts';
@@ -29,10 +29,14 @@ test('complete animated states require distinct, ordered states and valid timest
   assert.match(sequenceReadiness({seconds:4,sequences:[{...seq,poses:['0s - Mara faces forward']} ]},'Cinematic')[0].text,/at least two distinct/);
   assert.match(sequenceReadiness({seconds:4,sequences:[{...seq,poses:['0s - A','0.001s - B','0.002s - C'],frameHint:3}]},'Cinematic',30)[0].text,/too short to appear/);
   const repeated={...seq,poses:['0s - Closed hatch','1s - Open hatch','2s - Closed hatch'],frameHint:3};
-  assert.match(sequenceReadiness({seconds:4,sequences:[repeated]},'Cinematic')[0].text,/repeated visual-state descriptions/);
+  assert.deepEqual(sequenceReadiness({seconds:4,sequences:[repeated]},'Cinematic'),[]);
   const draft=forestPlan(),shot=draft.scenes[0].production.shots[0];
   shot.sequences=[{...repeated,end:shot.seconds}];
-  assert.throws(()=>planAssets(draft),/repeated visual-state descriptions/);
+  const planned=planAssets(draft);
+  assert.equal(planned.assets.filter(a=>a.sequenceId===repeated.id).length,3);
+  assert.equal(new Set(planned.assets.filter(a=>a.sequenceId===repeated.id).map(a=>a.visualStateId)).size,3);
+  const ambiguous={...repeated,stateDirections:[{state:'Closed hatch',change:'structural',preserve:'Same hinges'}]};
+  assert.match(sequenceReadiness({seconds:4,sequences:[ambiguous]},'Cinematic')[0].text,/ambiguous repeated/);
 });
 
 test('endpoint poses block creative review and AI recovery gives them a final hold without changing shot duration',()=>{
@@ -257,4 +261,21 @@ test('V5 guided opening gate requires actual visual acceptance and preserves fas
  assert.equal(openingGate(loaded,[dependent]).waiting.length,1);
  loaded.config.generation.productionMode='fast';
  assert.deepEqual(openingGate(loaded,[dependent]).ready,[dependent]);
+});
+
+test('V5 visual occurrence identity survives text edits, insertions, deletion and trimming',()=>{
+ const original=fullFrame({method:'frames',poses:['0s - Closed hatch','1s - Open hatch','2s - Closed hatch'],visualStateIds:['opening','middle','ending'],stateDirections:[{stateId:'ending',state:'Closed hatch',change:'structural',preserve:'Same hinges'}]});
+ assert.equal(stateDirectionAt(original,0),undefined);
+ assert.equal(stateDirectionAt(original,2).preserve,'Same hinges');
+ const renamed={...original,...editVisualState(original,2,'2s - Hatch closes again')};
+ assert.equal(visualStateId(renamed,2),'ending');
+ assert.equal(stateDirectionAt(renamed,2).state,'Hatch closes again');
+ const added={...renamed,...editVisualState(renamed,3,'3s - Final hold',()=> 'new-state')};
+ assert.equal(visualStateId(added,3),'new-state');
+ const removed={...added,...editVisualState(added,1,null)};
+ assert.equal(visualStateId(removed,1),'ending');
+ assert.equal(stateDirectionAt(removed,1).preserve,'Same hinges');
+ const trimmed=trimSequence(renamed,2,4,2);
+ assert.equal(trimmed.method,'static');assert.deepEqual(trimmed.visualStateIds,['ending']);
+ assert.equal(stateDirectionAt(trimmed,0).preserve,'Same hinges');
 });
