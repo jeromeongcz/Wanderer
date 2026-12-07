@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {compileNarrative,approveNarrative,compileScene,stagedStatus,scriptFingerprint,narrativeSchema,scenePlanningSchema,retainStaging} from '../app/server/creative/staged.mjs';
+import {compileNarrative,approveNarrative,compileScene,stagedStatus,scriptFingerprint,narrativeSchema,scenePlanningSchema,retainStaging,inspectNestedProduction} from '../app/server/creative/staged.mjs';
 import {configDefault} from '../app/shared/creative.ts';
 const p={title:'Elevator',title_custom:1,premise:'A worker encounters an impossible floor',kind:'Original short story',format:'9:16'};
 const config={...configDefault,duration:187,sceneCount:2,details:{research:'automatic',fields:{'Production plan format':'Sequences'}}};
@@ -59,4 +59,14 @@ test('compact scene rejects incomplete durations, incorrect nesting, invalid vis
  const invisible=structuredClone(valid);invisible.shots[0].states[0].visibleSubjectIds.push('invented');
  assert.throws(()=>compileScene(invisible,draft,scene,p,config,namespace),/visible identities/);
  assert.equal(stagedStatus(draft,p,config).scenes[0].planned,false);
+});
+
+
+test('legacy recovery reports nested full-frame compositions and missing 157 seconds before action timing repair',()=>{
+ const fixture={scenes:[{title:'After Hours',seconds:30,production:{shots:[{title:'Leaving the floor',seconds:8,sequences:[8,8,7,7].map((end,i)=>({name:['Corridor composition','Elevator entry composition','Elevator display composition','Impossible floor reveal'][i],kind:'background',fullFrame:true,start:0,end}))}]}}]};
+ const before=structuredClone(fixture),issues=inspectNestedProduction(fixture,config);
+ assert.ok(issues.some(x=>x.includes('157s missing')));
+ assert.ok(issues.some(x=>x.includes('4 overlapping complete-shot compositions')));
+ assert.ok(issues.some(x=>x.includes('Possible intended shot grouping')));
+ assert.deepEqual(fixture,before);
 });
