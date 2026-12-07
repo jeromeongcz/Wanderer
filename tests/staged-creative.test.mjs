@@ -116,3 +116,16 @@ test('legacy full-plan validation refuses missing narrative duration before norm
  const incomplete={...raw,scenes:raw.scenes.slice(0,1)};
  assert.throws(()=>validatePlan(incomplete,config,p.kind,false,{ai:true}),/157s missing/);
 });
+
+test('full-frame temporal coverage does not count transitions explicitly excluding the intended subject',async()=>{
+ const {evaluateMotionCoverage}=await import('../app/shared/motion-coverage.ts');
+ const sequence={id:'frame',fullFrame:true,method:'frames',start:0,end:4,poses:['0s: Closed doors','2s: Open doors'],visualStateIds:['first','last'],stateDirections:[{stateId:'first',visibleSubjectIds:['elevator']},{stateId:'last',visibleSubjectIds:['elevator']}]};
+ const intent={subjectId:'mateo',type:'walk',start:0,end:4,actionIds:[],sequenceIds:['frame']};
+ for(const fps of [24,30]){
+   assert.equal(evaluateMotionCoverage(intent,[sequence],fps).coverage,'unresolved');
+   const entry=structuredClone(sequence);entry.stateDirections[1].visibleSubjectIds.push('mateo');
+   assert.equal(evaluateMotionCoverage(intent,[entry],fps).coverage,'covered');
+   const legacy={...sequence,stateDirections:undefined};
+   assert.equal(evaluateMotionCoverage(intent,[legacy],fps).coverage,'covered');
+ }
+});
