@@ -671,3 +671,22 @@ test('local repair receipt rejects changed project context even without a new dr
   assert.equal(rejected.status,409,JSON.stringify(rejected.body));
   assert.deepEqual((await f.state()).creative[id].draft,saved.body.draft);
 });
+
+test('targeted action refinement retains sibling dependencies and rejects a new shot-level collision',async()=>{
+ const {newSequence}=await import('../app/shared/sequences.ts');
+ const {targetedRefinement}=await import('../app/server/creative/production.mjs');
+ const draft=plan(),scene=draft.scenes[0],shot=scene.production.shots[0],subjectId=draft.characters[0].identity.id;
+ const dependencies=previous=>({previous,next:[],concurrent:[],requires:[],conflicts:[]});
+ const hold=(id,start,end,previous=[])=>({id,name:id,category:'character',subjectId,channel:'body',timing:{type:'interval',start,end},objective:'Stay still',description:'Hold the position',initialState:'Still',progression:[],finalState:'Still',direction:'',speed:1,intensity:50,transition:{duration:0,easing:'linear'},hold:true,productionMethod:'static',keyStates:[],guidance:{},dependencies:dependencies(previous),details:{}});
+ const sequence=(id,action)=>({...newSequence(4),id,name:id,kind:'character',subjectId,track:id,description:'Character pose',actionSchemaVersion:1,actions:[action]});
+ shot.sequences=[sequence('first-seq',hold('first',0,2)),sequence('second-seq',hold('second',2,4,['first']))];
+ const target=targetedRefinement({type:'action',sceneId:scene.production.id,shotId:shot.id,sequenceId:'second-seq',actionId:'second'},draft,configDefault);
+ const {id,...fields}=shot.sequences[1].actions[0];
+ const response={action:{...fields,key:'refined'}};
+ const original=structuredClone(draft);
+ const accepted=target.apply(response);
+ assert.deepEqual(accepted.scenes[0].production.shots[0].sequences[1].actions[0].dependencies.previous,['first']);
+ assert.deepEqual(accepted.scenes[0].production.shots[0].sequences[0],shot.sequences[0]);
+ assert.throws(()=>target.apply({action:{...response.action,timing:{type:'interval',start:1,end:3}}}),/Overlapping actions conflict/);
+ assert.deepEqual(draft,original);
+});
