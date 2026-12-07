@@ -1,3 +1,9 @@
+## Creative Studio V4.1 — reliability hardening
+
+- Implemented durable response receipts, staged and legacy missing-content guards, effective scene dependency fingerprints, exact recovery previews, canonical narrative salvage, shared playback conflict checks, explicit script unlocking and no-AI scene reconfirmation/cache reuse.
+- Verified V4 baseline CI 47921474303 and intermediate V4.1 combined CI 47923356521. Later changes need exact-head verification; intermediate TypeScript callback error fixed.
+- See ROADMAP-CREATIVE-STUDIO-V4.1.md for phase status and explicit remaining work. No merge, Mac sync, live provider request or artwork regeneration performed.
+
 ## Creative Studio V4 — staged generation
 
 - Split generation into narrative-only script and independently approved, compact per-scene shot planning. Added locally compiled full-frame sequences, stable IDs, speech cues, revision-aware staged status, separate route and bounded missing scene batches.
