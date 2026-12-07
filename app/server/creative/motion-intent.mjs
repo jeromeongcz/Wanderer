@@ -1,4 +1,4 @@
-import { evaluateMotionCoverage } from '../../shared/motion-coverage.ts';
+import { evaluateMotionAtExportRates } from '../../shared/motion-coverage.ts';
 import { CreativeError } from './providers.mjs';
 
 const bad=label=>{throw new CreativeError(400,'Invalid motion intent '+label+'.','validation');};
@@ -26,7 +26,7 @@ export function validateMotionIntents(input,{sequences=[],seconds,subjects,actio
     const rawSequenceIds=raw.sequenceIds??[];
     if(!Array.isArray(rawSequenceIds)||rawSequenceIds.length>32||rawSequenceIds.some(x=>!key(x)))bad('sequence references');
     const actionIds=[...new Set(raw.actionIds.map(x=>ai?(actionRefs.get(x)??x):x))];
-    const {sequenceIds,coverage,reason}=evaluateMotionCoverage({...raw,subjectId,type,actionIds,sequenceIds:rawSequenceIds},sequences,30,true);
+    const {sequenceIds,coverage,reason}=evaluateMotionAtExportRates({...raw,subjectId,type,actionIds,sequenceIds:rawSequenceIds},sequences,true);
     return {id:raw.id,subjectId,type,visible:raw.visible.trim(),start:raw.start,end:raw.end,evidence:raw.evidence.trim(),
       importance:raw.importance,actionIds,sequenceIds,coverage,reason};
   });
