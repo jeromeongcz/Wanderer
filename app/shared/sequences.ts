@@ -40,7 +40,7 @@ export function ambiguousStateDirections(s:Sequence){
 /** Edit one occurrence without guessing identity from mutable prose. New rows get fresh IDs. */
 export function editVisualState(s:Sequence,index:number,pose:string|null,makeId:()=>string=()=>crypto.randomUUID()):Partial<Sequence>{
  const ids=s.poses.map((_,i)=>visualStateId(s,i)),poses=s.poses.slice();
- const directions=s.poses.flatMap((_,i)=>{const d=stateDirectionAt(s,i);return d?[{...d,stateId:ids[i]}]:[];});
+ const directions=s.poses.flatMap((_,i)=>{const d=stateDirectionAt(s,i);return d?[{...d,stateId:ids[i]!}]:[];});
  if(index===poses.length&&pose!==null){poses.push(pose);ids.push(makeId());}
  else if(index>=0&&index<poses.length){
    const id=ids[index];
