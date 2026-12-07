@@ -28,6 +28,7 @@ export function sequenceReadiness(shot:{seconds:number;sequences?:Sequence[]},qu
     if(s.method==='frames'){
       const poses=s.fullFrame?[...new Map(s.poses.map(p=>[visualStateDescription(p).toLowerCase(),p])).values()]:[...new Set(s.poses)], count=plannedFrames(s,quality).count;
       if(s.fullFrame&&poses.length<2){issue(s.name+' needs at least two distinct complete visual states.',s,true);continue;}
+      if(s.fullFrame&&poses.length!==s.poses.length){issue(s.name+' contains repeated visual-state descriptions. Describe each timed occurrence distinctly until stable state IDs are available; no state will be silently dropped.',s,true);continue;}
       try{
         const timed=poseDurations(poses,count,s.start,s.end);
         if(s.fullFrame){
