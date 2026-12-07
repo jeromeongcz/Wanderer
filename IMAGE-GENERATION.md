@@ -78,3 +78,8 @@ Asset requirements per scene, generating asset groups or "all missing assets", m
 
 ## Installing and deleting model files
 Settings → Image Generation → System check can install the five known model files and delete them. This happens only after the user presses the button and confirms. Sources are fixed in `app/server/imagegen/setup.mjs`; a download is kept only if its size and SHA-256 match, it never overwrites a file, and it can be cancelled. Delete moves the file to the Trash. Custom nodes (code) are never installed by Wanderer. This replaces the earlier rule that Wanderer never downloads models automatically: nothing is downloaded automatically.
+
+
+### Shot-aware full-frame reference selection (2026-12-07)
+
+Full-frame generation ranks available approved references using derived shot framing and visible identity information, respecting character and environment consistency independently. Explicit inspector selections take precedence. The inspector displays selection/omission reasons and the current single-identity-image workflow limitation; new results retain that decision. This technical selection behavior does not guarantee artistic consistency. See ROADMAP-VISUAL-PRODUCTION-V3.md for remaining structured compiler, opening-frame approval and workflow metadata requirements.

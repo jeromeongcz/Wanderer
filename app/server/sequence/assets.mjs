@@ -61,6 +61,10 @@ export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSe
             [...fullFrameSubjects.flatMap(x=>(x.identity??x).referenceIds??[]),...(spec?.referenceIds??[])]:
             [...(spec?.referenceIds??[])])],styleRefs=[...new Set(draft.artDirection?.referenceIds??[])].filter(x=>!identityRefs.includes(x));
           const refs=[...identityRefs,...styleRefs];
+          const visualContext=s.fullFrame?{framing:compact(shot.shot,shot.composition,shot.fields?.Framing,s.perspective),
+            state:timedPose(pose,i,count,s.start,s.end).pose,
+            identities:fullFrameSubjects.map(x=>({name:x.name,kind:shot.characterIds?.includes((x.identity??x).id)?'character':shot.objectIds?.includes((x.identity??x).id)?'object':'background',referenceIds:(x.identity??x).referenceIds??[]}))}:null;
+
           // Never let an arbitrary reuse label override changed content, framing/perspective or identity.
           const legacyFingerprint=id([s.reuseKey||s.id,s.kind,...(s.fullFrame?['full-frame']:[]),s.subjectId,s.perspective,s.alpha,s.method,format,legacyPrompt,legacyNegative,refs,i,count]);
           const visual=migrateVisualConfig(config??{style:'Illustrated'},draft.artDirection?.fields), kind=['character','expression','face','mouth'].includes(s.kind)?'character':s.kind==='object'?'object':'background';
@@ -80,7 +84,7 @@ export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSe
           const fingerprint=adopted?.version??baseFingerprint;
           const existing=assets.get(fingerprint);
           if(existing)existing.uses.push({...use,frame:i});
-          else assets.set(fingerprint,{fingerprint,baseFingerprint:adopted?.base??baseFingerprint,referenceOutdated:referenceRevision?.startsWith('stale:')??false,role:s.fullFrame?'full-frame':s.kind,fullFrame:s.fullFrame===true,alpha:s.alpha,prompt,negative,refs,identityRefs,styleRefs,subjectId:s.subjectId,subjectName:subject?.name??'',frame:i,change:compact(s.action,pose),sequenceId:s.id,duration:durations?.[i]??null,compiler:config?compiled.compiler:null,assetId:approved.get(fingerprint)??null,uses:[{...use,frame:i}]});
+          else assets.set(fingerprint,{visualContext,fingerprint,baseFingerprint:adopted?.base??baseFingerprint,referenceOutdated:referenceRevision?.startsWith('stale:')??false,role:s.fullFrame?'full-frame':s.kind,fullFrame:s.fullFrame===true,alpha:s.alpha,prompt,negative,refs,identityRefs,styleRefs,subjectId:s.subjectId,subjectName:subject?.name??'',frame:i,change:compact(s.action,pose),sequenceId:s.id,duration:durations?.[i]??null,compiler:config?compiled.compiler:null,assetId:approved.get(fingerprint)??null,uses:[{...use,frame:i}]});
           row.assets.push(fingerprint);
         }
         }

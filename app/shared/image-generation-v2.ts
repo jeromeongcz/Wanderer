@@ -74,6 +74,20 @@ export function compileImagePrompt({subject='',fields={},identityCues=[],environ
   const previousNegative=compact([clean(negative),common,single],100);
   return {positive:pos,negative:neg,previousPositive,previousNegative,compiler:{version:role?4:3,wordBudget:budget,conditioning:'Word budget is conservative; exact checkpoint tokenizer usage is unavailable.'}};
 }
+export function selectShotReference(candidates:{id:string;name:string;kind:string;enabled:boolean;available:boolean}[],framing=''){
+  const text=framing.toLowerCase();
+  const scored=candidates.map(c=>{
+    const named=!!c.name&&text.includes(c.name.toLowerCase());
+    const focus=c.kind==='character'?/portrait|face|expression|reaction|full.body|medium shot/i.test(text):
+      c.kind==='object'?/close.?up|insert|detail|macro/i.test(text):/establishing|environment|landscape|empty|wide/i.test(text);
+    return {...c,score:(named?100:0)+(focus?40:0)+(c.kind==='character'?10:c.kind==='object'?5:0)};
+  });
+  const eligible=scored.filter(c=>c.enabled&&c.available).sort((a,b)=>b.score-a.score||a.id.localeCompare(b.id));
+  const selected=eligible[0];
+  return {selectedId:selected?.id??null,limitation:'The current workflow conditions one identity image; other visible identities remain textual guidance.',
+    references:scored.map(c=>({id:c.id,name:c.name,kind:c.kind,selected:c.id===selected?.id,
+      reason:!c.enabled?'Identity consistency disabled':!c.available?'No compatible approved image available':c.id===selected?.id?'Best available match for the shot framing and visible subjects':'Lower shot relevance; one identity image supported'}))};
+}
 export function chooseGenerationMethod({previous=false,reference=false,pose=false,change='',continuity=true,mask=false}:{previous?:boolean;reference?:boolean;pose?:boolean;change?:string;continuity?:boolean;mask?:boolean}){
   if(mask)return {method:'inpainting',denoise:.45};
   if(pose)return {method:'pose-guided',denoise:1};

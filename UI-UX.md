@@ -17,3 +17,8 @@ AI Switcher per process, supported provider/model/reasoning, capability detectio
 
 ## Global AI header
 Header order: Local workspace indicator, Jobs, AI status chip, appearance, notifications. Jobs stays beside Local. Jobs and Notifications open as dropdown panels under the header (outside click or Escape closes); no browser alert/confirm dialogs. Persistent indicator near theme switcher and notifications: active provider, model, reasoning, current process, status and progress. Idle shows configured default labeled Idle; multiple jobs show count and expandable per-job details. Click to open AI Switcher or job details. Settings → AI Providers contains global defaults, per-process overrides, capability-aware model/reasoning controls, connection tests and free-only OpenRouter catalog. See AI-PROVIDERS.md.
+
+
+### Shot-aware full-frame reference selection (2026-12-07)
+
+Full-frame generation ranks available approved references using derived shot framing and visible identity information, respecting character and environment consistency independently. Explicit inspector selections take precedence. The inspector displays selection/omission reasons and the current single-identity-image workflow limitation; new results retain that decision. This technical selection behavior does not guarantee artistic consistency. See ROADMAP-VISUAL-PRODUCTION-V3.md for remaining structured compiler, opening-frame approval and workflow metadata requirements.

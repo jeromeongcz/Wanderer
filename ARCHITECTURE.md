@@ -14,3 +14,8 @@ Provider routing and usage status: see AI-PROVIDERS.md. Do not infer provider av
 ## V5.1 implementation evidence
 
 Implemented on `feature/super-simple`: full-frame coverage through the existing sequence readiness and assembly path; explicit full-frame prompts and references; open-ended creative movement directions; separate creative approval from unverified downstream production; shot summaries with advanced production details collapsed by default. Fixture tests cover full-frame and legacy coverage, timing, missing assets and prompt inheritance. Technical checks do not establish artistic character/environment consistency. Mac project restore, live ComfyUI runs and human artistic acceptance are unavailable/deferred. See `PROGRESS.md` for current test results and remaining work.
+
+
+### Shot-aware full-frame reference selection (2026-12-07)
+
+Full-frame generation ranks available approved references using derived shot framing and visible identity information, respecting character and environment consistency independently. Explicit inspector selections take precedence. The inspector displays selection/omission reasons and the current single-identity-image workflow limitation; new results retain that decision. This technical selection behavior does not guarantee artistic consistency. See ROADMAP-VISUAL-PRODUCTION-V3.md for remaining structured compiler, opening-frame approval and workflow metadata requirements.

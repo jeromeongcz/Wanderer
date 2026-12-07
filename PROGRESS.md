@@ -1,3 +1,9 @@
+## Shot-aware reference selection — 2026-12-07
+
+- Added derived framing/current-state/visible-identity context to full-frame planner rows. Reference selection now resolves approved references for visible subjects instead of defaulting to the first reference or primary environment. Character/environment consistency settings are independently applied; explicit user choices remain explicit.
+- Selection and omission reasons are shown in the generation inspector and saved with new image results, alongside the current one-identity-image limitation. Existing reference/media versions remain intact.
+- Verified 33 image-generation tests, typecheck and production build. Historical After Hours metadata is unavailable here; no live generation or project changes. Structured compiler/state isolation, opening-frame gate, exact text and finalized workflow metadata remain open in the V2 roadmap. This is a bounded baseline/reference-selection slice, not completion of V2.
+
 ## Reference selection layout — 2026-12-07
 
 - Applied the supplied Project Selection layout: scoped identity attention rows, six artwork/reference status counts, counted generate-all/missing/updated buttons and a disabled artwork action with its reference explanation.

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,writeFile,rm,readFile,symlink} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {compileImagePrompt,migrateVisualConfig,chooseGenerationMethod,generationPreset,stableSeed,poseDurations,workload} from '../app/shared/image-generation-v2.ts';
+import {compileImagePrompt,migrateVisualConfig,chooseGenerationMethod,selectShotReference,generationPreset,stableSeed,poseDurations,workload} from '../app/shared/image-generation-v2.ts';
 import {discoverRegistry,routeCheckpoint} from '../app/server/imagegen/registry.mjs';
 import {buildWorkflow,models,validateWorkflow} from '../app/server/imagegen/workflow.mjs';
 import {inspectArtwork} from '../app/server/imagegen/inspection.mjs';
@@ -119,6 +119,39 @@ test('full-frame prompts lead with shot composition before shared location conte
  const asset=planAssets(draft,{quality:'Draft',config:{renderingStyle:'Illustrated'}}).assets.find(a=>a.fullFrame);
  assert.ok(asset.prompt.includes('Extreme close-up of a newspaper'));
  assert.ok(asset.prompt.indexOf('Extreme close-up of a newspaper')<asset.prompt.indexOf('long empty corridor'));
+});
+
+test('After Hours reference decisions follow shot focus and independent consistency settings',()=>{
+ const refs=[{id:'tower',name:'Night Office Tower',kind:'background',enabled:true,available:true},
+  {id:'mateo',name:'Mateo',kind:'character',enabled:true,available:true},
+  {id:'indicator',name:'Floor indicator',kind:'object',enabled:true,available:true}];
+ assert.equal(selectShotReference(refs,'Medium shot of Mateo waiting for the elevator').selectedId,'mateo');
+ assert.equal(selectShotReference(refs,'Close-up of the Floor indicator showing the wrong number').selectedId,'indicator');
+ assert.equal(selectShotReference(refs,'Wide establishing view of the empty office').selectedId,'tower');
+ const independent=selectShotReference(refs.map(r=>({...r,enabled:r.kind!=='background'})),'Wide establishing view');
+ assert.notEqual(independent.selectedId,'tower');
+ assert.match(independent.references.find(r=>r.id==='tower').reason,/disabled/);
+ assert.equal(selectShotReference(refs.map(r=>({...r,available:false})),'Portrait').selectedId,null);
+});
+
+test('full-frame dispatch selects the approved character rather than the sequence environment',async t=>{
+ const h=await harness(t,{generation:{characterConsistency:true,environmentConsistency:true},modify:d=>{
+  for(const scene of d.scenes)for(const shot of scene.production.shots){
+   shot.fields.Framing='Medium portrait reaction';shot.sequences=shot.sequences.filter(s=>s.kind==='background');
+   shot.sequences[0].fullFrame=true;shot.sequences[0].alpha=false;
+  }
+ }});
+ h.requirements.sync(h.id);
+ const job=await h.imagegen.batch(h.id,{scope:'selected',requirementIds:h.requirements.list().map(r=>r.id),confirm:true});
+ await wait(()=>h.job(job.id).state!=='running');
+ for(const r of h.requirements.list()){
+  const result=h.imagegen.results().find(x=>x.requirement_id===r.id);
+  await h.requirements.approve(r.id,{resultId:result.id});
+ }
+ const row=h.sequences.inspect(h.id).assets.find(x=>x.fullFrame);
+ const item=(await h.sequences.inspectGeneration(h.id,row.uses[0])).items[0];
+ assert.equal(item.reference.libraryId,h.requirements.list().find(r=>r.kind==='character').library_id);
+ assert.ok(item.referenceSelection.references.some(r=>r.kind==='background'&&!r.selected));
 });
 
 test('Night Office Tower and Mateo readiness includes outdated and missing full-frame identities',async t=>{

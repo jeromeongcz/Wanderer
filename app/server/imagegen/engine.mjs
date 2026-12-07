@@ -1,4 +1,4 @@
-import {compileImagePrompt,migrateVisualConfig,generationPreset,stableSeed,chooseGenerationMethod,renderingStyles} from '../../shared/image-generation-v2.ts';
+import {compileImagePrompt,migrateVisualConfig,generationPreset,stableSeed,chooseGenerationMethod,selectShotReference,renderingStyles} from '../../shared/image-generation-v2.ts';
 import {routeCheckpoint} from './registry.mjs';
 import {inspectArtwork} from './inspection.mjs';
 import { createHash, randomInt, randomUUID } from 'node:crypto';
@@ -366,7 +366,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     try{await fd.writeFile(bytes);await fd.sync();}finally{await fd.close();}
     await rename(staged,file);
     const seed=(item.seed+index)>>>0,label=item.label??models[item.model]?.label??item.model;
-    const meta={identityRevision:item.identityRevision,styleRevision:item.styleRevision,effectiveSettings:item.effectiveSettings,checkpoint:item.checkpoint,renderingStyle:item.renderingStyle,method:item.method,routing:item.routing,denoise:item.denoise,reference:item.reference,source:item.source,compositionReference:item.compositionReference??null,pose:item.pose,inspectionPolicy:item.inspectionPolicy,compiler:item.compiler,inspection,version:2,model:item.model,label,kind:item.kind,quality:item.quality,seed,width:info.width,height:info.height,steps:item.steps,cfg:item.cfg,
+    const meta={referenceSelection:item.referenceSelection??null,visualContext:item.visualContext??null,identityRevision:item.identityRevision,styleRevision:item.styleRevision,effectiveSettings:item.effectiveSettings,checkpoint:item.checkpoint,renderingStyle:item.renderingStyle,method:item.method,routing:item.routing,denoise:item.denoise,reference:item.reference,source:item.source,compositionReference:item.compositionReference??null,pose:item.pose,inspectionPolicy:item.inspectionPolicy,compiler:item.compiler,inspection,version:2,model:item.model,label,kind:item.kind,quality:item.quality,seed,width:info.width,height:info.height,steps:item.steps,cfg:item.cfg,
       sampler:item.sampler,scheduler:item.scheduler,positive:item.positive,negative:item.negative,seconds,promptId,comfyVersion:version,alpha:info.alpha,
       name:item.name,...(item.sequenceKey?{sequenceKey:item.sequenceKey,frameBaseKey:item.frameBaseKey,needsAlpha:item.transparent}:{}),
       ...(item.actionId?{actionId:item.actionId,actionFrame:item.actionFrame,actionRequirementId:item.actionRequirementId}:{}),
@@ -674,7 +674,24 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       const styleRefs=row.styleRefs??[];
       if(!fullFrame&&identityRefs.length>1&&!options.referenceId||styleRefs.length>1&&!options.styleReferenceId)
         throw err(409,'This workflow needs one identity and at most one style reference. Select the compatible references explicitly.','multiple_references');
-      const refId=options.referenceId||identityRefs[0];
+      let referenceSelection=null;
+      if(fullFrame&&row.visualContext){
+        const candidates=row.visualContext.identities.flatMap(identity=>{
+          const current=requirements?.referenceFor(project.id,identity.kind,identity.name);
+          const ids=[...new Set([...(identity.referenceIds??[]),...(current?.library_id?[current.library_id]:[])])];
+          const enabled=identity.kind==='character'?prefs.characterConsistency:identity.kind==='background'?prefs.environmentConsistency:true;
+          return (ids.length?ids:[null]).map(id=>{
+            const entry=id?get('SELECT l.role,a.mime,a.bytes FROM library_entries l JOIN assets a ON a.id=l.asset_id WHERE l.id=? AND l.approved IS NOT NULL',id):null;
+            const roles=identity.kind==='character'?['Character','Reference sheet','Expression sheet','Action sheet','Other']:identity.kind==='object'?['Object','Reference sheet','Other']:['Background','Reference sheet','Other'];
+            return {id:id??identity.kind+':'+identity.name,name:identity.name,kind:identity.kind,enabled,
+              available:!!entry&&roles.includes(entry.role)&&['image/png','image/jpeg','image/webp'].includes(entry.mime)&&entry.bytes<=16*1024*1024&&!requirements?.staleLibrary(project.id,id)};
+          });
+        });
+        referenceSelection=selectShotReference(candidates,row.visualContext.framing);
+        if(options.referenceId)referenceSelection={...referenceSelection,selectedId:options.referenceId,
+          references:referenceSelection.references.map(r=>({...r,selected:r.id===options.referenceId,reason:r.id===options.referenceId?'Explicit user selection':'Omitted in favor of explicit user selection'}))};
+      }
+      const refId=options.referenceId||(referenceSelection?referenceSelection.selectedId:identityRefs[0]);
       let reference=null;
       if(refId){
         if(requirements?.staleLibrary(project.id,refId))throw err(409,'This identity reference is outdated. Review and approve the current reference first.','reference_stale');
@@ -688,7 +705,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         const styleOnly=fullFrame&&a.role==='Background'&&!options.referenceId;
         reference={asset:a.id,mime:a.mime,weight:styleOnly?.35:preset.referenceWeight,
           ...(styleOnly?{styleOnly:true}:{}),libraryId:refId};
-      }else if(referenceEnabled){
+      }else if(referenceEnabled&&!row.visualContext){
         const r=requirements?.referenceFor(project.id,kind,row.subjectName??'');
         if(r)reference={...localAsset(project.id,r.chosen_asset_id,'reference'),weight:preset.referenceWeight,libraryId:r.library_id,version:r.versions.find(v=>v.asset_id===r.chosen_asset_id&&v.library_id===r.library_id)?.version??1};
       }
@@ -726,7 +743,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         pose:prefs.poseGuidance==='off'?null:row.pose??null,compiler:row.compiler,denoise:options.denoise===undefined?undefined:number(options.denoise,.01,1,'Denoise'),
         actionId:row.actionId??null,actionFrame:row.actionFrame??null,actionRequirementId:row.requirementId??null,identityRevision:row.identityRevision??null,styleRevision:row.styleRevision??null,
         compositionReference:source?{asset:source.asset,mime:source.mime,kind:options.sourceId?'selected source':row.actionId?'accepted action frame':'accepted sequence frame'}:null,
-        maxRetries:Math.min(prefs.maxRetries,preset.retries),...checkSampling({...s.models[model]??s.models.sdxl,steps:preset.steps,cfg:preset.cfg},models[model]?.label??model)};
+        referenceSelection,visualContext:row.visualContext??null,maxRetries:Math.min(prefs.maxRetries,preset.retries),...checkSampling({...s.models[model]??s.models.sdxl,steps:preset.steps,cfg:preset.cfg},models[model]?.label??model)};
     }));
   }
   async function inspectSequences(project,rows,options={}){return resolveItems(await sequenceItems(project,rows,options,true));}
