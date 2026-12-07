@@ -608,3 +608,23 @@ test('saved generation metadata contains confirmed finalized workflow and resolv
  const dependent=results.find(r=>r.meta.source?.provisional);assert.ok(dependent);assert.equal(dependent.meta.dispatchedWorkflow[5].inputs.denoise,.68);
  assert.equal(dependent.meta.compositionReference.asset,dependent.meta.source.asset);
 });
+
+test('human visual review binds to an exact candidate and current directions without approving artwork',async t=>{
+ const {visualReviewCriteria}=await import('../app/shared/visual-review.ts');
+ const h=await harness(t,{modify:d=>{const s=d.scenes[0].production.shots[0].sequences.find(s=>s.kind==='background');s.fullFrame=true;s.alpha=false;}});
+ const row=h.sequences.inspect(h.id).assets.find(a=>a.fullFrame),scope=row.uses[0];
+ const job=await h.sequences.generate(h.id,scope);await wait(()=>h.job(job.id).state!=='running');
+ const candidate=h.sequences.inspect(h.id).assets.find(a=>a.fingerprint===row.fingerprint).candidates[0];
+ assert.ok(candidate.visualReviewBasis);assert.equal(candidate.visualReview,null);
+ const checks=Object.fromEntries(visualReviewCriteria.map(c=>[c.id,c.optional?'not-applicable':'pass']));
+ const request={candidateId:candidate.id,fingerprint:row.fingerprint,basis:candidate.visualReviewBasis,checks,notes:'Checked on preview',confirm:true};
+ assert.throws(()=>h.sequences.saveVisualReview(h.id,{...request,basis:'stale'}),/directions changed/);
+ assert.throws(()=>h.sequences.saveVisualReview(h.id,{...request,checks:{}}),/Review every/);
+ assert.throws(()=>h.sequences.saveVisualReview(h.id,{...request,checks:{...checks,composition:'not-applicable'}}),/Review Correct/);
+ const first=h.sequences.saveVisualReview(h.id,{...request,checks:{...checks,state:'issue'}});assert.equal(first.visualReview.status,'needs-correction');
+ const accepted=h.sequences.saveVisualReview(h.id,request);assert.equal(accepted.visualReview.status,'accepted');
+ const saved=h.sequences.inspect(h.id).assets.find(a=>a.fingerprint===row.fingerprint);assert.equal(saved.binding,null);assert.equal(saved.candidates[0].visualReview.status,'accepted');
+ const next=await h.sequences.generate(h.id,{...scope,replace:true,confirm:true});await wait(()=>h.job(next.id).state!=='running');
+ const newer=h.sequences.inspect(h.id).assets.find(a=>a.fingerprint===row.fingerprint).candidates.find(c=>c.id!==candidate.id);
+ assert.equal(newer.visualReview,null);assert.notEqual(newer.visualReviewBasis,candidate.visualReviewBasis);
+});

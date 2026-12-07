@@ -35,6 +35,7 @@ Supersedes overlapping unfinished V3 prompt/reference work, not Creative Studio 
 - [ ] Initial/intermediate/final visual states with visible differences, unchanged elements, timings and composition changes. Preserve creative approval separation. Interpolation/procedural tools only if verified and appropriate; camera motion/crossfade is not physical action.
 
 ## 7 — Visual acceptance
+- [x] Local sampled blank/uniform luminance warnings, existing integrity/duplicate checks and explicit semantic uncertainty. Persist separate manual criterion-by-criterion assessment for exact current full-frame candidate and review basis; reject stale/cross-scope requests. Technical approval remains unchanged. API regression added; UI follows in Phase 8. CI pending.
 - [ ] Technical checks: integrity/dimensions, blank and near-duplicate evidence; meaningful visual change and human/explicit vision review. Never claim artistic verification from generation success.
 - [ ] Version-specific inspection for intended composition, identity/clothing, location, framing, action, cropping, unwanted reference composition, required readable text. Keep technical readiness and subjective review separate.
 
