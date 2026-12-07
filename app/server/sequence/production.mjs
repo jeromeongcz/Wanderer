@@ -467,7 +467,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       for(const dependency of dependencies){
       if(!dependency.name)continue;
       const kind=dependency.kind,key=kind+':'+dependency.name.trim().toLowerCase(),row=rows.get(key);
-      if(!(conditioningOnly&&frame.visualContext?.primaryConditioningId===dependency.id)&&(kind==='character'?!prefs.characterConsistency:kind==='background'?!prefs.environmentConsistency:!row?.required))continue;
+      if(!(conditioningOnly&&!!frame.visualContext?.primaryConditioningId&&frame.visualContext.primaryConditioningId===dependency.id)&&(kind==='character'?!prefs.characterConsistency:kind==='background'?!prefs.environmentConsistency:!row?.required))continue;
       const owner=owners.get(row?.identity_source)??row;
       const roster=kind==='character'?loaded.draft.characters:kind==='background'?loaded.draft.environments:loaded.draft.props;
       const identity=roster?.find(x=>x.name===dependency.name),spec=identity?.identity??identity;
