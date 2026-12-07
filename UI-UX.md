@@ -34,3 +34,9 @@ Style guidance is included in creative planning, reference prompt compilation an
 Verification: 48 focused Creative V2/image-generation tests passed; typecheck and production build passed. A focused browser check at 1440×900 and 390×844 verified six featured styles, expansion to 18, selectable cards, local thumbnail decoding and no horizontal overflow. All 18 thumbnail files and server config/style compilation values are covered by regression checks. The build retains its existing bundle advisory.
 
 Limitations: artistic output of new techniques has not been verified with live generation. Schematic thumbnails are not photorealistic model output samples. Comprehensive visual production V2 compiler/metadata and asset lifecycle work remains tracked separately; no automatic artwork regeneration or deletion was performed.
+
+## Visual Production V5 — production review controls
+
+Keep the existing four stages and responsive workspaces. Creative Studio edits visual-state occurrences individually, including timed repeated appearances, without losing their identifiers. Per-state overrides cover composition, visibility, framing, lighting, atmosphere, camera direction, perspective and continuity. The preflight panel exposes scoped problems, local capability checks, resource records and image budget. Inspect artwork requirements through the affected frame rather than a nonexistent image.
+
+Scene Assets distinguishes technical approval, visual acceptance, correction and outdated status. Filters wrap on narrow screens, and all thumbnails continue to open the exact saved artwork. Existing job progress and notifications remain in place. Actual mobile regression results must be recorded before sign-off.
