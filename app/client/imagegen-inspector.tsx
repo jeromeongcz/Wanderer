@@ -22,7 +22,8 @@ function ScopedImageInspector({base,scope,assets,references,busy,onGenerate}:Ins
  return <details className="form"><summary>Prompt inspector and targeted correction</summary>
   <button type="button" disabled={busy||work} onClick={()=>void inspect()}>Inspect final generation request</button>
   {work&&<Progress label="Compiling and checking installed capabilities"/>}
-  {item&&<fieldset className="form" disabled={busy||work}>
+  <fieldset className="form" disabled={busy||work}>
+    {item&&<>
     <p>{item.checkpoint} · {item.method} · {item.width}×{item.height} · {item.steps} steps · CFG {item.cfg} · {item.sampler} / {item.scheduler}</p>
     <small>{item.routing}. Seed: {item.seed}. Denoise: {item.denoise}. Identity reference: {refName(item.reference)}. Style reference: {refName(item.reference?.styleReference)}. Source: {item.source?assetName(item.source.asset):'none'}. Compiler uses no AI calls.</small>
     {item.reference?.purpose&&<p className="muted">Reference purpose: {item.reference.purpose} · weight {item.reference.weight} · conditioning {item.reference.startAt}–{item.reference.endAt}. {item.reference.reason}</p>}
@@ -32,22 +33,28 @@ function ScopedImageInspector({base,scope,assets,references,busy,onGenerate}:Ins
     {(item.compiler?.version??0)>=6&&<p className="muted">Composition-first compiler. Complete visual fragments; exact tokenizer usage and visual quality are unverified. {item.compiler?.checkpointStrategy}</p>}
     {item.compiler?.resolvedSpecification&&<details><summary>Resolved visual specification</summary>{item.compiler.resolvedSpecification.overrides.length>0&&<p>Overrides: {item.compiler.resolvedSpecification.overrides.join(', ')}</p>}<dl>{item.compiler.resolvedSpecification.fragments.map((fragment,i)=><div key={fragment.label+':'+i}><dt><strong>{fragment.label}</strong>{fragment.required?' · essential':''}</dt><dd>{fragment.value}</dd></div>)}</dl></details>}
     {item.warnings.map((w,i)=><small className="warn-text" key={i}>{w}</small>)}
-    <label>Positive prompt<textarea rows={4} maxLength={4000} value={String(options.positive??item.positive)} onChange={e=>field('positive',e.target.value)}/></label>
-    <label>Negative prompt<textarea rows={3} maxLength={4000} value={String(options.negative??item.negative)} onChange={e=>field('negative',e.target.value)}/></label>
-    <label>Checkpoint override<input placeholder={item.checkpoint+' (automatic)'} value={String(options.checkpoint??'')} onChange={e=>field('checkpoint',e.target.value)}/></label>
-    <label>Seed<input type="number" min={0} max={4294967295} value={Number(options.seed??item.seed)} onChange={e=>field('seed',Number(e.target.value))}/></label>
+    </>}
+    {!item&&<p className="muted">Correction controls are available before inspection. Leave optional values empty to use automatic settings.</p>}
+    <label>Positive prompt<textarea rows={4} maxLength={4000} value={String(options.positive??item?.positive??'')} onChange={e=>field('positive',e.target.value)}/></label>
+    <label>Negative prompt<textarea rows={3} maxLength={4000} value={String(options.negative??item?.negative??'')} onChange={e=>field('negative',e.target.value)}/></label>
+    <label>Checkpoint override<input placeholder={item?.checkpoint?item.checkpoint+' (automatic)':'Automatic checkpoint'} value={String(options.checkpoint??'')} onChange={e=>field('checkpoint',e.target.value)}/></label>
+    <label>Seed<input type="number" min={0} max={4294967295} value={String(options.seed??item?.seed??'')} onChange={e=>field('seed',e.target.value===''?'':Number(e.target.value))}/></label>
     <label>Approved reference<select value={String(options.referenceId??'')} onChange={e=>field('referenceId',e.target.value)}><option value="">Automatic</option>{references.filter(r=>r.library_id&&!r.referenceStale).map(r=><option key={r.id} value={r.library_id!}>{r.name}</option>)}</select></label>
     <label><input type="checkbox" checked={options.bypassConsistency===true} onChange={e=>field('bypassConsistency',e.target.checked)}/> Allow this frame only without its required identity reference</label>
-    {(item.compiler?.version??0)>=6&&<label className="checkline"><input type="checkbox" checked={options.compositionOnly===true} onChange={e=>{setCurrent(false);setOptions(old=>({...old,compositionOnly:e.target.checked,bypassConsistency:e.target.checked,referenceId:undefined}));}}/> Generate composition without identity-image conditioning (one frame only)</label>}
+    {<label className="checkline"><input type="checkbox" checked={options.compositionOnly===true} onChange={e=>{setCurrent(false);setOptions(old=>({...old,compositionOnly:e.target.checked,bypassConsistency:e.target.checked,referenceId:undefined}));}}/> Generate composition without identity-image conditioning (one frame only)</label>}
+    <label className="checkline"><input type="checkbox" checked={options.independentComposition===true} onChange={e=>{setCurrent(false);setOptions(old=>({...old,independentComposition:e.target.checked,sourceId:undefined,maskId:undefined,denoise:undefined}));}}/> Independent composition (no preceding source)</label>
+    <label className="checkline"><input type="checkbox" checked={options.pureTextToImage===true} onChange={e=>{setCurrent(false);setOptions(old=>({...old,pureTextToImage:e.target.checked,bypassConsistency:e.target.checked,compositionOnly:e.target.checked,independentComposition:e.target.checked,disableStyleReference:e.target.checked,referenceId:undefined,styleReferenceId:undefined,sourceId:undefined,maskId:undefined,poseAssetId:undefined,denoise:undefined}));}}/> Pure text-to-image (no identity, style, pose or source images; one frame only)</label>
+    <label className="checkline"><input type="checkbox" checked={options.disableStyleReference===true} onChange={e=>{setCurrent(false);setOptions(old=>({...old,disableStyleReference:e.target.checked,styleReferenceId:undefined}));}}/> Disable style-image conditioning</label>
      <label>Separate approved style reference<select value={String(options.styleReferenceId??'')} onChange={e=>field('styleReferenceId',e.target.value)}><option value="">None</option>{references.filter(r=>r.library_id&&!r.referenceStale).map(r=><option key={r.id} value={r.library_id!}>{r.name}</option>)}</select></label>
     <label>Source image for small changes or inpainting<select value={String(options.sourceId??'')} onChange={e=>field('sourceId',e.target.value)}><option value="">Automatic accepted preceding frame</option>{assets.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
     <label>Correction mask (PNG, transparent pixels mark region)<select value={String(options.maskId??'')} onChange={e=>field('maskId',e.target.value)}><option value="">No regional correction</option>{assets.filter(a=>a.mime==='image/png').map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
-    {(item.compiler?.version??0)>=6&&<label>Visual change magnitude<select value={String(options.stateChange??'unknown')} onChange={e=>field('stateChange',e.target.value)}><option value="unknown">Automatic (unverified magnitude)</option><option value="subtle">Subtle adjustment</option><option value="structural">Significant physical change</option><option value="new-composition">Independent new composition</option></select></label>}
-    {item.continuityDecision&&<small>{item.continuityDecision.reason}</small>}
-    <label>Denoise<input type="number" min={.01} max={1} step={.01} value={Number(options.denoise??item.denoise)} onChange={e=>field('denoise',Number(e.target.value))}/></label>
-    <button type="button" disabled={!current} onClick={()=>onGenerate({...options,seed:item.seed,inspectionReceipt:item.inspectionReceipt})}>Generate corrected candidate</button>
+    {<label>Visual change magnitude<select value={String(options.stateChange??'unknown')} onChange={e=>field('stateChange',e.target.value)}><option value="unknown">Automatic (unverified magnitude)</option><option value="subtle">Subtle adjustment</option><option value="structural">Significant physical change</option><option value="new-composition">Independent new composition</option></select></label>}
+    {item?.continuityDecision&&<small>{item.continuityDecision.reason}</small>}
+    <label>Optional local pose guide<select value={String(options.poseAssetId??'')} onChange={e=>field('poseAssetId',e.target.value)}><option value="">None</option>{assets.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+    <label>Denoise<input type="number" min={.01} max={1} step={.01} value={String(options.denoise??item?.denoise??'')} onChange={e=>field('denoise',e.target.value===''?'':Number(e.target.value))}/></label>
+    <button type="button" disabled={!current||!item} onClick={()=>{if(item)onGenerate({...options,seed:item.seed,inspectionReceipt:item.inspectionReceipt});}}>Generate corrected candidate</button>
     <small>Re-inspect after changing settings. The server rejects a changed inspected recipe instead of silently substituting its inputs. Approved artwork and older versions are retained.</small>
-  </fieldset>}
+  </fieldset>
   {error&&<p role="alert" className="error">{error}</p>}
  </details>;
 }
