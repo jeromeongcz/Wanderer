@@ -1,4 +1,4 @@
-import {narrativeSchema,scenePlanningSchema,narrativePrompt,scenePlanningPrompt,compileNarrative,compileScene,stagedStatus,retainStaging,approveNarrative,inspectNestedProduction,scriptFingerprint} from './staged.mjs';
+import {narrativeSchema,scenePlanningSchema,narrativePrompt,scenePlanningPrompt,compileNarrative,compileScene,stagedStatus,retainStaging,approveNarrative,inspectNestedProduction,scriptFingerprint,recoverNarrativeOutline,missingNarrativeContext,missingNarrativeSchema,missingNarrativePrompt,compileMissingNarrative} from './staged.mjs';
 import {proposeLegacyRecovery,missingContentIssue} from './recovery-proposals.mjs';
 import {repairCandidates,scopedRepair,reviewRepairResults} from './scoped-repair.mjs';
 import { proposeSafeBackgrounds } from '../../shared/scene-plan-repair.ts';
@@ -450,7 +450,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
       (c.previousApproved?.artDirection??(c.draft?.artDirection?.approved?c.draft.artDirection:null))?.fields);
     const stageScene=spec.stage==='scene-shots'?c.draft?.scenes.find(s=>s.production?.id===spec.sceneId):null;
     if(spec.stage==='scene-shots'&&(!c.staging?.scriptApproved||!stageScene))throw conflict();
-    const prompt=spec.stage==='script'?narrativePrompt(p,c.config,seriesContext(p),spec.includeExisting?c.draft:null):spec.stage==='scene-shots'?scenePlanningPrompt(c.draft,stageScene,p,c.config):buildPrompt(p,{...c.config,renderingStyle:visual.renderingStyle},null,null,null,seriesContext(p),spec.includeExisting?c.draft:null);
+    const prompt=spec.stage==='script'?narrativePrompt(p,c.config,seriesContext(p),spec.includeExisting?c.draft:null):spec.stage==='script-missing'?missingNarrativePrompt(c.draft,p,c.config):spec.stage==='scene-shots'?scenePlanningPrompt(c.draft,stageScene,p,c.config):buildPrompt(p,{...c.config,renderingStyle:visual.renderingStyle},null,null,null,seriesContext(p),spec.includeExisting?c.draft:null);
     const continued=wantsSequences(c.config.details?.fields)&&(c.config.duration>90||c.config.sceneCount>8);
     // A later app release may improve prompt wording. In that case the old
     // fingerprint cannot be reproduced, but an unchanged draft revision and
@@ -464,6 +464,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
   }
   function validateRecovery({id,p,c,raw,spec,stageScene}){
     if(spec?.stage==='script')return compileNarrative(raw,c.draft,p,c.config,id);
+    if(spec?.stage==='script-missing')return compileMissingNarrative(raw,c.draft,p,c.config,id);
     if(spec?.stage==='scene-shots')return compileScene(raw,c.draft,stageScene,p,c.config,id);
     throwValidation([...new Set([...inspectNestedProduction(raw,c.config),missingContentIssue(raw,c.config)].filter(Boolean))]);
     const requireSequences=wantsSequences(c.config.details?.fields);
@@ -507,12 +508,23 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
         ...(body.candidate===undefined?{candidate:raw}:{})};
     }catch(e){
       if(!(e instanceof CreativeError)||e.status!==400&&e.status!==409)throw e;
-      const proposal=!input.spec?.stage?proposeLegacyRecovery(raw):null;
-      return {issues:e.issues??[e.message],corrections:[],...(proposal?{proposedCandidate:proposal.candidate,proposalCorrections:proposal.corrections}:{}),...(body.candidate===undefined?{candidate:raw}:{})};
+      let proposal=null,narrativeRecovery=null;
+      if(!input.spec?.stage)try{proposal=proposeLegacyRecovery(raw);}catch{/* Malformed responses remain available for manual review. */}
+      if(!input.spec?.stage||input.spec.stage==='script')try{
+        const narrative=recoverNarrativeOutline(raw,c.draft,p,c.config,id);
+        const duration=narrative.scenes.reduce((n,s)=>n+s.seconds,0);
+        narrativeRecovery={token:hash([token,'narrative-recovery-v1']),scenes:narrative.scenes.length,duration,missingSeconds:c.config.duration-duration};
+      }catch{/* Do not offer an invalid narrative import. */}
+      return {issues:e.issues??[e.message],corrections:[],...(narrativeRecovery?{narrativeRecovery}:{}),...(proposal?{proposedCandidate:proposal.candidate,proposalCorrections:proposal.corrections}:{}),...(body.candidate===undefined?{candidate:raw}:{})};
     }
   }
   function recoverRejected(job,body={}){
     const input=prepareRejected(job,body);
+    if(body.mode==='narrative'){
+      if(body.confirm!==true||body.token!==hash([input.token,'narrative-recovery-v1'])||input.spec?.stage&&input.spec.stage!=='script')throw conflict();
+      const {id,p,c,raw}=input,draft=recoverNarrativeOutline(raw,c.draft,p,c.config,id);
+      tx(()=>{persist(id,{...c,draft,version:c.version+1});run("UPDATE creative_jobs SET state='completed',stage='Narrative recovered',detail=?,updated=? WHERE id=?",'Imported only the saved narrative outline. Production details were not imported; complete the missing script scenes before approval.',now(),job);notice(job,'Narrative outline recovered','Review the script and complete any missing duration. No additional AI request was used.');});publish();return read(id);
+    }
     if(body.token!==input.token)
       throw error(409,'The response or draft changed. Preview the saved result again before applying it.');
     const {id,c}=input,draft=validateRecovery(input);
@@ -531,15 +543,16 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     if(c.config.mode==='Manual')throw error(409,'Manual mode does not call an AI provider. Edit or import a draft locally.');
     const sourcesMode=body.sources===true;
     const stage=body.stage??null;
-    if(stage!==null&&!['script','scene-shots'].includes(stage))throw error(400,'Unknown staged creative operation.');
+    if(stage!==null&&!['script','script-missing','scene-shots'].includes(stage))throw error(400,'Unknown staged creative operation.');
     if(stage&&(sourcesMode||body.target||body.scene!=null||repairShotIds!==null))throw error(400,'Choose one creative operation.');
+    if(stage==='script-missing'&&!missingNarrativeContext(c.draft,c.config))throw error(409,'Save a partial script with valid missing duration and scene capacity first.');
     const batchIds=stage==='scene-shots'&&body.sceneIds!==undefined?body.sceneIds:null;
     if(batchIds!==null&&(!Array.isArray(batchIds)||batchIds.length<1||batchIds.length>3||new Set(batchIds).size!==batchIds.length||batchIds.some(id=>typeof id!=='string'||!c.staging?.scenes.some(s=>s.id===id&&!s.planned))))throw error(400,'Choose one to three distinct missing scenes for a bounded batch.');
     const stageScene=stage==='scene-shots'?c.draft?.scenes.find(s=>s.production?.id===(batchIds?.[0]??body.sceneId)):null;
     if(stage==='scene-shots'&&(!c.staging?.scriptApproved||!stageScene))throw error(409,'Approve the current script and select a scene before planning shots.');
     if(stage==='scene-shots'&&c.config.minActionsPerShot)throw error(400,'Staged full-frame planning does not generate redundant technical actions. Remove the minimum structured-action count in the brief or use manual action editing.');
     const visual=migrateVisualConfig(c.config,(c.previousApproved?.artDirection??(c.draft?.artDirection?.approved?c.draft.artDirection:null))?.fields);
-    if(!sourcesMode&&stage!=='script'&&visual.requiresStyleConfirmation)throw error(409,'Confirm a rendering style in the production brief before regenerating this legacy project.');
+    if(!sourcesMode&&stage!=='script'&&stage!=='script-missing'&&visual.requiresStyleConfirmation)throw error(409,'Confirm a rendering style in the production brief before regenerating this legacy project.');
 
     const requireSequences=wantsSequences(c.config.details?.fields);
     if(sourcesMode&&c.config.details&&c.config.details.research!=='automatic')throw error(400,'Choose automatic source suggestions in the production brief.');
@@ -552,12 +565,12 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     // An empty change means "AI decides what to improve"; a typed change means "AI follows my instruction".
     const change=scene!==null&&typeof body.change==='string'?body.change.trim().slice(0,500):null;
     const referToExisting=body.includeExisting===true||(expectedFingerprint===null&&body.force===true);
-    const process=stage==='script'?'plan':stage==='scene-shots'?'scene-shots':target?.process??(sourcesMode?'research':scene===null?'plan':'scene');
+    const process=stage==='script'||stage==='script-missing'?'plan':stage==='scene-shots'?'scene-shots':target?.process??(sourcesMode?'research':scene===null?'plan':'scene');
     const route=routeFor(routes(),process);
     if(!route)throw error(400,'Choose and save a default AI route or a process override first.');
     if(get("SELECT id FROM creative_jobs WHERE state='running'"))throw error(409,'Another creative job is already running.');
     const continuity=seriesContext(p);
-    const prompt=stage==='script'?narrativePrompt(p,c.config,continuity,referToExisting?c.draft:null):stage==='scene-shots'?scenePlanningPrompt(c.draft,stageScene,p,c.config):target?.prompt??(sourcesMode?buildSourcePrompt(p,c.config):buildPrompt(p,{...c.config,renderingStyle:visual.renderingStyle},scene===null?null:c.draft,scene,change,continuity,scene===null&&referToExisting?c.draft:null));
+    const prompt=stage==='script'?narrativePrompt(p,c.config,continuity,referToExisting?c.draft:null):stage==='script-missing'?missingNarrativePrompt(c.draft,p,c.config):stage==='scene-shots'?scenePlanningPrompt(c.draft,stageScene,p,c.config):target?.prompt??(sourcesMode?buildSourcePrompt(p,c.config):buildPrompt(p,{...c.config,renderingStyle:visual.renderingStyle},scene===null?null:c.draft,scene,change,continuity,scene===null&&referToExisting?c.draft:null));
     if(Buffer.byteLength(prompt)>28_000)throw error(400,'Shorten the creative brief and source evidence before generation.');
     const continued=!stage&&requireSequences&&process==='plan'&&!target&&!sourcesMode&&scene===null&&(c.config.duration>90||c.config.sceneCount>8);
     const key=hash([stage?'creative-staged-v4:'+stage:continued?'creative-production-v3-batches':'creative-production-v2',id,route,prompt]);
@@ -630,7 +643,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
           return;
         }
         const result=continued?await generateLongSequencePlan({generate:request,prompt,config:c.config,signal:controller.signal,progress:update}):
-          await request(prompt,stage==='script'?narrativeSchema:stage==='scene-shots'?scenePlanningSchema:target?.schema??(sourcesMode?sourcesSchema:scene===null?(requireSequences?sequencePlanSchema:planSchema):sceneSchema));
+          await request(prompt,stage==='script'?narrativeSchema:stage==='script-missing'?missingNarrativeSchema:stage==='scene-shots'?scenePlanningSchema:target?.schema??(sourcesMode?sourcesSchema:scene===null?(requireSequences?sequencePlanSchema:planSchema):sceneSchema));
         controller.signal.throwIfAborted();
         received=result.result;
         resultMeta={actualModel:result.actualModel??null,actualReasoning:result.actualReasoning??null,usage:result.usage??null};
@@ -683,7 +696,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
         const partial=!!rawPlan&&rawPlan.schemaVersion===undefined;
         const recoveredPlanGaps=!!rawPlan&&Array.isArray(rawPlan.scenes)&&rawPlan.scenes.some(s=>
           !Number.isSafeInteger(s?.seconds)||s.seconds<1||!Array.isArray(s?.production?.shots)||s.production.shots.length===0);
-        const draft=stage==='script'?compileNarrative(parsed,c.draft,p,c.config,id):stage==='scene-shots'?compileScene(parsed,c.draft,stageScene,p,c.config,id):retainStaging(c.draft,target?guardVisual(c.draft,target.apply(parsed),true):scene===null?guardVisual(c.draft,validatePlan(rawPlan,c.config,p.kind,true,validation(id,{ai:true,baseline:c.draft,requireV2:requireSequences||!partial,requireSequences})),true):
+        const draft=stage==='script'?compileNarrative(parsed,c.draft,p,c.config,id):stage==='script-missing'?compileMissingNarrative(parsed,c.draft,p,c.config,id):stage==='scene-shots'?compileScene(parsed,c.draft,stageScene,p,c.config,id):retainStaging(c.draft,target?guardVisual(c.draft,target.apply(parsed),true):scene===null?guardVisual(c.draft,validatePlan(rawPlan,c.config,p.kind,true,validation(id,{ai:true,baseline:c.draft,requireV2:requireSequences||!partial,requireSequences})),true):
           validateScene(result.result,c.draft,scene,c.config,p.kind));
         const latest=read(id),current=projectBy(id);
         if(latest.version!==c.version||current.premise!==p.premise||current.title!==p.title||current.kind!==p.kind||current.format!==p.format||latest.approved||seriesContext(current)!==continuity)
@@ -692,7 +705,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
           persist(id,{...c,draft,version:c.version+1});
           run('INSERT OR REPLACE INTO creative_cache VALUES (?,?,?)',key,stringify(target?parsed:scene===null?draft:draft.scenes[scene]),now());
           run("UPDATE creative_jobs SET state='completed',stage='Draft saved',result_meta=?,updated=? WHERE id=?",stringify(resultMeta),now(),job);
-          notice(job,'Creative draft ready',stage==='script'?'Script saved. Review and approve it before planning scenes and shots.':stage==='scene-shots'?'Selected scene shot plan saved. Other scenes and the approved script are preserved.':partial?'Recovered a valid legacy script and storyboard. Review and complete the missing V2 production guidance before approval.':recoveredPlanGaps?'Recovered incomplete scene timing or missing shot details from the scene direction. Review affected shots before approval.':'Review the new draft in Creative Studio before approving.');
+          notice(job,'Creative draft ready',stage==='script'||stage==='script-missing'?'Script saved. Review and approve it before planning scenes and shots.':stage==='scene-shots'?'Selected scene shot plan saved. Other scenes and the approved script are preserved.':partial?'Recovered a valid legacy script and storyboard. Review and complete the missing V2 production guidance before approval.':recoveredPlanGaps?'Recovered incomplete scene timing or missing shot details from the scene direction. Review affected shots before approval.':'Review the new draft in Creative Studio before approving.');
         });
       }catch(e){
         const status=controller.signal.aborted?'cancelled':e.code==='limit'?'limit':'failed';
