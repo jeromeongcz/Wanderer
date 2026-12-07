@@ -389,7 +389,13 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     if(!Array.isArray(body.shotIds))throw error(400,'Select affected shots to repair.');
     if((body.previousJobId??null)!==(current?.job_id??null))throw error(409,'The latest repair attempt changed. Review the scope again before requesting another proposal.');
     if(hash(body.route??null)!==hash(routeFor(routes(),'shot')??null))throw error(409,'The configured repair provider changed. Review the route again.');
-    return generate(id,{version:c.version},null,body.shotIds);
+    const prior=parse(current?.proposal);
+    if(prior?.changes?.length)throw error(409,'Review and approve the pending proposals before requesting a replacement batch.');
+    const rejected=prior?.skipped??[];
+    const selected=new Set(body.shotIds);
+    const previousRejections=rejected.filter(r=>repairCandidates(c.draft).some(q=>selected.has(q.id)&&q.sequences.some(s=>s.id===r.sequenceId)));
+    if(previousRejections.length&&body.confirmRetry!==true)throw error(409,'The selected scope includes rejected proposals. Review their reasons and explicitly confirm a new AI attempt.');
+    return generate(id,{version:c.version},null,body.shotIds,previousRejections);
   }
   function restore(id,body){
     const p=projectBy(id),c=read(id);requireVersion(body,c);
@@ -583,7 +589,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     const {id,c}=input,draft=reviewedDraft(input,body.token,'production');
     tx(()=>{persist(id,{...c,draft,version:c.version+1});run("UPDATE creative_jobs SET state='completed',stage='Saved response recovered',detail=?,updated=? WHERE id=?",'Recovered the exact previewed draft without another provider request.',now(),job);notice(job,'Creative draft recovered','Review the recovered draft before approval.');});publish();return read(id);
   }
-  async function generate(id,body,expectedFingerprint=null,repairShotIds=null){
+  async function generate(id,body,expectedFingerprint=null,repairShotIds=null,priorRepairRejections=[]){
     const p=projectBy(id),c=read(id);requireVersion(body,c);
     if(c.approved)throw error(409,'Unlock the approved plan before making a new draft.');
     if(c.config.mode==='Manual'&&body.reuseSaved!==true)throw error(409,'Manual mode does not call an AI provider. Edit or import a draft locally.');
@@ -609,7 +615,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     const requireSequences=wantsSequences(c.config.details?.fields);
     if(sourcesMode&&c.config.details&&c.config.details.research!=='automatic')throw error(400,'Choose automatic source suggestions in the production brief.');
     if(sourcesMode&&(body.target||body.scene!=null))throw error(400,'Choose one creative operation.');
-    const repair=repairShotIds!==null?scopedRepair(c.draft,repairShotIds):null;
+    const repair=repairShotIds!==null?scopedRepair(c.draft,repairShotIds,priorRepairRejections):null;
     const target=repair??(body.target?targetedRefinement(body.target,c.draft??{scenes:[],characters:[],environments:[],props:[]},c.config):null);
     const scene=sourcesMode||target?null:body.scene??null;
     if(scene!==null&&(!Number.isSafeInteger(scene)||scene<0||!c.draft?.scenes[scene]))throw error(400,'Choose a scene to refine.');
