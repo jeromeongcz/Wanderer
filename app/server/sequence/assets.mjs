@@ -1,6 +1,6 @@
 import {compileImagePrompt,migrateVisualConfig,timedPose,poseDurations} from '../../shared/image-generation-v2.ts';
 import {compileFullFrameVisual} from './visual-spec.mjs';
-import { plannedFrames,visualStateDescription,stateProgression } from '../../shared/sequences.ts';
+import { plannedFrames,visualStateDescription,stateProgression,stateDirectionAt,visualStateId,ambiguousStateDirections } from '../../shared/sequences.ts';
 import {CreativeError} from '../creative/providers.mjs';
 import {createHash} from 'node:crypto';
 import {resolvedStyle} from '../../shared/creative-v2.ts';
@@ -74,18 +74,18 @@ export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSe
           row.method='unsupported';row.reason='Requires an unavailable '+s.method+' capability';
         }
         if(s.fullFrame||(['frames','static'].includes(s.method)&&!(s.method==='frames'&&s.actions?.some(action=>action.productionMethod==='frames'&&action.visualStates?.length)))){
-        const states=[...new Set(s.poses)];
+        const states=s.fullFrame?s.poses:[...new Set(s.poses)];
         if(s.fullFrame&&s.method==='frames')row.progression=stateProgression(s);
         const count=plannedFrames(s,quality).count;
-        if(s.fullFrame&&s.method==='frames'&&count<2)throw new CreativeError(409,s.name+': add at least two distinct complete visual states.');
-        if(s.fullFrame&&s.method==='frames'&&count!==s.poses.length)throw new CreativeError(409,s.name+': repeated visual-state descriptions must be distinguished for each timed occurrence. No authored state was dropped.');
+        if(s.fullFrame&&s.method==='frames'&&new Set(states.map(p=>visualStateDescription(p).toLowerCase())).size<2)throw new CreativeError(409,s.name+': add at least two distinct complete visual states.');
+        if(s.fullFrame&&ambiguousStateDirections(s))throw new CreativeError(409,s.name+': repeated visual-state directions require explicit occurrence IDs.');
         let durations;try{durations=poseDurations(states,count,s.start,s.end);}catch(e){throw new CreativeError(409,s.name+': '+e.message);}
         for(let i=0;i<count;i++){
           const pose=s.method==='frames'?states[Math.floor(i*states.length/count)]??'':'';
           const legacyPromptFor=state=>compact(fullFrameContext,subject?.name,subject?.description,Object.entries(spec?.fields??{}).sort().map(([k,v])=>k+': '+v).join('; '),visualStyle,s.perspective,s.description,s.action,s.positive,state,s.alpha?'Isolated complete subject with clean silhouette, for a transparent layer':'',s.continuity?'Continuity: '+s.continuity:'');
           const legacyPrompt=legacyPromptFor(pose);
           const legacyNegative=compact(style['Negative prompt'],s.negative,'illegible text, inconsistent costume, distorted anatomy');
-          const stateDirection=s.fullFrame?s.stateDirections?.find(d=>d.state===(s.method==='static'?'Static composition':visualStateDescription(pose))):null;
+          const stateDirection=s.fullFrame?stateDirectionAt(s,i):null;
           const explicitVisibility=Array.isArray(stateDirection?.visibleSubjectIds);
           const visibleSubjects=explicitVisibility?fullFrameSubjects.filter(x=>stateDirection.visibleSubjectIds.includes((x.identity??x).id)):fullFrameSubjects;
           const identityRefs=[...new Set(s.fullFrame?
@@ -137,7 +137,7 @@ export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSe
           const fingerprint=adopted?.version??baseFingerprint;
           const existing=assets.get(fingerprint);
           if(existing)existing.uses.push({...use,frame:i});
-          else assets.set(fingerprint,{visualContext,fingerprint,baseFingerprint:adopted?.base??baseFingerprint,referenceOutdated,referenceDependencies,identityRevision:referenceRevision,styleRevision:libraryRevisions?id(libraries.filter(([key])=>styleRefs.includes(key))):null,role:s.fullFrame?'full-frame':s.kind,fullFrame:s.fullFrame===true,alpha:s.alpha,prompt,negative,refs,identityRefs,styleRefs,subjectId:s.subjectId,subjectName:subject?.name??'',frame:i,change:compact(s.action,pose),sequenceId:s.id,duration:durations?.[i]??null,compiler:config?(fullCompiled??compiled).compiler:null,assetId:approved.get(fingerprint)??null,uses:[{...use,frame:i}]});
+          else assets.set(fingerprint,{visualContext,...(s.fullFrame?{visualStateId:visualStateId(s,i)}:{}),fingerprint,baseFingerprint:adopted?.base??baseFingerprint,referenceOutdated,referenceDependencies,identityRevision:referenceRevision,styleRevision:libraryRevisions?id(libraries.filter(([key])=>styleRefs.includes(key))):null,role:s.fullFrame?'full-frame':s.kind,fullFrame:s.fullFrame===true,alpha:s.alpha,prompt,negative,refs,identityRefs,styleRefs,subjectId:s.subjectId,subjectName:subject?.name??'',frame:i,change:compact(s.action,pose),sequenceId:s.id,duration:durations?.[i]??null,compiler:config?(fullCompiled??compiled).compiler:null,assetId:approved.get(fingerprint)??null,uses:[{...use,frame:i}]});
           row.assets.push(fingerprint);
         }
         }
