@@ -2,7 +2,7 @@ import {motionTypes} from '../../shared/motion-intent.ts';
 import {nativeSequenceMethods} from '../../shared/production-capabilities.ts';
 import { CreativeError,collectValidation,throwValidation } from './providers.mjs';
 import { randomUUID } from 'node:crypto';
-import { sequenceKinds, sequenceMethods,visualStateDescription,visualChangeMagnitudes } from '../../shared/sequences.ts';
+import { sequenceKinds, sequenceMethods,visualStateDescription,visualChangeMagnitudes,staticVisualState } from '../../shared/sequences.ts';
 import { actionCategories, actionChannels, actionEventKinds } from '../../shared/actions.ts';
 import { actionDetailKeys, actionTransparency, validateActionExtension } from './actions.mjs';
 
@@ -24,7 +24,7 @@ const actionCycle=nullable({type:'object',properties:{duration:number,phase:numb
 const properties={id:str,name:str,kind:choice(sequenceKinds),fullFrame:boolean,subjectId:str,track:str,start:number,end:number,speed:number,loop:boolean,hold:boolean,
   method:choice(providerMethods),perspective:str,description:str,action:str,positive:str,negative:str,alpha:boolean,
   poses:{type:'array',items:str,maxItems:24},frameHint:{type:'integer'},continuity:str,reuseKey:str};
-const stateDirectionProperties={state:str,change:choice(visualChangeMagnitudes),preserve:str,visibleSubjectIds:nullable({type:'array',items:str}),focus:str,placement:str,framing:str,visibleText:nullable(str),expression:str,changes:str,composition:nullable(str),foreground:nullable(str),midground:nullable(str),background:nullable(str)};
+const stateDirectionProperties={state:str,shotDescription:nullable(str),change:choice(visualChangeMagnitudes),preserve:str,visibleSubjectIds:nullable({type:'array',items:str}),focus:str,placement:str,framing:str,visibleText:nullable(str),expression:str,changes:str,composition:nullable(str),foreground:nullable(str),midground:nullable(str),background:nullable(str)};
 const stateDirectionSchema={type:'object',properties:stateDirectionProperties,required:Object.keys(stateDirectionProperties),additionalProperties:false};
 const sequenceProperties={...properties,stateDirections:{type:'array',items:stateDirectionSchema,maxItems:24},actions:{type:'array',items:structuredActionSchema},actionSchemaVersion:{type:'integer',enum:[1]},actionCycle};
 const sequenceRequired=[...Object.keys(sequenceProperties)];
@@ -74,7 +74,7 @@ export function validateSequences(raw,{seconds,characters=[],objects=[],environm
       action:text('action',160),positive:text('positive',650),negative:text('negative',400),alpha:bool('alpha'),poses,frameHint,continuity:text('continuity',400),reuseKey:text('reuseKey',80)};
     if(input.stateDirections!==undefined){
       if(!Array.isArray(input.stateDirections)||input.stateDirections.length>24)bad('Invalid visual-state direction list.');
-      const seen=new Set(),descriptions=new Set(poses.map(visualStateDescription));
+      const seen=new Set(),descriptions=new Set(method==='static'?[staticVisualState]:poses.map(visualStateDescription));
       const directions=input.stateDirections.map(d=>{
         if(!d||typeof d.state!=='string'||!descriptions.has(d.state)||seen.has(d.state)||!visualChangeMagnitudes.includes(d.change)||typeof d.preserve!=='string'||d.preserve.length>400||d.preserve.includes('\0'))bad('Visual-state direction must match one distinct authored state, with a valid change magnitude and preservation instruction.');
         seen.add(d.state);
@@ -84,14 +84,14 @@ export function validateSequences(raw,{seconds,characters=[],objects=[],environm
           if(!Array.isArray(d.visibleSubjectIds)||d.visibleSubjectIds.length>32||new Set(d.visibleSubjectIds).size!==d.visibleSubjectIds.length||d.visibleSubjectIds.some(id=>typeof id!=='string'||!allowed.has(id)))bad('Visible subjects must be distinct registered shot identity IDs.');
           result.visibleSubjectIds=d.visibleSubjectIds.slice();
         }
-        for(const key of ['focus','placement','framing','visibleText','expression','changes','composition','foreground','midground','background']){
+        for(const key of ['shotDescription','focus','placement','framing','visibleText','expression','changes','composition','foreground','midground','background']){
           if(d[key]===undefined||d[key]===null)continue;
           if(typeof d[key]!=='string'||d[key].length>400||d[key].includes('\0'))bad('Invalid visual state '+key+'.');
           result[key]=d[key].trim();
         }
         return result;
       });
-      if(directions.length&&(!fullFrame||method!=='frames'))bad('State change directions apply only to complete frame sequences.');
+      if(directions.length&&(!fullFrame||!['static','frames'].includes(method)))bad('Visual-state directions apply only to complete shot sequences.');
       if(directions.length)sequence.stateDirections=directions;
     }
     const actionExtension=validateActionExtension({...input,characters,objects,environments:[environment],...sequence},{ai,existingIdsByKey:ai?dependencyIds:existingActionIdsByKey,dependencyIds});
