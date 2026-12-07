@@ -33,6 +33,7 @@ const modelLabel=(id:string)=>id==='sdxl'?'Stable Diffusion XL':id==='animagine'
 const frameVersions=(row:Frame,earlier:Candidate[]=[])=>[...new Map([...row.candidates,...earlier].map(c=>[c.id,c])).values()]
   .sort((a,b)=>Number(b.id===row.binding?.original_id)-Number(a.id===row.binding?.original_id));
 const isApprovedVersion=(row:Frame,c:Candidate)=>row.lifecycle.approved&&candidateApproved(row.binding,c);
+const reviewLabel=(c:Candidate)=>c.visualReview?.status==='accepted'?'Visually accepted':c.visualReview?.status==='needs-correction'?(c.visualReview.override?'Issue acknowledged':'Visual correction needed'):'Visual review pending';
 const versionStatus=(row:Frame,c:Candidate)=>c.outdated?'Earlier reference':c.sourceOutdated||row.referenceOutdated?'Outdated':c.visualReview?.status==='needs-correction'?'Needs correction':isApprovedVersion(row,c)?'Approved':c.prepared?'Ready to review':'Needs preparation';
 
 function SequencePlayer({data,format}:{data:Preview;format:string}){
@@ -139,7 +140,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
   const [localCheck,setLocalCheck]=useState<{loading:boolean;status?:ImageGenStatus&{localProduction?:{label:string;state:string;reason:string}[]};error?:string}>({loading:false});
   const checkLocal=async()=>{setLocalCheck({loading:true});try{setLocalCheck({loading:false,status:await request<ImageGenStatus&{localProduction?:{label:string;state:string;reason:string}[]}>('/imagegen/status')});}catch(e){setLocalCheck({loading:false,error:e instanceof Error?e.message:'Could not check local generation capabilities.'});}};
   const [assetModel,setAssetModel]=useState('');
-  const [assetStatus,setAssetStatus]=useState<'all'|'draft'|'approved'>('all');
+  const [assetStatus,setAssetStatus]=useState<'all'|'draft'|'approved'|'review'|'correction'|'outdated'>('all');
   const [actionId,setActionId]=useState('');
   const [actionFrame,setActionFrame]=useState<''|number>('');
   const [selectedCandidates,setSelectedCandidates]=useState<Record<string,string>>({});
@@ -215,6 +216,8 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
   const prepared=rows.filter(x=>x.lifecycle.canApprove).length;
   const unprepared=rows.filter(x=>x.lifecycle.canPrepare&&!x.lifecycle.canApprove).length;
   const approved=rows.filter(x=>x.lifecycle.approved).length;
+  const currentVisuals=rows.flatMap(row=>{const candidate=row.candidates.find(c=>isApprovedVersion(row,c))??row.candidates.find(currentCandidate);return candidate?.visualReviewBasis&&!row.referenceOutdated?[candidate]:[];});
+  const acceptedVisuals=currentVisuals.filter(c=>c.visualReview?.status==='accepted').length,correctionVisuals=currentVisuals.filter(c=>c.visualReview?.status==='needs-correction'&&!c.visualReview.override).length,unreviewedVisuals=currentVisuals.filter(c=>!c.visualReview).length;
   const outdated=rows.filter(x=>x.lifecycle.outdated&&!x.lifecycle.approved).length;
   const scopeKind=sequence?'sequence':shot?'shot':scene?'scene':'project';
   const scopeTitle=actionId?(selectedAction?.name??'Selected action')+' · '+(scopedShots.flatMap(q=>q.sequences).find(x=>x.id===sequence)?.name??''):
@@ -231,8 +234,8 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
     }));
   }):[];
   const assetModels=[...new Set(['sdxl','animagine',...assetEntries.map(e=>e.candidate.model).filter(Boolean),...(assetModel?[assetModel]:[])])];
-  const shownAssets=assetEntries.filter(e=>(!assetModel||assetModel===e.candidate.model)&&
-    (assetStatus==='all'||(assetStatus==='approved'?e.approved:!e.approved&&!e.candidate.outdated)));
+  const statusMatches=(row:Frame,c:Candidate)=>assetStatus==='all'||(assetStatus==='approved'?isApprovedVersion(row,c):assetStatus==='outdated'?(!currentCandidate(c)||row.referenceOutdated):assetStatus==='review'?currentCandidate(c)&&!row.referenceOutdated&&!!c.visualReviewBasis&&!c.visualReview:assetStatus==='correction'?currentCandidate(c)&&!row.referenceOutdated&&c.visualReview?.status==='needs-correction'&&!c.visualReview.override:!isApprovedVersion(row,c)&&!c.outdated);
+  const shownAssets=assetEntries.filter(e=>(!assetModel||assetModel===e.candidate.model)&&statusMatches(e.row,e.candidate));
   const selectedAssets=[...new Map(shownAssets.filter(e=>selectedCandidates[e.row.fingerprint]===e.candidate.id).map(e=>[e.row.fingerprint,e])).values()];
   const selectedNeedPreparation=selectedAssets.filter(e=>!e.candidate.prepared&&currentCandidate(e.candidate)&&!e.row.referenceOutdated);
   const canLoadVersions=(row:Frame)=>history[row.fingerprint]?.next!==null&&
@@ -243,8 +246,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
   async function moreGalleryVersions(row:Frame){
     const loaded=await moreVersions(row);
     if(!loaded?.length)return;
-    const statusMatches=(c:Candidate)=>assetStatus==='all'||(assetStatus==='approved'?isApprovedVersion(row,c):!c.outdated&&!isApprovedVersion(row,c));
-    if(!loaded.some(c=>statusMatches(c)&&(!assetModel||assetModel===c.model))){
+    if(!loaded.some(c=>statusMatches(row,c)&&(!assetModel||assetModel===c.model))){
       if(assetModel&&!loaded.some(c=>c.model===assetModel))setAssetModel('');
       setAssetStatus('all');
       setStatus('Earlier versions loaded. Filters were widened to show them.');
@@ -427,7 +429,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
           <div className="reference-selection-counts" role="group" aria-label="Artwork and reference progress">
             {[[missing,missing===1?'missing artwork image':'missing artwork images'],[referenceCounts.missing,referenceCounts.missing===1?'missing reference':'missing references'],[referenceCounts.outdated,'outdated references'],[referenceCounts.review,'needs approval'],[referenceCounts.failed,'failed references'],[referenceCounts.approved,'approved references']].map(([count,label])=><div key={label}><span><strong>{count} </strong>{label}</span></div>)}
           </div>
-          {!!rows.length&&<small>{unprepared} images to prepare · {prepared} to review · {approved} artwork approved{outdated?` · ${outdated} outdated`:''}</small>}
+          {!!rows.length&&<><small>{unprepared} images to prepare · {prepared} to review · {approved} artwork approved{outdated?` · ${outdated} outdated`:''}</small>{currentVisuals.length>0&&<small aria-label="Visual assessment summary">{acceptedVisuals} visually accepted · {unreviewedVisuals} awaiting visual assessment · {correctionVisuals} need visual correction</small>}</>}
         </div>
         <div className="sequence-scope-actions reference-selection-actions">
           {sheet.openingFrameApproval?.enabled&&<small role="status">Opening-frame approval enabled. {deferred?`${deferred} states wait for an approved opening image.`:'No missing states are waiting.'} {sheet.preflight?.policy==='guided'?'Prepare, visually accept and approve opening artwork to continue.':'Prepare and approve opening artwork to continue.'}</small>}
@@ -464,8 +466,8 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
         </header>
         <div className="scene-assets-toolbar">
           <div className="segments" role="group" aria-label="Asset status">
-            {(['all','approved','draft'] as const).map(state=><button type="button" key={state} aria-pressed={assetStatus===state} onClick={()=>{setAssetStatus(state);setViewing('');}}>
-              {state==='all'?'All':state==='approved'?'Approved':'Drafts'}
+            {(['all','approved','draft','review','correction','outdated'] as const).map(state=><button type="button" key={state} aria-pressed={assetStatus===state} onClick={()=>{setAssetStatus(state);setViewing('');}}>
+              {({all:'All',approved:'Approved',draft:'Drafts',review:'Needs review',correction:'Needs correction',outdated:'Outdated'})[state]}
             </button>)}
           </div>
           <small className="muted">Image model filters saved images. It doesn’t change generation settings.</small>
@@ -520,7 +522,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
           <div className="frame-info"><strong>{name}</strong><small className="muted">{parent?.title}{row.uses.length>1?' · Shared artwork':''}</small>
             <div className="frame-tags">
               <span className={'vi-pill '+(isApproved?'approved':c.outdated?'':'locked')}>{isApproved?'Approved':c.outdated?'Earlier reference':c.sourceOutdated||row.referenceOutdated?'Outdated':'Draft'}</span>
-              <small>{modelLabel(c.model)}{!isApproved&&!c.outdated?' · '+versionStatus(row,c):''}</small>
+              <small>{modelLabel(c.model)}{!isApproved&&!c.outdated?' · '+versionStatus(row,c):''}</small>{c.visualReviewBasis&&<small>{reviewLabel(c)}</small>}
             </div>
           </div>
           <div className="scene-asset-actions">
@@ -610,7 +612,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
                 {row.visualContext?.preserve&&<small>Preserve: {row.visualContext.preserve}</small>}
                 <div className="frame-tags">
                   <span className={'vi-pill '+(state==='approved'?'approved':state==='candidate'?'locked':'')}>{artworkStatusLabels[row.lifecycle.status]}</span>
-                  {shown&&<small>{modelLabel(shown.model)}</small>}
+                  {shown&&<small>{modelLabel(shown.model)}</small>}{shown?.visualReviewBasis&&<small>{reviewLabel(shown)}</small>}
                 </div>
               </div>
               <div className="frame-actions">
