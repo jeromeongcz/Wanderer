@@ -668,17 +668,18 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
         <div id="scene-plan-panel" role="tabpanel" aria-labelledby={`scene-plan-tab-${selected}`} className="scene-tab-panel">
         <fieldset className="scene-detail" disabled={disabled||locked||stale}>
           {shot&&<>
+            {scriptLocked&&<small className="muted">The script is approved. Unlock it in Script Writing before changing the scene title, location or narrative duration.</small>}
             <div className="scene-detail-head">
-              <label className="hero-title"><span className="story-label">Scene {selected+1} title</span><input value={shot.title} maxLength={100} onChange={e=>shotPatch({title:e.target.value})}/></label>
+              <label className="hero-title"><span className="story-label">Scene {selected+1} title</span><input disabled={scriptLocked} value={shot.title} maxLength={100} onChange={e=>shotPatch({title:e.target.value})}/></label>
               <div><span className="story-label"><Clock3 size={13}/> Scene timing</span><strong>{shot.seconds}s from shots</strong></div>
-              <label><span className="story-label"><MapPin size={13}/> Environment</span><select value={shot.environment} onChange={e=>shotPatch({environment:e.target.value})}>{select(draft.environments.map(x=>x.name))}</select></label>
+              <label><span className="story-label"><MapPin size={13}/> Environment</span><select disabled={scriptLocked} value={shot.environment} onChange={e=>shotPatch({environment:e.target.value})}>{select(draft.environments.map(x=>x.name))}</select></label>
             </div>
-            <div className="direction-grid">{([
+            {staging?<div className="form"><p>{shot.beat}</p><small className="muted">Composition, motion and audio are edited per shot below.</small><label>Scene transition<input value={shot.transition} onChange={e=>shotPatch({transition:e.target.value})}/></label></div>:<div className="direction-grid">{([
               ['shot','Camera & shot',Camera],['art','Art direction & style',Palette],['motion','Animation & motion',Move],
               ['transition','Transition',Shuffle],['audio','Audio direction',Volume2],
             ] as const).map(([key,label,Icon])=><label className="direction-card" key={key}>
               <span className="story-label"><span className="dir-icon"><Icon size={14}/></span> {label}</span>
-              <textarea rows={key==='transition'?1:3} value={shot[key]} onChange={e=>shotPatch({[key]:e.target.value})}/></label>)}</div>
+              <textarea rows={key==='transition'?1:3} value={shot[key]} onChange={e=>shotPatch({[key]:e.target.value})}/></label>)}</div>}
             {fact&&<div className="direction-card"><span className="story-label">Sources used in this scene</span>{config.sources.filter(s=>s.verified).map(s=><label className="checkline" key={s.id}>
               <input type="checkbox" checked={shot.sourceIds.includes(s.id)} onChange={e=>shotPatch({sourceIds:e.target.checked?[...shot.sourceIds,s.id]:shot.sourceIds.filter(x=>x!==s.id)})}/> {s.id} · {s.title}
             </label>)}</div>}
@@ -690,7 +691,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
           </details>
         </fieldset>
         {shot&&<ShotEditor quality={effectiveGenerationQuality(config.quality,visual.generation)} focus={focusShot} key={shot.production?.id??selected} blocks={sceneBlocks} repair={repairVisible?openRepair:undefined} repairResults={repairVisible?(id,opener)=>openRepair('results',id,opener):undefined} repairDisabled={repairUnavailable} resultsDisabled={resultsUnavailable} scene={shot} draft={draft} library={library} change={shotPatch} disabled={disabled||locked||stale} refine={refineTarget} dialogueOn={config.dialogue} sequenceMode={wantsSequences(config.details?.fields)}/>}
-        {shot&&!locked&&refineOpen&&<form className="form refine-form" onSubmit={(e:FormEvent)=>{e.preventDefault();confirmAi(refinement,'Refine this scene with AI?',[change.trim()?`The AI will follow your instruction for scene ${selected+1}: “${change.trim().slice(0,140)}${change.trim().length>140?'…':''}”`:`You gave no instruction, so the AI will decide what to improve in scene ${selected+1}: pacing, narration, continuity and direction.`,'Sends only this scene and a short summary of the scenes next to it, not the whole plan.','Its length, cast and environment names stay the same. Other scenes and your media are kept.'],'Refine this Scene',()=>void send('generate','Starting scene refinement',{version:seenVersion,scene:selected,change},false));}}>
+        {shot&&!locked&&!scriptLocked&&refineOpen&&<form className="form refine-form" onSubmit={(e:FormEvent)=>{e.preventDefault();confirmAi(refinement,'Refine this scene with AI?',[change.trim()?`The AI will follow your instruction for scene ${selected+1}: “${change.trim().slice(0,140)}${change.trim().length>140?'…':''}”`:`You gave no instruction, so the AI will decide what to improve in scene ${selected+1}: pacing, narration, continuity and direction.`,'Sends only this scene and a short summary of the scenes next to it, not the whole plan.','Its length, cast and environment names stay the same. Other scenes and your media are kept.'],'Refine this Scene',()=>void send('generate','Starting scene refinement',{version:seenVersion,scene:selected,change},false));}}>
           <strong>Refine this Scene <small className="muted">(scene {selected+1})</small></strong>
           <small className="muted">{showRoute(refinement)}. Other scenes and your existing media will be kept.</small>
           <label>What should change? <small className="muted">(optional)</small><textarea value={change} maxLength={500} rows={2} placeholder="Leave empty and the AI decides what to improve, or tell it, e.g. make the camera move slower and the mood darker." onChange={e=>setChange(e.target.value)}/></label>
@@ -815,7 +816,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
       {tab==='script'&&draft&&!locked&&scriptLocked&&<button type="button" disabled={disabled||stale||configDirty||draftDirty||dirtyNotes} onClick={()=>void send('unlock-script','Unlocking script',{version:seenVersion,confirm:true})}>Unlock script for editing</button>}
       {tab==='script'&&draft&&!locked&&!scriptLocked&&<><button type="button" className="plan-bar-save" disabled={saveDraftOff} onClick={doSaveDraft}><Check size={15}/> Save Script Draft</button>{staging&&!scriptLocked&&<button type="button" className="primary" disabled={disabled||stale||configDirty||draftDirty||dirtyNotes||total!==config.duration||(!!config.sceneCount&&draft.scenes.length!==config.sceneCount)||(fact&&!confirmed)} onClick={()=>void send('approve-script','Approving script',{version:seenVersion,confirmSources:confirmed},true,()=>setTab('identity'))}>Approve Script</button>}</>}
       {tab==='scenes'&&draft&&!locked&&<>
-        <button type="button" className="plan-bar-refine" title="Open the refine form. Nothing is sent to AI until you confirm." aria-expanded={refineOpen} onClick={()=>setRefineOpen(o=>!o)}>Refine this Scene</button>
+        {!scriptLocked&&<button type="button" className="plan-bar-refine" title="Open the refine form. Nothing is sent to AI until you confirm." aria-expanded={refineOpen} onClick={()=>setRefineOpen(o=>!o)}>Refine this Scene</button>}
         <button type="button" className="plan-bar-save" disabled={saveDraftOff} onClick={doSaveDraft}><Check size={15}/> Save Scene Draft</button>
       </>}
       {tab==='identity'&&draft&&!locked&&<button type="button" className="plan-bar-save" disabled={saveDraftOff} onClick={doSaveDraft}>Save Visual Identity</button>}
