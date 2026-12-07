@@ -1,3 +1,4 @@
+import {validateBeforeNormalization} from './validation-rules.mjs';
 import {nativeSequenceMethods} from '../../shared/production-capabilities.ts';
 import {migrateVisualConfig,renderingStyles} from '../../shared/image-generation-v2.ts';
 import {renderingStyleByName} from '../../shared/rendering-styles.ts';
@@ -99,6 +100,7 @@ function parsed(raw){
 export const decodePlan=parsed;
 export function validatePlan(raw,config,kind,enforceCount=false,options={}){
   const decoded=object(parsed(raw));
+  if(options.ai&&!options.workInProgress)validateBeforeNormalization(decoded,config);
   const v=options.ai?repairPlanReferences(decoded):decoded;
   const characters=roster(v.characters,'character',options.workInProgress);
   const environments=roster(v.environments,'environment',options.workInProgress);
