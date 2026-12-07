@@ -1,3 +1,8 @@
+## Visual Production V4 — optional opening-frame approval (phase 4)
+
+- Add validated opt-in opening-frame gate; legacy projects retain batch mode by default. Gate all missing/deferred full-frame states server-side, including direct targeted generation, while preview inspection remains read-only. Opening candidates must be prepared and explicitly approved. A bulk replacement queues only the opening while deferring dependents; no existing approval/media is automatically removed. Surface eligible/deferred image counts and use only approved sources in guided continuation.
+- Correct missing-only readiness for requirements not synchronized yet, and accept stable scoped reference keys to generate such rows after sync. Add synthetic gate regression. CI pending; no live provider/image calls or main merge.
+
 ## Visual Production V4 — composition-first prompt compilation (phase 3)
 
 - Phase 1 unit tests/typecheck/build passed, with five merged-main browser regressions involving V3 reference readiness/UI (run 47782535406). Phase 2 typecheck/build passed but the mock environment style capability was missing; explicitly declare it in the positive test while retaining rejection coverage (run 47783041900).

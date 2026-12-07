@@ -564,3 +564,27 @@ test('composition-first state prompts preserve complete state and visible text w
  assert.ok(oversized.compiler.requiredOmissions.includes('Current visual state'));
  assert.doesNotMatch(oversized.prompt,/Long visual state/);
 });
+
+test('optional opening-frame gate permits only openings until exact artwork approval',async t=>{
+ const h=await harness(t,{generation:{approveOpeningFrameFirst:true},modify:d=>{
+   const shot=d.scenes[0].production.shots[0],seq=shot.sequences.find(s=>s.kind==='background');
+   shot.sequences=[seq];Object.assign(seq,{fullFrame:true,alpha:false,method:'frames',frameHint:3,poses:['0s - The aperture is closed','1s - The aperture begins to open','2s - The aperture is open']});
+ }});
+ const seq=h.draft.scenes[0].production.shots[0].sequences[0],scope={sequenceId:seq.id};
+ const initial=h.sequences.inspect(h.id);assert.equal(initial.openingFrameApproval.enabled,true);assert.equal(initial.openingFrameApproval.waiting.length,2);
+ await assert.rejects(h.sequences.generate(h.id,{...scope,frame:1,confirm:true}),/approve the opening frame/);
+ const opening=await h.sequences.generate(h.id,{...scope,confirm:true});assert.equal(opening.deferred,2);await wait(()=>h.job(opening.id).state!=='running');
+ assert.equal(h.submissions.length,1);assert.equal(Object.values(h.submissions[0].prompt).some(n=>n.class_type==='VAEEncode'),false);
+ await assert.rejects(h.sequences.generate(h.id,{...scope,confirm:true}),/approve the opening frame/);
+ const row=h.sequences.inspect(h.id).assets.find(a=>a.sequenceId===seq.id&&a.frame===0);
+ assert.equal(row.binding,null);
+ const prepared=h.sequences.prepare(h.id,{fingerprint:row.fingerprint,candidateId:row.candidates[0].id});await wait(()=>h.job(prepared.id).state!=='running');
+ h.sequences.approveFrames(h.id,{fingerprint:row.fingerprint,candidateId:row.candidates[0].id});
+ assert.equal(h.sequences.inspect(h.id).openingFrameApproval.waiting.length,0);
+ const rest=await h.sequences.generate(h.id,{...scope,confirm:true});await wait(()=>h.job(rest.id).state!=='running');
+ assert.equal(h.job(rest.id).state,'completed',h.job(rest.id).detail);assert.equal(h.submissions.length,3);
+ const result=h.sequences.inspect(h.id).assets.filter(a=>a.sequenceId===seq.id);
+ assert.equal(result.filter(a=>a.binding).length,1);
+ assert.ok(result.slice(1).every(a=>a.candidates.length===1&&!a.binding));
+ const replacement=await h.sequences.generate(h.id,{...scope,replace:true,confirm:true});assert.equal(replacement.deferred,2);await wait(()=>h.job(replacement.id).state!=='running');assert.equal(h.submissions.length,4);
+});

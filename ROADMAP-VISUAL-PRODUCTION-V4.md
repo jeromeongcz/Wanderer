@@ -22,6 +22,7 @@ Supersedes overlapping unfinished V3 prompt/reference work, not Creative Studio 
 - [ ] Preserve historical artwork/version compatibility; effective prompt and compiler version are inspectable, no global invalidation.
 
 ## 4 — Opening frame
+- [x] Add optional project approval gate (default off for compatibility), server-enforced opening-only batch scope, deferred counts, approved-opening fallback, and no auto-approval; regression fixture added. Fix missing-reference counting for unsynchronized requirements and use stable keys in reference generation. CI pending.
 - [ ] Independent composition for each new shot. Optional approve-opening-frame-first setting, including batch mode off/on, exact dependencies, pause on failure and selective regeneration. Never auto-approve.
 
 ## 5 — Adaptive continuity
