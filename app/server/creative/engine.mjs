@@ -1,6 +1,6 @@
 import {repairCandidates,scopedRepair,reviewRepairResults} from './scoped-repair.mjs';
 import { proposeSafeBackgrounds } from '../../shared/scene-plan-repair.ts';
-import {proposeFinalPoseRepairs} from '../../shared/pose-timing-repair.ts';
+import {proposeLocalRepairs} from '../../shared/local-plan-repair.ts';
 import {effectiveGenerationQuality} from '../../shared/image-generation-v2.ts';
 import {synchronizeSpeech} from './speech-sync.mjs';
 import {migrateVisualConfig} from '../../shared/image-generation-v2.ts';
@@ -218,22 +218,40 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
   }
   function timingRepair(id,body){
     const p=projectBy(id),c=read(id);requireVersion(body,c);
-    if(c.approved||!c.draft||!wantsSequences(c.config.details?.fields))throw error(409,'Choose an unapproved sequence draft to review timing repairs.');
+    if(c.approved||!c.draft||!wantsSequences(c.config.details?.fields))throw error(409,'Choose an unapproved sequence draft to review local repairs.');
     const library=all('SELECT l.*, a.mime,a.bytes FROM library_entries l JOIN assets a ON a.id=l.asset_id WHERE l.approved IS NOT NULL');
     const review=draft=>inspectProduction({draft,previous:c.previousApproved,config:c.config,kind:p.kind,concept:p.premise,library,existingSceneAssets:c.existingSceneAssets}).issues.filter(i=>i.severity==='Blocking');
     const before=review(c.draft);
-    const {changes}=proposeFinalPoseRepairs(c.draft);
+    const {changes}=proposeLocalRepairs(c.draft);
     const proposal=hash([id,c.version,c.config,c.draft,changes]);
     const matches=(issue,change)=>issue.id===change.id;
     const available=changes.filter(change=>before.some(issue=>issue.repairId===change.id));
     if(body.proposal===undefined)return {version:c.version,proposal,changes:available,total:before.length,repairable:before.filter(issue=>available.some(change=>matches(issue,change))).length,unresolved:before.filter(issue=>!available.some(change=>matches(issue,change))).map(({id,text,repairability,sceneId,shotId})=>({id,text,repairability,sceneId,shotId}))};
     if(body.proposal!==proposal)throw conflict();
     if(body.confirm!==true||!Array.isArray(body.selected)||!body.selected.length||body.selected.some(id=>typeof id!=='string'||!available.some(x=>x.id===id))||new Set(body.selected).size!==body.selected.length)
-      throw error(400,'Review and confirm the selected timing repairs.');
-    const result=proposeFinalPoseRepairs(c.draft,new Set(body.selected));
+      throw error(400,'Review and confirm the selected local repairs.');
+    const result=proposeLocalRepairs(c.draft,new Set(body.selected));
     if(result.changes.length!==body.selected.length)throw conflict();
-    // Validate a copy; a timing-only repair must never rewrite unrelated normalized fields.
-    validatePlan(structuredClone(result.draft),c.config,p.kind,false,validation(id,{workInProgress:result.draft.schemaVersion===2}));
+    // Revalidate a copy without saving any incidental normalization. Existing
+    // structural failures may remain in a historical draft, but never accept a
+    // newly revealed or changed structural failure as a successful repair.
+    const structuralIssues=draft=>{
+      try{validatePlan(structuredClone(draft),c.config,p.kind,false,validation(id,{workInProgress:draft.schemaVersion===2}));return [];}
+      catch(e){if(!(e instanceof CreativeError)||e.status!==400)throw e;return e.issues??[e.message];}
+    };
+    const priorStructural=structuralIssues(c.draft),nextStructural=structuralIssues(result.draft);
+    if(nextStructural.length){
+      if(priorStructural.length>=50||nextStructural.length>=50)throw error(409,'Too many structural errors to verify a safe partial repair.');
+      const counts=new Map();
+      for(const issue of priorStructural)counts.set(issue,(counts.get(issue)??0)+1);
+      for(const issue of nextStructural){
+        const n=counts.get(issue)??0;
+        if(!n)throw error(409,'The repair would introduce or reveal a different structural error. Nothing was saved. '+issue);
+        counts.set(issue,n-1);
+      }
+      if(result.changes.some(c=>c.edits.some(e=>'field' in e))&&nextStructural.length>=priorStructural.length)
+        throw error(409,'Cannot verify the selected technical correction until the other structural errors are resolved.');
+    }
     const after=review(result.draft);
     const key=i=>i.id??stringify([i.area,i.sceneId,i.shotId,i.sequenceId,i.text]);
     const remaining=new Map();
@@ -243,7 +261,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
       if(!n)throw error(409,'The repair would introduce a new blocker. Nothing was saved.');
       remaining.set(key(i),n-1);
     }
-    if(after.some(i=>result.changes.some(change=>matches(i,change))))throw error(409,'A selected timing blocker remains. Nothing was saved.');
+    if(after.some(i=>result.changes.some(change=>matches(i,change))))throw error(409,'A selected local blocker remains. Nothing was saved.');
     // Same synchronous versioned persistence as ordinary draft saving. No media writes
     // or provider calls; downstream fingerprints are checked on reapproval.
     tx(()=>{requireVersion(body,read(id));persist(id,{...c,draft:result.draft,version:c.version+1});});

@@ -1,5 +1,6 @@
 import {safeBackground} from './scene-plan-repair.ts';
-import {poseRepairId,proposeFinalPoseRepairs} from './pose-timing-repair.ts';
+import {poseRepairId} from './pose-timing-repair.ts';
+import {proposeLocalRepairs} from './local-plan-repair.ts';
 import {canProposeSequenceRepair,sequenceCameraCapability} from './production-capabilities.ts';
 import {sequenceReadiness} from './sequence-readiness.ts';
 import {wantsSequences} from './sequences.ts';
@@ -179,8 +180,10 @@ export function inspectProduction(input:Inputs){
     if(settings[key]&&Number(settings[key])<value)add('Warning','research',key+' exceeded: '+value+' '+unit+' planned.');
   }
   // One candidate per root cause; ordinary review never changes the draft.
-  const fixes=issues.some(i=>i.poseTiming)?new Set(proposeFinalPoseRepairs(draft).changes.map(c=>c.id)):new Set<string>();
+  const candidates=wantsSequences(config.details?.fields)?proposeLocalRepairs(draft).changes:[];
+  const fixes=new Set(candidates.map(c=>c.id));
   for(const issue of issues)if(issue.poseTiming&&issue.id&&fixes.has(issue.id)){issue.repairability='local';issue.repairId=issue.id;}
+  for(const change of candidates)if(change.edits.some(edit=>'field' in edit))issues.push({id:change.id,repairId:change.id,repairability:'local',severity:'Blocking',area:'scenes',sceneId:change.sceneId,shotId:change.shotId,sequenceId:change.sequenceId,text:change.scene+': '+change.shot+' · '+change.sequence+' · '+change.edits.map(edit=>('field' in edit?edit.field:'Pose')+' is invalid').join('; ')+'. '+change.reason});
   const blockerCounts={local:0,review:0,creative:0,dependency:0};
   for(const issue of issues)if(issue.severity==='Blocking')blockerCounts[issue.repairability??'review']++;
   return {issues,blockerCounts,assets,seconds,shots,newImages,existing,reusable,time,timeSaved:countSaved*typical,measured:observations.length,

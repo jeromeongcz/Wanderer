@@ -514,3 +514,46 @@ test('bulk local repair preserves unselected blockers, revisions and artwork req
   assert.notDeepEqual([...next.assets.values()].map(a=>a.duration),[...old.assets.values()].map(a=>a.duration));
   assert.equal(calls,0);
 });
+
+test('local repair recovers a missing derived full-frame hint and a static held action speed in a historical draft',async t=>{
+  const {newSequence}=await import('../app/shared/sequences.ts');
+  const {proposeLocalRepairs}=await import('../app/shared/local-plan-repair.ts');
+  let calls=0;
+  const f=await setup(t,async()=>{calls++;throw Error('No provider should run.');});
+  const id=(await f.project()).body.id;
+  const config={...configDefault,details:{research:'disabled',fields:{'Production plan format':'Sequences'}}};
+  const configured=await f.doc(id,'config',{version:0,config});
+  assert.equal(configured.status,200,JSON.stringify(configured.body));
+  const input=plan();
+  const shots=input.scenes.flatMap(s=>s.production.shots);
+  for(const shot of shots)shot.sequences=[{...newSequence(shot.seconds),fullFrame:true,description:'Complete shot'}];
+  const seq=shots[1].sequences[0];
+  seq.actionSchemaVersion=1;
+  seq.actions=[{id:'hold-1',name:'Hold',category:'character',subjectId:input.characters[0].identity.id,channel:'body',timing:{type:'interval',start:0,end:2},objective:'Stay still',description:'Hold the position',initialState:'Still',progression:[],finalState:'Still',direction:'',speed:1,intensity:50,transition:{duration:0,easing:'linear'},hold:true,productionMethod:'static',keyStates:[],guidance:{},dependencies:{previous:[],next:[],concurrent:[],requires:[],conflicts:[]},details:{}}];
+  const saved=await f.doc(id,'draft',{version:configured.body.version,draft:input});
+  assert.equal(saved.status,200,JSON.stringify(saved.body));
+  const historical=structuredClone(saved.body.draft);
+  delete historical.scenes[0].production.shots[0].sequences[0].frameHint;
+  historical.scenes[0].production.shots[1].sequences[0].actions[0].speed=0;
+  const db=new DatabaseSync(join(f.workspace,'wanderer.sqlite'));
+  try{db.prepare('UPDATE creative_plans SET draft=? WHERE project_id=?').run(JSON.stringify(historical),id);}finally{db.close();}
+  const proposed=proposeLocalRepairs(historical);
+  assert.equal(proposed.changes.length,2);
+  assert.deepEqual(proposed.draft,saved.body.draft);
+  const op='timing-repair',version=saved.body.version;
+  const preview=await f.doc(id,op,{version});
+  assert.equal(preview.status,200,JSON.stringify(preview.body));
+  assert.equal(preview.body.repairable,2);
+  assert.deepEqual((await f.state()).creative[id].draft,historical);
+  const first=await f.doc(id,op,{version,proposal:preview.body.proposal,confirm:true,selected:[preview.body.changes[0].id]});
+  assert.equal(first.status,200,JSON.stringify(first.body));
+  assert.equal(first.body.timingRepair.remaining,1);
+  const next=await f.doc(id,op,{version:first.body.version});
+  assert.equal(next.body.repairable,1);
+  const applied=await f.doc(id,op,{version:first.body.version,proposal:next.body.proposal,confirm:true,selected:next.body.changes.map(c=>c.id)});
+  assert.equal(applied.status,200,JSON.stringify(applied.body));
+  assert.deepEqual(applied.body.draft,saved.body.draft);
+  assert.equal(applied.body.approved,null);
+  assert.equal(applied.body.timingRepair.remaining,0);
+  assert.equal(calls,0);
+});

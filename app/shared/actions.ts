@@ -68,6 +68,23 @@ export function roundHalfUpMilliseconds(seconds:number):number {
   return Math.floor(scaled+0.5+Number.EPSILON*Math.max(1,Math.abs(scaled))*2);
 }
 
+/** Sequence-local authored seconds become wall-clock milliseconds exactly once. */
+export function actionWallMilliseconds(sequence:{start:number;speed:number},localSeconds:number):number{
+  return roundHalfUpMilliseconds(sequence.start+localSeconds/sequence.speed);
+}
+
+/** Accept a rounded local boundary only when the actual evaluated wall clock also fits.
+ * Do not accept a genuine local overrun just because it lands on the same video frame. */
+export function actionTimeFitsSequence(sequence:{start:number;end:number;speed:number},localMs:number):boolean{
+  const limit=roundHalfUpMilliseconds((sequence.end-sequence.start)*sequence.speed);
+  return localMs<=limit&&actionWallMilliseconds(sequence,localMs/1000)<=roundHalfUpMilliseconds(sequence.end);
+}
+
+/** Speed has no effect on an explicitly static held interval. No moving action is eligible. */
+export function staticHoldSpeedRepair(action:Pick<StructuredAction,'productionMethod'|'timing'|'hold'|'speed'>):number|null{
+  return action.productionMethod==='static'&&action.timing.type==='interval'&&action.hold===true&&action.speed===0?1:null;
+}
+
 export function normalizeActionSeconds(seconds:number):number {
   return roundHalfUpMilliseconds(seconds)/1000;
 }

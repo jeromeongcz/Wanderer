@@ -1,3 +1,11 @@
+## Creative Studio V3 — action clock and derived-field repair (phase 3)
+
+- Phase 2 CI run 47756286915 passed typecheck, production build, unit tests and mocked browser suites.
+- Use shared wall-clock millisecond conversion for non-looping action validation and playback, so fractional-speed rounding is accepted only when the evaluated endpoint fits. Real overruns remain errors.
+- Extend Fix All Blockers to invalid complete-shot image-count hints and zero speed on explicitly static held intervals, with shared normalization helpers and field-level preview. No moving action or authored identity is guessed.
+- Historical partial structural corrections compare pre/post validation issues and reject newly revealed errors or unverifiable selected technical fixes. Strict ordinary draft save and approval remain in place.
+- Added synthetic action clock and historical draft repair regression tests. Phase 3 CI pending; actual After Hours data, identity alias repairs, broader action repairs, export/approval integration and historical artwork fingerprint acceptance remain open.
+
 ## Creative Studio V3 — grouped repair and classification (phase 2)
 
 - Phase 1 CI run 47755554460 passed typecheck, production build, unit tests and mocked browser suites.

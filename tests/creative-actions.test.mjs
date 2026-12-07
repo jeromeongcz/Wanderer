@@ -331,3 +331,20 @@ test('production changes retain a per-action-frame lineage while changing the cu
   assert.notEqual(first.fingerprint,revised.fingerprint);
   assert.equal(first.baseFingerprint,revised.baseFingerprint);
 });
+
+test('action validation agrees with the rounded playback clock at fractional speeds',()=>{
+  for(const [start,end,speed,local] of [[0,1,1.2345,1.235],[2,3,1.2345,1.235],[.3,1.3,1.2345,1.235]]){
+    const input=sequence([action('fractional',{type:'interval',start:0,end:local})],{start,end,speed});
+    const result=validateActionExtension(input,{ai:true});
+    const reopened=validateActionExtension({...input,...result});
+    assert.deepEqual(reopened,result);
+    assert.equal(result.actions[0].timing.end,local);
+    assert.equal([...actionOccurrences({...input,...result})][0].endMs,roundHalfUpMilliseconds(end));
+    const tooLong={...input,actions:[{...result.actions[0],timing:{type:'interval',start:0,end:local+.002}}]};
+    assert.throws(()=>validateActionExtension(tooLong),/exceeds its scheduled sequence/);
+  }
+});
+test('rounded local endpoints that actually exceed the wall clock are rejected',()=>{
+  const input=sequence([action('slow',{type:'interval',start:0,end:.334})],{end:1,speed:.3335});
+  assert.throws(()=>validateActionExtension(input,{ai:true}),/exceeds its scheduled sequence/);
+});

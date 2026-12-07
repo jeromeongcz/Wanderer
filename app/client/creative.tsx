@@ -193,18 +193,18 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
   const timingCount=repairVisible?(report?.blockerCounts.local??0):0;
   async function previewTimingRepair(){
     if(repairUnavailable)return;
-    setBusy('Checking local timing repairs');setError('');setFeedback('');
+    setBusy('Checking local repairs');setError('');setFeedback('');
     try{setTimingPreview(await request<TimingRepairPreview>(`/projects/${project.id}/creative/timing-repair`,{version:seenVersion}));}
-    catch(e){setError(e instanceof Error?e.message:'Could not check timing repairs.');}
+    catch(e){setError(e instanceof Error?e.message:'Could not check local repairs.');}
     finally{setBusy('');}
   }
   async function applyTimingRepair(ids:string[]){
     if(!timingPreview||repairUnavailable||timingPreview.version!==seenVersion)return;
-    setBusy('Applying local timing repairs');setError('');setFeedback('');
+    setBusy('Applying local repairs');setError('');setFeedback('');
     try{
       const result=await request<Creative&{timingRepair:{resolved:number;remaining:number;changed:number}}>(`/projects/${project.id}/creative/timing-repair`,{version:timingPreview.version,proposal:timingPreview.proposal,confirm:true,selected:ids});
-      reset(result);setTimingPreview(null);setFeedback(`Resolved ${result.timingRepair.resolved} blockers; ${result.timingRepair.remaining} remain. ${result.timingRepair.changed} timing fields updated. No artwork was deleted or generated. 0 AI requests. Review and approve the plan yourself.`);
-    }catch(e){setTimingPreview(null);setError(e instanceof Error?e.message:'Timing repair was not saved.');}
+      reset(result);setTimingPreview(null);setFeedback(`Resolved ${result.timingRepair.resolved} blockers; ${result.timingRepair.remaining} remain. ${result.timingRepair.changed} fields updated. No artwork was deleted or generated. 0 AI requests. Review and approve the plan yourself.`);
+    }catch(e){setTimingPreview(null);setError(e instanceof Error?e.message:'Local repair was not saved.');}
     finally{setBusy('');refresh();}
   }
   const viewRepair=repairVisible&&aiRepair?.version===seenVersion&&!draftDirty&&!configDirty?aiRepair:null;
