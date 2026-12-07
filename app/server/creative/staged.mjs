@@ -40,7 +40,7 @@ export function retainStaging(previous,next){
 }
 export function approveNarrative(draft,p,config,namespace){
  if(!draft?.stagedPlanning)fail('Generate a staged script first.');
- const normalized=validatePlan(draft,config,p.kind,true,{production:false});
+ const normalized=validatePlan({...draft,scenes:draft.scenes.map(s=>({...s,shot:s.shot||'Pending scene planning',art:s.art||'Pending scene planning',motion:s.motion||'Pending scene planning',transition:s.transition||'Cut',audio:s.audio||'Pending scene planning'}))},config,p.kind,true,{production:false});
  if(normalized.scenes.some(s=>!s.beat.trim()))fail('Complete every story beat before approving the script.');
  return {...draft,stagedPlanning:{...draft.stagedPlanning,approvedScript:scriptFingerprint(draft,p,config)}};
 }
