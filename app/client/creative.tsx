@@ -38,12 +38,12 @@ function starter(p:Project,c:CreativeConfig):Draft{
       shot:'',art:'',motion:'',transition:'Cut',audio:'',sourceIds:[],production:newScene(c.duration,wantsSequences(c.details?.fields))}]};
 }
 
-type RepairResult={sequenceId:string;index:number;title:string;method:string;effect:string;usable:boolean;approved?:boolean;reason:string|null;
+type RepairResult={sequenceId:string;index:number;title:string;method:string;effect:string;usable:boolean;approved?:boolean;dismissed?:boolean;reason:string|null;
   actions:{id:string;type:string;states:{at:number|null;description:string;prompt:string}[]}[]};
 function RepairResults({results,approve}:{results:RepairResult[];approve?:(id:string)=>ReactNode}){
   return <ul className="ready-issues">{results.map(r=><li key={r.index} className="ready-issue">
     <div className="ready-issue-text"><strong>{r.title}</strong>
-      <small>{r.approved?'Applied to draft':r.usable?'Ready for approval':'Rejected · Nothing applied'}</small>
+      <small>{r.approved?'Applied to draft':r.dismissed?'Dismissed · Nothing applied':r.usable?'Ready for approval':'Rejected · Nothing applied'}</small>
       {r.reason&&<small>{r.reason}</small>}</div>
     {r.usable&&!r.approved&&approve?.(r.sequenceId)}
     <div className="ready-proposal-details">
@@ -422,6 +422,16 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
     }catch(e){setError(e instanceof Error?e.message:'Could not apply the motion proposal.');}
     finally{setBusy('');refresh();}
   }
+  async function dismissAiProposals(){
+    if(repairUnavailable||!jobId||!pending.length)return;
+    setBusy('Dismissing pending proposals');setError('');
+    try{
+      await request(`/projects/${project.id}/creative/scoped-production-repair`,{operation:'dismiss',version:seenVersion,confirm:true,jobId});
+      await scanRepair(seenVersion);
+      setFeedback('Pending proposals dismissed. The draft is unchanged.');
+    }catch(e){setError(e instanceof Error?e.message:'Could not dismiss proposals.');}
+    finally{setBusy('');refresh();}
+  }
   async function startAiRepair(route:Routes['default'],previousJobId:string|null,shotIds=repairShots,confirmRetry=false){
     if(repairUnavailable||pending.length)return;
     setBusy('Starting scoped repair');setError('');
@@ -772,10 +782,11 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
             <div className="soft-details form"><strong>Safe local repairs · No AI tokens</strong><small>{safeMotionCount?safeMotionCount+' unambiguous link repairs available. Preview the changes before applying.':'No safe local corrections available. Existing creative directions are unchanged.'}</small><button type="button" disabled={repairUnavailable||safeMotionCount===0} onClick={()=>void previewTimingRepair('motion')}><Wrench size={14}/> Preview safe local repairs ({safeMotionCount})</button></div>
             <div className="soft-details form"><strong>AI-assisted motion repair</strong><small>Review scope and saved proposals without AI. Requesting a new proposal uses the selected AI provider; no changes are applied until approval.</small>
             {(waitingForRepair||repairJob?.state==='running')&&<p role="status">Generating repair proposals. Results will load automatically.</p>}
-            {!!allResults.length&&<details className="soft-details" open={!pending.length}><summary>Last AI results · {allResults.filter(r=>r.approved).length} applied · {allResults.filter(r=>!r.usable).length} rejected · {pending.length} pending</summary>
+            {!!allResults.length&&<details className="soft-details" open={!pending.length}><summary>Last AI results · {allResults.filter(r=>r.approved).length} applied · {allResults.filter(r=>!r.usable&&!r.dismissed).length} rejected · {allResults.filter(r=>r.dismissed).length} dismissed · {pending.length} pending</summary>
               <RepairResults results={allResults} approve={id=>proposals.get(id)?.button}/></details>}
             {repairJob?.stage==='No repair suggested'&&<p role="status">The provider returned no suggestions. Nothing changed.</p>}
             {pending.length>0&&<button type="button" className="primary" disabled={repairUnavailable} onClick={()=>void applyAiRepair(jobId!)}>Approve all AI proposals ({pending.length})</button>}
+            {pending.length>0&&<details className="soft-details"><summary>Don't use these proposals</summary><p>Dismiss all pending proposals without changing the draft or spending AI tokens. Previously applied changes stay saved.</p><button type="button" disabled={repairUnavailable} onClick={()=>void dismissAiProposals()}>Confirm dismissal of pending proposals ({pending.length})</button></details>}
             {!!pending.length&&<p role="status">{pending.length} repair proposal{pending.length===1?'':'s'} ready for approval. {viewRepair?.attempt?.recovered?'Recovered without an AI request. ':''}Review the changes on each row before approving.</p>}
             {appliedRepairVersion===seenVersion&&<p role="status">Approved changes saved. Artwork and playback still need verification.</p>}
             {viewRepair?.attempt&&!pending.length&&repairJob?.state==='limit'&&<p role="status">{repairJob.route?.provider??'The provider'} reached its usage limit. No proposal was saved.</p>}
