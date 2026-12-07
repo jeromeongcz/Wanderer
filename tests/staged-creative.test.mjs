@@ -174,7 +174,7 @@ test('shot summaries count full-frame states and movement intentions without inv
  still.title='Presses button';still.fields={};
  assert.equal(missingMotionDirection([still]),true);
  const legacy={...still,sequences:[{...still.sequences[0],fullFrame:false,actions:[{visualStates:[{},{}]}]}]};
- assert.equal(motionSummaryLabel([legacy]),'1 actions · 2 action states');
+ assert.equal(motionSummaryLabel([legacy]),'1 action · 2 action states');
  assert.equal(missingMotionDirection([legacy]),false);
 });
 test('review identifies required motion without full-frame progression without modifying the saved plan',async()=>{
