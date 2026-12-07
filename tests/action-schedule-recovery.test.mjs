@@ -61,3 +61,17 @@ test('structural proposal refuses cross-shot dependencies or unclear overlays',(
  const ambiguous=nested();ambiguous.scenes[0].production.shots[0].sequences.push({id:'overlay',kind:'object'});
  assert.equal(proposeLegacyRecovery(ambiguous),null);
 });
+
+test('collision repair leaves unrelated ordering problems untouched',()=>{
+ const draft=shot([sequence('a',[action('walk',0,5),action('enter',0,3,['walk'])]),
+   sequence('b',[action('gesture',0,4,[],'arms'),action('look',0,2,['gesture'],'head')])]);
+ const result=proposeActionSchedule(draft);
+ assert.deepEqual(result.edits.map(e=>e.actionId),['enter']);
+ assert.deepEqual(result.edits[0].after,{type:'interval',start:5,end:8});
+});
+test('collision repair propagates timing only to affected ordered dependents',()=>{
+ const draft=shot([sequence('a',[action('walk',0,3),action('enter',0,2,['walk']),
+   action('speak',2,3,['enter'],'mouth')])]);
+ const result=proposeActionSchedule(draft);
+ assert.deepEqual(result.edits.map(e=>[e.actionId,e.after.start,e.after.end]),[['enter',3,5],['speak',5,6]]);
+});
