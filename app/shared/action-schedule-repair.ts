@@ -73,9 +73,14 @@ export function proposeActionSchedule(shot:Pick<ShotSpec,'seconds'|'sequences'|'
  const ancestors=new Map<string,Set<string>>();
  for(const e of ordered)ancestors.set(e.id,new Set([...before.get(e.id)!].flatMap(x=>[x,...ancestors.get(x)!])));
  for(const [a,b] of conflicts)if(!ancestors.get(a.id)!.has(b.id)&&!ancestors.get(b.id)!.has(a.id))return problem('Overlapping movements have no explicit relative order.',labels);
- const moved=new Map<string,Entry>(),edits:ScheduleEdit[]=[];
+ const conflictIds=new Set(conflicts.flatMap(([a,b])=>[a.id,b.id]));
+ const moved=new Map<string,Entry>(),edits:ScheduleEdit[]=[],shifted=new Set<string>();
  for(const e of ordered){
-   const target=Math.max(e.start,...[...before.get(e.id)!].map(x=>moved.get(x)!.end));
+   const predecessors=[...before.get(e.id)!];
+   // Do not repair unrelated ordering problems as a side effect of a collision
+   // proposal. Propagate only from an actually shifted predecessor.
+   if(!conflictIds.has(e.id)&&!predecessors.some(id=>shifted.has(id))){moved.set(e.id,e);continue;}
+   const target=Math.max(e.start,...predecessors.map(x=>moved.get(x)!.end));
    if(target===e.start){moved.set(e.id,e);continue;}
    const {seq,action}=e;
    if(action.timing.type!=='interval')return problem('Unsupported cue timing.',labels);
@@ -90,7 +95,7 @@ export function proposeActionSchedule(shot:Pick<ShotSpec,'seconds'|'sequences'|'
    if(end>Math.round(shot.seconds*1000)||end<=start)return problem('Repaired interval would exceed the shot or collapse.',labels);
    const after:ActionTiming={type:'interval',start:startMs/1000,end:endMs/1000};
    edits.push({sequenceId:seq.id,actionId:e.id,name:action.name,before:action.timing,after});
-   moved.set(e.id,{...e,start,end});
+   moved.set(e.id,{...e,start,end});shifted.add(e.id);
  }
  const evaluated=[...moved.values()];
  for(let i=0;i<evaluated.length;i++)for(let j=i+1;j<evaluated.length;j++){
