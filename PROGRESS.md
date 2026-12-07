@@ -1,3 +1,34 @@
+## Creative Studio V4.1 — validation and motion hardening
+
+- Prior exact-head combined CI 47930479683 passed at 8139787; CI 47930873182 passed at dbdef72.
+- Unified legacy pre-normalization guard calls across fresh generation, cache and recovery, plus strict manual production validation. Preserve editable work-in-progress behavior. Validate targeted action refinement against the entire shot and actual registered identity scope, preserving sibling dependency IDs and rejecting cross-sequence collisions.
+- Full-frame temporal motion coverage excludes transitions where the intended subject is explicitly absent on both sides. Added regressions at 24/30 fps, strict hierarchy and targeted refinement. Latest combined CI pending; semantic/artistic acceptance and full structured finding/repair registry remain open. No Mac sync, live inference, media edits or merge.
+
+## Creative Studio V4.1 — collision repair scope isolation
+
+- Verified prior branch head db78064 (combined CI 47926811614 passed). Restrict local action-schedule collision repair to directly conflicting actions and dependents of actually shifted actions; unrelated ordering issues are left untouched. Preserve existing authored motion safeguards and full-shot conflict checks.
+- Added regressions for unrelated dependency isolation and propagation to affected ordered dependents (commits 6117379 and 8c984b5). Exact-head CI has not yet been observed; no local build or live provider test performed. The full unified validation/repair registry, semantic motion verification, and Mac acceptance remain open. No merge or deployment.
+
+## Creative Studio V4.1 — continued hardening
+
+- Verified prior exact-head combined CI 47924470559 at 4c29fc4.
+- Added project-scoped paginated raw provider response history and explicit completed-record cleanup preview/confirmation. Protect failed, interrupted, cancelled and recovery-candidate receipts. No cleanup of actual user data was performed.
+- Centralized legacy pre-normalization narrative completeness and nested full-frame hierarchy guards. Bounded recovery check cache; remove orphan rejected rows during explicit project deletion.
+- Added mocked API/browser and unit regression coverage. Latest CI pending; semantic visual motion verification, full unified repair registry and actual Mac/live provider acceptance remain open. No merge or deployment.
+
+## Creative Studio V4.1 — reliability hardening
+
+- Implemented durable response receipts, staged and legacy missing-content guards, effective scene dependency fingerprints, exact recovery previews, canonical narrative salvage, shared playback conflict checks, explicit script unlocking and no-AI scene reconfirmation/cache reuse.
+- Verified V4 baseline CI 47921474303 and intermediate V4.1 combined CI 47923356521. Later changes need exact-head verification; intermediate TypeScript callback error fixed.
+- See ROADMAP-CREATIVE-STUDIO-V4.1.md for phase status and explicit remaining work. No merge, Mac sync, live provider request or artwork regeneration performed.
+
+## Creative Studio V4 — staged generation
+
+- Split generation into narrative-only script and independently approved, compact per-scene shot planning. Added locally compiled full-frame sequences, stable IDs, speech cues, revision-aware staged status, separate route and bounded missing scene batches.
+- Existing recovery and repair remain available; detect nested overlapping full-frame shot groups before legacy timing repair. No automatic invented scenes or inferred structural splitting.
+- Compiler tests and mocked browser staged flow added. Earlier combined CI 47918256307 succeeded; final exact-head verification required. General legacy action scheduling, automated structural repair proposals, and live provider calibration remain open.
+- See ROADMAP-CREATIVE-STUDIO-V4.md. No merge, deployment or live provider request.
+
 ## Visual Production V5.2 — stabilization and artwork quality (December 7, 2026)
 
 - Created feature/visual-production-v5.2 from verified V5.1 commit 45c4d60 (CI 47821367745). Added structured visible-subject state overrides, shared structural conflict findings, compiler V9 conservative final prompt budget evidence and optional bounded per-frame reference conditioning adjustments.

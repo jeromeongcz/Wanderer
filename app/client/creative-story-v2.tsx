@@ -73,13 +73,13 @@ export function ScriptDetails({draft,change,disabled,dialogueOn,sequenceMode=fal
       const planned=data?planCounts(data.shots):null;
       const move=(from:number)=>change({...draft,scenes:reorder(draft.scenes,from,i)});
       return <li key={data?.id??i} className="script-card" {...drag(i,move,dragging,disabled)}>
-        <div className="line"><strong>{i+1}. {s.title}</strong><small>{planned?`${data!.shots.length} shots · ${planned.actions} actions · ${planned.states} states · `:''}{wordCount(s.narration)} narration words</small></div>
+        <div className="line"><strong>{i+1}. {s.title}</strong><small>{planned&&!draft.stagedPlanning?`${data!.shots.length} shots · ${planned.actions} actions · ${planned.states} states · `:''}{wordCount(s.narration)} narration words</small></div>
         <div className="inline"><Rank index={i} count={draft.scenes.length} move={j=>change({...draft,scenes:reorder(draft.scenes,i,j)})}/>
           <button type="button" disabled={draft.scenes.length>=24} onClick={()=>change({...draft,scenes:[...draft.scenes.slice(0,i+1),cloneScene(s,sequenceMode),...draft.scenes.slice(i+1)]})}>Duplicate script scene</button>
           <button type="button" disabled={draft.scenes.length===1} onClick={()=>setConfirm(i)}>Remove script scene</button>
         </div>
         {confirm===i&&<div className="message"><p>Remove this scene from the draft? Production files are kept.</p><button type="button" onClick={()=>{change({...draft,scenes:draft.scenes.filter((_,j)=>j!==i)});setConfirm(null);}}>Confirm removal</button><button type="button" onClick={()=>setConfirm(null)}>Keep scene</button></div>}
-        {data&&<div className="direction-grid"><label>Scene objective<input maxLength={600} value={data.objective} onChange={e=>edit(i,{production:{...data,objective:e.target.value}})}/></label>
+        {draft.stagedPlanning&&<div className="direction-grid"><label>Scene title<input maxLength={100} value={s.title} onChange={e=>edit(i,{title:e.target.value})}/></label><label>Scene duration (seconds)<input type="number" min={1} max={600} value={s.seconds} onChange={e=>edit(i,{seconds:Number(e.target.value)})}/></label><label>Location<select value={s.environment} onChange={e=>edit(i,{environment:e.target.value})}>{draft.environments.map(x=><option key={x.name}>{x.name}</option>)}</select></label></div>}{data&&!draft.stagedPlanning&&<div className="direction-grid"><label>Scene objective<input maxLength={600} value={data.objective} onChange={e=>edit(i,{production:{...data,objective:e.target.value}})}/></label>
           <label>Emotional beat<input maxLength={400} value={data.emotion} onChange={e=>edit(i,{production:{...data,emotion:e.target.value}})}/></label></div>}
         <label>Story beat<textarea maxLength={600} value={s.beat} onChange={e=>edit(i,{beat:e.target.value})}/></label>
         <label>Narration<textarea maxLength={1200} value={s.narration} onChange={e=>{setSelection(null);edit(i,{narration:e.target.value});}} onSelect={e=>{

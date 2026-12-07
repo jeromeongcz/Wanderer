@@ -238,12 +238,16 @@ export function targetedRefinement(request, draft, config){
       payload:r,apply(raw){
         const incoming=obj(raw,'action result').action;
         if(!incoming||incoming.key!=='refined')bad('The provider did not return the requested action.');
-        const replacement=validateActionCollection([{...incoming,dependencies:{previous:[],next:[],concurrent:[],requires:[],conflicts:[]}}],{sequence,ai:true,existingIdsByKey:{refined:action.id}})[0];
+        const env=draft.environments.find(x=>x.name===scene.environment)?.identity?.id??'';
+        const scope={...sequence,characters:shot.characterIds,objects:shot.objectIds,environments:[env]};
+        const replacement=validateActionCollection([{...incoming,dependencies:{previous:[],next:[],concurrent:[],requires:[],conflicts:[]}}],{sequence:scope,ai:true,existingIdsByKey:{refined:action.id}})[0];
         replacement.dependencies=action.dependencies;
         const updated={...sequence,actions:sequence.actions.map(x=>x.id===action.id?replacement:x)};
-        const env=draft.environments.find(x=>x.name===scene.environment)?.identity?.id??'';
-        validateSequences([updated],{seconds:shot.seconds,characters:shot.characterIds,objects:shot.objectIds,environment:env,editing:true});
-        return {...draft,scenes:draft.scenes.map(s=>s===scene?{...s,production:{...s.production,shots:s.production.shots.map(q=>q===shot?{...q,sequences:q.sequences.map(x=>x.id===sequence.id?updated:x)}:q)}}:s)};
+        const candidate={...shot,sequences:shot.sequences.map(x=>x.id===sequence.id?updated:x)};
+        // Cross-sequence dependency IDs and movement collisions are shot-scoped.
+        // Validate the candidate without saving unrelated normalization.
+        validateShot(candidate,scene.characters.map(name=>draft.characters.find(c=>c.name===name)?.identity.id).filter(Boolean),draft.props.map(x=>x.id),{environment:env,editing:true});
+        return {...draft,scenes:draft.scenes.map(s=>s===scene?{...s,production:{...s.production,shots:s.production.shots.map(q=>q===shot?candidate:q)}}:s)};
       }};
   }
   if(r.type==='identity'){

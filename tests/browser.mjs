@@ -9,7 +9,7 @@ import { emptyVisual,newIdentity,newScene,newShot } from '../app/shared/creative
 import { newSequence } from '../app/shared/sequences.ts';
 
 const dir=await mkdtemp(join(tmpdir(),'wanderer-browser-'));
-let providerRequests=0;
+let providerRequests=0,failSecondSceneOnce=false;
 const fullFrame=(seconds,title)=>({...newSequence(seconds),name:title,fullFrame:true,description:`Complete full-frame illustration for ${title}.`});
 const shot=(seconds,title)=>({...newShot(seconds,title),sequences:[fullFrame(seconds,title)],motionIntents:[]});
 const scene=(title,seconds)=>{
@@ -21,7 +21,16 @@ const scene=(title,seconds)=>{
 const draft={schemaVersion:2,title:'Forest at Dusk',logline:'A traveler hears the forest.',storyArc:'She pauses and listens.',script:{Setup:'A traveler enters the forest.'},characters:[],
   environments:[{name:'Forest',description:'A cedar forest at dusk.',identity:newIdentity()}],props:[],artDirection:{fields:{'Art style':'Dark comic illustration'}},continuity:'Keep the cedar forest and dusk palette consistent.',scenes:[scene('The Entrance',15),scene('The Whisper',15)]};
 const creativeAdapters={Codex:{catalog:async()=>[{id:'fixture-model',label:'Fixture model',reasoning:['default','low']}],
-  generate:async()=>{providerRequests++;return {result:structuredClone(draft),actualModel:'fixture-model',usage:{input:210,output:300,reasoning:null}};}}};
+  generate:async(_route,prompt,schema)=>{providerRequests++;let result;
+    if(schema.properties?.scenes&&!schema.properties.scenes.items.properties.production){
+      result={title:draft.title,logline:draft.logline,storyArc:draft.storyArc,script:[{key:'Setup',value:draft.script.Setup}],characters:[],environments:draft.environments.map(({name,description})=>({name,description})),props:[],scenes:draft.scenes.map(({title,seconds,beat,narration,dialogue,characters,environment,sourceIds})=>({title,seconds,beat,narration,dialogue,characters,environment,sourceIds}))};
+    }else if(schema.properties?.shots){
+      const brief=JSON.parse(prompt.slice(prompt.lastIndexOf('\n')+1)),s=brief.scene;
+      result={objective:s.beat,emotion:'Quiet',style:[],shots:[{title:s.title+' wide',seconds:s.seconds,fields:[{key:'Objective',value:s.beat},{key:'Framing',value:'Wide view'}],characterIds:[],objectIds:[],camera:'Static',narration:s.narration,dialogue:[],states:[{at:0,description:'Complete forest view',change:'new-composition',preserve:'Same forest',visibleSubjectIds:[brief.environment[0].id],focus:'Forest',framing:'Wide view',visibleText:''}],movements:[]}]};
+      if(failSecondSceneOnce&&s.title==='The Whisper'){failSecondSceneOnce=false;result.shots[0].seconds=s.seconds-1;}
+    }else result=structuredClone(draft);
+    return {result,actualModel:'fixture-model',usage:{input:210,output:300,reasoning:null}};
+  }}};
 const server=await start({port:0,dir,creativeAdapters});
 const url=`http://127.0.0.1:${server.port}`;
 const chrome=process.env.WANDERER_BROWSER;
@@ -50,14 +59,89 @@ try {
   await generate.click();
   await page.getByRole('dialog',{name:/with AI/}).getByRole('button',{name:'Yes, use AI'}).click();
   await page.getByRole('heading',{name:'Forest at Dusk'}).waitFor();
-  await page.getByRole('tab',{name:/Scene & Shot Planning/}).click();
-  await page.getByRole('tab',{name:/Shot/}).first().waitFor();
+  await page.getByRole('tab',{name:/Script Writing/}).click();
+  await page.getByRole('button',{name:'Approve Script',exact:true}).waitFor();
   const review=page.getByRole('tab',{name:/Review & Approval/});
+  await review.click();
+  assert.equal(await page.getByRole('button',{name:'Approve plan',exact:true}).isEnabled(),false);
+  assert.equal(providerRequests,1,'script generation must not automatically call scene planning');
+  await page.getByRole('tab',{name:/Script Writing/}).click();
+  await page.getByRole('button',{name:'Approve Script',exact:true}).click();
+  const next=page.getByRole('button',{name:'Generate next missing scene',exact:true});
+  await next.waitFor();
+  // Exercise a bounded batch whose first scene is saved before a later invalid result.
+  failSecondSceneOnce=true;
+  await page.getByRole('button',{name:'Generate missing scenes (up to 3)',exact:true}).click();
+  await page.getByRole('dialog',{name:/Generate missing scenes & shots/}).getByRole('button',{name:'Yes, use AI'}).click();
+  const failed=await page.waitForFunction(async()=>{
+    const state=await (await fetch('/api/state')).json();
+    const job=state.jobs.find(j=>j.process==='scene-shots'&&j.state==='failed');
+    if(!job)return false;
+    const creative=state.creative[job.project_id];
+    return {job,creative};
+  });
+  const {job,creative}=await failed.jsonValue();
+  const receiptDb=new DatabaseSync(join(dir,'wanderer.sqlite'),{readOnly:true});
+  try{
+    const receipts=receiptDb.prepare('SELECT ordinal,result,spec,prompt_hash,schema_hash,result_meta FROM creative_response_receipts WHERE job_id=? ORDER BY ordinal').all(job.id);
+    assert.equal(receipts.length,2,'each individual batch answer is durable before validation');
+    assert.deepEqual(receipts.map(x=>JSON.parse(x.result).shots[0].seconds),[15,14]);
+    assert.ok(receipts.every(x=>x.prompt_hash.length===64&&x.schema_hash.length===64&&JSON.parse(x.result_meta).usage.input===210));
+    assert.notEqual(JSON.parse(receipts[0].spec).sceneId,JSON.parse(receipts[1].spec).sceneId);
+  }finally{receiptDb.close();}
+  assert.equal(providerRequests,3);
+  assert.equal(creative.staging.scriptApproved,true);
+  assert.deepEqual(creative.staging.scenes.map(x=>x.planned),[true,false]);
+  assert.equal(creative.approved,null);
+  const historyCheck=await page.evaluate(async projectId=>{
+    const base='/api/projects/'+projectId+'/creative/';
+    const post=async(path,body)=>{const r=await fetch(base+path,{method:'POST',headers:{'content-type':'application/json','x-wanderer':'1'},body:JSON.stringify(body)});if(!r.ok)throw Error(await r.text());return r.json();};
+    const history=await (await fetch(base+'response-history')).json();
+    const failed=history.items.find(x=>x.state==='failed'&&x.ordinal===2);
+    const detail=await post('response-detail',{receipt:failed.id});
+    const preview=await post('response-retention',{keep:0});
+    // Explicit test-only cleanup: retain every receipt from failed batch.
+    const applied=await post('response-retention',{keep:0,token:preview.token,confirm:true});
+    const after=await (await fetch(base+'response-history')).json();
+    return {history,detail,preview,applied,after};
+  },job.project_id);
+  assert.equal(historyCheck.history.total,3);
+  assert.equal(JSON.parse(historyCheck.detail.result).shots[0].seconds,14);
+  assert.equal(historyCheck.preview.count,1);
+  assert.equal(historyCheck.applied.count,1);
+  assert.equal(historyCheck.after.total,2);
+  assert.ok(historyCheck.after.items.every(x=>x.state==='failed'));
+  const recovered=await page.evaluate(async id=>{
+    const post=async(path,body)=>{
+      const res=await fetch('/api/jobs/'+id+'/'+path,{method:'POST',headers:{'content-type':'application/json','x-wanderer':'1'},body:JSON.stringify(body)});
+      const data=await res.json();if(!res.ok)throw new Error(JSON.stringify(data));return data;
+    };
+    const preview=await post('creative-recover-preview',{});
+    if(!preview.issues?.length||!preview.candidate)throw new Error('Expected saved failed scene result');
+    const candidate=preview.candidate;
+    candidate.shots[0].seconds=15;
+    const corrected=await post('creative-recover-preview',{candidate});
+    if(corrected.issues.length||!corrected.token)throw new Error(JSON.stringify(corrected));
+    return post('creative-recover',{candidate,token:corrected.token});
+  },job.id);
+  assert.equal(recovered.staging.complete,true);
+  assert.deepEqual(recovered.draft.scenes[0],creative.draft.scenes[0]);
+  assert.equal(providerRequests,3,'recovery must not call the AI provider');
+  await page.getByText('2 of 2 scenes planned').waitFor();
+  assert.equal(await next.isEnabled(),false);
+  const reuse=await page.evaluate(async projectId=>{
+    const state=await (await fetch('/api/state')).json(),creative=state.creative[projectId];
+    const res=await fetch('/api/projects/'+projectId+'/creative/generate',{method:'POST',headers:{'content-type':'application/json','x-wanderer':'1'},body:JSON.stringify({version:creative.version,stage:'scene-shots',sceneId:creative.staging.scenes[0].id,reuseSaved:true})});
+    if(!res.ok)throw new Error(await res.text());return res.json();
+  },job.project_id);
+  assert.equal(reuse.cached,true);
+  assert.equal(providerRequests,3,'compatible staged cache reuse must not dispatch another provider request');
+  await page.getByText('2 of 2 scenes planned').waitFor();
   await review.click();
   await page.getByRole('region',{name:'Production readiness'}).getByText('30s · 2 scenes · 2 shots',{exact:true}).waitFor();
   await page.getByRole('button',{name:'Approve plan',exact:true}).click();
   await page.getByText('Plan approved. Scenes are available in Visuals & Animation.').waitFor();
-  assert.equal(providerRequests,1);
+  assert.equal(providerRequests,3);
   await page.getByRole('button',{name:'Continue to Visuals'}).click();
   await page.getByText('Sequence artwork',{exact:false}).first().waitFor().catch(()=>{});
   await page.getByRole('navigation',{name:'Production steps'}).getByRole('button',{name:/Visuals & Animation/}).waitFor();
@@ -143,7 +227,7 @@ try {
   for(const scene of repaired.draft.scenes)assert.equal(scene.production.shots[0].sequences[0].poses[1],'14.5s - Leaves move');
   await approve.waitFor();assert.equal(await approve.isEnabled(),true);
   assert.equal(await mobile.evaluate(()=>document.documentElement.scrollWidth),390);
-  assert.equal(providerRequests,1,'repair UI made no additional AI requests');
+  assert.equal(providerRequests,3,'repair UI made no additional AI requests');
   console.log('Browser checks passed: legacy isolation, full-frame approval, mobile layout and reviewed partial local repairs with explicit approval.');
 }finally{
   await browser?.close();

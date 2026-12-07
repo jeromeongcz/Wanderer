@@ -1,3 +1,4 @@
+import {proposeActionSchedule} from './action-schedule-repair.ts';
 import type {Draft} from './creative.ts';
 import {proposeFinalPoseRepairs,type PoseTimingChange} from './pose-timing-repair.ts';
 import {staticHoldSpeedRepair} from './actions.ts';
@@ -67,6 +68,16 @@ export function proposeLocalRepairs(source:Draft,selected?:ReadonlySet<string>){
       }else if(identity.edits.length&&(!selected||selected.has(groupId))){
         changes.push({id:groupId,sceneId,shotId:shot.id,sequenceId:'',scene:scene.title,shot:shot.title,sequence:'Identity references',before:identity.edits[0]!.before,after:identity.edits[0]!.after,edits:identity.edits,reason:'Resolve exact, unique registered identity aliases in their existing scene and shot scope. No identity, role or reference artwork is replaced.'});
         Object.assign(shot,identity.shot);
+      }
+      const schedule=proposeActionSchedule(shot);
+      const scheduleId=JSON.stringify(['action-schedule',sceneId,shot.id]);
+      if(schedule.conflicts.length){
+        if(ambiguousScope||!schedule.edits.length)manual.push({id:scheduleId,sceneId,shotId:shot.id,text:scene.title+' / '+shot.title+': '+schedule.conflicts.join('; ')+'. '+(ambiguousScope?'Duplicate sequence/action scope.':schedule.reason)});
+        else if(!selected||selected.has(scheduleId)){
+          const edits=schedule.edits.map((e,index)=>({index,field:e.name+' · scheduled interval',before:display(e.before),after:display(e.after)}));
+          changes.push({id:scheduleId,sceneId,shotId:shot.id,sequenceId:'',scene:scene.title,shot:shot.title,sequence:'Action scheduling',before:edits[0]!.before,after:edits[0]!.after,edits,reason:schedule.reason});
+          for(const e of schedule.edits){const action=shot.sequences?.find(s=>s.id===e.sequenceId)?.actions?.find(a=>a.id===e.actionId);if(action)action.timing=e.after;}
+        }
       }
       for(const seq of shot.sequences??[]){
         if(counts.get('sequence:'+seq.id)!==1)continue;

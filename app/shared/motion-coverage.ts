@@ -1,6 +1,6 @@
 import type {MotionIntent} from './motion-intent.ts';
 import type {Sequence} from './sequences.ts';
-import {visualStateDescription} from './sequences.ts';
+import {visualStateDescription,stateDirectionAt} from './sequences.ts';
 import {poseDurations} from './image-generation-v2.ts';
 import {effectKind} from './sequence-readiness.ts';
 import {sequenceMethodCapability} from './production-capabilities.ts';
@@ -14,7 +14,7 @@ const frameAt=(seconds:number,fps:number)=>Math.ceil(seconds*fps-1e-8);
 
 /** A change is evidence of temporal coverage, not of semantic or artistic correctness.
  * Use the same half-open frame windows as full-frame assembly. */
-export function fullFrameDepictsChange(sequence:Sequence,intent:Pick<Intent,'start'|'end'>,fps=30){
+export function fullFrameDepictsChange(sequence:Sequence,intent:Pick<Intent,'start'|'end'>&Partial<Pick<Intent,'subjectId'>>,fps=30){
   if(!sequence.fullFrame||sequence.method!=='frames'||sequence.start>intent.start||sequence.end<intent.end||!Array.isArray(sequence.poses))return false;
   const states=sequence.poses.map(value=>visualStateDescription(String(value)).toLowerCase());
   if(states.some(s=>!s)||new Set(states).size<2)return false;
@@ -25,7 +25,12 @@ export function fullFrameDepictsChange(sequence:Sequence,intent:Pick<Intent,'sta
   for(const [index,duration] of durations.entries()){
     const first=frameAt(at,fps),after=frameAt(at+duration,fps);
     if(after<=first)return false;
-    if(index>0&&states[index]!==states[index-1]&&first>=frameAt(intent.start,fps)&&first<frameAt(intent.end,fps))changed=true;
+    if(index>0&&states[index]!==states[index-1]&&first>=frameAt(intent.start,fps)&&first<frameAt(intent.end,fps)){
+      const before=stateDirectionAt(sequence,index-1)?.visibleSubjectIds,after=stateDirectionAt(sequence,index)?.visibleSubjectIds;
+      // A subject explicitly absent from both sides cannot be evidenced by
+      // this transition. Unknown legacy visibility and entry/exit remain valid.
+      if(!intent.subjectId||!before||!after||before.includes(intent.subjectId)||after.includes(intent.subjectId))changed=true;
+    }
     at+=duration;
   }
   return changed;

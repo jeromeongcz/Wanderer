@@ -282,6 +282,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       const references=new Map(tables.map(table=>[table,all('PRAGMA foreign_key_list("'+table.replaceAll('"','""')+'")')]));
       tx(()=>{
         store.exec('PRAGMA defer_foreign_keys=ON');
+        run('DELETE FROM creative_rejected WHERE job IN (SELECT id FROM creative_jobs WHERE project_id=?)',id);
         run('UPDATE assets SET scene_id=NULL,project_id=NULL WHERE scene_id IN (SELECT id FROM scenes WHERE project_id=?)',id);
         const removed=new Map();
         const processed=new Map();
@@ -454,10 +455,10 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       const body=await jsonBody(req,16_000);
       return reply(res,body.operation==='start'?202:200,await creative.scopedProductionRepair(scopedRepairRoute[1],body));
     }
-    const planning=idRoute('projects','/creative/(config|draft|generate|approve|unlock|restore|production-repair|timing-repair)').exec(p);
+    const planning=idRoute('projects','/creative/(config|draft|generate|approve|approve-script|unlock-script|confirm-scene-plan|unlock|restore|production-repair|timing-repair)').exec(p);
     if(method==='POST'&&planning){
       const [,id,op]=planning;const b=await jsonBody(req,op==='draft'?650_000:40_000);
-      const map={config:'saveConfig',draft:'saveDraft',generate:'generate',approve:'approve',unlock:'unlock',restore:'restore','production-repair':'productionRepair','timing-repair':'timingRepair'};
+      const map={config:'saveConfig',draft:'saveDraft',generate:'generate',approve:'approve','approve-script':'approveScript','unlock-script':'unlockScript','confirm-scene-plan':'confirmScenePlan',unlock:'unlock',restore:'restore','production-repair':'productionRepair','timing-repair':'timingRepair'};
       return reply(res,op==='generate'?202:200,await creative[map[op]](id,b));
     }
     if (method==='POST'&&p==='/api/projects') {
@@ -565,6 +566,12 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     if(method==='POST'&&match)return reply(res,202,await sequences.retryJob(match[1],await jsonBody(req,16_000)));
     match=idRoute('jobs','/creative-retry').exec(p);
     if(method==='POST'&&match)return reply(res,202,await creative.retry(match[1],await jsonBody(req)));
+    match=idRoute('projects','/creative/response-history').exec(p);
+    if(method==='GET'&&match)return reply(res,200,creative.responseHistory(match[1],{offset:Number(url.searchParams.get('offset')??0)}));
+    match=idRoute('projects','/creative/response-detail').exec(p);
+    if(method==='POST'&&match){const body=await jsonBody(req);return reply(res,200,creative.responseDetail(match[1],body.receipt));}
+    match=idRoute('projects','/creative/response-retention').exec(p);
+    if(method==='POST'&&match)return reply(res,200,creative.responseRetention(match[1],await jsonBody(req)));
     match=idRoute('jobs','/creative-recover-preview').exec(p);
     if(method==='POST'&&match)return reply(res,200,creative.previewRejected(match[1],await jsonBody(req,2_500_000)));
     match=idRoute('jobs','/creative-recover').exec(p);
