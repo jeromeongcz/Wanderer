@@ -65,16 +65,17 @@ function Dialog({title,close,children}:{title:string;close:()=>void;children:Rea
   </dialog>;
 }
 
-type RecoveryPreview={candidate?:unknown;proposedCandidate?:unknown;proposalCorrections?:string[];token?:string;corrections:string[];issues:string[];scenes?:number;shots?:number};
+type RecoveryPreview={narrativeRecovery?:{token:string;scenes:number;duration:number;missingSeconds:number};candidate?:unknown;proposedCandidate?:unknown;proposalCorrections?:string[];token?:string;corrections:string[];issues:string[];scenes?:number;shots?:number};
 function CreativeRecovery({job,close,done}:{job:Job;close:()=>void;done:()=>void}){
   const [raw,setRaw]=useState(''),[preview,setPreview]=useState<RecoveryPreview|null>(null);
   const [busy,setBusy]=useState(false),[problem,setProblem]=useState('');
-  const run=async(mode:'load'|'check'|'apply',candidate?:unknown)=>{
+  const run=async(mode:'load'|'check'|'apply'|'narrative',candidate?:unknown)=>{
     setBusy(true);setProblem('');
     try{
-      if(mode==='apply'){
-        if(!preview?.token)return;
-        await request('/jobs/'+job.id+'/creative-recover',{token:preview.token,...(preview.candidate===undefined?{candidate:raw}:{})});
+      if(mode==='apply'||mode==='narrative'){
+        const token=mode==='narrative'?preview?.narrativeRecovery?.token:preview?.token;
+        if(!token)return;
+        await request('/jobs/'+job.id+'/creative-recover',{token,...(mode==='narrative'?{mode:'narrative',confirm:true}:{}),...(preview?.candidate===undefined?{candidate:raw}:{})});
         done();
       }else{
         const result=await request<RecoveryPreview>('/jobs/'+job.id+'/creative-recover-preview',mode==='load'?{}:{candidate:candidate??raw});
@@ -94,6 +95,7 @@ function CreativeRecovery({job,close,done}:{job:Job;close:()=>void;done:()=>void
       {!!preview?.corrections.length&&<div><strong>Local timing corrections</strong><ul>{preview.corrections.map((s,i)=><li key={i}>{s}</li>)}</ul></div>}
       {!!preview?.issues.length&&<div role="alert"><strong>Fix before using this result</strong><ul>{preview.issues.map((s,i)=><li key={i}>{s}</li>)}</ul></div>}
       {preview?.proposedCandidate!==undefined&&<div className="form message"><strong>Local recovery proposal — review required</strong><p>Nothing has been saved. These proposed changes preserve the original action rows, but inferred shot grouping and timing require your review.</p><ul>{preview.proposalCorrections?.map((line,i)=><li key={i}>{line}</li>)}</ul><button type="button" disabled={busy} onClick={()=>{const candidate=preview.proposedCandidate;setRaw(JSON.stringify(candidate,null,2));void run('check',candidate);}}>Load proposed corrections &amp; validate</button></div>}
+      {preview?.narrativeRecovery&&<div className="form message"><strong>Recover narrative outline only</strong><p>{preview.narrativeRecovery.scenes} scenes · {preview.narrativeRecovery.duration}s of narrative can be recovered. {preview.narrativeRecovery.missingSeconds>0?preview.narrativeRecovery.missingSeconds+'s still need script scenes.':'Review and approve the recovered script.'} This creates a staged script draft without importing malformed technical production details. Earlier saved versions remain available.</p><button type="button" disabled={busy} onClick={()=>void run('narrative')}>Recover narrative outline</button></div>}
       {raw&&<details><summary>Edit saved response (advanced)</summary>
         <label>Plan JSON<textarea value={raw} rows={9} disabled={busy} onChange={e=>{setRaw(e.target.value);setPreview(null);}}/></label>
         <button type="button" disabled={busy} onClick={()=>void run('check')}>Validate edits locally</button>
