@@ -198,7 +198,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
   }
   const resultsUnavailable=!online||stale||draftDirty||configDirty;
   const repairUnavailable=disabled||resultsUnavailable;
-  const repairVisible=!locked&&!newVideo&&!stagePending&&wantsSequences(config.details?.fields);
+  const repairVisible=!locked&&!newVideo&&(!staging||staging.scenes.some(x=>x.planned))&&wantsSequences(config.details?.fields);
   const timingCount=repairVisible?(report?.blockerCounts.local??0):0;
   async function previewTimingRepair(){
     if(repairUnavailable)return;
