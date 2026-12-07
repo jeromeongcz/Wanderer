@@ -210,6 +210,12 @@ test('automatic full-frame environment reference guides style without fixing cam
  assert.equal(automatic.reference.styleOnly,true);assert.equal(automatic.reference.weight,.35);
  const explicit=(await h.imagegen.inspectSequences(project,[row],{referenceId:entry.id}))[0];
  assert.equal(explicit.reference.styleOnly,undefined);
+ const emptyState={...row,visualContext:{explicitVisibility:true,identities:[],focus:'environment',framing:'Empty elevator interior'}};
+ const offState=(await h.imagegen.inspectSequences(project,[emptyState],{referenceId:entry.id}))[0];
+ assert.equal(offState.reference.libraryId,entry.id);
+ assert.equal(offState.referenceSelection.selectedId,entry.id);
+ assert.ok(offState.referenceSelection.references.some(r=>r.id===entry.id&&r.selected&&r.kind==='unverified'));
+ assert.ok(offState.warnings.some(w=>w.includes('not verified as suitable')));
 });
 test('local inspection compares decoded pixels, validates integrity and reports semantic uncertainty',()=>{
  const bytes=image(),first=inspectArtwork(bytes,{width:32,height:32,alpha:true}),second=inspectArtwork(bytes,{previous:first});
