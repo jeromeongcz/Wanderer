@@ -613,6 +613,8 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
             const older=history[row.fingerprint];
             const candidates=frameVersions(row,older?.items);
             const shown=row.candidates.find(c=>isApprovedVersion(row,c))??row.candidates.find(currentCandidate)??row.candidates[0],state=row.lifecycle.approved?'approved':row.candidates.length?'candidate':'missing';
+            const preceding=row.visualContext&&use.frame>0?sheet.assets.find(f=>f.uses.some(u=>u.sequenceId===use.sequenceId&&u.shotId===use.shotId&&u.frame===use.frame-1)):undefined;
+            const precedingCandidate=preceding?.candidates.find(c=>isApprovedVersion(preceding,c))??preceding?.candidates.find(currentCandidate);
             return <article key={row.fingerprint} id={'production-frame-'+row.fingerprint} tabIndex={-1} className={'frame-card is-'+state}>
               <div className={'frame-thumb'+(row.alpha?' checker':'')}>
                 {shown?<button type="button" className="frame-open" aria-label={`View ${name} frame ${use.frame+1} full size`} onClick={()=>setViewing(row.fingerprint)}>
@@ -653,6 +655,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
                 </div>:<p className="muted">No versions loaded. New artwork will appear here.</p>}
                 {canLoadVersions(row)&&<button type="button" disabled={busy} onClick={()=>void moreVersions(row)}>Load earlier artwork versions</button>}
                 {candidates.length>1&&<CompareArtworkVersions row={row} candidates={candidates}/>}
+                {row.visualContext&&preceding&&<details className="soft-details"><summary>Compare physical progression with preceding state</summary><div className="artwork-compare"><div className="form"><strong>Preceding state</strong><p>{preceding.visualContext?.state??'Earlier composition'}</p>{precedingCandidate?<ArtworkThumbnail frame={{key:precedingCandidate.id,src:media(precedingCandidate.prepared?.asset_id??precedingCandidate.id),title:'Preceding visual state',note:versionStatus(preceding,precedingCandidate),alpha:preceding.alpha}}/>:<small>No current preceding artwork.</small>}</div><div className="form"><strong>Current state</strong><p>{row.visualContext.state}</p>{shown?<ArtworkThumbnail frame={{key:shown.id,src:media(shown.prepared?.asset_id??shown.id),title:'Current visual state',note:versionStatus(row,shown),alpha:row.alpha}}/>:<small>No current artwork.</small>}</div></div><p className="muted">Inspect whether the required physical change is visible while unaffected details remain consistent. This comparison does not automatically accept either version.</p></details>}
                 <details className="frame-advanced">
                   <summary>Prompt, import &amp; model</summary>
                   <div className="frame-prompt"><strong>Positive prompt</strong><p>{row.prompt}</p><strong>Negative prompt</strong><p>{row.negative||'None'}</p></div>
