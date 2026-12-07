@@ -77,6 +77,10 @@ export function compileImagePrompt({subject='',fields={},identityCues=[],environ
 export function chooseGenerationMethod({previous=false,reference=false,pose=false,change='',continuity=true,mask=false}:{previous?:boolean;reference?:boolean;pose?:boolean;change?:string;continuity?:boolean;mask?:boolean}){
   if(mask)return {method:'inpainting',denoise:.45};
   if(pose)return {method:'pose-guided',denoise:1};
+  // A low denoise level is appropriate for a glance or expression, but can
+  // keep doors closed or a newspaper hidden despite the next frame's prompt.
+  if(previous&&continuity&&/\b(?:doors? (?:open|opens|opening|part|parts|close|closes|closing)|(?:open|opening|unfold|unfolding) (?:the |a )?(?:newspaper|letter|book)|reveal|reveals|revealing|transform|transforms)\b/i.test(change))
+    return {method:'image-to-image',denoise:.65};
   if(previous&&continuity&&!/wide|close.?up|perspective|walk|run|turn around|new shot/i.test(change))return {method:/expression|eyes|smile|frown/i.test(change)?'expression-guided':'image-to-image',denoise:.32};
   return {method:reference?'reference-to-image':'text-to-image',denoise:1};
 }

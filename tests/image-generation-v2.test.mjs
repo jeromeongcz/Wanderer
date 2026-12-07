@@ -105,9 +105,36 @@ test('dynamic graph combines identity, pose, source latent and regional mask wit
  }
  assert.equal(chooseGenerationMethod({previous:true,change:'eyes lift'}).method,'expression-guided');
  assert.equal(chooseGenerationMethod({previous:true,reference:true,change:'wide to close-up'}).method,'reference-to-image');
+ assert.deepEqual(chooseGenerationMethod({previous:true,reference:true,change:'elevator doors part to reveal an office'}),{method:'image-to-image',denoise:.65});
  assert.deepEqual(poseDurations(['0s - down','1.5s - up','3.5s - turn'],3,0,5),[1.5,2,1.5]);
  assert.throws(()=>poseDurations(['0s - down','0s - turn'],2,0,3));
  assert.equal(stableSeed('seq'),stableSeed('seq'));
+});
+
+test('full-frame prompts lead with shot composition before shared location context',()=>{
+ const draft=forestPlan(),shot=draft.scenes[0].production.shots[0],sequence=shot.sequences.find(s=>s.kind==='background');
+ sequence.fullFrame=true;sequence.alpha=false;
+ shot.title='Newspaper reveal';shot.description='Extreme close-up of a newspaper opening to Mateo portrait';
+ draft.environments[0].description='A long empty corridor with repeating overhead lights';
+ const asset=planAssets(draft,{quality:'Draft',config:{renderingStyle:'Illustrated'}}).assets.find(a=>a.fullFrame);
+ assert.ok(asset.prompt.includes('Extreme close-up of a newspaper'));
+ assert.ok(asset.prompt.indexOf('Extreme close-up of a newspaper')<asset.prompt.indexOf('long empty corridor'));
+});
+
+test('automatic full-frame environment reference guides style without fixing camera geometry',async t=>{
+ const h=await harness(t,{generation:{environmentConsistency:true}});
+ const scene=h.store.get('SELECT id FROM scenes WHERE project_id=?',h.id).id,asset='environment-ref';
+ await writeFile(join(h.media,asset),image());
+ h.store.run('INSERT INTO assets (id,scene_id,name,mime,bytes,created) VALUES (?,?,?,?,?,?)',asset,scene,'tower.png','image/png',100,Date.now());
+ const entry=await h.artwork.promote(asset,{title:'Tower corridor',role:'Background',license:'Fixture',tags:[],parent:null});h.artwork.approve(entry.id);
+ const project=h.store.get('SELECT * FROM projects WHERE id=?',h.id);
+ const row={sceneId:scene,fingerprint:'shot-ref',baseFingerprint:'shot-ref',name:'Elevator interior',role:'full-frame',fullFrame:true,
+   subjectId:'tower',subjectName:'Tower',identityRefs:[entry.id],styleRefs:[],prompt:'Inside the elevator, closed doors',negative:'',alpha:false,
+   frame:0,change:'closed doors',sequenceId:'elevator',referenceOutdated:false};
+ const automatic=(await h.imagegen.inspectSequences(project,[row]))[0];
+ assert.equal(automatic.reference.styleOnly,true);assert.equal(automatic.reference.weight,.35);
+ const explicit=(await h.imagegen.inspectSequences(project,[row],{referenceId:entry.id}))[0];
+ assert.equal(explicit.reference.styleOnly,undefined);
 });
 test('local inspection compares decoded pixels, validates integrity and reports semantic uncertainty',()=>{
  const bytes=image(),first=inspectArtwork(bytes,{width:32,height:32,alpha:true}),second=inspectArtwork(bytes,{previous:first});
@@ -172,6 +199,17 @@ test('accepted previous frame drives img2img for small changes while determinist
  const generated=await h.sequences.generate(h.id,{sequenceId:seq.id,frame:1});await wait(()=>h.job(generated.id).state!=='running');
  assert.ok(Object.values(h.submissions.at(-1).prompt).some(n=>n.class_type==='VAEEncode'));
  assert.equal(h.sequences.inspect(h.id).assets.find(a=>a.fingerprint===row.fingerprint).binding.original_id,candidate.id);
+ const second=h.sequences.inspect(h.id).assets.find(a=>a.uses.some(u=>u.sequenceId===seq.id&&u.frame===1));
+ const secondCandidate=second.candidates[0];
+ const preparedSecond=h.sequences.prepare(h.id,{fingerprint:second.fingerprint,candidateId:secondCandidate.id});
+ await wait(()=>h.job(preparedSecond.id).state!=='running');
+ h.sequences.approveFrames(h.id,{fingerprint:second.fingerprint,candidateId:secondCandidate.id});
+ const replacement=await h.sequences.generate(h.id,{...scope,replace:true,confirm:true});await wait(()=>h.job(replacement.id).state!=='running');
+ const newer=h.sequences.inspect(h.id).assets.find(a=>a.fingerprint===row.fingerprint).candidates.find(c=>c.id!==candidate.id);
+ const preparedNew=h.sequences.prepare(h.id,{fingerprint:row.fingerprint,candidateId:newer.id});await wait(()=>h.job(preparedNew.id).state!=='running');
+ const approval=h.sequences.approveFrames(h.id,{fingerprint:row.fingerprint,candidateId:newer.id});
+ assert.equal(approval.dependentFrames,1);
+ assert.equal(h.sequences.inspect(h.id).assets.find(a=>a.fingerprint===second.fingerprint).binding.approved,null);
 });
 
 test('cancel and duplicate prevention share the render lock and preserve completed assets',async t=>{

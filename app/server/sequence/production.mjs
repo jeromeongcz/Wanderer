@@ -529,11 +529,28 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       return v?[v]:[];
     });
     if(!rows.length)throw err(409,'No new prepared artwork in this scope. Prepare it before approving.');
+    let dependentFrames=0;
     tx(()=>{
-      for(const v of rows)run(`INSERT INTO sequence_frames VALUES (?,?,?,?,?,?) ON CONFLICT(project_id,fingerprint) DO UPDATE SET
-        original_id=excluded.original_id,asset_id=excluded.asset_id,updated=excluded.updated,approved=excluded.approved`,id,v.fingerprint,v.original_id,v.asset_id,Date.now(),Date.now());
+      const replaced=new Set();
+      for(const v of rows){
+        const prior=bindings.get(v.fingerprint);
+        if(prior?.approved&&prior.original_id!==v.original_id)replaced.add(prior.original_id);
+        run(`INSERT INTO sequence_frames VALUES (?,?,?,?,?,?) ON CONFLICT(project_id,fingerprint) DO UPDATE SET
+          original_id=excluded.original_id,asset_id=excluded.asset_id,updated=excluded.updated,approved=excluded.approved`,id,v.fingerprint,v.original_id,v.asset_id,Date.now(),Date.now());
+      }
+      // Approved descendants conditioned on an earlier frame are stale after
+      // that frame is replaced. Keep their versions for inspection and restore.
+      while(replaced.size){
+        const old=[...replaced];replaced.clear();
+        for(const originalId of old)for(const child of all(`SELECT f.fingerprint,f.original_id FROM sequence_frames f
+          JOIN imagegen_results r ON r.id=f.original_id WHERE f.project_id=? AND f.approved IS NOT NULL
+          AND json_extract(r.meta,'$.source.asset')=?`,id,originalId)){
+          run('UPDATE sequence_frames SET approved=NULL WHERE project_id=? AND fingerprint=?',id,child.fingerprint);
+          replaced.add(child.original_id);dependentFrames++;
+        }
+      }
     });
-    invalidate(id);publish();return {approved:rows.length};
+    invalidate(id);publish();return {approved:rows.length,dependentFrames};
   }
   const alphaVersions=r=>new Map([...r.bindings].flatMap(([key,v])=>{
     const version=r.byVersion.get(key+':'+v.original_id);

@@ -682,7 +682,12 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         if(!a||!['image/png','image/jpeg','image/webp'].includes(a.mime)||a.bytes>16*1024*1024)throw err(409,'An approved compatible reference is required.','reference_missing');
         const compatibleRoles={character:['Character','Reference sheet','Expression sheet','Action sheet','Other'],background:fullFrame?['Background','Character','Object','Reference sheet','Expression sheet','Action sheet','Other']:['Background','Reference sheet','Other'],object:['Object','Reference sheet','Other']};
         if(!compatibleRoles[kind].includes(a.role))throw err(409,'The approved image has a different asset role. Choose a '+kind+' identity reference, or use the separate style reference field.','reference_role');
-        reference={asset:a.id,mime:a.mime,weight:preset.referenceWeight,libraryId:refId};
+        // Full-frame backgrounds guide the location's look, not its camera
+        // geometry. A corridor reference must not force every shot into a
+        // corridor view. Explicit selections retain their requested strength.
+        const styleOnly=fullFrame&&a.role==='Background'&&!options.referenceId;
+        reference={asset:a.id,mime:a.mime,weight:styleOnly?.35:preset.referenceWeight,
+          ...(styleOnly?{styleOnly:true}:{}),libraryId:refId};
       }else if(referenceEnabled){
         const r=requirements?.referenceFor(project.id,kind,row.subjectName??'');
         if(r)reference={...localAsset(project.id,r.chosen_asset_id,'reference'),weight:preset.referenceWeight,libraryId:r.library_id,version:r.versions.find(v=>v.asset_id===r.chosen_asset_id&&v.library_id===r.library_id)?.version??1};

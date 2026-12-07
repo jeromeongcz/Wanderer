@@ -31,13 +31,14 @@ export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSe
         }):[];
         const fullFrameContext=s.fullFrame?compact(
           'Complete full-frame composition for shot '+shot.title,
+          shot.description,shot.shot,shot.composition,shot.camera?'Camera direction: '+shot.camera:'',
+          Object.entries(shot.fields??{}).sort().map(([k,v])=>k+': '+v).join('; '),
+          s.description,s.action,s.positive,
           characterIdentityCues.join('. '),
           fullFrameSubjects.map(x=>[x.name,x.description,Object.entries((x.identity??x).fields??{}).sort().map(([k,v])=>k+': '+v).join('; ')].filter(Boolean).join(': ')).join('. '),
           s.continuity?'Shot continuity: '+s.continuity:'',
           draft.continuity?'Project continuity: '+draft.continuity:'',
           scene.title,scene.objective,scene.emotion,scene.description,
-          shot.description,shot.shot,shot.composition,shot.camera?'Camera direction: '+shot.camera:'',
-          Object.entries(shot.fields??{}).sort().map(([k,v])=>k+': '+v).join('; '),
           'Include all specified characters, environment and important objects in one complete image. Preserve identity, composition, camera, perspective, lighting, atmosphere and unaffected story details across states. Change only the visual state described for this frame.'
         ):'';
         const use={sceneId,shotId:shot.id,sequenceId:s.id};

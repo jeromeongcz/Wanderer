@@ -1,3 +1,9 @@
+## Full-frame shot composition and continuity — 2026-12-07
+
+- Shot composition, description and camera direction now lead full-frame artwork prompts before shared location identity text. Automatic Background references used for complete shots guide style at reduced strength; an explicitly selected reference retains its requested structural conditioning.
+- Opening doors, revealing a new view and unfolding a document use stronger image-to-image conditioning when a prior frame exists. Replacing an approved source frame marks approved image descendants that were conditioned on the old source as needing review, while preserving their artwork versions.
+- Verification: 30 image-generation tests passed, including prompt priority, automatic/explicit reference handling, structural frame change and dependent approval invalidation. Typecheck and production build passed. The build retains its existing large-chunk advisory. No live ComfyUI request or project data changes were made. The Elevator to Nowhere images are on the Mac, so visual acceptance of the corrected shot remains open.
+
 ## Registered subject/category reconciliation — 2026-12-06
 
 - AI object/environment actions reconcile their category against a uniquely registered object/environment subject. Generic object/environment channels follow the resolved category; unknown or ambiguous channels still fail. Known misplaced details remain in the description, and reconciliation is recorded as a review note.
