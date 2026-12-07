@@ -1,4 +1,4 @@
-import {narrativeSchema,scenePlanningSchema,narrativePrompt,scenePlanningPrompt,compileNarrative,compileScene,stagedStatus,retainStaging,approveNarrative,inspectNestedProduction,scriptFingerprint,recoverNarrativeOutline,missingNarrativeContext,missingNarrativeSchema,missingNarrativePrompt,compileMissingNarrative} from './staged.mjs';
+import {narrativeSchema,scenePlanningSchema,narrativePrompt,scenePlanningPrompt,compileNarrative,compileScene,stagedStatus,retainStaging,approveNarrative,inspectNestedProduction,scriptFingerprint,recoverNarrativeOutline,missingNarrativeContext,missingNarrativeSchema,missingNarrativePrompt,compileMissingNarrative,reviewExistingScene,assertSceneSpeech} from './staged.mjs';
 import {proposeLegacyRecovery,missingContentIssue} from './recovery-proposals.mjs';
 import {repairCandidates,scopedRepair,reviewRepairResults} from './scoped-repair.mjs';
 import { proposeSafeBackgrounds } from '../../shared/scene-plan-repair.ts';
@@ -395,12 +395,20 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     const draft=approveNarrative(c.draft,p,c.config,id);
     tx(()=>persist(id,{...c,draft,version:c.version+1}));publish();return read(id);
   }
+  function confirmScenePlan(id,body){
+    const p=projectBy(id),c=read(id);requireVersion(body,c);
+    if(c.approved||body.confirm!==true||get("SELECT id FROM creative_jobs WHERE state='running'"))throw error(409,'Review the existing scene before confirming its production plan.');
+    const scene=c.draft?.scenes.find(s=>s.production?.id===body.sceneId);
+    const draft=reviewExistingScene(c.draft,scene,p,c.config,id);
+    tx(()=>persist(id,{...c,draft,version:c.version+1}));publish();return read(id);
+  }
   function approve(id,body){
     const p=projectBy(id),c=read(id);requireVersion(body,c);
     if(c.approved)return c;
     if(!c.draft)throw error(400,'Save a valid draft before approval.');
     if(c.staging&&!c.staging.complete)throw error(409,'Approve the script and complete Scene & Shot Planning for every scene before approving the production plan.');
     const draft=retainStaging(c.draft,validatePlan(c.draft,c.config,p.kind,false,validation(id,{requireSequences:wantsSequences(c.config.details?.fields)})));
+    if(c.staging)for(const scene of draft.scenes)assertSceneSpeech(draft,scene);
     const library=all(`SELECT l.*, a.mime,a.bytes FROM library_entries l JOIN assets a ON a.id=l.asset_id WHERE l.approved IS NOT NULL`);
     const review=inspectProduction({draft,previous:c.previousApproved,config:c.config,kind:p.kind,concept:p.premise,library,existingSceneAssets:c.existingSceneAssets});
     const blocking=review.issues.find(issue=>issue.severity==='Blocking');
@@ -759,7 +767,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
       }
     });
   }
-  return {stats,read,catalog,verifyOpenRouterKey,signIn,saveRoutes,initialize,saveConfig,saveDraft,timingRepair,productionRepair,scopedProductionRepair,generate,approve,approveScript,unlock,restore,recover,retry,recoverRejected,previewRejected,
+  return {stats,read,catalog,verifyOpenRouterKey,signIn,saveRoutes,initialize,saveConfig,saveDraft,timingRepair,productionRepair,scopedProductionRepair,generate,approve,approveScript,confirmScenePlan,unlock,restore,recover,retry,recoverRejected,previewRejected,
     clearLimit(provider){if(!providers.includes(provider))throw error(400,'Unknown provider.');run('DELETE FROM creative_limits WHERE provider=?',provider);publish();},
     mark(id){if(id)run('UPDATE creative_notices SET seen=1 WHERE id=?',id);else run('UPDATE creative_notices SET seen=1');},
     cancel(job){const s=active.get(job);if(!s)return false;s.controller.abort();return true;},
