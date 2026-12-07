@@ -381,6 +381,16 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
       return {version:c.version,candidates,route:routeFor(routes(),'shot')??null,
         attempt:current?{jobId:current.job_id,proposal:saved?.changes??null,skipped,results,recovered}:null};
     }
+    if(body.operation==='dismiss'){
+      if(body.confirm!==true||!current?.proposal||body.jobId!==current.job_id)throw error(409,'Review the saved proposals before dismissing them.');
+      if(get("SELECT id FROM creative_jobs WHERE state='running'"))throw error(409,'Wait for the active job to finish.');
+      const saved=parse(current.proposal);
+      const ids=new Set(saved.changes.map(s=>s.sequenceId));
+      if(!ids.size)throw error(409,'There are no pending proposals to dismiss.');
+      const results=(saved.results??[]).map(r=>ids.has(r.sequenceId)&&!r.approved?{...r,usable:false,dismissed:true,reason:'Dismissed by the user without applying.'}:r);
+      tx(()=>run('UPDATE creative_repair_attempts SET proposal=? WHERE project_id=? AND version=? AND job_id=?',stringify({...saved,changes:[],results}),id,c.version,current.job_id));
+      publish();return {dismissed:ids.size,version:c.version};
+    }
     if(body.operation==='apply'){
       if(body.confirm!==true||!current?.proposal||body.jobId!==current.job_id)throw error(409,'Review the saved proposal before applying.');
       const candidate=parse(current.proposal);
