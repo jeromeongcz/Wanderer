@@ -6,7 +6,7 @@ export type SequenceKind=typeof sequenceKinds[number];
 export type SequenceMethod=typeof sequenceMethods[number];
 export const visualChangeMagnitudes=['unknown','subtle','structural','new-composition'] as const;
 export const staticVisualState='Static composition';
-export type VisualStateDirection={state:string;stateId?:string;shotDescription?:string;change:typeof visualChangeMagnitudes[number];preserve:string;visibleSubjectIds?:string[];focus?:string;placement?:string;framing?:string;visibleText?:string;expression?:string;changes?:string;composition?:string;foreground?:string;midground?:string;background?:string};
+export type VisualStateDirection={state:string;stateId?:string;shotDescription?:string;change:typeof visualChangeMagnitudes[number];preserve:string;visibleSubjectIds?:string[];focus?:string;placement?:string;framing?:string;visibleText?:string;expression?:string;changes?:string;composition?:string;foreground?:string;midground?:string;background?:string;lighting?:string;atmosphere?:string;perspective?:string;cameraDirection?:string;continuity?:string};
 export type Sequence={
   id:string; name:string; kind:SequenceKind; subjectId:string; track:string;
   /** A background-kind sequence whose images contain the complete shot composition. */
