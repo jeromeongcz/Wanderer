@@ -22,9 +22,12 @@ Branch: feature/creative-studio-v3. No main merge without authorization.
 ## Phase 6: integration hardening
 - Correct Phase 5 regression fixtures to supply valid action speed/transition and explicit whole-project preview scope. Keep all original coverage and downstream assertions.
 - Bind repair receipts to project context and exact offered edits. Compare selected proposals again before persistence and recheck current draft inside the transaction.
-- Add injected SQLite write-failure regression and changed-project-context receipt regression. CI pending.
+- Add injected SQLite write-failure regression and changed-project-context receipt regression. Phase 6 CI passed typecheck, build, unit and mocked browser suites (run 47759647551), including the Phase 5 downstream approvals and export-gate regression.
+## Phase 7: historical artwork and native acceptance
+- Match retained approved full-frame timestamp variants against the complete current legacy recipe, including current reference revision. Reuse only an existing matching key; do not change old bindings or metadata. Bounded to the latest 30 retained approved snapshots, and only used when current requirements are missing and unmatched approved bindings exist. If history is unavailable, do not guess.
+- Add synthetic historical-key regression and a loopback-only native HyperFrames MP4 and browser scrubbing test using local color plates, not generated art. CI pending.
 ## Further phases (not implemented)
 - Add further independently safe structured action and derived-field repair rules. Coverage values now refresh through validation and are derived live; explicit repair does not rewrite unrelated saved derived fields. Duplicate historical identifiers require a verified dependency graph before any rename; do not guess ambiguous changes.
-- Cross-rule grouping and full rollback, downstream approval/export and historical fingerprint acceptance remain open.
+- Broader cross-rule grouping, actual saved After Hours regression, historical fingerprints without retained evidence and real project visual acceptance remain open.
 - Keep creative and ambiguous changes manual or explicitly AI-assisted; ordinary review is non-mutating. Never regenerate a plan or approve it automatically.
 Review at the phase boundary per AGENTS.md.

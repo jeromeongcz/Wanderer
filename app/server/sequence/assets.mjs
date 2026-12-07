@@ -1,5 +1,5 @@
 import {compileImagePrompt,migrateVisualConfig,timedPose,poseDurations} from '../../shared/image-generation-v2.ts';
-import { plannedFrames } from '../../shared/sequences.ts';
+import { plannedFrames,visualStateDescription } from '../../shared/sequences.ts';
 import {CreativeError} from '../creative/providers.mjs';
 import {createHash} from 'node:crypto';
 import {resolvedStyle} from '../../shared/creative-v2.ts';
@@ -8,8 +8,32 @@ import {scheduleActionOccurrence,actionStateAtFrame} from '../../shared/action-p
 
 const id=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0,32);
 const compact=(...parts)=>parts.filter(Boolean).join('. ');
+const poseScope=(sceneId,shotId,sequenceId)=>JSON.stringify([sceneId,shotId,sequenceId]);
+const explicitPose=/^\s*\d+(?:\.\d+)?\s*s?\s*[-:—]\s*.+$/;
+const eligiblePoses=sequence=>sequence?.fullFrame===true&&sequence.method==='frames'&&Array.isArray(sequence.poses)&&sequence.poses.length>=2&&sequence.poses.length<=24&&sequence.poses.every(p=>typeof p==='string'&&explicitPose.test(p))&&new Set(sequence.poses.map(p=>visualStateDescription(p).toLowerCase())).size===sequence.poses.length;
 
-export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSeconds,format='16:9',fps=30,approvedAssets=[],layered=false,rig=false,config=null,preservedFingerprints=new Set(),identityDependencies=new Map(),attachments=new Map()}={}){
+/** Historical timestamp variants are evidence only: never import an old recipe or
+ * alter a stored binding. The caller supplies retained approved project snapshots. */
+export function historicalPoseVariants(snapshots){
+  const variants=new Map();
+  for(const draft of snapshots.slice(0,30)){
+    const seen=new Map();
+    for(const scene of draft?.scenes??[])for(const shot of scene.production?.shots??[])for(const sequence of shot.sequences??[]){
+      if(!scene.production.id||!shot.id||!sequence.id)continue;
+      const scope=poseScope(scene.production.id,shot.id,sequence.id);
+      seen.set(scope,seen.has(scope)?null:eligiblePoses(sequence)?sequence.poses:null);
+    }
+    for(const [scope,poses] of seen){
+      if(!poses)continue;
+      const prior=variants.get(scope)??[];
+      if(!prior.some(p=>JSON.stringify(p)===JSON.stringify(poses)))prior.push(poses.slice());
+      variants.set(scope,prior);
+    }
+  }
+  return variants;
+}
+
+export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSeconds,format='16:9',fps=30,approvedAssets=[],layered=false,rig=false,config=null,preservedFingerprints=new Set(),identityDependencies=new Map(),attachments=new Map(),historicalPoses=new Map()}={}){
   const identities=new Map([...draft.characters,...draft.environments,...(draft.props??[])].map(x=>[(x.identity??x).id,x]));
   const assets=new Map(), sequences=[],combinedRequirements=[];
   const approved=new Map(approvedAssets.filter(x=>x.approved&&x.assetId&&x.fingerprint).map(x=>[x.fingerprint,x.assetId]));
@@ -55,14 +79,21 @@ export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSe
         let durations;try{durations=poseDurations(states,count,s.start,s.end);}catch(e){throw new CreativeError(409,s.name+': '+e.message);}
         for(let i=0;i<count;i++){
           const pose=s.method==='frames'?states[Math.floor(i*states.length/count)]??'':'';
-          const legacyPrompt=compact(fullFrameContext,subject?.name,subject?.description,Object.entries(spec?.fields??{}).sort().map(([k,v])=>k+': '+v).join('; '),visualStyle,s.perspective,s.description,s.action,s.positive,pose,s.alpha?'Isolated complete subject with clean silhouette, for a transparent layer':'',s.continuity?'Continuity: '+s.continuity:'');
+          const legacyPromptFor=state=>compact(fullFrameContext,subject?.name,subject?.description,Object.entries(spec?.fields??{}).sort().map(([k,v])=>k+': '+v).join('; '),visualStyle,s.perspective,s.description,s.action,s.positive,state,s.alpha?'Isolated complete subject with clean silhouette, for a transparent layer':'',s.continuity?'Continuity: '+s.continuity:'');
+          const legacyPrompt=legacyPromptFor(pose);
           const legacyNegative=compact(style['Negative prompt'],s.negative,'illegible text, inconsistent costume, distorted anatomy');
           const identityRefs=[...new Set(s.fullFrame?
             [...fullFrameSubjects.flatMap(x=>(x.identity??x).referenceIds??[]),...(spec?.referenceIds??[])]:
             [...(spec?.referenceIds??[])])],styleRefs=[...new Set(draft.artDirection?.referenceIds??[])].filter(x=>!identityRefs.includes(x));
           const refs=[...identityRefs,...styleRefs];
           // Never let an arbitrary reuse label override changed content, framing/perspective or identity.
-          const legacyFingerprint=id([s.reuseKey||s.id,s.kind,...(s.fullFrame?['full-frame']:[]),s.subjectId,s.perspective,s.alpha,s.method,format,legacyPrompt,legacyNegative,refs,i,count]);
+          const legacyKey=state=>id([s.reuseKey||s.id,s.kind,...(s.fullFrame?['full-frame']:[]),s.subjectId,s.perspective,s.alpha,s.method,format,legacyPromptFor(state),legacyNegative,refs,i,count]);
+          const legacyFingerprint=legacyKey(pose);
+          // Only timestamp spelling may differ. Recompute the complete old key
+          // using today's other visual inputs and exact ordered descriptions.
+          const historicalKeys=config&&eligiblePoses(s)&&states.length===count?(historicalPoses.get(poseScope(sceneId,shot.id,s.id))??[])
+            .filter(old=>old.length===states.length&&old.every((value,index)=>visualStateDescription(value)===visualStateDescription(states[index])))
+            .map(old=>legacyKey(old[i])):[];
           const visual=migrateVisualConfig(config??{style:'Illustrated'},draft.artDirection?.fields), kind=['character','expression','face','mouth'].includes(s.kind)?'character':s.kind==='object'?'object':'background';
           const compiled=compileImagePrompt({subject:fullFrameContext||subject?.description||subject?.name||s.name,fields:{...spec?.fields,...style},identityCues:characterIdentityCues,environment:subject?.description||s.description,fullFrame:s.fullFrame===true,
             pose:timedPose(pose,i,count,s.start,s.end).pose,perspective:s.perspective,positive:compact(fullFrameContext,s.description,s.positive,spec?.fields?.['Positive prompt'],style['Positive prompt'],s.alpha?'isolated complete subject on plain background':''),
@@ -72,10 +103,10 @@ export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSe
           const currentFingerprint=id([s.reuseKey||s.id,s.kind,...(s.fullFrame?['full-frame']:[]),s.subjectId,s.perspective,s.alpha,s.method,format,prompt,negative,refs,i,count]);
           const earlierKeys=[compiled.negative,compiled.previousNegative].map(n=>id([s.reuseKey||s.id,s.kind,...(s.fullFrame?['full-frame']:[]),s.subjectId,s.perspective,s.alpha,s.method,format,compiled.previousPositive,n,refs,i,count]));
           const baseFingerprint=preservedFingerprints.has(currentFingerprint)?currentFingerprint:
-            (earlierKeys.find(key=>preservedFingerprints.has(key))??(preservedFingerprints.has(legacyFingerprint)?legacyFingerprint:config?currentFingerprint:legacyFingerprint));
+            ([...earlierKeys,legacyFingerprint,...historicalKeys].find(key=>preservedFingerprints.has(key))??(config?currentFingerprint:legacyFingerprint));
           const consistency=kind==='character'?visual.generation.characterConsistency:kind==='background'?visual.generation.environmentConsistency:true;
           const referenceRevision=consistency&&subject?.name?identityDependencies.get(kind+':'+subject.name.trim().toLowerCase()):null;
-          const revised=referenceRevision?[baseFingerprint,...earlierKeys,legacyFingerprint].map(key=>({base:key,version:id([key,referenceRevision])})):null;
+          const revised=referenceRevision?[baseFingerprint,...earlierKeys,legacyFingerprint,...historicalKeys].map(key=>({base:key,version:id([key,referenceRevision])})):null;
           const adopted=revised?.find(x=>preservedFingerprints.has(x.version))??revised?.[0];
           const fingerprint=adopted?.version??baseFingerprint;
           const existing=assets.get(fingerprint);

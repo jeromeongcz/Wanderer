@@ -11,7 +11,7 @@ import {readFile,writeFile,rename,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {describeFrame,compositeMask} from './prepare.mjs';
 import {CreativeError} from '../creative/providers.mjs';
-import {generationScope,planAssets} from './assets.mjs';
+import {generationScope,planAssets,historicalPoseVariants} from './assets.mjs';
 import {recoverArtwork} from './artwork-recovery.mjs';
 
 const err=(code,text)=>new CreativeError(code,text);
@@ -135,7 +135,19 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       const attachment=JSON.parse(saved.settings),parent=shot.sequences.find(x=>x.id===attachment.parent);
       if(parent&&saved.fingerprint===hash([seq,parent]))attachmentSettings.set(seq.id,attachment);
     }
-    const plan=planAssets(draft,{format:project.format,quality:configQuality,config,fps,preservedFingerprints,identityDependencies:imagegen.requirements?.dependencyKeys(id,draft),budget,attachments:attachmentSettings,approvedAssets:stored.map(x=>({fingerprint:x.fingerprint,assetId:x.asset_id,approved:x.approved}))});
+    const options={format:project.format,quality:configQuality,config,fps,preservedFingerprints,identityDependencies:imagegen.requirements?.dependencyKeys(id,draft),budget,attachments:attachmentSettings,approvedAssets:stored.map(x=>({fingerprint:x.fingerprint,assetId:x.asset_id,approved:x.approved}))};
+    let plan=planAssets(draft,options);
+    // Avoid reading historical JSON in the common fully matched case. Older
+    // approved bindings may have included the literal pose timestamp in their
+    // fingerprint; only exact historical recipes are eligible for reuse.
+    const currentKeys=new Set(plan.assets.map(a=>a.fingerprint));
+    if(plan.assets.some(a=>a.fullFrame&&!a.assetId)&&stored.some(row=>row.approved&&!currentKeys.has(row.fingerprint))){
+      const snapshots=all('SELECT draft FROM creative_history WHERE project_id=? AND approved IS NOT NULL ORDER BY version DESC LIMIT 30',id).flatMap(row=>{
+        try{return [JSON.parse(row.draft)];}catch{return [];}
+      });
+      const historicalPoses=historicalPoseVariants(snapshots);
+      if(historicalPoses.size)plan=planAssets(draft,{...options,historicalPoses});
+    }
     const candidates=all(`SELECT r.id,r.meta,r.scene_id,a.mime FROM imagegen_results r JOIN assets a ON a.id=r.id
       WHERE r.project_id=? AND r.state!='discarded' AND json_extract(r.meta,'$.sequenceKey') IS NOT NULL AND json_extract(r.meta,'$.matteOf') IS NULL ORDER BY r.rowid DESC`,id);
     const bindings=new Map(stored.map(x=>[x.fingerprint,x]));
