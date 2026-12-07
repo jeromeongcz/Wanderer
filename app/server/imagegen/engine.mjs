@@ -192,6 +192,16 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
   }
 
   const decorateRegistry=registry=>(registry??[]).map(r=>({...r,styles:r.custom?(settings().customStyles?.[r.filename]??[]):r.styles}));
+  function referenceCompatibility(projectId,id,kind,renderingStyle){
+    if(!id)return {ok:false,reason:'No approved reference'};
+    const entry=get(`SELECT a.id,a.mime,a.bytes,l.role,r.meta FROM library_entries l JOIN assets a ON a.id=l.asset_id LEFT JOIN imagegen_results r ON r.id=a.id WHERE l.id=? AND l.approved IS NOT NULL`,id);
+    const roles=kind==='character'?['Character','Reference sheet','Expression sheet','Action sheet','Other']:kind==='object'?['Object','Reference sheet','Other']:kind==='style'?null:kind==='full-frame'?['Background','Character','Object','Reference sheet','Expression sheet','Action sheet','Other']:['Background','Reference sheet','Other'];
+    if(!entry||!['image/png','image/jpeg','image/webp'].includes(entry.mime)||entry.bytes>16*1024*1024||roles&&!roles.includes(entry.role))return {ok:false,reason:'Reference is unavailable or incompatible with this asset role'};
+    if(requirements?.staleLibrary(projectId,id))return {ok:false,reason:'Reference is outdated'};
+    const meta=entry.meta?JSON.parse(entry.meta):null;
+    if(meta?.renderingStyle&&renderingStyle&&meta.renderingStyle!==renderingStyle)return {ok:false,reason:'Reference uses a different rendering style'};
+    return {ok:true,entry};
+  }
   function projectPolicy(id){
     const row=get('SELECT config,draft,approved FROM creative_plans WHERE project_id=?',id);
     const config=row?JSON.parse(row.config):null;
@@ -750,13 +760,13 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
           const ids=[...new Set([...(identity.referenceIds??[]),...(current?.library_id?[current.library_id]:[])])];
           const enabled=identity.kind==='character'?prefs.characterConsistency:identity.kind==='background'?prefs.environmentConsistency:true;
           return (ids.length?ids:[null]).map(id=>{
-            const entry=id?get('SELECT l.role,a.mime,a.bytes FROM library_entries l JOIN assets a ON a.id=l.asset_id WHERE l.id=? AND l.approved IS NOT NULL',id):null;
-            const roles=identity.kind==='character'?['Character','Reference sheet','Expression sheet','Action sheet','Other']:identity.kind==='object'?['Object','Reference sheet','Other']:['Background','Reference sheet','Other'];
+            const suitability=referenceCompatibility(project.id,id,identity.kind,visual.renderingStyle);
             return {id:id??identity.kind+':'+identity.name,name:identity.name,kind:identity.kind,identityId:identity.id,enabled:(row.visualContext.primaryConditioningId?identity.id===row.visualContext.primaryConditioningId:enabled&&(!row.guidedReview||row.conditioningIdentity?.id===identity.id)),
-              available:!!entry&&roles.includes(entry.role)&&['image/png','image/jpeg','image/webp'].includes(entry.mime)&&entry.bytes<=16*1024*1024&&!requirements?.staleLibrary(project.id,id)};
+              available:suitability.ok,unavailableReason:suitability.reason};
           });
         });
         referenceSelection=selectShotReference(candidates,row.visualContext.framing,row.visualContext.focus);
+        referenceSelection={...referenceSelection,references:referenceSelection.references.map((r,i)=>candidates[i]?.enabled&&!candidates[i]?.available?{...r,reason:candidates[i].unavailableReason??r.reason}:r)};
         if(row.guidedReview||row.visualContext.primaryConditioningId)referenceSelection={...referenceSelection,limitation:'Guided production conditions the primary visible identity. Other identities remain textual guidance.',references:referenceSelection.references.map((r,i)=>candidates[i]?.identityId!==row.conditioningIdentity?.id?{...r,reason:'Not the primary conditioning identity for this state; textual guidance remains'}:r)};
         if(options.referenceId){
           const selected=candidates.find(r=>r.id===options.referenceId&&r.available&&r.enabled);
@@ -810,6 +820,8 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       }
       const styleRef=options.disableStyleReference===true||options.pureTextToImage===true?null:options.styleReferenceId||styleRefs[0];
       if(styleRef){
+        const compatibility=referenceCompatibility(project.id,styleRef,'style',visual.renderingStyle);
+        if(!compatibility.ok)throw err(409,compatibility.reason,'reference_style');
         if(requirements?.staleLibrary(project.id,styleRef))throw err(409,'This style reference is outdated. Review and approve a current style reference first.','reference_stale');
         const a=get(`SELECT a.id,a.mime,a.bytes FROM library_entries l JOIN assets a ON a.id=l.asset_id WHERE l.id=? AND l.approved IS NOT NULL`,styleRef);
         if(!a||!['image/png','image/jpeg','image/webp'].includes(a.mime)||a.bytes>16*1024*1024)throw err(409,'Select an approved local style reference.','reference_missing');
@@ -1035,7 +1047,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     run("UPDATE imagegen_results SET state='discarded' WHERE id=?",r.id);
     publish();return {id:r.id};
   }
-  return {generationRevision,requirements,status,manageModel,deleteCheckpoint,saveSettings,settings,prompt,generate,generateSequences,inspectSequences,segmentFrame,batch,planBatch,recover,use,unuse,discard,removeBackground,editCutout,results,jobIds,retryJob,retryableJobs,
+  return {generationRevision,referenceCompatibility,requirements,status,manageModel,deleteCheckpoint,saveSettings,settings,prompt,generate,generateSequences,inspectSequences,segmentFrame,batch,planBatch,recover,use,unuse,discard,removeBackground,editCutout,results,jobIds,retryJob,retryableJobs,
     cancel(id){const t=active.get(id);if(!t)return false;t.controller.abort(err(409,'Cancelled.','cancelled'));return true;},
     async close(){closing=true;await installer.close();const tasks=[...active.values()];for(const t of tasks)t.controller.abort();await Promise.allSettled(tasks.map(t=>t.promise));},
   };
