@@ -141,12 +141,12 @@ export function inspectProduction(input:Inputs){
           if(unresolved.coverage==='unresolved'){
             const safe=safeMotionLink(required,q.sequences??[]);
             const finding=motionLinkRepairId(id??'',q.id,required.id);
-            issues.push({id:finding,repairability:safe?'local':'creative',...(safe?{repairId:finding}:{}),severity:required.importance==='required'?'Warning':'Unverified',area:'scenes',text:'Animation readiness: '+tag+q.title+' · '+required.visible+' — '+unresolved.reason,sceneId:id,shotId:q.id,...(safe?{sequenceId:safe}:{})});
+            issues.push({id:finding,repairability:safe?'local':'creative',...(safe?{repairId:finding}:{}),severity:required.importance==='required'?'Warning':'Unverified',area:'scenes',text:'Animation readiness: '+tag+q.title+' · '+required.visible+' — '+unresolved.reason,sceneId:id,shotId:q.id,...(safe?{sequenceId:safe}:required.sequenceIds?.length===1?{sequenceId:required.sequenceIds[0],repair:'motion' as const}:{})});
           }
         }
         if(missingMotionDirection([q])){
           const summary=shotMotionSummary([q]);
-          add('Warning','scenes','Animation readiness: '+tag+q.title+' describes physical movement without a linked motion intention.'+(summary.animated?' Review whether the authored visual changes depict the intended movement.':' No distinct full-frame progression is planned; verify that a still shot is intentional.'),id,q.id);
+          issues.push({id:JSON.stringify(['missing-motion-intention',id,q.id]),repairability:'creative',severity:'Warning',area:'scenes',text:'Animation readiness: '+tag+q.title+' describes physical movement without a linked motion intention.'+(summary.animated?' Review whether the authored visual changes depict the intended movement.':' No distinct full-frame progression is planned; verify that a still shot is intentional.'),sceneId:id,shotId:q.id});
         }
       }
       if(q.reuseIds.some(x=>brokenLink(x,library)))add('Unverified','scenes','Artwork readiness: '+tag+q.title+' links to an unavailable or unapproved library image.',id,q.id);
