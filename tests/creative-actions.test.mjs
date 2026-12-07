@@ -3,7 +3,8 @@ import test from 'node:test';
 import {validateActionCollection,validateActionExtension,actionOccurrences,analyzeActionCompatibility} from '../app/server/creative/actions.mjs';
 import {roundHalfUpMilliseconds} from '../app/shared/actions.ts';
 import {generationScope,planAssets} from '../app/server/sequence/assets.mjs';
-import {repairShot} from '../app/server/creative/repair.mjs';
+import {repairShot,uniqueIds} from '../app/server/creative/repair.mjs';
+import {identityAliases,resolveIdentityAlias} from '../app/shared/identity-reference-repair.ts';
 import {forestPlan} from '../benchmarks/sequence-v3/plan.mjs';
 import {configDefault,validatePlan} from '../app/server/creative/schema.mjs';
 
@@ -347,4 +348,25 @@ test('action validation agrees with the rounded playback clock at fractional spe
 test('rounded local endpoints that actually exceed the wall clock are rejected',()=>{
   const input=sequence([action('slow',{type:'interval',start:0,end:.334})],{end:1,speed:.3335});
   assert.throws(()=>validateActionExtension(input,{ai:true}),/exceeds its scheduled sequence/);
+});
+
+test('registered identity aliases reconcile generated shot membership and dialogue without guessing',()=>{
+  const members=[{name:'Traveler',id:'character-traveler'},{name:'Guide',id:'character-guide'}];
+  const aliases=identityAliases(members,true),cast=members.map(x=>x.id);
+  assert.equal(resolveIdentityAlias(' TRAVELER ',aliases,cast),'character-traveler');
+  assert.equal(resolveIdentityAlias('Guide',aliases,['character-traveler'],cast),null);
+  assert.equal(resolveIdentityAlias('constructor',aliases,cast),null);
+  const raw={id:'shot',seconds:4,characterIds:['Traveler'],objectIds:[],dialogue:[{speakerId:'Traveler',line:'Keep going.'}],motions:[],assets:[]};
+  const fixed=repairShot(raw,{cast,subjectAliases:{character:aliases}});
+  assert.deepEqual(fixed.characterIds,['character-traveler']);
+  assert.deepEqual(fixed.dialogue,[{speakerId:'character-traveler',line:'Keep going.'}]);
+  assert.equal(raw.dialogue[0].speakerId,'Traveler');
+});
+test('generated duplicate sequences are remapped only when the shot scope resolves the link',()=>{
+  const shots=[{id:'one',sequences:[{id:'seq'}],motionIntents:[{sequenceIds:['seq']}]},{id:'two',sequences:[{id:'seq'}],motionIntents:[{sequenceIds:['seq']}]}];
+  uniqueIds([{production:{shots}}]);
+  assert.notEqual(shots[0].sequences[0].id,shots[1].sequences[0].id);
+  assert.deepEqual(shots[1].motionIntents[0].sequenceIds,[shots[1].sequences[0].id]);
+  const ambiguous={id:'three',sequences:[{id:'same'},{id:'same'}],motionIntents:[{sequenceIds:['same']}]};
+  assert.throws(()=>uniqueIds([{production:{shots:[ambiguous]}}]),/ambiguous motion-intent references/);
 });

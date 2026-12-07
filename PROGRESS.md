@@ -1,3 +1,11 @@
+## Creative Studio V3 — identity reference reconciliation (phase 4)
+
+- Phase 3 CI run 47757201203 passed type checking, production build, unit tests and mocked browser suites.
+- Added one grouped, revision-bound repair for explicit, exact registered identity aliases in existing scene/shot membership, dialogue, sequence, action and motion-intent references. Case/whitespace normalization is allowed, but fuzzy matches, out-of-scope identities, role changes and ambiguous names remain manual. Existing identity IDs and approved reference media are not rewritten.
+- Reused the alias resolver in AI-generated shot membership and dialogue normalization. Duplicate persistent scene/shot/sequence/action IDs and duplicate motion-intent IDs now have explicit review blockers. New generated sequences sharing an ID can be remapped only where shot-local links are unambiguous; ambiguous same-shot links are rejected. Automatic renaming of historical IDs remains deliberately disabled because external media/approval lineage cannot be inferred safely.
+- Added synthetic API and unit regression tests for grouped alias repair, duplicate detection, ambiguous/wrong-role references, and generation-time scoped remapping. Updated the 12-pose fixture to use globally unique shot IDs.
+- Phase 4 CI pending. The actual After Hours draft, historical asset lineage and downstream playback/export acceptance remain unverified. Further structured-action recovery and derived coverage refresh remain open.
+
 ## Creative Studio V3 — action clock and derived-field repair (phase 3)
 
 - Phase 2 CI run 47756286915 passed typecheck, production build, unit tests and mocked browser suites.

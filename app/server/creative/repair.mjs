@@ -1,4 +1,6 @@
 import {safeBackground} from '../../shared/scene-plan-repair.ts';
+import {resolveIdentityAlias} from '../../shared/identity-reference-repair.ts';
+import {CreativeError} from './providers.mjs';
 import {proposeFinalPoseTiming} from '../../shared/pose-timing-repair.ts';
 import { assetKinds, cameraMoves } from '../../shared/creative-v2.ts';
 import { sequenceKinds, sequenceMethods,fullFrameHintRepair } from '../../shared/sequences.ts';
@@ -66,9 +68,13 @@ export function repairShot(raw,{cast=[],props=[],environment='',complete=false,s
   const seconds=Math.round(fit(raw.seconds,1,600,3));
   const sourceDuration=Number.isFinite(sourceSeconds)&&sourceSeconds>0?sourceSeconds:Number.isFinite(raw.seconds)&&raw.seconds>0?raw.seconds:seconds;
   const timeScale=seconds/sourceDuration,scaleTime=value=>Number.isFinite(value)?Math.round(value*timeScale*1000)/1000:value;
-  const characterIds=new Set((Array.isArray(raw.characterIds)?raw.characterIds:[]).filter(id=>cast.includes(id)));
-  const objectIds=new Set((Array.isArray(raw.objectIds)?raw.objectIds:[]).filter(id=>props.includes(id)));
-  const resolve=(value,category)=>subjectAliases[category]?.[String(value).trim().toLowerCase()]??value;
+  const registered=[...cast,...props,...(environment?[environment]:[])];
+  const resolve=(value,category)=>{
+    const allowed=category==='character'?cast:category==='object'?props:category==='environment'?[environment].filter(Boolean):[];
+    return resolveIdentityAlias(value,subjectAliases[category]??{},allowed,registered)??value;
+  };
+  const characterIds=new Set((Array.isArray(raw.characterIds)?raw.characterIds:[]).map(id=>resolve(id,'character')).filter(id=>cast.includes(id)));
+  const objectIds=new Set((Array.isArray(raw.objectIds)?raw.objectIds:[]).map(id=>resolve(id,'object')).filter(id=>props.includes(id)));
   const scaleAction=action=>{
     if(!action||typeof action!=='object'||Array.isArray(action))return action;
     const timing=action.timing&&typeof action.timing==='object'?action.timing:null;
@@ -90,7 +96,7 @@ export function repairShot(raw,{cast=[],props=[],environment='',complete=false,s
   }):raw.sequences;
   // A real character or prop that is referred to but not listed on the shot joins the shot.
   const join=id=>{if(cast.includes(id))characterIds.add(id);else if(props.includes(id))objectIds.add(id);else return false;return true;};
-  const dialogue=rows(raw.dialogue,12).filter(d=>cast.includes(d.speakerId)&&clip(d.line,500).trim()).map(d=>{characterIds.add(d.speakerId);return {speakerId:d.speakerId,line:clip(d.line,500)};});
+  const dialogue=rows(raw.dialogue,12).map(d=>({...d,speakerId:resolve(d.speakerId,'character')})).filter(d=>cast.includes(d.speakerId)&&clip(d.line,500).trim()).map(d=>{characterIds.add(d.speakerId);return {speakerId:d.speakerId,line:clip(d.line,500)};});
   const motions=rows(raw.motions,16).filter(m=>typeof m.capability==='string'&&typeof m.action==='string'&&join(m.subjectId)).map(m=>{
     m={...m,capability:clip(m.capability,120),action:clip(m.action,120)};
     const start=fit(scaleTime(m.start),0,seconds),end=fit(scaleTime(m.end),start,seconds,seconds);
@@ -230,7 +236,12 @@ export function uniqueIds(scenes){
   const own=(set,id)=>{let next=id,n=1;while(set.has(next))next=`${id.slice(0,74)}-${++n}`;set.add(next);return next;};
   for(const scene of scenes)for(const shot of scene.production.shots){
     shot.id=own(used.shot,shot.id);
-    const sequenceIds=new Map();
+    const sequenceIds=new Map(),localIds=new Set();
+    for(const q of shot.sequences??[]){
+      if(localIds.has(q.id)&&(shot.motionIntents??[]).some(intent=>intent.sequenceIds?.includes(q.id)))
+        throw new CreativeError(400,'Duplicate sequence ID '+q.id+' has ambiguous motion-intent references. Choose the intended sequence before saving.','validation');
+      localIds.add(q.id);
+    }
     for(const q of shot.sequences??[]){
       const before=q.id;q.id=own(used.sequence,q.id);
       if(!sequenceIds.has(before))sequenceIds.set(before,q.id);

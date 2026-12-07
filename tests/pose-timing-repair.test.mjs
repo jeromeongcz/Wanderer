@@ -7,7 +7,7 @@ import {poseDurations} from '../app/shared/image-generation-v2.ts';
 import {sequenceFramesAt} from '../app/shared/sequence-frame.ts';
 const seq=(end=7,poses=['0s - first','3s - second',end+'s - final'])=>({...newSequence(end),name:'Complete shot',fullFrame:true,method:'frames',poses,frameHint:poses.length});
 test('twelve synthetic endpoint blockers are repaired together without altering source or shot duration',()=>{
-  const draft={scenes:Array.from({length:3},(_,i)=>({title:'Scene '+i,production:{id:'scene-'+i,shots:Array.from({length:4},(_,j)=>({id:'shot-'+j,title:'Shot '+j,seconds:j%2?8:7,sequences:[{...seq(j%2?8:7),id:'seq-'+i+'-'+j}]}))}}))};
+  const draft={scenes:Array.from({length:3},(_,i)=>({title:'Scene '+i,production:{id:'scene-'+i,shots:Array.from({length:4},(_,j)=>({id:'shot-'+i+'-'+j,title:'Shot '+j,seconds:j%2?8:7,sequences:[{...seq(j%2?8:7),id:'seq-'+i+'-'+j}]}))}}))};
   const before=structuredClone(draft),result=proposeFinalPoseRepairs(draft);
   assert.equal(result.changes.length,12);assert.deepEqual(draft,before);
   for(const scene of result.draft.scenes)for(const shot of scene.production.shots){
@@ -46,4 +46,11 @@ test('negligible floating-point boundary drift is repaired as one grouped propos
   const first=proposeFinalPoseTiming({...s,poses:['2.000000000000001s - first','6s - second','7.5s - final']});
   assert.deepEqual(first.edits.map(x=>x.index),[0]);
   assert.deepEqual(first.poses,fixed.poses);
+});
+
+test('duplicate persistent scope IDs are not automatically changed or repaired',()=>{
+  const draft={scenes:[{title:'One',production:{id:'one',shots:[{id:'shot',title:'One',seconds:7,sequences:[{...seq(),id:'shared-seq'}]}]}},{title:'Two',production:{id:'two',shots:[{id:'shot',title:'Two',seconds:7,sequences:[{...seq(),id:'shared-seq'}]}]}}]};
+  const result=proposeFinalPoseRepairs(draft);
+  assert.equal(result.changes.length,0);
+  assert.deepEqual(result.draft,draft);
 });

@@ -180,7 +180,9 @@ export function inspectProduction(input:Inputs){
     if(settings[key]&&Number(settings[key])<value)add('Warning','research',key+' exceeded: '+value+' '+unit+' planned.');
   }
   // One candidate per root cause; ordinary review never changes the draft.
-  const candidates=wantsSequences(config.details?.fields)?proposeLocalRepairs(draft).changes:[];
+  const local=wantsSequences(config.details?.fields)?proposeLocalRepairs(draft):null;
+  const candidates=local?.changes??[];
+  for(const finding of local?.manual??[])issues.push({...finding,repairability:'review',severity:'Blocking',area:'scenes'});
   const fixes=new Set(candidates.map(c=>c.id));
   for(const issue of issues)if(issue.poseTiming&&issue.id&&fixes.has(issue.id)){issue.repairability='local';issue.repairId=issue.id;}
   for(const change of candidates)if(change.edits.some(edit=>'field' in edit))issues.push({id:change.id,repairId:change.id,repairability:'local',severity:'Blocking',area:'scenes',sceneId:change.sceneId,shotId:change.shotId,sequenceId:change.sequenceId,text:change.scene+': '+change.shot+' · '+change.sequence+' · '+change.edits.map(edit=>('field' in edit?edit.field:'Pose')+' is invalid').join('; ')+'. '+change.reason});

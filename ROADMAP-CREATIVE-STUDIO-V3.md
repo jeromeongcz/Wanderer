@@ -11,9 +11,13 @@ Branch: feature/creative-studio-v3. No main merge without authorization.
 ## Phase 3: action clock and derived-field repair
 - Reuse actual wall-clock millisecond conversion in action validation and playback. Reject true overruns.
 - Add reviewed fixes for invalid full-frame count hints and explicitly static zero-speed holds; reuse in generation normalization. Preserve partial repairs only when pre/post structural diagnostics demonstrate no new errors.
-- Synthetic regression coverage added; CI pending.
+- Synthetic regression coverage added; Phase 3 CI passed typecheck, production build, unit and mocked browser suites (run 47757201203).
+## Phase 4: exact identity aliases and duplicate ID safeguards
+- Group exact unique registered references by shot; preserve roles, roster identities, approved reference media and all authored text/timing. Unknown or ambiguous references and duplicate persistent IDs remain manual blockers.
+- Share registered alias resolution with AI normalization. Keep existing generated cross-shot sequence remapping when local links resolve, reject ambiguous same-shot linked duplicates. Never rename existing persistent IDs without verified lineage.
+- Synthetic API/unit coverage added; CI pending.
 ## Further phases (not implemented)
-- Add broader independently safe structured action, derived-field and uniquely resolvable identity/ID repair rules where supported by existing validators. Do not guess ambiguous changes.
+- Add further independently safe structured action and derived-field repair rules, including authoritative derived coverage refresh. Duplicate historical identifiers require a verified dependency graph before any rename; do not guess ambiguous changes.
 - Cross-rule grouping and full rollback, downstream approval/export and historical fingerprint acceptance remain open.
 - Keep creative and ambiguous changes manual or explicitly AI-assisted; ordinary review is non-mutating. Never regenerate a plan or approve it automatically.
 Review at the phase boundary per AGENTS.md.

@@ -72,13 +72,16 @@ export function proposeFinalPoseTiming(s:PoseSequence){
 export function proposeFinalPoseRepairs(source:Draft,selected?:ReadonlySet<string>){
   const draft=structuredClone(source),changes:PoseTimingChange[]=[];
   const counts=new Map<string,number>();
+  const count=(key:string)=>counts.set(key,(counts.get(key)??0)+1);
   const key=poseRepairId;
-  for(const scene of draft.scenes)for(const shot of scene.production?.shots??[])for(const sequence of shot.sequences??[]){
-    const id=key(scene.production!.id,shot.id,sequence.id);counts.set(id,(counts.get(id)??0)+1);
+  for(const scene of draft.scenes){
+    if(!scene.production)continue;
+    count('scene:'+scene.production.id);
+    for(const shot of scene.production.shots){count('shot:'+shot.id);for(const sequence of shot.sequences??[])count('sequence:'+sequence.id);}
   }
   for(const scene of draft.scenes)for(const shot of scene.production?.shots??[])for(const sequence of shot.sequences??[]){
     const sceneId=scene.production!.id,id=key(sceneId,shot.id,sequence.id);
-    if(counts.get(id)!==1||(selected&&!selected.has(id)))continue;
+    if(counts.get('scene:'+sceneId)!==1||counts.get('shot:'+shot.id)!==1||counts.get('sequence:'+sequence.id)!==1||(selected&&!selected.has(id)))continue;
     const fix=proposeFinalPoseTiming(sequence);
     if(!fix)continue;
     sequence.poses=fix.poses;

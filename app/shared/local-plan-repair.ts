@@ -2,6 +2,7 @@ import type {Draft} from './creative.ts';
 import {proposeFinalPoseRepairs,type PoseTimingChange} from './pose-timing-repair.ts';
 import {staticHoldSpeedRepair} from './actions.ts';
 import {fullFrameHintRepair} from './sequences.ts';
+import {inspectShotIdentityReferences} from './identity-reference-repair.ts';
 
 type TechnicalEdit={index:number;field:string;before:string;after:string};
 export type LocalRepairChange=Omit<PoseTimingChange,'edits'|'index'|'from'|'to'>&{edits:(TechnicalEdit|PoseTimingChange['edits'][number])[]};
@@ -13,6 +14,8 @@ const display=(v:unknown)=>v===undefined?'Missing':(JSON.stringify(v)??String(v)
 export function proposeLocalRepairs(source:Draft,selected?:ReadonlySet<string>){
   const {draft,changes:poses}=proposeFinalPoseRepairs(source,selected);
   const changes:LocalRepairChange[]=[...poses];
+  const manual:{id:string;sceneId:string;shotId?:string;sequenceId?:string;text:string}[]=[];
+  const reported=new Set<string>();
   const counts=new Map<string,number>();
   const count=(key:string)=>counts.set(key,(counts.get(key)??0)+1);
   for(const scene of draft.scenes){
@@ -26,11 +29,45 @@ export function proposeLocalRepairs(source:Draft,selected?:ReadonlySet<string>){
       }
     }
   }
+  const duplicate=(kind:string,id:string,sceneId:string,shotId?:string,sequenceId?:string)=>{
+    const key=kind+':'+id;
+    if((counts.get(key)??0)<=1||reported.has(key))return false;
+    reported.add(key);manual.push({id:JSON.stringify(['duplicate-id',kind,id]),sceneId,shotId,sequenceId,text:'Duplicate '+kind+' ID '+id+'. Existing artwork and action links may share this identifier; review the affected entries before changing it.'});
+    return true;
+  };
+  for(const scene of draft.scenes){
+    if(!scene.production)continue;
+    duplicate('scene',scene.production.id,scene.production.id);
+    for(const shot of scene.production.shots){
+      duplicate('shot',shot.id,scene.production.id,shot.id);
+      const intents=new Set<string>();
+      for(const intent of shot.motionIntents??[]){
+        if(intents.has(intent.id)){
+          const id=JSON.stringify(['duplicate-motion-intent',scene.production.id,shot.id,intent.id]);
+          if(!reported.has(id)){reported.add(id);manual.push({id,sceneId:scene.production.id,shotId:shot.id,text:'Duplicate motion intent ID '+intent.id+'. Review both authored movement entries before choosing a distinct identifier.'});}
+        }
+        intents.add(intent.id);
+      }
+      for(const seq of shot.sequences??[]){
+        duplicate('sequence',seq.id,scene.production.id,shot.id,seq.id);
+        if(seq.actionSchemaVersion===1&&Array.isArray(seq.actions))for(const a of seq.actions)duplicate('action',a.id,scene.production.id,shot.id,seq.id);
+      }
+    }
+  }
   for(const scene of draft.scenes){
     if(!scene.production||counts.get('scene:'+scene.production.id)!==1)continue;
     const sceneId=scene.production.id;
     for(const shot of scene.production.shots){
       if(counts.get('shot:'+shot.id)!==1)continue;
+      const identity=inspectShotIdentityReferences(draft,scene,shot);
+      const groupId=JSON.stringify(['identity-references',sceneId,shot.id]);
+      const ambiguousScope=(shot.sequences??[]).some(seq=>counts.get('sequence:'+seq.id)!==1||(seq.actionSchemaVersion===1&&Array.isArray(seq.actions)&&seq.actions.some(a=>counts.get('action:'+a.id)!==1)));
+      if(identity.unresolved.length||ambiguousScope){
+        if(identity.unresolved.length||identity.edits.length)manual.push({id:groupId,sceneId,shotId:shot.id,text:scene.title+': '+shot.title+' · identity references require review: '+[...identity.unresolved.map(x=>x.field+' '+x.value),...(ambiguousScope?['duplicate sequence/action scope']:[]),...identity.edits.map(x=>x.field+' has a possible registered match')].join('; ')});
+      }else if(identity.edits.length&&(!selected||selected.has(groupId))){
+        changes.push({id:groupId,sceneId,shotId:shot.id,sequenceId:'',scene:scene.title,shot:shot.title,sequence:'Identity references',before:identity.edits[0]!.before,after:identity.edits[0]!.after,edits:identity.edits,reason:'Resolve exact, unique registered identity aliases in their existing scene and shot scope. No identity, role or reference artwork is replaced.'});
+        Object.assign(shot,identity.shot);
+      }
       for(const seq of shot.sequences??[]){
         if(counts.get('sequence:'+seq.id)!==1)continue;
         const add=(code:string,field:string,before:unknown,after:number,reason:string,apply:()=>void,actionId?:string)=>{
@@ -51,5 +88,5 @@ export function proposeLocalRepairs(source:Draft,selected?:ReadonlySet<string>){
       }
     }
   }
-  return {draft,changes};
+  return {draft,changes,manual};
 }
