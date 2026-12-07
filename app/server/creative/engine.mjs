@@ -121,9 +121,12 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
   const read=id=>{
     const row=get('SELECT * FROM creative_plans WHERE project_id=?',id);
     const draft=parse(row?.draft);
+    const config=row?parse(row.config):null;
+    // Retired preference: ignore historical values without rewriting saved drafts or receipts.
+    if(config)delete config.minActionsPerShot;
     const baseline=row?get('SELECT draft FROM creative_history WHERE project_id=? AND approved IS NOT NULL AND version<? ORDER BY version DESC LIMIT 1',id,row.version):null;
     const existingSceneAssets=Object.fromEntries(all('SELECT k.plan_id FROM creative_scene_keys k JOIN scenes s ON s.id=k.scene_id WHERE k.project_id=? AND s.asset_id IS NOT NULL',id).map(x=>[x.plan_id,true]));
-    return row?{staging:stagedStatus(draft,projectBy(id),parse(row.config)),config:parse(row.config),draft:draft&&!draft.schemaVersion?validateProduction(draft,draft,validation(id,{sceneLinks:links(id)})):draft,approved:row.approved,version:row.version,approvedVersion:row.approved?row.version:null,previousApproved:parse(baseline?.draft),existingSceneAssets,
+    return row?{staging:stagedStatus(draft,projectBy(id),config),config,draft:draft&&!draft.schemaVersion?validateProduction(draft,draft,validation(id,{sceneLinks:links(id)})):draft,approved:row.approved,version:row.version,approvedVersion:row.approved?row.version:null,previousApproved:parse(baseline?.draft),existingSceneAssets,
       history:all('SELECT version,created,approved IS NOT NULL AS approved FROM creative_history WHERE project_id=? ORDER BY version DESC LIMIT 30',id).map(x=>({...x,approved:!!x.approved}))}:
       {config:configDefault,draft:null,approved:null,version:0};
   };
@@ -588,7 +591,6 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     if(batchIds!==null&&(!Array.isArray(batchIds)||batchIds.length<1||batchIds.length>3||new Set(batchIds).size!==batchIds.length||batchIds.some(id=>typeof id!=='string'||!c.staging?.scenes.some(s=>s.id===id&&!s.planned))))throw error(400,'Choose one to three distinct missing scenes for a bounded batch.');
     const stageScene=stage==='scene-shots'?c.draft?.scenes.find(s=>s.production?.id===(batchIds?.[0]??body.sceneId)):null;
     if(stage==='scene-shots'&&(!c.staging?.scriptApproved||!stageScene))throw error(409,'Approve the current script and select a scene before planning shots.');
-    if(stage==='scene-shots'&&c.config.minActionsPerShot)throw error(400,'Staged full-frame planning does not generate redundant technical actions. Remove the minimum structured-action count in the brief or use manual action editing.');
     const visual=migrateVisualConfig(c.config,(c.previousApproved?.artDirection??(c.draft?.artDirection?.approved?c.draft.artDirection:null))?.fields);
     if(!sourcesMode&&stage!=='script'&&stage!=='script-missing'&&visual.requiresStyleConfirmation)throw error(409,'Confirm a rendering style in the production brief before regenerating this legacy project.');
 

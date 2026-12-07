@@ -136,3 +136,20 @@ test('strict manual production validation shares the legacy nested-composition g
  candidate.scenes[0].production={shots:[{title:'Nested',sequences:[{name:'First',fullFrame:true,kind:'background',start:0,end:8},{name:'Second',fullFrame:true,kind:'background',start:0,end:8}]}]};
  assert.throws(()=>validatePlan(candidate,config,p.kind,false,{production:true}),/overlapping complete-shot compositions/);
 });
+
+test('retired action quota is ignored in settings, prompts and staged review',async()=>{
+ const {settingsInput,buildPrompt}=await import('../app/server/creative/schema.mjs');
+ const {inspectProduction}=await import('../app/shared/creative-review.ts');
+ const legacy={...config,minActionsPerShot:3};
+ const normalized=settingsInput(legacy);
+ assert.equal(normalized.minActionsPerShot,undefined);
+ assert.equal(buildPrompt(p,legacy,null,null,null,null),buildPrompt(p,config,null,null,null,null));
+ let draft=approveNarrative(compileNarrative(raw,null,p,legacy,namespace),p,legacy,namespace);
+ for(const scene of [...draft.scenes]){
+   const current=draft.scenes.find(s=>s.production.id===scene.production.id);
+   draft=compileScene(plan(draft,current),draft,current,p,legacy,namespace);
+ }
+ assert.equal(stagedStatus(draft,p,config).complete,true);
+ const review=inspectProduction({draft,config:legacy,kind:p.kind,concept:p.premise,library:[],existingSceneAssets:{}});
+ assert.ok(!review.issues.some(i=>i.id?.includes('action-count')||i.text.includes('distinct actions')));
+});

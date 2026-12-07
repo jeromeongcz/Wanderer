@@ -118,10 +118,6 @@ export function inspectProduction(input:Inputs){
     if(timedNarration&&scene.narration.trim()&&timedNarration!==speechText(scene.narration))
       add('Warning','scenes',tag+'the timed narration differs from the scene script. Sequence audio and captions use the timed narration. Review the cues before production.',id);
     for(const q of picks){
-      if(wantsSequences(config.details?.fields)&&config.minActionsPerShot){
-        const actions=q.sequences?.reduce((total,sequence)=>total+(sequence.actions?.length??0),0)??0;
-        if(actions<config.minActionsPerShot)block('action-count','creative','scenes',tag+q.title+` has ${actions} planned action${actions===1?'':'s'}; add at least ${config.minActionsPerShot} distinct actions.`,id,q.id);
-      }
       const cues=[...(q.sequences??[])].filter(s=>s.method==='audio').sort((a,b)=>a.start-b.start);
       const narration=cues.filter(s=>s.kind==='narration').map(s=>speechText(s.description)).join(' ');
       const dialogue=cues.filter(s=>s.kind==='dialogue').map(s=>[s.subjectId,speechText(s.description)]);
