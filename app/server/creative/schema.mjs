@@ -100,7 +100,9 @@ function parsed(raw){
 export const decodePlan=parsed;
 export function validatePlan(raw,config,kind,enforceCount=false,options={}){
   const decoded=object(parsed(raw));
-  if(options.ai&&!options.workInProgress)validateBeforeNormalization(decoded,config);
+  // Strict production approval and AI compilation use the same hierarchy and
+  // completeness guard. Work-in-progress saves may retain incomplete drafts.
+  if(!options.workInProgress&&(options.ai||options.production))validateBeforeNormalization(decoded,config);
   const v=options.ai?repairPlanReferences(decoded):decoded;
   const characters=roster(v.characters,'character',options.workInProgress);
   const environments=roster(v.environments,'environment',options.workInProgress);
