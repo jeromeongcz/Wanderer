@@ -4,7 +4,7 @@ import {hasBackgroundCoverage} from '../app/shared/production-capabilities.ts';
 import {sequenceReadiness} from '../app/shared/sequence-readiness.ts';
 import {newSequence,editVisualState,stateDirectionAt,trimSequence,visualStateId} from '../app/shared/sequences.ts';
 import {compileShots} from '../app/server/sequence/assemble.mjs';
-import {planAssets,historicalPoseVariants} from '../app/server/sequence/assets.mjs';
+import {planAssets,historicalPoseVariants,historicalStatePositions} from '../app/server/sequence/assets.mjs';
 import {sequenceFramesAt} from '../app/shared/sequence-frame.ts';
 import {inspectProduction} from '../app/shared/creative-review.ts';
 import {configDefault,validatePlan} from '../app/server/creative/schema.mjs';
@@ -322,4 +322,20 @@ test('V5 provider occurrence index disambiguates repeated states and preserves e
  assert.deepEqual(result.visualStateIds.slice(0,3),saved.visualStateIds);
  assert.equal(new Set(result.visualStateIds).size,4);
  assert.equal(stateDirectionAt(result,2).stateId,'state-3');
+});
+
+
+test('V5 stable occurrence artwork keys retain unchanged states after an adjacent insertion',()=>{
+ const sequence=fullFrame({method:'frames',poses:['0s - Closed hatch','2s - Open hatch'],frameHint:2});
+ const draft={characters:[],environments:[],props:[],artDirection:{fields:{}},scenes:[{title:'Reveal',environment:'',production:{id:'scene',shots:[{id:'shot',title:'Reveal',seconds:4,fields:{Framing:'Static wide view'},characterIds:[],objectIds:[],camera:'Static',sequences:[sequence]}]}}]};
+ const config={renderingStyle:'Illustrated'};
+ const old=planAssets(draft,{config}),historical=structuredClone(draft);
+ const approvedAssets=old.assets.map((a,i)=>({fingerprint:a.fingerprint,assetId:'legacy-'+i,approved:1}));
+ sequence.visualStateIds=['state-1','inserted','state-2'];sequence.poses=['0s - Closed hatch','1s - Half open hatch','2s - Open hatch'];
+ const options={config,approvedAssets,preservedFingerprints:new Set(old.assets.map(a=>a.fingerprint)),historicalPositions:historicalStatePositions([historical])};
+ const migrated=planAssets(draft,options);
+ assert.equal(migrated.assets[0].assetId,'legacy-0');assert.equal(migrated.assets[1].assetId,null);assert.equal(migrated.assets[2].assetId,'legacy-1');
+ const newKeys=planAssets(draft,{config}).assets.map(a=>a.fingerprint);
+ sequence.visualStateIds.splice(1,1);sequence.poses.splice(1,1);
+ assert.deepEqual(planAssets(draft,{config}).assets.map(a=>a.fingerprint),[newKeys[0],newKeys[2]]);
 });
