@@ -841,6 +841,16 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         if(reference)reference.styleReference={asset:a.id,mime:a.mime,weight:.35,libraryId:styleRef};
         else reference={asset:a.id,mime:a.mime,weight:.35,styleOnly:true,libraryId:styleRef};
       }
+      const customConditioning=['referenceWeight','referenceStart','referenceEnd'].some(key=>options[key]!==undefined);
+      if(customConditioning){
+        if(!fullFrame||rows.length!==1||!Number.isSafeInteger(options.frame))throw err(400,'Conditioning calibration applies to exactly one complete-shot frame.');
+        if(!reference||reference.styleOnly)throw err(400,'Select an identity reference before adjusting its conditioning.');
+        if(options.referenceWeight!==undefined)reference.weight=number(options.referenceWeight,.05,1,'Reference weight');
+        if(options.referenceStart!==undefined)reference.startAt=number(options.referenceStart,0,1,'Reference sampling start');
+        if(options.referenceEnd!==undefined)reference.endAt=number(options.referenceEnd,0,1,'Reference sampling end');
+        if((reference.startAt??0)>=(reference.endAt??1))throw err(400,'Reference sampling must end after it starts.');
+        warnings.push('Explicit conditioning adjustment for this candidate. No calibrated preset or artistic success is implied.');
+      }
       const [width,height]=dimensions(quality,project.format,kind);
       const positive=options.positive??row.prompt,negative=options.negative??row.negative;
       if(row.compiler?.omissions?.length)warnings.push('Prompt compiler omitted: '+row.compiler.omissions.map(o=>o.field).join(', ')+'. Review the effective text.');
