@@ -1,0 +1,62 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {compileNarrative,approveNarrative,compileScene,stagedStatus,scriptFingerprint,narrativeSchema,scenePlanningSchema,retainStaging} from '../app/server/creative/staged.mjs';
+import {configDefault} from '../app/shared/creative.ts';
+const p={title:'Elevator',title_custom:1,premise:'A worker encounters an impossible floor',kind:'Original short story',format:'9:16'};
+const config={...configDefault,duration:187,sceneCount:2,details:{research:'automatic',fields:{'Production plan format':'Sequences'}}};
+const raw={title:'Elevator',logline:'A worker enters an impossible elevator',storyArc:'He discovers the abandoned office and escapes.',script:[{key:'Setup',value:'After work'},{key:'Meaningful ending',value:'He escapes'}],characters:[{name:'Mateo',description:'Young office worker'}],environments:[{name:'Tower',description:'Office tower'}],props:[{name:'Phone',description:'Black smartphone'}],scenes:[{title:'After Hours',seconds:30,beat:'Mateo walks into the elevator',narration:'The shift is over.',dialogue:[{speaker:'Mateo',line:'Ground floor.'}],characters:['Mateo'],environment:'Tower',sourceIds:[]},{title:'Impossible floor',seconds:157,beat:'Mateo discovers the abandoned office and escapes',narration:'',dialogue:[],characters:['Mateo'],environment:'Tower',sourceIds:[]}]};
+const namespace='fixture';
+function plan(draft,scene){
+ const character=draft.characters[0].identity.id,environment=draft.environments[0].identity.id,phone=draft.props[0].id;
+ const state=(at,description)=>({at,description,change:at===0?'new-composition':'structural',preserve:'Same face, clothing and elevator',visibleSubjectIds:[character,environment,phone],focus:'Elevator',framing:'Medium full shot',visibleText:''});
+ const shot=(title,seconds,narration,dialogue,states)=>({title,seconds,fields:[{key:'Framing',value:'Medium shot'},{key:'Objective',value:scene.beat}],characterIds:[character],objectIds:[phone],camera:'Static',narration,dialogue,states,movements:[]});
+ return {objective:scene.beat,emotion:'Uneasy',style:[],shots:scene.title==='After Hours'?[shot('Walk',8,'The shift is over.',[],[state(0,'Mateo walks'),state(5,'Mateo stops')]),shot('Enter elevator',8,'',[{speakerId:character,line:'Ground floor.'}],[state(0,'Mateo stands outside'),state(3,'Mateo is inside')]),shot('Impossible stop',7,'',[],[state(0,'Elevator descends'),state(3,'Elevator stops')]),shot('Doors part',7,'',[],[state(0,'Doors closed'),state(3,'Doors partly open'),state(5,'Doors fully open')])]:[shot('Escape',157,'',[],[state(0,'Mateo escapes')])]};
+}
+test('script generation never requires technical shot or action schemas and preserves exact duration',()=>{
+ assert.ok(!narrativeSchema.properties.scenes.items.properties.production);
+ assert.ok(!scenePlanningSchema.properties.shots.items.properties.sequences);
+ assert.ok(!scenePlanningSchema.properties.shots.items.properties.actions);
+ const draft=compileNarrative(raw,null,p,config,namespace);
+ assert.equal(draft.scenes.reduce((n,s)=>n+s.seconds,0),187);
+ assert.equal(draft.scenes[0].production.shots[0].title,'Awaiting shot planning');
+ assert.equal(draft.props.length,1);
+ assert.equal(stagedStatus(draft,p,config).scriptApproved,false);
+ assert.equal(stagedStatus(draft,p,config).complete,false);
+ assert.throws(()=>compileNarrative({...raw,scenes:raw.scenes.slice(0,1)},null,p,config,namespace),/exactly 2 scenes|add up/);
+});
+test('approved script compiles four independent shots with stable IDs, no overlapping technical legs and speech cues',()=>{
+ let draft=approveNarrative(compileNarrative(raw,null,p,config,namespace),p,config,namespace);
+ const approved=scriptFingerprint(draft,p,config),second=structuredClone(draft.scenes[1]);
+ const first=plan(draft,draft.scenes[0]);
+ draft=compileScene(first,draft,draft.scenes[0],p,config,namespace);
+ assert.equal(scriptFingerprint(draft,p,config),approved);
+ assert.equal(draft.scenes[0].production.shots.length,4);
+ assert.deepEqual(draft.scenes[0].production.shots.map(s=>s.seconds),[8,8,7,7]);
+ assert.deepEqual(draft.scenes[1],second);
+ assert.ok(draft.scenes[0].production.shots.every(s=>s.sequences.filter(x=>x.fullFrame).length===1));
+ assert.ok(draft.scenes[0].production.shots.every(s=>s.sequences.every(x=>!x.actions?.length)));
+ assert.ok(draft.scenes[0].production.shots[0].sequences.some(s=>s.kind==='narration'&&s.description==='The shift is over.'));
+ assert.ok(draft.scenes[0].production.shots[1].sequences.some(s=>s.kind==='dialogue'&&s.description==='Ground floor.'));
+ const ids=draft.scenes[0].production.shots.map(s=>s.id);
+ draft=compileScene(first,draft,draft.scenes[0],p,config,namespace);
+ assert.deepEqual(draft.scenes[0].production.shots.map(s=>s.id),ids);
+ assert.equal(stagedStatus(draft,p,config).complete,false);
+ draft=compileScene(plan(draft,draft.scenes[1]),draft,draft.scenes[1],p,config,namespace);
+ assert.equal(stagedStatus(draft,p,config).complete,true);
+ const changed=structuredClone(draft);changed.scenes[1].beat='Mateo discovers an abandoned office and retreats.';
+ const retained=retainStaging(draft,changed);
+ assert.equal(stagedStatus(retained,p,config).scriptApproved,false);
+ assert.deepEqual(stagedStatus(retained,p,config).scenes.map(s=>s.planned),[true,false]);
+});
+test('compact scene rejects incomplete durations, incorrect nesting, invalid visibility, and changed approved speech',()=>{
+ const draft=approveNarrative(compileNarrative(raw,null,p,config,namespace),p,config,namespace);
+ const scene=draft.scenes[0],valid=plan(draft,scene);
+ assert.throws(()=>compileScene({...valid,shots:valid.shots.slice(0,1)},draft,scene,p,config,namespace),/exactly cover/);
+ const nested=structuredClone(valid);nested.shots[0].sequences=[{}];
+ assert.throws(()=>compileScene(nested,draft,scene,p,config,namespace),/do not nest/);
+ const altered=structuredClone(valid);altered.shots[0].narration='Changed.';
+ assert.throws(()=>compileScene(altered,draft,scene,p,config,namespace),/preserve the approved scene script/);
+ const invisible=structuredClone(valid);invisible.shots[0].states[0].visibleSubjectIds.push('invented');
+ assert.throws(()=>compileScene(invisible,draft,scene,p,config,namespace),/visible identities/);
+ assert.equal(stagedStatus(draft,p,config).scenes[0].planned,false);
+});
