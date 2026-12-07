@@ -565,6 +565,12 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     if(method==='POST'&&match)return reply(res,202,await sequences.retryJob(match[1],await jsonBody(req,16_000)));
     match=idRoute('jobs','/creative-retry').exec(p);
     if(method==='POST'&&match)return reply(res,202,await creative.retry(match[1],await jsonBody(req)));
+    match=idRoute('projects','/creative/response-history').exec(p);
+    if(method==='GET'&&match)return reply(res,200,creative.responseHistory(match[1],{offset:Number(url.searchParams.get('offset')??0)}));
+    match=idRoute('projects','/creative/response-detail').exec(p);
+    if(method==='POST'&&match){const body=await jsonBody(req);return reply(res,200,creative.responseDetail(match[1],body.receipt));}
+    match=idRoute('projects','/creative/response-retention').exec(p);
+    if(method==='POST'&&match)return reply(res,200,creative.responseRetention(match[1],await jsonBody(req)));
     match=idRoute('jobs','/creative-recover-preview').exec(p);
     if(method==='POST'&&match)return reply(res,200,creative.previewRejected(match[1],await jsonBody(req,2_500_000)));
     match=idRoute('jobs','/creative-recover').exec(p);
