@@ -143,7 +143,22 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       const attachment=JSON.parse(saved.settings),parent=shot.sequences.find(x=>x.id===attachment.parent);
       if(parent&&saved.fingerprint===hash([seq,parent]))attachmentSettings.set(seq.id,attachment);
     }
-    const options={format:project.format,quality:configQuality,config,fps,preservedFingerprints,identityDependencies:imagegen.requirements?.dependencyKeys(id,draft),libraryRevisions:libraryRevisionMap(draft),budget,attachments:attachmentSettings,approvedAssets:stored.map(x=>({fingerprint:x.fingerprint,assetId:x.asset_id,approved:x.approved}))};
+    const resolveReference=(context,primaryId,visual,guided)=>{
+      const resolved=imagegen.resolveFrameReference?.(id,context,primaryId,visual,guided);
+      const selected=resolved?.selection.selectedId;
+      if(!selected)return null;
+      const chosen=resolved.candidates.find(c=>c.id===selected&&c.available);
+      if(!chosen)return null;
+      const compatibility=imagegen.referenceCompatibility(id,selected,chosen.kind,visual.renderingStyle);
+      return compatibility.ok?{id:selected,asset:compatibility.entry.id}:null;
+    };
+    const savedReferenceEvidence=all(`SELECT f.fingerprint,r.meta FROM sequence_frames f JOIN imagegen_results r ON r.id=f.original_id
+      WHERE f.project_id=? AND f.approved IS NOT NULL AND r.state!='discarded'`,id).flatMap(row=>{
+        const m=JSON.parse(row.meta),ref=m.reference;
+        if(!m.fullFrame||!m.frameBaseKey||!ref?.libraryId||!ref.asset)return [];
+        return [{key:row.fingerprint,base:m.frameBaseKey,libraryId:ref.libraryId,asset:ref.asset,style:ref.styleReference?{libraryId:ref.styleReference.libraryId,asset:ref.styleReference.asset}:null}];
+    });
+    const options={format:project.format,quality:configQuality,config,fps,preservedFingerprints,resolveReference,savedReferenceEvidence,identityDependencies:imagegen.requirements?.dependencyKeys(id,draft),libraryRevisions:libraryRevisionMap(draft),budget,attachments:attachmentSettings,approvedAssets:stored.map(x=>({fingerprint:x.fingerprint,assetId:x.asset_id,approved:x.approved}))};
     let plan=planAssets(draft,options);
     // Avoid reading historical JSON in the common fully matched case. Older
     // approved bindings may have included the literal pose timestamp in their
