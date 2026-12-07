@@ -231,7 +231,7 @@ try {
   await select.waitFor();await select.click();
   await motionPanel.getByRole('button',{name:'Request AI repair proposal',exact:true}).click();
   await page.getByRole('dialog',{name:'Request a repair proposal?'}).getByRole('button',{name:'Yes, use AI'}).click();
-  const approveTwo=page.getByRole('button',{name:'Approve all (2)',exact:true});
+  const approveTwo=page.getByRole('button',{name:'Approve all AI proposals (2)',exact:true});
   await approveTwo.waitFor({timeout:30000});
   assert.equal(await approveTwo.isEnabled(),true);
   assert.equal(providerRequests,4,'loading proposals did not call the provider again');
@@ -240,7 +240,7 @@ try {
   await page.reload();await page.getByRole('tab',{name:/Review & Approval/}).click();
   await approveTwo.waitFor();
   await page.getByRole('region',{name:'Production readiness'}).getByRole('button',{name:'Approve',exact:true}).first().click();
-  const approveOne=page.getByRole('button',{name:'Approve all (1)',exact:true});
+  const approveOne=page.getByRole('button',{name:'Approve all AI proposals (1)',exact:true});
   await approveOne.waitFor();
   await approveOne.click();
   await page.getByText('All proposed changes approved. Artwork and playback still need verification.',{exact:true}).waitFor();
