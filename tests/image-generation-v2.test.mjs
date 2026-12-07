@@ -591,7 +591,7 @@ test('composition-first state prompts preserve complete state and visible text w
  assert.equal(assets.length,2);assert.match(assets[0].prompt,/The dial shows 2:15 above a closed hatch/);assert.match(assets[1].prompt,/hatch opens to reveal a bronze compass/);
  assert.doesNotMatch(assets[0].prompt,/bronze compass|Future explosion|compass vanishes|narrator|dragon|Loud thunder/);
  assert.match(assets[0].prompt,/Visible text: 2:15/);assert.doesNotMatch(assets[0].negative,/unwanted text|no text/);
- assert.equal(assets[0].compiler.version,8);assert.ok(assets[0].compiler.textLimitation);assert.equal(assets[0].visualContext.focus,'environment');
+ assert.equal(assets[0].compiler.version,9);assert.ok(assets[0].compiler.textLimitation);assert.equal(assets[0].visualContext.focus,'environment');
  const refs=[{id:'character',kind:'character',name:'Traveler',enabled:true,available:true},{id:'environment',kind:'background',name:'Cabin',enabled:true,available:true}];
  assert.equal(selectShotReference(refs,'Medium shot of Traveler','environment').selectedId,'environment');
  sequence.poses[0]='0s - '+('Long visual state with a visible detail '.repeat(120));
