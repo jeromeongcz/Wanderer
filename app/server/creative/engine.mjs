@@ -408,6 +408,8 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
         for(const [qi,shot] of (scene.production?.shots??[]).entries()){
           for(const seq of shot.sequences??[]){
             const before=scenes[qi]?.sequences?.find(s=>s.id===seq.id);
+            if(before&&stringify(before.poses)!==stringify(seq.poses)&&corrections.length<50)
+              corrections.push(scene.title+' / '+shot.title+' / '+seq.name+': pose timing updated: '+(before.poses??[]).join('; ')+' → '+(seq.poses??[]).join('; '));
             for(const [ai,after] of (seq.actions??[]).entries()){
               const old=before?.actions?.[ai];
               if(!old||old.name!==after.name)continue;

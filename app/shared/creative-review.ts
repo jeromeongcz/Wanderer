@@ -129,7 +129,7 @@ export function inspectProduction(input:Inputs){
         const background=issue.missingBackground&&wantsSequences(config.details?.fields)?
           safeBackground(q,environmentId,new Set(),{fullFrame:true}):environmentId?safeBackground(q,environmentId):null;
         const repair=background?'background':sequence&&canProposeSequenceRepair(sequence)?'motion':undefined;
-        add('Unverified','scenes','Production readiness: '+tag+q.title+' · '+issue.text,id,q.id,repair,issue.sequenceId);
+        add(issue.blocking?'Blocking':'Unverified','scenes','Production readiness: '+tag+q.title+' · '+issue.text,id,q.id,repair,issue.sequenceId);
       }
       if(wantsSequences(config.details?.fields))for(const required of q.motionIntents??[]){
         if(required.coverage==='unresolved')add('Unverified','scenes','Animation readiness: '+tag+q.title+' · '+required.visible+' — '+required.reason,id,q.id);

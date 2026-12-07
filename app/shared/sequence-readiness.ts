@@ -11,8 +11,8 @@ export function effectKind(s:Pick<Sequence,'kind'|'action'|'description'>){
 }
 
 export function sequenceReadiness(shot:{seconds:number;sequences?:Sequence[]},quality:string,fps=30){
-  const issues:{text:string;sequenceId?:string;missingBackground?:true}[]=[],sequences=shot.sequences??[];
-  const issue=(text:string,s?:Sequence)=>issues.push({text,sequenceId:s?.id});
+  const issues:{text:string;sequenceId?:string;missingBackground?:true;blocking?:true}[]=[],sequences=shot.sequences??[];
+  const issue=(text:string,s?:Sequence,blocking=false)=>issues.push({text,sequenceId:s?.id,...(blocking?{blocking:true as const}:{})});
   if(!hasBackgroundCoverage(shot.seconds,sequences))
     issues.push({text:'Add a complete shot image or background sequence covering the entire shot.',missingBackground:true});
   const compositionIssue=fullFrameCompositionIssue(sequences);
@@ -27,7 +27,7 @@ export function sequenceReadiness(shot:{seconds:number;sequences?:Sequence[]},qu
     }
     if(s.method==='frames'){
       const poses=s.fullFrame?[...new Map(s.poses.map(p=>[visualStateDescription(p).toLowerCase(),p])).values()]:[...new Set(s.poses)], count=plannedFrames(s,quality).count;
-      if(s.fullFrame&&poses.length<2){issue(s.name+' needs at least two distinct complete visual states.',s);continue;}
+      if(s.fullFrame&&poses.length<2){issue(s.name+' needs at least two distinct complete visual states.',s,true);continue;}
       try{
         const timed=poseDurations(poses,count,s.start,s.end);
         if(s.fullFrame){
@@ -41,7 +41,7 @@ export function sequenceReadiness(shot:{seconds:number;sequences?:Sequence[]},qu
           }
         }
       }
-      catch(e){issue(s.name+': '+(e as Error).message,s);}
+      catch(e){issue(s.name+': '+(e as Error).message,s,true);}
     }
   }
   return issues;

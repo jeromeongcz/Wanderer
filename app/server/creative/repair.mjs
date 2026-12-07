@@ -145,6 +145,19 @@ export function repairShot(raw,{cast=[],props=[],environment='',complete=false,s
     const name=clip(s.name,100).trim()||kind;
     let start=fit(scaleTime(s.start),0,seconds),end=fit(scaleTime(s.end),start,seconds,seconds);
     if(end<=start){start=0;end=seconds;}
+    // AI often treats the last pose as an end marker. A pose needs a visible
+    // hold, so adjust only an otherwise valid ordered endpoint collection.
+    if(method==='frames'&&poses.length>=2){
+      const entries=poses.map(p=>/^\s*(\d+(?:\.\d+)?)\s*s?\s*([-:—]\s*.+)$/.exec(p));
+      if(entries.every(Boolean)){
+        const times=entries.map(p=>Number(p[1]));
+        if(times[0]===start&&times.at(-1)===end&&times.every((t,i)=>t>=start&&t<=end&&(!i||t>times[i-1]))){
+          const gap=end-times.at(-2),hold=Math.min(.5,gap/2);
+          const at=Math.round((end-hold)*1000)/1000;
+          if(hold>=.067&&at>times.at(-2)&&at<end)poses[poses.length-1]=`${at}s ${entries.at(-1)[2]}`;
+        }
+      }
+    }
     const loop=!!s.loop,actions=Array.isArray(s.actions)?s.actions:[];
     let actionCycle=s.actionCycle;
     if(loop&&actions.length){

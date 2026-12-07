@@ -6,6 +6,9 @@ import {newSequence} from '../app/shared/sequences.ts';
 import {compileShots} from '../app/server/sequence/assemble.mjs';
 import {planAssets} from '../app/server/sequence/assets.mjs';
 import {sequenceFramesAt} from '../app/shared/sequence-frame.ts';
+import {inspectProduction} from '../app/shared/creative-review.ts';
+import {configDefault,validatePlan} from '../app/server/creative/schema.mjs';
+import {forestPlan} from '../benchmarks/sequence-v3/plan.mjs';
 
 const fullFrame=(overrides={})=>({...newSequence(4),id:'full-frame',kind:'background',fullFrame:true,
   method:'static',description:'Complete shot composition',...overrides});
@@ -23,6 +26,25 @@ test('complete animated states require distinct, ordered states and valid timest
   assert.match(sequenceReadiness({seconds:4,sequences:[{...seq,poses:['1s - Mara faces forward','2s - Mara turns']} ]},'Cinematic')[0].text,/start at the sequence start/);
   assert.match(sequenceReadiness({seconds:4,sequences:[{...seq,poses:['0s - Mara faces forward']} ]},'Cinematic')[0].text,/at least two distinct/);
   assert.match(sequenceReadiness({seconds:4,sequences:[{...seq,poses:['0s - A','0.001s - B','0.002s - C'],frameHint:3}]},'Cinematic',30)[0].text,/too short to appear/);
+});
+
+test('endpoint poses block creative review and AI recovery gives them a final hold without changing shot duration',()=>{
+ for(const seconds of [7,8]){
+  const raw=forestPlan(),scene=raw.scenes[0],shot=scene.production.shots[0];
+  scene.seconds=seconds;scene.production.shots=[shot];shot.seconds=seconds;shot.motions=[];shot.camera='Static';
+  shot.sequences=[fullFrame({id:'ending',end:seconds,method:'frames',poses:['0s - Closed doors','3s - Opening doors',`${seconds}s - Open doors`],frameHint:3,alpha:false})];
+  const config={...configDefault,duration:seconds,details:{research:'disabled',fields:{'Production plan format':'Sequences'}}};
+  const report=inspectProduction({draft:raw,config,kind:'Folklore',concept:'Elevator doors',library:[]});
+  assert.ok(report.issues.some(x=>x.severity==='Blocking'&&x.shotId===shot.id&&/no screen time/.test(x.text)));
+  assert.throws(()=>planAssets(raw),/no screen time/);
+  const before=structuredClone(raw),fixed=validatePlan(raw,config,'Folklore',true,{ai:true,production:true,requireV2:true,requireSequences:true});
+  const repaired=fixed.scenes[0].production.shots[0];
+  assert.equal(repaired.seconds,seconds);
+  assert.equal(repaired.sequences[0].poses.at(-1),`${seconds-.5}s - Open doors`);
+  assert.doesNotThrow(()=>planAssets(fixed));
+  assert.equal(inspectProduction({draft:fixed,config,kind:'Folklore',concept:'Elevator doors',library:[]}).issues.some(x=>x.severity==='Blocking'),false);
+  assert.deepEqual(raw,before);
+ }
 });
 
 test('complete animated states hold the final approved image through shot end',()=>{

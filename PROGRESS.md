@@ -1,3 +1,9 @@
+## Endpoint pose timing and approval parity — 2026-12-07
+
+- Shared sequence readiness now marks concrete pose scheduling failures as Blocking in Creative Review, matching the artwork planner invoked by approval. Missing artwork and speculative artistic capability still do not block creative approval. Endpoint poses explain their zero screen time and identify the affected scene/shot/sequence.
+- AI normalization corrects only otherwise ordered, explicitly timed pose lists whose final timestamp equals the sequence end. The final pose receives up to a half-second hold (bounded by half the previous-state gap); authored shot/sequence durations stay unchanged. Ambiguous or too-tight timelines remain blocked. Saved response preview lists pose corrections before import; no provider request is needed.
+- Verified the 7-second/8-second endpoint cases against review and planning, preserved the input and confirmed the repaired draft clears both. Targeted suites: 62 passed, one macOS-only test skipped; typecheck/build/diff check passed. Existing chunk advisory remains. The actual 12-shot Mac draft was not accessed or modified.
+
 ## Rendering thumbnail accuracy — 2026-12-07
 
 - Replaced all 18 schematic previews with licensed photographic/artistic examples matching the existing technique guidance: photography, digital painting, CGI, ink work, anime/cartoon illustration, watercolor, vector, clay, pixel and paper artwork. Sources include Wikimedia Commons and Pexels; author/license/source/crop/checksum records are bundled in public/rendering-styles/sources.json and human-readable credits.html. Each adapted thumbnail retains its source license.
