@@ -1584,3 +1584,7 @@ div.shot-strip>button .shot-tab-counts{grid-column:2;align-self:end;justify-self
 dialog.big-image{max-width:calc(100vw - 20px);max-height:calc(100dvh - 20px);overflow:auto}
 .big-frame img{object-fit:contain;max-height:min(74vh,calc(100dvh - 160px))}
 @media(max-width:600px){.artwork-thumbnail{max-width:132px}.scene-contact-sheet .artwork-thumbnail{max-width:none}.big-frame img{max-height:calc(100dvh - 180px)}}
+
+/* V5 visual-review filters must wrap within narrow artwork galleries. */
+.scene-assets-toolbar .segments{flex-wrap:wrap;max-width:100%;min-width:0}
+.scene-assets-toolbar .segments button{white-space:normal;min-width:0}
