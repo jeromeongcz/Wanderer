@@ -11,7 +11,7 @@ import {readFile,writeFile,rename,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {describeFrame,compositeMask} from './prepare.mjs';
 import {CreativeError} from '../creative/providers.mjs';
-import {generationScope,planAssets,historicalPoseVariants} from './assets.mjs';
+import {generationScope,planAssets,historicalPoseVariants,historicalStatePositions} from './assets.mjs';
 import {openingGate} from './opening-gate.mjs';
 import {validateVisualReview} from '../../shared/visual-review.ts';
 import {resolveArtworkLifecycle,currentCandidate} from '../../shared/artwork-lifecycle.ts';
@@ -153,8 +153,8 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       const snapshots=all('SELECT draft FROM creative_history WHERE project_id=? AND approved IS NOT NULL ORDER BY version DESC LIMIT 30',id).flatMap(row=>{
         try{return [JSON.parse(row.draft)];}catch{return [];}
       });
-      const historicalPoses=historicalPoseVariants(snapshots);
-      if(historicalPoses.size)plan=planAssets(draft,{...options,historicalPoses});
+      const historicalPoses=historicalPoseVariants(snapshots),historicalPositions=historicalStatePositions(snapshots);
+      if(historicalPoses.size||historicalPositions.size)plan=planAssets(draft,{...options,historicalPoses,historicalPositions});
     }
     const candidates=all(`SELECT r.id,r.meta,r.scene_id,a.mime FROM imagegen_results r JOIN assets a ON a.id=r.id
       WHERE r.project_id=? AND r.state!='discarded' AND json_extract(r.meta,'$.sequenceKey') IS NOT NULL AND json_extract(r.meta,'$.matteOf') IS NULL ORDER BY r.rowid DESC`,id);
