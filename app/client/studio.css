@@ -1588,3 +1588,6 @@ dialog.big-image{max-width:calc(100vw - 20px);max-height:calc(100dvh - 20px);ove
 /* V5 visual-review filters must wrap within narrow artwork galleries. */
 .scene-assets-toolbar .segments{flex-wrap:wrap;max-width:100%;min-width:0}
 .scene-assets-toolbar .segments button{white-space:normal;min-width:0}
+
+/* V5.2 read-only artwork comparison */
+.artwork-compare{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.65rem;min-width:0}.artwork-compare>div{min-width:0;overflow-wrap:anywhere}.artwork-compare select{width:100%;min-width:0}@media(max-width:360px){.artwork-compare{grid-template-columns:1fr}}
