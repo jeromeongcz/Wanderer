@@ -46,7 +46,7 @@ test('approved script compiles four independent shots with stable IDs, no overla
  const changed=structuredClone(draft);changed.scenes[1].beat='Mateo discovers an abandoned office and retreats.';
  const retained=retainStaging(draft,changed);
  assert.equal(stagedStatus(retained,p,config).scriptApproved,false);
- assert.deepEqual(stagedStatus(retained,p,config).scenes.map(s=>s.planned),[true,false]);
+ assert.deepEqual(stagedStatus(retained,p,config).scenes.map(s=>s.planned),[false,false]);
 });
 test('compact scene rejects incomplete durations, incorrect nesting, invalid visibility, and changed approved speech',()=>{
  const draft=approveNarrative(compileNarrative(raw,null,p,config,namespace),p,config,namespace);
@@ -91,4 +91,21 @@ test('incomplete rejected production can recover only its narrative, then append
  assert.equal(stagedStatus(complete,p,config).scriptApproved,false);
  assert.equal(stagedStatus(approveNarrative(complete,p,config,namespace),p,config).scriptApproved,true);
  assert.deepEqual(raw,original);
+});
+
+
+test('V4.1 production basis reacts to visual guidance and shot-count changes without revoking narrative approval',()=>{
+ let draft=approveNarrative(compileNarrative(raw,null,p,config,namespace),p,config,namespace);
+ draft=compileScene(plan(draft,draft.scenes[0]),draft,draft.scenes[0],p,config,namespace);
+ assert.equal(stagedStatus(draft,p,config).scenes[0].planned,true);
+ const styled=structuredClone(draft);styled.artDirection.fields['Art style']='Photorealistic';
+ assert.equal(stagedStatus(styled,p,config).scriptApproved,true);
+ assert.equal(stagedStatus(styled,p,config).scenes[0].planned,false);
+ assert.equal(stagedStatus(draft,p,{...config,shotsPerScene:3}).scenes[0].planned,false);
+});
+test('V4.1 recovered narrative retains recognized canonical guidance without trusting approval flags',()=>{
+ const legacy=structuredClone(raw);legacy.scenes=legacy.scenes.slice(0,1);legacy.characters[0].identity={id:'untrusted',approved:true,fields:[{key:'Clothing',value:'White office shirt'}]};
+ const partial=recoverNarrativeOutline(legacy,null,p,config,namespace);
+ assert.equal(partial.characters[0].identity.fields.Clothing,'White office shirt');
+ assert.equal(partial.characters[0].identity.approved,false);
 });
