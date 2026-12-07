@@ -216,9 +216,9 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     const reviewRecords=new Map(all('SELECT fingerprint,candidate_id,basis,review FROM sequence_visual_reviews WHERE project_id=?',id).map(r=>[r.fingerprint+':'+r.candidate_id+':'+r.basis,r.review]));
     const visualRejected=new Map(),visualAccepted=new Set(),visualReviewed=new Set();
     for(const frame of plan.assets){const bound=bindings.get(frame.fingerprint);if(!bound?.approved||!frame.fullFrame)continue;
-      const assessment=candidateVisualReview(id,frame,bound.original_id,reviewRecords).visualReview;
-      if(assessment?.status==='accepted')visualAccepted.add(frame.fingerprint);
-      if(assessment?.status==='accepted'||assessment?.override)visualReviewed.add(frame.fingerprint);
+      const currentReview=candidateVisualReview(id,frame,bound.original_id,reviewRecords),assessment=currentReview.visualReview;
+      if(assessment?.status==='accepted'&&currentReview.applicableReview)visualAccepted.add(frame.fingerprint);
+      if(currentReview.applicableReview&&(assessment?.status==='accepted'||assessment?.override))visualReviewed.add(frame.fingerprint);
       if(assessment?.status==='needs-correction'&&!assessment.override)visualRejected.set(frame.fingerprint,assessment);
     }
     const loaded={candidateCounts,project,draft,recovered,plan,shots,byKey,bindings,budget,byVersion,config,adjustments,attachments,fps,staleSources,visualRejected,visualAccepted,visualReviewed};
@@ -302,7 +302,19 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     if(!frame.fullFrame)return {};
     const basis=visualReviewBasis(frame,candidateId);
     const saved=records?records.get(frame.fingerprint+':'+candidateId+':'+basis):get('SELECT review FROM sequence_visual_reviews WHERE project_id=? AND fingerprint=? AND candidate_id=? AND basis=?',id,frame.fingerprint,candidateId,basis)?.review;
-    return {visualReviewBasis:basis,visualReview:saved?JSON.parse(saved):null};
+    const requiredCriteria=[];
+    if(frame.guidedReview){
+      const context=frame.visualContext,identities=context?.identities??[];
+      if(identities.some(i=>i.kind==='character'))requiredCriteria.push('identity');
+      if(identities.some(i=>i.kind==='background'||i.kind==='object'))requiredCriteria.push('environment');
+      if(context?.stateIndex>0&&context.state!==context.previousState)requiredCriteria.push('progression');
+      if(frame.compiler?.visibleText)requiredCriteria.push('text');
+      const candidate=get('SELECT meta FROM imagegen_results WHERE project_id=? AND id=?',id,candidateId);
+      if(candidate&&JSON.parse(candidate.meta).reference)requiredCriteria.push('reference');
+    }
+    const review=saved?JSON.parse(saved):null;
+    const applicableReview=!!review&&requiredCriteria.every(key=>review.checks?.[key]==='pass'||review.checks?.[key]==='issue');
+    return {visualReviewBasis:basis,visualReview:review?.status==='accepted'&&!applicableReview?null:review,requiredVisualCriteria:requiredCriteria,applicableReview};
   }
   function saveVisualReview(id,body){
     if(typeof body?.candidateId!=='string'||typeof body.fingerprint!=='string'||typeof body.basis!=='string'||body.confirm!==true)throw err(400,'Select the exact saved artwork and explicitly confirm its visual review.');
@@ -319,7 +331,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       if(typeof body.overrideReason!=='string'||!body.overrideReason.trim()||body.overrideReason.length>500)throw err(400,'Explain why this visual issue is acceptable before acknowledging it.');
       review={...prior,override:{reason:body.overrideReason.trim(),acknowledgedAt:Date.now()}};
     }else{
-      let outcome;try{outcome=validateVisualReview(body.checks);}catch(e){throw err(400,e.message);}
+      let outcome;try{outcome=validateVisualReview(body.checks,candidateVisualReview(id,frame,body.candidateId).requiredVisualCriteria);}catch(e){throw err(400,e.message);}
       review={...outcome,basis,notes:body.notes.trim(),reviewedAt:Date.now()};
     }
     tx(()=>{
