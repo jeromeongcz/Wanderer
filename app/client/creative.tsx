@@ -201,10 +201,10 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
   const repairUnavailable=disabled||resultsUnavailable;
   const repairVisible=!locked&&!newVideo&&(!staging||staging.scenes.some(x=>x.planned))&&wantsSequences(config.details?.fields);
   const timingCount=repairVisible?(report?.blockerCounts.local??0):0;
-  async function previewTimingRepair(){
+  async function previewTimingRepair(scope:'blockers'|'motion'='blockers'){
     if(repairUnavailable)return;
     setBusy('Checking local repairs');setError('');setFeedback('');
-    try{setTimingPreview(await request<TimingRepairPreview>(`/projects/${project.id}/creative/timing-repair`,{version:seenVersion}));}
+    try{setTimingPreview(await request<TimingRepairPreview>(`/projects/${project.id}/creative/timing-repair`,{version:seenVersion,scope}));}
     catch(e){setError(e instanceof Error?e.message:'Could not check local repairs.');}
     finally{setBusy('');}
   }
@@ -212,11 +212,11 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
     if(!timingPreview||repairUnavailable||timingPreview.version!==seenVersion)return;
     setBusy('Applying local repairs');setError('');setFeedback('');
     try{
-      const result=await request<Creative&{timingRepair:{before:number;resolved:number;remaining:number;changed:number;aiRequests:number;aiTokens:number}}>(`/projects/${project.id}/creative/timing-repair`,{version:timingPreview.version,proposal:timingPreview.proposal,confirm:true,selected:ids});
+      const result=await request<Creative&{timingRepair:{before:number;resolved:number;remaining:number;changed:number;aiRequests:number;aiTokens:number}}>(`/projects/${project.id}/creative/timing-repair`,{version:timingPreview.version,scope:timingPreview.scope,proposal:timingPreview.proposal,confirm:true,selected:ids});
       const scope=timingPreview.changes.filter(c=>ids.includes(c.id));
       const scenes=new Set(scope.map(c=>c.sceneId)).size,shots=new Set(scope.map(c=>c.shotId)).size;
       const summary=result.timingRepair;
-      reset(result);setTimingPreview(null);setFeedback(`Resolved ${summary.resolved} of ${summary.before} blockers; ${summary.remaining} remain. ${summary.changed} fields updated across ${scenes} scene(s) and ${shots} shot(s). No artwork was deleted or generated. Compatible artwork is retained; review affected playback and composition after reapproving. ${summary.aiRequests} AI requests · ${summary.aiTokens} AI tokens. Review and approve the plan yourself.`);
+      reset(result);setTimingPreview(null);setFeedback(`Resolved ${summary.resolved} of ${summary.before} ${timingPreview.scope==='motion'?'motion concerns':'blockers'}; ${summary.remaining} remain. ${summary.changed} fields updated across ${scenes} scene(s) and ${shots} shot(s). No artwork was deleted or generated. Compatible artwork is retained; review affected playback and composition after reapproving. ${summary.aiRequests} AI requests · ${summary.aiTokens} AI tokens. Review and approve the plan yourself.`);
     }catch(e){setTimingPreview(null);setError(e instanceof Error?e.message:'Local repair was not saved.');}
     finally{setBusy('');refresh();}
   }
@@ -742,6 +742,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
           <small>This check does not generate images or block the approval of an otherwise valid Creative Plan.</small>
           {localProduction&&<ul>{localProduction.map(c=><li key={c.label}><strong>{c.label}</strong> · {c.state}: {c.reason}</li>)}</ul>}
         </section>}
+        {repairVisible&&report?.issues.some(i=>['Warning','Unverified'].includes(i.severity)&&i.text.startsWith('Animation readiness:'))&&<section className="panel form" aria-label="Motion planning review"><h3>Motion planning review</h3><p>{report.issues.filter(i=>['Warning','Unverified'].includes(i.severity)&&i.text.startsWith('Animation readiness:')).length} motion or capability concerns · {report.issues.filter(i=>i.repairability==='local'&&i.text.startsWith('Animation readiness:')).length} safe link repairs</p><button type="button" disabled={repairUnavailable} onClick={()=>void previewTimingRepair('motion')}><Wrench size={14}/> Fix All Warnings — preview safe motion repairs</button><small>Only uniquely supported missing links are repaired locally. Creative changes still require review. No AI requests.</small></section>}
         {report&&<ReviewV2 draft={draft} report={report} repair={repairVisible?openRepair:undefined} repairDisabled={repairUnavailable}
           proposals={proposals} skipped={skipped} shotChecks={shotChecks}
           approveAll={<>{repairVisible&&!!blocked&&<button type="button" className="primary" disabled={repairUnavailable||!timingCount} onClick={()=>void previewTimingRepair()}><Wrench size={14}/> Fix All Blockers ({timingCount} safe)</button>}{pending.length>0&&<button type="button" className="primary" disabled={repairUnavailable} onClick={()=>void applyAiRepair(jobId!)}>Approve all ({pending.length})</button>}</>}
