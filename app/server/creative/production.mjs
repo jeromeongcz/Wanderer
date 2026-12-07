@@ -67,7 +67,7 @@ function motion(x,seconds,subjects){
     intensity:num(v.intensity,0,100,'intensity'),speed:num(v.speed,.1,8,'speed'),loop:bool(v.loop,'loop'),fields:asFields(v.fields,motionFields,'motion')};
 }
 export function validateShot(raw,cast,props,options={}){
-  const v=obj(options.ai?repairShot(raw,{cast,props,environment:options.environment,complete:options.complete,subjectAliases:options.subjectAliases}):raw,'shot'), seconds=num(v.seconds,1,600,'shot duration');
+  const v=obj(options.ai?repairShot(raw,{cast,props,environment:options.environment,complete:options.complete,subjectAliases:options.subjectAliases,sourceSeconds:options.sourceSeconds}):raw,'shot'), seconds=num(v.seconds,1,600,'shot duration');
   if(!Number.isInteger(seconds))bad('Shot duration must be a whole number of seconds.');
   const characterIds=ids(v.characterIds??[],'shot character',cast),objectIds=ids(v.objectIds??[],'shot prop',props);
   const actionRefs=new Map();

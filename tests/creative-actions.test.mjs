@@ -85,6 +85,29 @@ test('small full-frame schedule drift rescales dependent states once and keeps s
   assert.throws(()=>validateActionExtension({...input,fullFrame:false},{ai:true}),/exceeds its scheduled sequence/);
 });
 
+test('plan duration normalization scales shot actions, states and poses before validation and reopen',()=>{
+  for(const [sourceSeconds,seconds] of [[7,5],[8,6]]){
+    const raw=forestPlan(),scene=raw.scenes[0],shot=scene.production.shots[0];
+    scene.seconds=sourceSeconds;scene.production.shots=[shot];shot.seconds=sourceSeconds;
+    const seq={...sequence([
+      action('first',{type:'interval',start:0,end:2}),
+      action('second',{type:'interval',start:2,end:4}),
+      action('last',{type:'interval',start:4,end:sourceSeconds},{visualStates:[{at:0,description:'Begin turn'},{at:sourceSeconds-4-.2,description:'Finished turn'}]})
+    ],{end:sourceSeconds}),kind:'background',subjectId:'cedar-forest',fullFrame:true,alpha:false,
+      poses:['0s - Begin',`${sourceSeconds-1}s - Finish`]};
+    shot.sequences=[seq];shot.motions=[];shot.camera='Static';
+    const before=structuredClone(raw),cfg={...configDefault,duration:seconds};
+    const draft=validatePlan(raw,cfg,'Folklore',true,{ai:true,production:true,requireV2:true,requireSequences:true});
+    const normalized=draft.scenes[0].production.shots[0].sequences[0];
+    assert.equal(normalized.end,seconds);
+    assert.equal(normalized.actions[2].timing.end,seconds);
+    assert.equal(normalized.actions[2].visualStates[1].at,Math.round((sourceSeconds-4-.2)*seconds/sourceSeconds*1000)/1000);
+    assert.equal(normalized.poses[1],`${Math.round((sourceSeconds-1)*seconds/sourceSeconds*1000)/1000}s - Finish`);
+    assert.doesNotThrow(()=>validatePlan(JSON.parse(JSON.stringify(draft)),cfg,'Folklore',false,{production:true,requireV2:true,requireSequences:true}));
+    assert.deepEqual(raw,before);
+  }
+});
+
 test('round-half-up timing and action ID assignment are deterministic at millisecond boundaries',()=>{
   assert.equal(roundHalfUpMilliseconds(.1254),125);assert.equal(roundHalfUpMilliseconds(.1255),126);assert.equal(roundHalfUpMilliseconds(.1256),126);
   const input=sequence([action()]);const out=validateActionCollection(input.actions,{sequence:input,ai:true});

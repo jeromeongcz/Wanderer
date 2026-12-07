@@ -1,3 +1,9 @@
+## Shot duration normalization handoff — 2026-12-07
+
+- Fixed validateShot dropping sourceSeconds supplied by scene duration normalization. The existing repairShot conversion now receives the original shot duration and scales dependent action intervals, progression, visual states, transitions, cycles, motion and sequence pose times together.
+- Added full-plan regression cases for 7→5 and 8→6 second shots, covering action/state/pose conversion, source preservation and strict reopening of the saved draft. These use synthetic fixture data matching the reported duration changes; the original failed Mac response was not accessed here.
+- Verification: 27 action tests and 14 Creative V2 API tests passed; TypeScript typecheck passed. No provider request or saved project changes. This corrects a missing handoff rather than expanding the bounded overrun heuristic.
+
 ## Full-frame shot composition and continuity — 2026-12-07
 
 - Shot composition, description and camera direction now lead full-frame artwork prompts before shared location identity text. Automatic Background references used for complete shots guide style at reduced strength; an explicitly selected reference retains its requested structural conditioning.
