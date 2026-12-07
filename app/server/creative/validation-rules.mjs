@@ -1,4 +1,5 @@
 import {throwValidation} from './providers.mjs';
+const rows=x=>Array.isArray(x)?x:[];
 
 export function inspectNestedProduction(raw,config){
  const issues=[];
