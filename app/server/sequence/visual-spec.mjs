@@ -40,10 +40,16 @@ export function resolveFullFrameVisual({shot,sequence,scene,subjects,style,visua
  for(const key of ['lighting','atmosphere']){const label=key[0].toUpperCase()+key.slice(1);add(label,override(key,fields[label]),!legacyBudget);}
  for(const {kind,subject} of subjects){
    const identity=subject.identity??subject;
-   const value=[text(subject.name),text(subject.description),...pairs(identity.fields,(identityKeys[kind]??[]).filter(key=>kind!=='background'||!hasOverride(key==='Lighting'?'lighting':key==='Atmosphere'?'atmosphere':'__none__'))).map(p=>p.label+': '+p.value)].filter(Boolean).join('; ');
+   const subjectState=legacyBudget?null:stateDirection?.subjectStates?.find(s=>s.identityId===identity.id);
+   const identityFields={...identity.fields};
+   // Explicit mutable appearance replaces mixed legacy descriptions, not just
+   // the clothing field; structured unaffected identity facts still survive.
+   if(subjectState?.appearance!==undefined)for(const key of ['Physical appearance','Anatomy and proportions','Facial characteristics','Hair','Appearance restrictions'])delete identityFields[key];
+   if(subjectState?.clothing!==undefined){delete identityFields.Clothing;delete identityFields.Accessories;}
+   const value=[text(subject.name),subjectState?.appearance!==undefined||subjectState?.clothing!==undefined?'':text(subject.description),...pairs(identityFields,(identityKeys[kind]??[]).filter(key=>kind!=='background'||!hasOverride(key==='Lighting'?'lighting':key==='Atmosphere'?'atmosphere':'__none__'))).map(p=>p.label+': '+p.value),...['appearance','clothing','pose','placement','expression'].flatMap(key=>subjectState?.[key]?[key+': '+subjectState[key]]:[])].filter(Boolean).join('; ');
    add(kind==='background'?'Location appearance':kind==='character'?'Character identity if visible':'Object identity if visible',value,!legacyBudget);
  }
- add('Continuity','Preserve identity, established clothing, camera perspective, location and unaffected details; depict only the current visible state.');
+ add('Continuity',!legacyBudget&&stateDirection?.subjectStates?.some(s=>s.clothing!==undefined||s.appearance!==undefined)?'Preserve unaffected identity, camera perspective and location; honor the explicitly authored appearance changes.':'Preserve identity, established clothing, camera perspective, location and unaffected details; depict only the current visible state.');
  if(hasOverride('continuity'))add('State continuity',override('continuity',sequence.continuity),true);
  else{add('Shot continuity',fields.Continuity);add('State continuity',sequence.continuity);add('Project continuity',draft.continuity);}
  const technique=renderingStyleByName(visual.renderingStyle);
@@ -70,8 +76,16 @@ export function resolveFullFrameVisual({shot,sequence,scene,subjects,style,visua
  const textConflict=!!visibleText&&/\b(?:no text|illegible text|text|letters|numbers|typography)\b/i.test([style['Negative prompt'],sequence.negative].filter(Boolean).join(' '));
  const framing=fragments.filter(f=>['Shot composition','Shot framing','Framing','Camera angle','Perspective'].includes(f.label)).map(f=>f.value).join('. ');
  const focus=text(effectiveFields['Visual focus']);
+ const visibleIds=new Set(subjects.map(({subject})=>(subject.identity??subject).id));
+ const conflicts=[];
+ if(!legacyBudget){
+   if(stateDirection?.primaryConditioningId&&!visibleIds.has(stateDirection.primaryConditioningId))conflicts.push({code:'invisible-primary',severity:'blocking',detail:'Primary conditioning identity is not visible in this state.'});
+   for(const item of stateDirection?.subjectStates??[])if(!visibleIds.has(item.identityId))conflicts.push({code:'invisible-subject-state',severity:'blocking',detail:'A subject-state override targets an invisible identity.'});
+   if(textConflict)conflicts.push({code:'visible-text-negative',severity:'warning',detail:'Authored negative guidance may conflict with required visible text.'});
+   if(!text(state)&&animated)conflicts.push({code:'missing-state',severity:'blocking',detail:'Animated visual occurrence has no visible state description.'});
+ }
  const reviewWarnings=!legacyBudget&&overrides.length?['Structured overrides have precedence. Review retained identity descriptions, style guidance and other free text for contradictory instructions; semantic compatibility is not automatically verified.']:[];
- return {fragments,overrides,negativeParts,visibleText,textConflict,technique,renderingStyle:visual.renderingStyle,framing,focus,primaryConditioningId:stateDirection?.primaryConditioningId??null,reviewWarnings,
+ return {fragments,overrides,negativeParts,visibleText,textConflict,technique,renderingStyle:visual.renderingStyle,framing,focus,primaryConditioningId:stateDirection?.primaryConditioningId??null,reviewWarnings,conflicts,visibleIdentities:subjects.map(({kind,subject})=>({id:(subject.identity??subject).id,name:subject.name,kind})),subjectStates:legacyBudget?[]:stateDirection?.subjectStates??[],
    mixedLegacyInstructionsOmitted:animated&&!!(sequence.action||sequence.positive||fields.Poses||fields.Expressions||fields['Image generation instructions'])};
 }
 /** Keep V4 fingerprints compatible: the resolver is inspectable independently,
@@ -103,11 +117,11 @@ export function compileFullFrameVisual(input){
    negative.push(value);size+=cost;
  }
  return {positive:(pressure?unique.filter(f=>kept.has(keyOf(f))).map(f=>f.label+': '+f.value):selected).join(', '),negative:negative.join(', '),compiler:{
-   version:legacyBudget?6:8,overrides,styleRegistryVersion:renderingStyleRegistryVersion,styleGuidance:technique?.positive??renderingStyle,negativeStyleGuidance:technique?.negative??'',
+   version:legacyBudget?6:9,overrides,styleRegistryVersion:renderingStyleRegistryVersion,styleGuidance:technique?.positive??renderingStyle,negativeStyleGuidance:technique?.negative??'',
    wordBudget:wordCap,conditioning:'Complete visual fragments; actual checkpoint tokenizer usage is unknown.',omissions,
    requiredOmissions:omissions.filter(o=>o.required).map(o=>o.field),
    visibleText:visibleText||null,textConflict,textLimitation:visibleText?'Exact text is requested but its legibility is not verified by the image model. Inspect the result; no perspective-tracked overlay is implemented.':null,
-   mixedLegacyInstructionsOmitted,reviewWarnings:specification.reviewWarnings,resolvedSpecification:{fragments,overrides,visibleText:visibleText||null,framing:specification.framing,focus:specification.focus,primaryConditioningId:specification.primaryConditioningId}
+   mixedLegacyInstructionsOmitted,reviewWarnings:specification.reviewWarnings,conflicts:specification.conflicts,resolvedSpecification:{fragments,overrides,visibleText:visibleText||null,framing:specification.framing,focus:specification.focus,primaryConditioningId:specification.primaryConditioningId,visibleIdentities:specification.visibleIdentities,subjectStates:specification.subjectStates}
  }};
 }
 
