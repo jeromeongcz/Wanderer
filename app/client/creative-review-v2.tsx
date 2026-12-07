@@ -37,7 +37,7 @@ export function ReviewV2({report,draft,go,repair,repairDisabled,repairToolbar,ap
       <div className="inline ready-issue-actions">
         {check}
         <button type="button" onClick={()=>go(item.area,item.sceneId,item.shotId)}>Go to {places[item.area]??'brief'} <ArrowRight size={14}/></button>
-        {(tone==='blocking'||item.repair==='motion')&&item.repair&&item.shotId&&repair&&<button type="button" disabled={repairDisabled} onClick={()=>repair(item.repair!,item.shotId!)}><Wrench size={14}/> Repair</button>}
+        {(tone==='blocking'||item.repair==='motion')&&item.repair&&item.shotId&&repair&&<button type="button" disabled={repairDisabled} onClick={()=>repair(item.repair!,item.shotId!)}><Wrench size={14}/> {item.repair==='motion'?'Review AI repair':'Review local repair'}</button>}
         {proposal?.button}
       </div>{proposal&&<div className="ready-proposal-details">{proposal.details}</div>}
     </li>;
@@ -63,8 +63,8 @@ export function ReviewV2({report,draft,go,repair,repairDisabled,repairToolbar,ap
         <small>{errors?'The plan cannot be approved until every blocking issue below is fixed.':'Nothing stops you from approving this plan.'}</small></div>
     </div>
     <div className="ready-counts">{levels.map(([severity,tone,Icon,label])=>{const n=by(severity).length;return <div key={severity} className={'ready-count '+tone+(n?' some':'')}><Icon size={16}/><strong>{n}</strong><small>{label}</small></div>;})}</div>
-    {(errors>0||unmatched.length>0||!!repairToolbar)&&<section className="ready-block" aria-label="Fix these first">
-      <div className="repair-header"><h4><OctagonAlert size={15}/> {errors?'Fix these first':'Review proposed motion repairs'}</h4>{approveAll}</div>
+    {(errors>0||unmatched.length>0||!!repairToolbar)&&<section className="ready-block" aria-label={errors?'Fix these first':'Motion repair controls'}>
+      {errors>0&&<div className="repair-header"><h4><OctagonAlert size={15}/> Fix these first</h4>{approveAll}</div>}
       {errors>0&&<p className="muted">{report.blockerCounts.local} safe local · {report.blockerCounts.review} manual review · {report.blockerCounts.creative} creative judgment · {report.blockerCounts.dependency} missing input</p>}
       {repairToolbar}
       {blockingList}

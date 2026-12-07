@@ -28,6 +28,11 @@ const creativeAdapters={Codex:{catalog:async()=>[{id:'fixture-model',label:'Fixt
       const brief=JSON.parse(prompt.slice(prompt.lastIndexOf('\n')+1)),s=brief.scene;
       result={objective:s.beat,emotion:'Quiet',style:[],shots:[{title:s.title+' wide',seconds:s.seconds,fields:[{key:'Objective',value:s.beat},{key:'Framing',value:'Wide view'}],characterIds:[],objectIds:[],camera:'Static',narration:s.narration,dialogue:[],states:[{at:0,description:'Complete forest view',change:'new-composition',preserve:'Same forest',visibleSubjectIds:[brief.environment[0].id],focus:'Forest',framing:'Wide view',visibleText:''}],movements:[]}]};
       if(failSecondSceneOnce&&s.title==='The Whisper'){failSecondSceneOnce=false;result.shots[0].seconds=s.seconds-1;}
+    }else if(schema.properties?.replacements){
+      const input=JSON.parse(prompt.slice(prompt.lastIndexOf('Return the requested JSON only. ')+'Return the requested JSON only. '.length));
+      // Hold the mock job briefly so the browser sees the running-to-completed transition.
+      await new Promise(resolve=>setTimeout(resolve,600));
+      result={replacements:input.shots.flatMap(q=>q.sequences.map(s=>({sequenceId:s.id,method:'frames',effect:'',actions:[],states:[{at:5,description:'The same forest with visibly swaying branches',visibleSubjectIds:[s.requiredMovements[0].subjectId],preserve:'Same trees and dusk lighting'}]})))};
     }else result=structuredClone(draft);
     return {result,actualModel:'fixture-model',usage:{input:210,output:300,reasoning:null}};
   }}};
@@ -203,6 +208,45 @@ try {
   };
   const state=await request('/state');
   const config=structuredClone(Object.values(state.creative).find(c=>c.approved).config);
+  // A warnings-only full-frame project must reveal proposals without a manual rescan.
+  const warningProject=await request('/projects',{title:'Warning-only motion repair',kind:'Folklore',format:'16:9',premise:draft.logline,config});
+  const warningBase='/projects/'+warningProject.id+'/creative/';
+  const warningDraft=structuredClone(recovered.draft);
+  delete warningDraft.stagedPlanning;
+  warningDraft.title='Warning-only motion repair';
+  const envId=warningDraft.environments[0].identity.id;
+  for(const s of warningDraft.scenes){
+    const q=s.production.shots[0],seq=q.sequences.find(x=>x.fullFrame);
+    q.motionIntents=[{id:'intent-'+q.id,subjectId:envId,type:'environment-motion',visible:'The branches sway in the wind',start:0,end:10,evidence:'Forest movement',importance:'required',actionIds:[],sequenceIds:[seq.id],coverage:'unresolved',reason:''}];
+  }
+  const savedWarning=await request(warningBase+'draft',{version:(await request('/state')).creative[warningProject.id].version,draft:warningDraft});
+  await page.goto(url+'#project='+warningProject.id);await page.reload();
+  await page.getByRole('tab',{name:/Review & Approval/}).click();
+  const motionPanel=page.getByRole('region',{name:'Motion planning review'});
+  await motionPanel.waitFor();
+  await page.getByText('No blocking issues',{exact:true}).waitFor();
+  const safe=motionPanel.getByRole('button',{name:'Preview safe local repairs (0)',exact:true});
+  assert.equal(await safe.isEnabled(),false);
+  const select=motionPanel.getByRole('button',{name:'Select all eligible',exact:true});
+  await select.waitFor();await select.click();
+  await motionPanel.getByRole('button',{name:'Request AI repair proposal',exact:true}).click();
+  await page.getByRole('dialog',{name:'Request a repair proposal?'}).getByRole('button',{name:'Yes, use AI'}).click();
+  const approveTwo=page.getByRole('button',{name:'Approve all AI proposals (2)',exact:true});
+  await approveTwo.waitFor({timeout:30000});
+  assert.equal(await approveTwo.isEnabled(),true);
+  assert.equal(providerRequests,4,'loading proposals did not call the provider again');
+  assert.equal((await request('/state')).creative[warningProject.id].version,savedWarning.version,'proposal does not mutate saved draft');
+  // Reload and approve one proposal: the remaining one must stay visible.
+  await page.reload();await page.getByRole('tab',{name:/Review & Approval/}).click();
+  await approveTwo.waitFor();
+  await page.getByRole('region',{name:'Production readiness'}).getByRole('button',{name:'Approve',exact:true}).first().click();
+  const approveOne=page.getByRole('button',{name:'Approve all AI proposals (1)',exact:true});
+  await approveOne.waitFor();
+  await approveOne.click();
+  await page.getByText('All proposed changes approved. Artwork and playback still need verification.',{exact:true}).waitFor();
+  assert.equal(providerRequests,4);
+  assert.equal((await request('/state')).creative[warningProject.id].version,savedWarning.version+2);
+  assert.deepEqual(crashes,[]);
   const repairProject=await request('/projects',{title:'Mobile timing repair fixture',kind:'Folklore',format:'9:16',premise:draft.logline,config});
   const repairBase='/projects/'+repairProject.id+'/creative/';
   const repairVersion=(await request('/state')).creative[repairProject.id].version;
@@ -253,7 +297,7 @@ try {
   for(const scene of repaired.draft.scenes)assert.equal(scene.production.shots[0].sequences[0].poses[1],'14.5s - Leaves move');
   await approve.waitFor();assert.equal(await approve.isEnabled(),true);
   assert.equal(await mobile.evaluate(()=>document.documentElement.scrollWidth),390);
-  assert.equal(providerRequests,3,'repair UI made no additional AI requests');
+  assert.equal(providerRequests,4,'local repair UI made no additional AI requests');
   console.log('Browser checks passed: legacy isolation, full-frame approval, mobile layout and reviewed partial local repairs with explicit approval.');
 }finally{
   await browser?.close();
