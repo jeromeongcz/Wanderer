@@ -98,6 +98,15 @@ export function validateSequences(raw,{seconds,characters=[],objects=[],environm
           result.visibleSubjectIds=d.visibleSubjectIds.slice();
         }
         if(d.primaryConditioningId!==undefined&&d.primaryConditioningId!==null){if(typeof d.primaryConditioningId!=='string'||!allowed.has(d.primaryConditioningId)||result.visibleSubjectIds&&!result.visibleSubjectIds.includes(d.primaryConditioningId))bad('Primary conditioning identity must be visible in this state.');result.primaryConditioningId=d.primaryConditioningId;}
+        if(d.subjectStates!==undefined&&d.subjectStates!==null){
+          if(!Array.isArray(d.subjectStates)||d.subjectStates.length>32)bad('Invalid subject state overrides.');
+          const ids=new Set();result.subjectStates=d.subjectStates.map(subject=>{
+            if(!subject||typeof subject.identityId!=='string'||!allowed.has(subject.identityId)||ids.has(subject.identityId)||result.visibleSubjectIds&&!result.visibleSubjectIds.includes(subject.identityId))bad('Subject state overrides require distinct visible registered identities.');
+            ids.add(subject.identityId);const item={identityId:subject.identityId};
+            for(const key of ['appearance','clothing','pose','placement','expression'])if(subject[key]!==undefined&&subject[key]!==null){if(typeof subject[key]!=='string'||subject[key].length>400||subject[key].includes('\0'))bad('Invalid subject state '+key+'.');item[key]=subject[key].trim();}
+            return item;
+          });
+        }
         for(const key of ['shotDescription','focus','placement','framing','visibleText','expression','changes','composition','foreground','midground','background','lighting','atmosphere','perspective','cameraDirection','continuity']){
           if(d[key]===undefined||d[key]===null)continue;
           if(typeof d[key]!=='string'||d[key].length>400||d[key].includes('\0'))bad('Invalid visual state '+key+'.');
