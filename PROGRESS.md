@@ -1,3 +1,8 @@
+## Creative Studio V4.1 — collision repair scope isolation
+
+- Verified prior branch head db78064 (combined CI 47926811614 passed). Restrict local action-schedule collision repair to directly conflicting actions and dependents of actually shifted actions; unrelated ordering issues are left untouched. Preserve existing authored motion safeguards and full-shot conflict checks.
+- Added regressions for unrelated dependency isolation and propagation to affected ordered dependents (commits 6117379 and 8c984b5). Exact-head CI has not yet been observed; no local build or live provider test performed. The full unified validation/repair registry, semantic motion verification, and Mac acceptance remain open. No merge or deployment.
+
 ## Creative Studio V4.1 — continued hardening
 
 - Verified prior exact-head combined CI 47924470559 at 4c29fc4.
