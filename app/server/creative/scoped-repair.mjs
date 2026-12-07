@@ -98,6 +98,7 @@ export function scopedRepair(draft,ids){
     'For environment or lighting use procedural only when a single native fog, rain, snow, wind, water, fire, particles, shadow or lighting effect preserves the intended result: put its supported effect name in effect. '+
     'Do not output static substitutes, change the story, or invent identity references. Omit sequences you cannot preserve faithfully. Return the requested JSON only. '+JSON.stringify({shots:scopes,identities});
   const map=new Map(targets.map(s=>[s.id,s]));
+  if(map.size!==targets.length)fail(409,'Duplicate target sequence IDs. Resolve ambiguous identities before repairing.');
   return {prompt, schema:fullFrameScopes.size?obj({replacements:arr(obj({sequenceId:text,method:choice(['frames','procedural']),effect:text,actions:arr(obj({actionId:text,motionType:choice(motionTypes),visualStates:arr(state)})),states:arr(completeState)}))}):repairResponseSchema, process:'shot', apply(raw){
     if(!Array.isArray(raw?.replacements)||raw.replacements.length>288)fail(422,'The provider did not return a readable repair result.');
     const out=structuredClone(draft),patches=new Map(),changes=[],skipped=[];
