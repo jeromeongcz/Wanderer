@@ -46,6 +46,7 @@ try {
   assert.equal(await page.getByLabel('Content type').inputValue(),'Original short story');
   assert.equal(await page.getByLabel('Aspect ratio').inputValue(),'16:9');
   await page.getByText('Full-frame shots',{exact:true}).waitFor();
+  assert.equal(await page.getByLabel('Actions per shot',{exact:true}).count(),0,'retired action quota is not shown');
   assert.equal(await page.getByLabel('Production plan format').count(),0,'new projects cannot select the retired production mode');
   await page.getByLabel('Project title').fill('Forest at Dusk');
   await page.getByLabel('Content type').selectOption('Folklore');
@@ -69,6 +70,18 @@ try {
   await page.getByRole('button',{name:'Approve Script',exact:true}).click();
   const next=page.getByRole('button',{name:'Generate next missing scene',exact:true});
   await next.waitFor();
+  // Simulate an already approved project saved by a release with the old quota.
+  const legacyQuotaId=await page.evaluate(async()=>Object.keys((await (await fetch('/api/state')).json()).creative)[0]);
+  const legacyQuotaDb=new DatabaseSync(join(dir,'wanderer.sqlite'));
+  try{
+    const saved=legacyQuotaDb.prepare('SELECT config FROM creative_plans WHERE project_id=?').get(legacyQuotaId);
+    const oldConfig=JSON.parse(saved.config);oldConfig.minActionsPerShot=3;
+    legacyQuotaDb.prepare('UPDATE creative_plans SET config=? WHERE project_id=?').run(JSON.stringify(oldConfig),legacyQuotaId);
+  }finally{legacyQuotaDb.close();}
+  const oldProject=await page.evaluate(async id=>(await (await fetch('/api/state')).json()).creative[id],legacyQuotaId);
+  assert.equal(oldProject.config.minActionsPerShot,undefined);
+  assert.equal(oldProject.staging.scriptApproved,true,'retiring the quota must not revoke script approval');
+  assert.equal(await next.isEnabled(),true);
   // Exercise a bounded batch whose first scene is saved before a later invalid result.
   failSecondSceneOnce=true;
   await page.getByRole('button',{name:'Generate missing scenes (up to 3)',exact:true}).click();
