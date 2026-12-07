@@ -768,3 +768,13 @@ test('V5 queued sequence stops on changed inputs and keeps completed artwork',as
  assert.equal(h.job(job.id).state,'failed');assert.match(h.job(job.id).detail,/Production inputs changed during generation/);
  assert.equal(h.submissions.length,1);assert.equal(h.imagegen.results().filter(r=>r.job_id===job.id).length,1);
 });
+
+
+test('V5 preflight reports observed provider usage without estimating missing tokens',async t=>{
+ const h=await harness(t);
+ const record=(id,usage)=>h.store.run('INSERT INTO creative_jobs VALUES (?,?,?,?,?,?,?,?,?,?,?)',id,h.id,'plan',null,'completed','Draft saved','{}',JSON.stringify({usage}),Date.now(),Date.now(),null);
+ record('usage-fixture-1',{input:123,output:45,reasoning:null});record('usage-fixture-2',{input:null,output:5,reasoning:0});
+ const usage=h.sequences.inspect(h.id).preflight.resourceUsage;
+ assert.equal(usage.imageSamples,0);assert.equal(usage.imageSeconds,0);
+ assert.deepEqual(usage.aiByProcess.plan,{jobs:2,input:123,output:50,reasoning:0,inputSamples:1,outputSamples:2,reasoningSamples:1});
+});
