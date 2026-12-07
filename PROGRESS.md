@@ -1,3 +1,9 @@
+## Visual Production V4 — integration hardening H: combined acceptance
+
+- Hardening A–G implementation committed. Completed CI runs through D/E passed unit tests, typecheck and build but browser tests still failed (reference-confirmation wording and decorative SVG locators); Phase F corrected those causes, latest F/G/H combined verification remains pending.
+- Extend the existing native HyperFrames repair fixture to preserve structured state-specific visibility/foreground through Creative Studio timing repair, prove visual rejection blocks shot/composition approval but not preview, then resolve review and test actual MP4 frame boundaries. Phone thumbnail tests check exact saved original, decoded image size and modal viewport. No new benchmark project or live generation.
+- Update controlled local acceptance instructions. No access to Mac workspace, original After Hours records, installed node capability or actual artistically meaningful door-reveal output. No project edits, provider calls, model downloads, Mac sync or main merge.
+
 ## Visual Production V4 — integration hardening G: visual acceptance
 
 - Failed exact-version visual assessment blocks final approval of shots using that image and dependent generation under the optional opening gate. Technical binding and preview remain available; revoke affected shot and composition approval without deleting artwork. Resolve by re-review, new candidate, or explicit exact-review acknowledgement with a recorded reason (not a visual pass). Re-approve the shot manually. Add backend regression and visual-assessment UI acknowledgement.

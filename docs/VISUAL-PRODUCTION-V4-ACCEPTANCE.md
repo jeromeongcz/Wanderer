@@ -17,6 +17,14 @@ Status: implementation on feature/visual-production-v4; CI and live Mac acceptan
 6. Inspect all three versions side by side and scrub/play the shot. The doors must visibly progress from closed to partly open to open, the same location and camera must remain recognizable, and the intended reveal must be legible muted on a phone. Record the actual visual assessment of each chosen version.
 7. Explicitly approve only the reviewed artwork and shot. Export the selected scene/shot using the existing native pipeline where applicable; check timing, sampled state boundaries and visual agreement with preview. Export success alone is not acceptance. Do not batch the other shots until the real reveal passes.
 
+## Integration-hardening checks before live generation
+- Confirm the latest combined CI is green; do not confuse pushed implementation with verified acceptance.
+- Confirm artwork with a replaced source is Outdated, not Approved; history remains accessible. Reference changes invalidate only dependent current recipes. Older multi-reference versions without complete evidence may require review/regeneration, never deletion.
+- In Creative Studio, explicitly list visible identities for each state (unset inherits shot membership, empty means none), and override any changing foreground/background/composition/text. Do not force the whole shot cast into every prompt.
+- Inspect the exact one-frame recipe before requesting targeted generation. If settings/references/source changed, re-inspect. Normal batch generation still records the saved recipe and resolved dispatch graph.
+- Click artwork thumbnails in Visuals & Animation: the modal must show the exact saved version, not a different image. Compare original/prepared where available; use Escape/Close, including mobile. A CSS thumbnail does not imply separate low-resolution derivative storage.
+- A failed visual review blocks shot approval even if technical playback succeeds. Resolve it or record an explicit version-specific acknowledged exception; do not mistake an acknowledgement for an artistic pass. Reapprove shot and composition separately.
+
 ## Expected evidence
 - Original generation records or documented absence.
 - Actual installed node capabilities and checkpoint.

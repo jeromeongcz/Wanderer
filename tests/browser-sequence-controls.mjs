@@ -283,7 +283,7 @@ test('Scene Assets keeps scope and model filters across workspaces and reviews a
     const approved=gallery.getByRole('article',{name:/Approved/});
     await approved.getByRole('button',{name:/View .* full size/}).click();
     const artworkViewer=page.getByRole('dialog',{name:'Full size frame'});await artworkViewer.waitFor();
-    assert.equal(await artworkViewer.getByRole('img').getAttribute('src'),'/api/assets/'+first.binding.asset_id);
+    assert.equal(await artworkViewer.locator('.big-frame img').getAttribute('src'),'/api/assets/'+first.binding.asset_id);
     await page.keyboard.press('Escape');await artworkViewer.waitFor({state:'hidden'});
     await gallery.getByRole('button',{name:'Contact sheet',exact:true}).click();
     await gallery.getByRole('region',{name:'Artwork contact sheet'}).getByRole('button',{name:/full size/}).first().click();
@@ -522,7 +522,10 @@ test('phone visual assessment is version-specific and never approves artwork or 
   await card.getByRole('button',{name:/View .* full size/}).click();
   const viewer=page.getByRole('dialog',{name:'Full size frame'});await viewer.waitFor();
   const actual=(await f.get(setup.scope)).body.assets.find(a=>a.fingerprint===row.fingerprint).candidates[0];
-  assert.equal(await viewer.getByRole('img').getAttribute('src'),'/api/assets/'+actual.id);
+  assert.equal(await viewer.locator('.big-frame img').getAttribute('src'),'/api/assets/'+actual.id);
+  await viewer.locator('.big-frame img').evaluate(img=>img.decode());
+  assert.equal(await viewer.locator('.big-frame img').evaluate(img=>img.naturalWidth),32);
+  assert.ok(await viewer.evaluate(el=>el.getBoundingClientRect().width<=innerWidth&&el.getBoundingClientRect().height<=innerHeight));
   await viewer.getByRole('button',{name:'Close',exact:true}).click();await viewer.waitFor({state:'hidden'});
   await card.getByText('Visual assessment · Not reviewed',{exact:true}).click();
   const submit=card.getByRole('button',{name:'Save visual assessment'});assert.equal(await submit.isDisabled(),true);
