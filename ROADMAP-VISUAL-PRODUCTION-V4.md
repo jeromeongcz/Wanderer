@@ -48,3 +48,13 @@ Supersedes overlapping unfinished V3 prompt/reference work, not Creative Studio 
 - [ ] Synthetic regressions across genres, styles, subjects, composition and open-ended motion; typecheck/build and targeted tests.
 - [ ] Real project: After Hours, Doors begin to open, only when workspace accessible and generation explicitly authorized. Closed/partly open/open with matching elevator geometry, camera and light, clear reveal, no portrait replication; phone muted inspection. Preview, scrub and native export agree. No batch until this passes. Actual artistic quality cannot be established by synthetic tests.
 - [ ] Report tested/untested capabilities, actual usage and changed files; update PROGRESS.md. Commit and push each reviewed phase. No main merge without authorization.
+
+## Integration hardening (review of 6cae6d8)
+- Phase A — artwork lifecycle: shared status projection, separate historical binding from current approval, known source lineage staleness, exact/bulk approval safeguards, selective generation and UI counters. Unit regression fixture corrected and extended. CI pending.
+- Phase B — complete reference dependency tracking (pending).
+- Phase C — structured per-state visible subjects and production direction (pending).
+- Phase D — unified generation prerequisites (pending).
+- Phase E — immutable inspected production recipe receipts (pending).
+- Phase F — prompt/reference conflict resolution (pending).
+- Phase G — visual acceptance and selective regeneration (pending).
+- Phase H — full regression and real Mac acceptance (pending).

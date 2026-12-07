@@ -214,7 +214,9 @@ test('automatic full-frame environment reference guides style without fixing cam
 test('local inspection compares decoded pixels, validates integrity and reports semantic uncertainty',()=>{
  const bytes=image(),first=inspectArtwork(bytes,{width:32,height:32,alpha:true}),second=inspectArtwork(bytes,{previous:first});
  assert.ok(second.warnings.some(x=>/Identical/.test(x)));assert.deepEqual(second.unverified,['subject identity','pose semantics','shot composition','environment continuity','visible text legibility','comic panel layout','rendering style']);
- assert.ok(second.warnings.some(x=>/uniform sampled luminance/.test(x)));assert.equal(second.version,2);
+ assert.ok(!second.warnings.some(x=>/uniform sampled luminance/.test(x)));assert.equal(second.version,2);
+ const flat=encodePng({width:32,height:32,rgba:Buffer.alloc(32*32*4,255)});
+ assert.ok(inspectArtwork(flat).warnings.some(x=>/uniform sampled luminance/.test(x)));
  assert.throws(()=>inspectArtwork(bytes,{width:64,height:64}));assert.throws(()=>inspectArtwork(bytes.subarray(0,30)));
 });
 test('integrated dispatch uses project quality/style, saves immutable routing, preserves approvals and supports targeted retry',async t=>{
@@ -285,7 +287,22 @@ test('accepted previous frame drives img2img for small changes while determinist
  const preparedNew=h.sequences.prepare(h.id,{fingerprint:row.fingerprint,candidateId:newer.id});await wait(()=>h.job(preparedNew.id).state!=='running');
  const approval=h.sequences.approveFrames(h.id,{fingerprint:row.fingerprint,candidateId:newer.id});
  assert.equal(approval.dependentFrames,1);
- assert.equal(h.sequences.inspect(h.id).assets.find(a=>a.fingerprint===second.fingerprint).binding.approved,null);
+ const stale=h.sequences.inspect(h.id).assets.find(a=>a.fingerprint===second.fingerprint);
+ assert.equal(stale.binding.approved,null);assert.equal(stale.lifecycle.status,'outdated');assert.equal(stale.lifecycle.approved,false);assert.equal(stale.lifecycle.needsGeneration,true);
+ assert.equal(stale.candidates.find(c=>c.id===secondCandidate.id).sourceOutdated,true);
+ assert.throws(()=>h.sequences.approveFrames(h.id,{fingerprint:second.fingerprint,candidateId:secondCandidate.id}),/outdated source/);
+ assert.throws(()=>h.sequences.approveFrames(h.id,{fingerprint:second.fingerprint}),/No new prepared/);
+ const regenerated=await h.sequences.generate(h.id,{sequenceId:seq.id,frame:1});await wait(()=>h.job(regenerated.id).state!=='running');
+ assert.equal(h.job(regenerated.id).state,'completed',h.job(regenerated.id).detail);
+ const refreshed=h.sequences.inspect(h.id).assets.find(a=>a.fingerprint===second.fingerprint);
+ const fresh=refreshed.candidates.find(c=>c.id!==secondCandidate.id);
+ assert.equal(fresh.meta.source.asset,newer.id);assert.equal(fresh.sourceOutdated,false);
+ assert.equal(refreshed.lifecycle.needsGeneration,false);assert.equal(refreshed.lifecycle.approved,false);
+ const prep=h.sequences.prepare(h.id,{fingerprint:second.fingerprint,candidateId:fresh.id});await wait(()=>h.job(prep.id).state!=='running');
+ const accepted=h.sequences.approveFrames(h.id,{fingerprint:second.fingerprint});assert.equal(accepted.approved,1);
+ const final=h.sequences.inspect(h.id).assets.find(a=>a.fingerprint===second.fingerprint);
+ assert.equal(final.binding.original_id,fresh.id);assert.equal(final.lifecycle.approved,true);assert.equal(final.lifecycle.status,'approved');
+ assert.ok(final.candidates.some(c=>c.id===secondCandidate.id&&c.sourceOutdated));
 });
 
 test('cancel and duplicate prevention share the render lock and preserve completed assets',async t=>{
