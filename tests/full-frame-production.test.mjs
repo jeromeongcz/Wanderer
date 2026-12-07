@@ -228,3 +228,28 @@ test('explicit per-state visibility excludes off-screen identities and overrides
  assert.doesNotMatch(last.prompt,/Traveler|Blue coat|Visible text: 4/);assert.match(last.prompt,/Visible text: 7/);assert.match(last.prompt,/Close view of the aperture/);
  assert.ok(!last.identityRefs.includes('person'));assert.ok(!last.referenceDependencies.identities.some(([key])=>key==='character:traveler'));
 });
+
+test('V5 static visual state can remove off-screen characters and replace contradictory shot prose',()=>{
+ const sequence=fullFrame({subjectId:'cabin',stateDirections:[{state:'Static composition',change:'new-composition',preserve:'Same elevator architecture',visibleSubjectIds:['cabin'],shotDescription:'An empty elevator with open doors',composition:'Centered empty elevator'}]});
+ const draft={characters:[{name:'Traveler',description:'Blue coat',identity:{id:'traveler',fields:{},referenceIds:['person']}}],environments:[{name:'Cabin',description:'Brass cabin',identity:{id:'cabin',fields:{},referenceIds:['location']}}],props:[],artDirection:{fields:{}},scenes:[{title:'One',environment:'Cabin',production:{id:'scene',shots:[{id:'shot',title:'Reveal',description:'Traveler stands beside closed doors',seconds:4,fields:{},characterIds:['traveler'],objectIds:[],camera:'Static',sequences:[sequence]}]}}]};
+ const result=planAssets(draft,{config:{renderingStyle:'Illustrated'}});
+ assert.equal(result.assets.length,1);
+ assert.deepEqual(result.assets[0].visualContext.identities.map(x=>x.name),['Cabin']);
+ assert.match(result.assets[0].prompt,/An empty elevator with open doors/);
+ assert.doesNotMatch(result.assets[0].prompt,/Traveler|closed doors|Blue coat/);
+ assert.ok(!result.assets[0].identityRefs.includes('person'));
+});
+
+test('V5 guided opening gate requires actual visual acceptance and preserves fast mode',async()=>{
+ const {openingGate}=await import('../app/server/sequence/opening-gate.mjs');
+ const opening={fingerprint:'opening',uses:[{shotId:'shot',sequenceId:'sequence',frame:0}]};
+ const dependent={fingerprint:'dependent',uses:[{shotId:'shot',sequenceId:'sequence',frame:1}]};
+ const loaded={plan:{sequences:[{sequenceId:'sequence',fullFrame:true,method:'frames',assets:['opening','dependent']}]},bindings:new Map([['opening',{approved:1}]]),config:{generation:{productionMode:'guided'}},visualAccepted:new Set(),visualRejected:new Map()};
+ assert.deepEqual(openingGate(loaded,[opening,dependent]).ready,[opening]);
+ loaded.visualAccepted.add('opening');
+ assert.deepEqual(openingGate(loaded,[dependent]).ready,[dependent]);
+ loaded.visualRejected.set('opening',{status:'needs-correction'});
+ assert.equal(openingGate(loaded,[dependent]).waiting.length,1);
+ loaded.config.generation.productionMode='fast';
+ assert.deepEqual(openingGate(loaded,[dependent]).ready,[dependent]);
+});
