@@ -8,7 +8,7 @@ export function openingGate(loaded,rows,scope={}){
  const pending=new Set(rows.map(a=>a.fingerprint)),ready=[],waiting=[];
  for(const row of rows){
    const use=row.uses.find(matches),opening=use&&openingKeys.get(use.sequenceId);
-   if(opening&&use.frame>0&&opening!==row.fingerprint&&(!bindings.get(opening)?.approved||scope.replace===true&&pending.has(opening))){
+   if(opening&&use.frame>0&&opening!==row.fingerprint&&(!bindings.get(opening)?.approved||loaded.visualRejected?.has(opening)||scope.replace===true&&pending.has(opening))){
      waiting.push({fingerprint:row.fingerprint,openingFingerprint:opening,shotId:use.shotId,sequenceId:use.sequenceId});
    }else ready.push(row);
  }

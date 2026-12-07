@@ -213,7 +213,13 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
         return parent&&prior.fingerprint===hash([seq,parent])?[[seq.id,attachment]]:[];
       });
     }));
-    const loaded={candidateCounts,project,draft,recovered,plan,shots,byKey,bindings,budget,byVersion,config,adjustments,attachments,fps,staleSources};
+    const reviewRecords=new Map(all('SELECT fingerprint,candidate_id,basis,review FROM sequence_visual_reviews WHERE project_id=?',id).map(r=>[r.fingerprint+':'+r.candidate_id+':'+r.basis,r.review]));
+    const visualRejected=new Map();
+    for(const frame of plan.assets){const bound=bindings.get(frame.fingerprint);if(!bound?.approved||!frame.fullFrame)continue;
+      const assessment=candidateVisualReview(id,frame,bound.original_id,reviewRecords).visualReview;
+      if(assessment?.status==='needs-correction'&&!assessment.override)visualRejected.set(frame.fingerprint,assessment);
+    }
+    const loaded={candidateCounts,project,draft,recovered,plan,shots,byKey,bindings,budget,byVersion,config,adjustments,attachments,fps,staleSources,visualRejected};
     const saved=all('SELECT * FROM sequence_landmarks WHERE project_id=?',id);
     loaded.landmarks=new Map(saved.map(row=>{
       const frames=currentFrames(loaded,row.sequence_id);
@@ -298,16 +304,30 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
   }
   function saveVisualReview(id,body){
     if(typeof body?.candidateId!=='string'||typeof body.fingerprint!=='string'||typeof body.basis!=='string'||body.confirm!==true)throw err(400,'Select the exact saved artwork and explicitly confirm its visual review.');
-    if(typeof body.notes!=='string'||body.notes.length>1500)throw err(400,'Review notes must be text up to 1500 characters.');
-    const {plan,byKey}=load(id,{candidateId:body.candidateId});
+    if(body.acknowledge!==true&&(typeof body.notes!=='string'||body.notes.length>1500))throw err(400,'Review notes must be text up to 1500 characters.');
+    const {plan,byKey,bindings}=load(id,{candidateId:body.candidateId});
     const frame=plan.assets.find(a=>a.fingerprint===body.fingerprint&&a.fullFrame);
     if(!frame||!(byKey.get(frame.fingerprint)??[]).some(c=>c.id===body.candidateId))throw err(404,'Choose a current complete-shot candidate in this project.');
     const basis=visualReviewBasis(frame,body.candidateId);
     if(body.basis!==basis)throw err(409,'The artwork directions changed. Reload and review the current version.');
-    let outcome;try{outcome=validateVisualReview(body.checks);}catch(e){throw err(400,e.message);}
-    const review={...outcome,basis,notes:body.notes.trim(),reviewedAt:Date.now()};
-    run('INSERT INTO sequence_visual_reviews VALUES (?,?,?,?,?) ON CONFLICT(project_id,fingerprint,candidate_id,basis) DO UPDATE SET review=excluded.review',id,frame.fingerprint,body.candidateId,basis,JSON.stringify(review));
-    publish();return {visualReview:review,message:'Visual assessment saved for this artwork version. Technical approval and other artwork are unchanged.'};
+    let review;
+    if(body.acknowledge===true){
+      const prior=candidateVisualReview(id,frame,body.candidateId).visualReview;
+      if(prior?.status!=='needs-correction'||prior.override||prior.reviewedAt!==body.reviewedAt)throw err(409,'The failed visual assessment changed. Review this exact version again.');
+      if(typeof body.overrideReason!=='string'||!body.overrideReason.trim()||body.overrideReason.length>500)throw err(400,'Explain why this visual issue is acceptable before acknowledging it.');
+      review={...prior,override:{reason:body.overrideReason.trim(),acknowledgedAt:Date.now()}};
+    }else{
+      let outcome;try{outcome=validateVisualReview(body.checks);}catch(e){throw err(400,e.message);}
+      review={...outcome,basis,notes:body.notes.trim(),reviewedAt:Date.now()};
+    }
+    tx(()=>{
+      run('INSERT INTO sequence_visual_reviews VALUES (?,?,?,?,?) ON CONFLICT(project_id,fingerprint,candidate_id,basis) DO UPDATE SET review=excluded.review',id,frame.fingerprint,body.candidateId,basis,JSON.stringify(review));
+      if(bindings.get(frame.fingerprint)?.original_id===body.candidateId&&review.status==='needs-correction'&&!review.override){
+        for(const shotId of new Set(frame.uses.map(u=>u.shotId)))run('DELETE FROM sequence_shot_approvals WHERE project_id=? AND shot_id=?',id,shotId);
+        run('DELETE FROM sequence_compose_approvals WHERE project_id=?',id);
+      }
+    });
+    invalidate(id);publish();return {visualReview:review,message:review.override?'Visual issue acknowledged for this exact version. Review and approve the shot separately.':review.status==='needs-correction'?'Visual assessment saved. An unresolved visual issue blocks approval of shots using this image; preview remains available.':'Visual assessment saved. Technical artwork and shot approval remain separate.'};
   }
   function artworkCandidates(loaded,frame){
     return (loaded.byKey.get(frame.fingerprint)??[]).map(c=>({...c,prepared:loaded.byVersion.get(frame.fingerprint+':'+c.id)??null}));
@@ -848,6 +868,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       try{
         const compiled=compile(id,{shotId:q.id},loaded,fps)[0];
         const fingerprint=shotSignature(compiled);
+        if(loaded.plan.assets.some(a=>loaded.visualRejected.has(a.fingerprint)&&a.uses.some(u=>u.shotId===q.id)))throw err(409,'This shot has artwork marked Needs correction. Resolve or explicitly acknowledge the visual issue before approving the shot.');
         if(compiled.actionWarnings?.length)throw new CreativeError(409,compiled.actionWarnings[0].detail+' Adjust the action timing or select a frame rate where every state is visible.');
         return {id:q.id,sceneId:q.sceneId,approved:prior.get(q.id)===fingerprint,ready:true,fingerprint};
       }catch(e){

@@ -1,3 +1,8 @@
+## Visual Production V4 — integration hardening G: visual acceptance
+
+- Failed exact-version visual assessment blocks final approval of shots using that image and dependent generation under the optional opening gate. Technical binding and preview remain available; revoke affected shot and composition approval without deleting artwork. Resolve by re-review, new candidate, or explicit exact-review acknowledgement with a recorded reason (not a visual pass). Re-approve the shot manually. Add backend regression and visual-assessment UI acknowledgement.
+- CI pending. No local ComfyUI generation or project changes.
+
 ## Visual Production V4 — integration hardening F: prompt/reference conflict resolution
 
 - State directions can replace or explicitly omit inherited composition, foreground, midground and background. New state framing supersedes inherited camera framing; explicit physical changes supersede mixed whole-shot artwork prose. Essential identity/lighting/style and state fragments are prioritized under prompt pressure; complete omissions remain explicit. Retain exact previous compiler keys when no newly authored override invalidates them. Add one-frame composition-only option with explicit consistency bypass, never silently disable identity conditioning.

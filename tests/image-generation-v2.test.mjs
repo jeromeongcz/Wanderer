@@ -701,3 +701,31 @@ test('state composition overrides remove explicitly superseded shot directions a
  assert.doesNotMatch(result.positive,/Closed aperture|Empty hall|Old wide framing|Old camera|Visible text: 3/);
  assert.ok(result.compiler.overrides.includes('foreground'));assert.deepEqual(result.compiler.requiredOmissions,[]);
 });
+
+test('failed assessment blocks final shot approval while leaving technical binding and preview available',async t=>{
+ const {visualReviewCriteria}=await import('../app/shared/visual-review.ts');
+ const h=await harness(t,{modify:d=>{
+   const shot=d.scenes[0].production.shots[0],s=shot.sequences.find(s=>s.kind==='background');
+   shot.sequences=[s];Object.assign(s,{fullFrame:true,alpha:false,method:'static',frameHint:1,poses:[]});
+   shot.motionIntents=[];shot.dialogue=[];shot.motions=[];
+ }});
+ const shot=h.draft.scenes[0].production.shots[0],row=h.sequences.inspect(h.id).assets.find(a=>a.uses.some(u=>u.shotId===shot.id));
+ const job=await h.sequences.generate(h.id,{shotId:shot.id});await wait(()=>h.job(job.id).state!=='running');
+ const candidate=h.sequences.inspect(h.id).assets.find(a=>a.fingerprint===row.fingerprint).candidates[0];
+ const prepared=h.sequences.prepare(h.id,{fingerprint:row.fingerprint,candidateId:candidate.id});await wait(()=>h.job(prepared.id).state!=='running');
+ h.sequences.approveFrames(h.id,{fingerprint:row.fingerprint,candidateId:candidate.id});
+ const request={fingerprint:row.fingerprint,candidateId:candidate.id,basis:candidate.visualReviewBasis,checks:Object.fromEntries(visualReviewCriteria.map(c=>[c.id,c.id==='state'?'issue':c.optional?'not-applicable':'pass'])),notes:'Missing visible change',confirm:true};
+ const failed=h.sequences.saveVisualReview(h.id,request).visualReview;
+ const status=h.sequences.approvalStatus(h.id).shots.find(s=>s.id===shot.id);
+ assert.equal(status.approved,false);assert.equal(status.ready,false);assert.match(status.reason,/Needs correction/);
+ assert.ok(h.sequences.inspect(h.id).assets.find(a=>a.fingerprint===row.fingerprint).binding.approved);
+ assert.equal(h.sequences.preview(h.id,{shotId:shot.id}).shots.length,1);
+ assert.throws(()=>h.sequences.approveShots(h.id,{shotId:shot.id}),/Needs correction/);
+ assert.throws(()=>h.sequences.saveVisualReview(h.id,{...request,acknowledge:true,reviewedAt:failed.reviewedAt,overrideReason:''}),/Explain why/);
+ const accepted=h.sequences.saveVisualReview(h.id,{...request,acknowledge:true,reviewedAt:failed.reviewedAt,overrideReason:'Intentional stillness for this shot'}).visualReview;
+ assert.equal(accepted.status,'needs-correction');assert.ok(accepted.override);
+ assert.equal(h.sequences.approvalStatus(h.id).shots.find(s=>s.id===shot.id).approved,false);
+ assert.equal(h.sequences.approveShots(h.id,{shotId:shot.id}).shots.find(s=>s.id===shot.id).approved,true);
+ h.sequences.saveVisualReview(h.id,request);
+ assert.equal(h.sequences.approvalStatus(h.id).shots.find(s=>s.id===shot.id).approved,false);
+});

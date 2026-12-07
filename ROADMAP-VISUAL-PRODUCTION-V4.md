@@ -56,7 +56,7 @@ Supersedes overlapping unfinished V3 prompt/reference work, not Creative Studio 
 - Phase D — shared opening/reference readiness resolver on direct and bulk generation, inspect diagnostics and consistent budget check. Capability and heavy-job gates still shared by image engine. CI pending.
 - Phase E — server-recomputed inspected single-frame receipt, binding/reference/settings revision checks, exact resolved sampling/conditioning and seed. Batch uses existing recorded immutable job recipe and dependency resolution; no forced inspector on batch. CI pending.
 - Phase F — explicit per-state composition and foreground/midground/background overrides, current-state precedence, essential-fragment budget priority, V6 fingerprint alias for unchanged recipes, and explicit one-frame composition-only option. CI pending; semantic conflicts and conditioning calibration still require live review.
-- Phase G — visual acceptance and selective regeneration (pending).
+- Phase G — rejected active visual assessments block shot approval and gated opening dependencies; explicit exact-review acknowledgement with reason remains an exception, not a pass. Preview stays available, technical binding preserved, affected shot/composition approvals revoked. CI pending.
 - Phase H — full regression and real Mac acceptance (pending).
 
 ### User-requested thumbnail viewer
