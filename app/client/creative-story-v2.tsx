@@ -190,9 +190,11 @@ export function ShotEditor({quality,scene,draft,library,change,disabled,refine,d
           <label>Shot duration<input type="number" min={1} max={600} value={q.seconds} onChange={e=>{const seconds=Math.max(1,Math.min(600,Math.round(Number(e.target.value)||1)));edit(q.id,{seconds,motions:trimMotion(q,seconds),sequences:cutSequences(q.sequences,0,seconds)});}}/></label>
           <label>Camera movement<select value={q.camera} onChange={e=>edit(q.id,{camera:e.target.value as ShotSpec['camera']})}>{cameraMoves.map(a=><option key={a}>{a}</option>)}</select></label></div>
         <ShotSummary shot={q} scene={scene} draft={draft} quality={quality}/>
-        <details className="soft-details"><summary><Camera size={15}/> Composition, camera and audio directions</summary><Fields keys={shotFields} value={q.fields} onChange={fields=>edit(q.id,{fields})}/>
+        <details className="soft-details"><summary><Camera size={15}/> Composition and camera direction</summary><Fields keys={shotFields.filter(k=>!['Narration','Ambient audio','Sound effects','Music','Dialogue'].includes(k))} value={q.fields} onChange={fields=>edit(q.id,{fields})}/>
           <Selection label="Shot characters" options={cast.filter(c=>scene.characters.includes(c.name))} value={q.characterIds} onChange={characterIds=>edit(q.id,{characterIds,sequences:q.sequences?.filter(x=>!q.characterIds.includes(x.subjectId)||characterIds.includes(x.subjectId)),dialogue:q.dialogue.filter(x=>characterIds.includes(x.speakerId)),motions:q.motions.filter(x=>characterIds.includes(x.subjectId)||q.objectIds.includes(x.subjectId))})}/>
           <Selection label="Shot props" options={props} value={q.objectIds} onChange={objectIds=>edit(q.id,{objectIds,sequences:q.sequences?.filter(x=>!q.objectIds.includes(x.subjectId)||objectIds.includes(x.subjectId)),motions:q.motions.filter(x=>objectIds.includes(x.subjectId)||q.characterIds.includes(x.subjectId))})}/>
+        </details>
+        <details className="soft-details"><summary>Script audio and dialogue</summary><Fields keys={shotFields.filter(k=>['Narration','Ambient audio','Sound effects','Music','Dialogue'].includes(k))} value={q.fields} onChange={fields=>edit(q.id,{fields})}/>
           {q.dialogue.map((d,j)=><div className="inline" key={j}><label>Shot speaker<select value={d.speakerId} onChange={e=>edit(q.id,{dialogue:q.dialogue.map((x,k)=>k===j?{...x,speakerId:e.target.value}:x)})}>
             {cast.filter(x=>q.characterIds.includes(x.id)).map(x=><option value={x.id} key={x.id}>{x.name}</option>)}</select></label>
             <label>Shot dialogue<input maxLength={500} value={d.line} onChange={e=>edit(q.id,{dialogue:q.dialogue.map((x,k)=>k===j?{...x,line:e.target.value}:x)})}/></label>
@@ -235,9 +237,10 @@ function MotionRequirements({shot,subjects,change}:{shot:ShotSpec;subjects:{id:s
   const visualSequences=(shot.sequences??[]).filter(s=>s.fullFrame&&s.method==='frames');
   const patch=(id:string,part:Partial<MotionIntent>)=>change(items.map(r=>r.id===id?{...r,...part,coverage:'unresolved',reason:'Save the edited draft to recheck coverage.'}:r));
   return <section className="shot-motion form">
-    <h4>Required movement · {items.length}</h4>
-    <p className="muted">Describe what the viewer should see. Link matching actions or complete visual-state sequences. Saving checks coverage without AI.</p>
-    {items.map(r=>{const derived=evaluateMotionCoverage(r,shot.sequences??[],30,true);return <fieldset key={r.id} className="form">
+    <h4>Planned movements · {items.length}</h4>
+    <p className="muted">Describe what the viewer should see. Link complete visual-state sequences to show the movement; advanced structured actions are optional. Saving checks temporal coverage without AI.</p>
+    {!items.length&&<p className="muted">{shotMotionSummary([shot]).still?'No movements recorded. A still composition may be intentional.':'No movements recorded. Review whether the visual states express the story beat.'}</p>}
+    {items.map(r=>{const derived=[24,30].map(fps=>evaluateMotionCoverage(r,shot.sequences??[],fps,true)).find(result=>result.coverage==='unresolved')??evaluateMotionCoverage(r,shot.sequences??[],30,true);return <fieldset key={r.id} className="form">
       <legend>{r.visible||'Motion requirement'}</legend>
       <div className="direction-grid">
         <label>Subject<select value={r.subjectId} onChange={e=>patch(r.id,{subjectId:e.target.value})}>{subjects.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
@@ -248,11 +251,11 @@ function MotionRequirements({shot,subjects,change}:{shot:ShotSpec;subjects:{id:s
         <label>End (s)<input type="number" min={0} max={shot.seconds} step=".001" value={r.end} onChange={e=>patch(r.id,{end:Number(e.target.value)})}/></label>
         <label><input type="checkbox" checked={r.importance==='required'} onChange={e=>patch(r.id,{importance:e.target.checked?'required':'optional'})}/> Required in the finished shot</label>
       </div><datalist id={'motion-types-'+r.id}>{motionTypes.map(x=><option key={x} value={x}/>)}</datalist>
-      <Selection label="Linked actions" options={actions} value={r.actionIds} onChange={actionIds=>patch(r.id,{actionIds})}/>
+      {(actions.length>0||r.actionIds.length>0)&&<details className="soft-details"><summary>Advanced linked structured actions</summary><Selection label="Linked actions" options={actions} value={r.actionIds} onChange={actionIds=>patch(r.id,{actionIds})}/></details>}
       <Selection label="Linked full-frame visual states" options={visualSequences} value={r.sequenceIds??[]} onChange={sequenceIds=>patch(r.id,{sequenceIds})}/>
       <small>{derived.coverage==='covered'?'Covered by scheduled production states or actions, not yet visually verified.':derived.reason}</small>
       <button type="button" onClick={()=>change(items.filter(x=>x.id!==r.id))}>Remove motion requirement</button>
     </fieldset>;})}
-    <button type="button" disabled={!subjects.length||items.length>=32} onClick={()=>change([...items,{id:newId(),subjectId:subjects[0]!.id,type:'other',visible:'',start:0,end:shot.seconds,evidence:'',importance:'required',actionIds:[],sequenceIds:[],coverage:'unresolved',reason:'Describe the movement and link applicable actions or complete visual states.'}])}>Add motion requirement</button>
+    <button type="button" disabled={!subjects.length||items.length>=32} onClick={()=>change([...items,{id:newId(),subjectId:subjects[0]!.id,type:'other',visible:'',start:0,end:shot.seconds,evidence:'',importance:'required',actionIds:[],sequenceIds:visualSequences.length===1?[visualSequences[0]!.id]:[],coverage:'unresolved',reason:'Describe the movement and link applicable actions or complete visual states.'}])}>Add movement</button>
   </section>;
 }
