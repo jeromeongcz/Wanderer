@@ -516,6 +516,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     return generate(id,body);
   }
   async function generate(id,body,inspectOnly=false){
+    const revision=imagegen.generationRevision?.(id);
     const loaded=load(id);
     const {project,plan,shots,byKey,bindings}=loaded;
     const {sceneId,shotId,subjectId,sequenceId,actionId,requirementId,actionFrame,frame,confirm}=body??{};
@@ -565,8 +566,8 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
         dependency:!gated&&!chosen.actionId&&previousKey!==x.fingerprint&&queuedKeys.has(previousKey)?previousKey:null,seed:history?.seed,checkpoint:body?.checkpoint??null,sceneId:link.scene_id,
         name:action?seq.name+' · '+action.name+' · '+x.change:seq.name+' · frame '+(chosen.frame+1)};
     });
-    if(inspectOnly){const items=await imagegen.inspectSequences(project,generationRows,body??{});for(const item of items){if(gate.waiting.some(x=>x.fingerprint===item.sequenceKey))item.warnings.push('Opening-frame approval is required before generating this state.');const needs=gate.needs.filter(x=>x.frames.includes(item.sequenceKey));if(needs.length)item.warnings.push((gate.bypass?'Explicit one-frame bypass of':'Approve compatible current')+' required references: '+needs.map(r=>r.name).join(', '));}return {items,readiness:{waiting:gate.waiting,missingReferences:gate.needs,bypass:gate.bypass,budgetExceeded:plan.assets.filter(x=>!lifecycle(loaded,x).needsGeneration).length+newCount>loaded.budget}};}
-    const job=await imagegen.generateSequences(project,generationRows,{...body,confirm:confirm===true});
+    if(inspectOnly){const items=await imagegen.inspectSequences(project,generationRows,body??{},revision);for(const item of items){if(gate.waiting.some(x=>x.fingerprint===item.sequenceKey))item.warnings.push('Opening-frame approval is required before generating this state.');const needs=gate.needs.filter(x=>x.frames.includes(item.sequenceKey));if(needs.length)item.warnings.push((gate.bypass?'Explicit one-frame bypass of':'Approve compatible current')+' required references: '+needs.map(r=>r.name).join(', '));}return {items,readiness:{waiting:gate.waiting,missingReferences:gate.needs,bypass:gate.bypass,budgetExceeded:plan.assets.filter(x=>!lifecycle(loaded,x).needsGeneration).length+newCount>loaded.budget}};}
+    const job=await imagegen.generateSequences(project,generationRows,{...body,confirm:confirm===true},revision);
     return gate.waiting.length?{...job,deferred:gate.waiting.length,message:rows.length+' images queued; '+gate.waiting.length+' dependent states wait for opening-frame approval. Existing candidates are kept.'}:job;
   }
   async function processFrame(asset,candidate,segmentation,signal){
