@@ -145,7 +145,7 @@ try {
   assert.equal(recovered.staging.complete,true);
   assert.deepEqual(recovered.draft.scenes[0],creative.draft.scenes[0]);
   assert.equal(providerRequests,3,'recovery must not call the AI provider');
-  await page.getByText('2 of 2 scenes planned').waitFor();
+  await page.getByRole('heading',{name:'Generate Scenes & Shots',exact:true}).locator('..').getByText('2 of 2 scenes planned').waitFor();
   const progression=page.locator('[aria-label="Full-frame visual progression"]:visible');
   await progression.waitFor();
   await progression.getByLabel('Complete composition').waitFor();
@@ -159,7 +159,7 @@ try {
   },job.project_id);
   assert.equal(reuse.cached,true);
   assert.equal(providerRequests,3,'compatible staged cache reuse must not dispatch another provider request');
-  await page.getByText('2 of 2 scenes planned').waitFor();
+  await page.getByRole('heading',{name:'Generate Scenes & Shots',exact:true}).locator('..').getByText('2 of 2 scenes planned').waitFor();
   await review.click();
   await page.getByRole('region',{name:'Production readiness'}).getByText('30s · 2 scenes · 2 shots',{exact:true}).waitFor();
   await page.getByRole('button',{name:'Approve plan',exact:true}).click();
