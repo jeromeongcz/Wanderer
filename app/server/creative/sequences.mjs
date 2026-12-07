@@ -24,7 +24,7 @@ const actionCycle=nullable({type:'object',properties:{duration:number,phase:numb
 const properties={id:str,name:str,kind:choice(sequenceKinds),fullFrame:boolean,subjectId:str,track:str,start:number,end:number,speed:number,loop:boolean,hold:boolean,
   method:choice(providerMethods),perspective:str,description:str,action:str,positive:str,negative:str,alpha:boolean,
   poses:{type:'array',items:str,maxItems:24},frameHint:{type:'integer'},continuity:str,reuseKey:str};
-const stateDirectionProperties={state:str,shotDescription:nullable(str),change:choice(visualChangeMagnitudes),preserve:str,visibleSubjectIds:nullable({type:'array',items:str}),focus:str,placement:str,framing:str,visibleText:nullable(str),expression:str,changes:str,composition:nullable(str),foreground:nullable(str),midground:nullable(str),background:nullable(str),lighting:nullable(str),atmosphere:nullable(str),perspective:nullable(str),cameraDirection:nullable(str),continuity:nullable(str)};
+const stateDirectionProperties={state:str,stateIndex:nullable({type:'integer',description:'Zero-based visual-state occurrence index; required to disambiguate repeated descriptions. Static uses 0.'}),shotDescription:nullable(str),change:choice(visualChangeMagnitudes),preserve:str,visibleSubjectIds:nullable({type:'array',items:str}),focus:str,placement:str,framing:str,visibleText:nullable(str),expression:str,changes:str,composition:nullable(str),foreground:nullable(str),midground:nullable(str),background:nullable(str),lighting:nullable(str),atmosphere:nullable(str),perspective:nullable(str),cameraDirection:nullable(str),continuity:nullable(str)};
 const stateDirectionSchema={type:'object',properties:stateDirectionProperties,required:Object.keys(stateDirectionProperties),additionalProperties:false};
 const sequenceProperties={...properties,stateDirections:{type:'array',items:stateDirectionSchema,maxItems:24},actions:{type:'array',items:structuredActionSchema},actionSchemaVersion:{type:'integer',enum:[1]},actionCycle};
 const sequenceRequired=[...Object.keys(sequenceProperties)];
@@ -77,15 +77,20 @@ export function validateSequences(raw,{seconds,characters=[],objects=[],environm
       if(!fullFrame||!Array.isArray(ids)||ids.length!==(method==='static'?1:poses.length)||new Set(ids).size!==ids.length||ids.some(v=>typeof v!=='string'||!/^\w[\w-]{0,79}$/.test(v)))bad('Invalid persistent visual-state IDs.');
       sequence.visualStateIds=ids.slice();
     }
+    // Providers author ordered occurrences, not persistent IDs. Allocate them
+    // deterministically on normalization; older manual plans remain readable.
+    if(ai&&fullFrame&&!sequence.visualStateIds)sequence.visualStateIds=Array.from({length:method==='static'?1:poses.length},(_,index)=>visualStateId(sequence,index));
     if(input.stateDirections!==undefined){
       if(!Array.isArray(input.stateDirections)||input.stateDirections.length>24)bad('Invalid visual-state direction list.');
       const seen=new Set(),descriptions=method==='static'?[staticVisualState]:poses.map(visualStateDescription);
       const directions=input.stateDirections.map(d=>{
         if(!d||typeof d.state!=='string'||!visualChangeMagnitudes.includes(d.change)||typeof d.preserve!=='string'||d.preserve.length>400||d.preserve.includes('\0'))bad('Visual-state direction must match one distinct authored state, with a valid change magnitude and preservation instruction.');
-        const matches=descriptions.flatMap((description,index)=>description===d.state&&(d.stateId===undefined||d.stateId===visualStateId(sequence,index))?[index]:[]);
+        const occurrence=d.stateIndex??null;
+        if(occurrence!==null&&(!Number.isSafeInteger(occurrence)||occurrence<0||occurrence>=descriptions.length))bad('Invalid visual-state occurrence index.');
+        const matches=descriptions.flatMap((description,index)=>description===d.state&&(occurrence===null||occurrence===index)&&(d.stateId===undefined||d.stateId===visualStateId(sequence,index))?[index]:[]);
         if(matches.length!==1||seen.has(matches[0]))bad('Visual-state direction must identify exactly one authored occurrence. Distinguish repeated descriptions by state ID.');
         seen.add(matches[0]);
-        const result={state:d.state,...(d.stateId!==undefined?{stateId:d.stateId}:{}),change:d.change,preserve:d.preserve.trim()};
+        const result={state:d.state,...(d.stateId!==undefined||ai||occurrence!==null?{stateId:visualStateId(sequence,matches[0])}:{}),change:d.change,preserve:d.preserve.trim()};
         const allowed=new Set([...characters,...objects,environment].filter(Boolean));
         if(d.visibleSubjectIds!==undefined&&d.visibleSubjectIds!==null){
           if(!Array.isArray(d.visibleSubjectIds)||d.visibleSubjectIds.length>32||new Set(d.visibleSubjectIds).size!==d.visibleSubjectIds.length||d.visibleSubjectIds.some(id=>typeof id!=='string'||!allowed.has(id)))bad('Visible subjects must be distinct registered shot identity IDs.');
