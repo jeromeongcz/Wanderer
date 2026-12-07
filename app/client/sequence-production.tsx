@@ -5,7 +5,7 @@ import {oneOf,useRemembered} from './remember.ts';
 import {FrameViewer} from './frame-viewer.tsx';
 import {ComputeConfirmDialog,localImageEstimate,localImageUsage,localImageWork} from './ai-confirm.tsx';
 import type {FrameShot} from './frame-viewer.tsx';
-import {ChevronDown,CircleCheck,Clapperboard,Film,Image as ImageIcon,Images,Maximize2,Wand2,RefreshCw,BookOpen} from 'lucide-react';
+import {ChevronDown,CircleCheck,CircleAlert,Clapperboard,Film,Image as ImageIcon,Images,Maximize2,Wand2,RefreshCw,BookOpen} from 'lucide-react';
 import {useEffect,useRef,useState} from 'react';
 import {request,uploadSound,uploadSequenceFrame} from './api.ts';
 import {Progress,type Work} from './progress.tsx';
@@ -266,6 +266,8 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
   const refNeeds=(sheet?.referenceNeeds??[]).filter(r=>r.frames.some(key=>scopeFrames.has(key)));
   const missingReferences=(sheet?.missingReferences??[]).filter(r=>r.frames.some(key=>scopeFrames.has(key)));
   const referenceReadiness=(sheet?.referenceReadiness??[]).filter(r=>r.frames.some(key=>scopeFrames.has(key)));
+  const referenceCounts=Object.fromEntries((['missing','outdated','review','failed','approved'] as const).map(stage=>[stage,referenceReadiness.filter(r=>r.stage===stage).length]));
+  const generateReferenceCount=referenceReadiness.filter(r=>['missing','outdated','failed'].includes(r.stage)).length;
   const refLabel={'review':'Needs approval','missing':'Needs an image','outdated':'Needs an updated image',failed:'Failed: retry or replace',approved:'Approved'};
   function generateMissingReferences(mode:'missing'|'updated'|'all'='missing'){
     const selected=referenceReadiness.filter(r=>mode==='updated'?r.stage==='outdated':mode==='all'?['missing','outdated','failed'].includes(r.stage):r.stage==='missing');
@@ -394,33 +396,32 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
           <label>Image model<select aria-label="Image model" value={model} disabled={!!work} onChange={e=>setModel(e.target.value as typeof model)}>
             <option value="">Automatic (by picture type)</option><option value="sdxl">Stable Diffusion XL</option><option value="animagine">Animagine XL</option></select></label>)}
       </div>
-      {!reviewOnly&&view==='Visuals'&&!isSceneAssets&&<section className="sequence-scope-card" aria-label="Generate artwork for selection">
+      {!reviewOnly&&view==='Visuals'&&!isSceneAssets&&<section className="sequence-scope-card reference-selection-card" aria-label="Generate artwork for selection">
         <div className="sequence-scope-copy">
-          <small>{scopeKind.toUpperCase()} SELECTION</small>
-          <h3>{scopeTitle}</h3>
+          <h3>Project Selection</h3>
+          <p className="reference-selection-scope">{scopeTitle}</p>
           <p id="sequence-generation-help">{refNeeds.length?'Artwork waits for '+refNeeds.length+' required '+(refNeeds.length===1?'reference.':'references.')+' Approve each identity once, then reuse it across shots.':scopeHelp}</p>
+          {!!refNeeds.length&&<div className="reference-attention" role="status"><CircleAlert size={20}/><strong>{refNeeds.length} {refNeeds.length===1?'reference requires':'references require'} attention</strong></div>}
           {!!refNeeds.length&&<ul className="sequence-reference-blockers" aria-label="Required references">
-            {refNeeds.map(r=><li key={r.key}><strong>{r.name}</strong><span>{refLabel[r.stage]}</span></li>)}
+            {refNeeds.map(r=><li key={r.key}><button type="button" disabled={busy} className="reference-review-link" onClick={()=>{
+              if(r.id){setReferenceFocus([r.id]);setTab('References');setError('');setStatus('');}
+              else void act('Finding required references','/production-assets',{...scope,reviewFirst:true});
+            }}><span className="reference-review-identity"><strong>{r.name}</strong><small>{r.kind==='background'?'Environment':r.kind==='character'?'Character':'Object'}</small></span>
+              <span className={'reference-state reference-state-'+r.stage}>{r.stage==='review'?'Needs approval':r.stage==='outdated'?'Outdated':r.stage==='failed'?'Failed':'Missing'}</span></button></li>)}
           </ul>}
           {!!refNeeds.length&&overBudget&&<small>{scopeHelp}</small>}
           {scopedShots.some(q=>sheet.recoveredShots?.includes(q.id))&&<small>Older shot directions didn’t include image layers. Wanderer derived still artwork from the approved plan. The original plan is unchanged.</small>}{missing>0&&<small>{timeText} ({sheet.summary.estimate}).</small>}
-          <div className="sequence-counts" role="group" aria-label="Artwork and reference progress">
-            <span><strong>{missing}</strong> missing artwork {missing===1?'image':'images'}</span>
-            {(['missing','outdated','review','failed','approved'] as const).map(stage=><span key={stage}><strong>{referenceReadiness.filter(r=>r.stage===stage).length}</strong> {stage==='review'?'awaiting approval':stage} references</span>)}
-            {!!rows.length&&<><span><strong>{unprepared}</strong> to prepare</span>
-              <span><strong>{prepared}</strong> to review</span><span><strong>{approved}</strong> approved</span></>}
+          <div className="reference-selection-counts" role="group" aria-label="Artwork and reference progress">
+            {[[missing,'Missing artwork'],[referenceCounts.missing,'Missing references'],[referenceCounts.outdated,'Outdated references'],[referenceCounts.review,'Needs approval'],[referenceCounts.failed,'Failed references'],[referenceCounts.approved,'Approved references']].map(([count,label])=><div key={label}><strong>{count}</strong><span>{label}</span></div>)}
           </div>
+          {!!rows.length&&<small>{unprepared} images to prepare · {prepared} to review · {approved} artwork approved</small>}
         </div>
-        <div className="sequence-scope-actions">
-          {!!refNeeds.length&&<button type="button" className="primary" aria-describedby="sequence-generation-help" disabled={busy} onClick={()=>{
-            if(refNeeds.every(r=>r.id)){setReferenceFocus(refNeeds.flatMap(r=>r.id?[r.id]:[]));setTab('References');setError('');setStatus('');}
-            else void act('Finding required references','/production-assets',{...scope,reviewFirst:true});
-          }}>Review required references</button>}
-          <button type="button" disabled={busy} onClick={()=>generateMissingReferences()}>
-            Generate missing references{missingReferences.length?' ('+missingReferences.length+')':''}
-          </button>
-          <button type="button" disabled={busy} onClick={()=>generateMissingReferences('updated')}>Generate updated references</button>
-          <button type="button" disabled={busy} onClick={()=>generateMissingReferences('all')}>Generate all required references</button>
+        <div className="sequence-scope-actions reference-selection-actions">
+          <button type="button" className="reference-generate-all" disabled={busy||!generateReferenceCount} onClick={()=>generateMissingReferences('all')}>Generate All Required References ({generateReferenceCount})</button>
+          <div className="reference-generation-options">
+            <button type="button" disabled={busy||!referenceCounts.missing} onClick={()=>generateMissingReferences()}>Generate Missing ({referenceCounts.missing})</button>
+            <button type="button" disabled={busy||!referenceCounts.outdated} onClick={()=>generateMissingReferences('updated')}>Generate Updated ({referenceCounts.outdated})</button>
+          </div>
           <button type="button" className="primary" aria-describedby="sequence-generation-help" disabled={busy||!missing||overBudget||!!refNeeds.length} onClick={()=>{
             const models=Object.fromEntries(rows.flatMap(a=>frameModels[a.fingerprint]?[[a.fingerprint,frameModels[a.fingerprint]]]:[]));
             const run=()=>void act('Checking references and starting artwork','/production-assets',{...scope,...(model?{model}:{}),...(Object.keys(models).length?{models}:{}),confirm:true});
@@ -429,7 +430,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
                 `${reused} reused assets; ${satisfied} states already have artwork.`,
                 artEstimate(missing),`Image model: ${model?modelLabel(model):'automatic by picture type'}; frame overrides are applied where set.`,
                 localImageUsage,localImageWork]});
-          }}>Generate missing artwork</button>
+          }}>Generate Missing Artwork ({missing}){refNeeds.length>0&&<small>Required references must be resolved first.</small>}</button>
           {!missing&&!!(unprepared||prepared)&&<button type="button" onClick={()=>setTab(unprepared?'Prepare Assets':'Review Artwork')}>{unprepared?'Prepare existing artwork':'Review existing artwork'}</button>}
         </div>
       </section>}

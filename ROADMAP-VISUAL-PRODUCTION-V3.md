@@ -7,7 +7,7 @@ Baseline: main at 7f86a0e; implementation branch feature/visual-production-v3.
 Implemented in this slice:
 - Backend reference statuses distinguish missing, outdated, current candidates awaiting approval, approved and failed. Historical images alone cannot satisfy readiness.
 - Full-frame readiness resolves visible shot characters, the shot environment and required objects independently of the sequence primary subject. Character and environment consistency preferences are independent.
-- Scoped artwork summaries expose separate status counts. Reference cards use the same backend status. Generation controls distinguish missing, updated and all required references; current review candidates are kept.
+- Project Selection uses a responsive six-count layout with tappable identity attention rows and counted generation controls. Scoped artwork summaries expose separate status counts. Reference cards use the same backend status. Generation controls distinguish missing, updated and all required references; current review candidates are kept.
 - Existing approved reference versions and media remain preserved. The Night Office Tower/Mateo synthetic regression demonstrates two blockers: one outdated, one missing.
 
 Remaining review/implementation work:

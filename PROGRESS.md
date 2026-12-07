@@ -1,3 +1,9 @@
+## Reference selection layout — 2026-12-07
+
+- Applied the supplied Project Selection layout: scoped identity attention rows, six artwork/reference status counts, counted generate-all/missing/updated buttons and a disabled artwork action with its reference explanation.
+- Identity rows open the existing reference workspace focused on the selected identity. Generation continues through the existing scoped, confirmed job operations. Counts use backend readiness rows; no illustrative values are hardcoded.
+- Typecheck, production build and diff check passed. The existing bundle-size advisory remains. CSS adapts to mobile widths; mobile browser visual acceptance remains unverified. No provider requests, image generation or project data changes.
+
 ## Reference readiness synchronization — 2026-12-07
 
 - Synced feature/visual-production-v3 with main 7f86a0e. Removed historical-image existence as the missing-reference test; backend status now follows identity revision, approved availability, candidate inspection and failure state.
