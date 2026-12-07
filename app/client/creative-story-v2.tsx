@@ -1,5 +1,5 @@
 import {motionTypes} from '../shared/motion-intent.ts';
-import {evaluateMotionCoverage} from '../shared/motion-coverage.ts';
+import {evaluateMotionCoverage,shotMotionSummary,motionSummaryLabel,missingMotionDirection} from '../shared/motion-coverage.ts';
 import type {MotionIntent} from '../shared/motion-intent.ts';
 import { cutSequences, plannedFrames } from '../shared/sequences.ts';
 import { SequencePlan } from './sequence-plan.tsx';
@@ -50,11 +50,7 @@ function copyShot(q:ShotSpec):ShotSpec{
     actionIds:intent.actionIds.map(id=>actionMap.get(id)??id),sequenceIds:intent.sequenceIds?.map(id=>sequenceMap.get(id)??id)}))};
 }
 const cloneScene=(s:Shot,sequenceMode=false):Shot=>({...structuredClone(s),title:s.title.slice(0,92)+' (copy)',production:s.production?{...structuredClone(s.production),id:newId(),shots:s.production.shots.map(copyShot)}:newScene(s.seconds,sequenceMode)});
-const planCounts=(shots:ShotSpec[])=>{
-  const sequences=shots.flatMap(shot=>shot.sequences??[]);
-  const actions=sequences.flatMap(sequence=>sequence.actions??[]);
-  return {sequences:sequences.length,actions:actions.length,states:actions.reduce((sum,action)=>sum+(action.visualStates?.length??0),0)};
-};
+
 export function ScriptDetails({draft,change,disabled,dialogueOn,sequenceMode=false,refine}:{draft:Draft;change:Edit;disabled:boolean;dialogueOn:boolean;sequenceMode?:boolean;refine?:(t:RefineTarget)=>void}){
   const dragging=useRef<number|null>(null);
   const [selection,setSelection]=useState<{sceneId:string;start:number;end:number;text:string}|null>(null);
@@ -70,10 +66,10 @@ export function ScriptDetails({draft,change,disabled,dialogueOn,sequenceMode=fal
       {title:'New scene',seconds:3,beat:'',narration:'',dialogue:[],characters:[],environment:draft.environments[0]!.name,shot:'',art:'',motion:'',transition:'Cut',audio:'',sourceIds:[],production:newScene(3,sequenceMode)}]})}>Add script scene</button></div>
     <ol className="script-cards">{draft.scenes.map((s,i)=>{
       const data=s.production;
-      const planned=data?planCounts(data.shots):null;
+      const planned=data?motionSummaryLabel(data.shots):null;
       const move=(from:number)=>change({...draft,scenes:reorder(draft.scenes,from,i)});
       return <li key={data?.id??i} className="script-card" {...drag(i,move,dragging,disabled)}>
-        <div className="line"><strong>{i+1}. {s.title}</strong><small>{planned&&!draft.stagedPlanning?`${data!.shots.length} shots · ${planned.actions} actions · ${planned.states} states · `:''}{wordCount(s.narration)} narration words</small></div>
+        <div className="line"><strong>{i+1}. {s.title}</strong><small>{planned&&!draft.stagedPlanning?`${data!.shots.length} shots · ${planned} · `:''}{wordCount(s.narration)} narration words</small></div>
         <div className="inline"><Rank index={i} count={draft.scenes.length} move={j=>change({...draft,scenes:reorder(draft.scenes,i,j)})}/>
           <button type="button" disabled={draft.scenes.length>=24} onClick={()=>change({...draft,scenes:[...draft.scenes.slice(0,i+1),cloneScene(s,sequenceMode),...draft.scenes.slice(i+1)]})}>Duplicate script scene</button>
           <button type="button" disabled={draft.scenes.length===1} onClick={()=>setConfirm(i)}>Remove script scene</button>
@@ -128,7 +124,8 @@ function trimMotion(q:ShotSpec,seconds:number){return q.motions.map(m=>{
 });}
 function ShotSummary({shot,scene,draft,quality}:{shot:ShotSpec;scene:Shot;draft:Draft;quality:string}){
   const frame=shot.sequences?.find(s=>s.fullFrame);
-  const type=frame?.method==='static'?'Still Shot':frame?.method==='frames'?'Animated Shot':'Existing production';
+  const summary=shotMotionSummary([shot]);
+  const type=summary.animated?'Animated Shot':summary.still?'Still Shot':summary.fullFrame?'Review visual states':'Existing production';
   const imageCount=frame?plannedFrames(frame,quality).count:0;
   const cast=draft.characters.filter(c=>c.identity&&shot.characterIds.includes(c.identity.id)).map(c=>c.name);
   const objects=(draft.props??[]).filter(x=>shot.objectIds.includes(x.id)).map(x=>x.name);
@@ -141,6 +138,7 @@ function ShotSummary({shot,scene,draft,quality}:{shot:ShotSpec;scene:Shot;draft:
   return <section className="shot-summary" aria-label="Shot direction summary">
     <header><strong>{type}</strong><span>{shot.seconds}s · {frame?`${imageCount} complete image${imageCount===1?'':'s'}`:'visual states not set'}</span></header>
     <p><b>Characters:</b> {cast.join(', ')||'None specified'} · <b>Environment:</b> {scene.environment||'None specified'}{objects.length?` · Objects: ${objects.join(', ')}`:''}</p>
+    {missingMotionDirection([shot])&&<p className="warn-text">Review movement: the shot direction suggests physical motion but no movement intention is linked.{!summary.animated?' No distinct full-frame progression is planned.':''}</p>}
     {lines.map(([label,value])=><p key={label}><b>{label}:</b> {value}</p>)}
   </section>;
 }
@@ -163,12 +161,12 @@ export function ShotEditor({quality,scene,draft,library,change,disabled,refine,d
   const total=p.shots.reduce((sum,q)=>sum+q.seconds,0);
   return <fieldset className="form shots-editor" disabled={disabled} aria-label="Shots and timing">
     <div className="shots-head"><span className="shots-head-icon" aria-hidden="true"><Camera size={18}/></span><div><h3>Shots and timing</h3><small>{p.shots.length} shot{p.shots.length===1?'':'s'} · {total}s in this scene</small></div></div>
-    <div className="shot-strip" role="tablist" aria-label="Shots in this scene">{timedShots(p.shots).map(({shot:q,start,end},i)=>{const counts=planCounts([q]);return <button type="button" key={q.id} id={`shot-tab-${q.id}`} role="tab" aria-controls={`shot-panel-${q.id}`} aria-selected={q.id===current} tabIndex={q.id===current?0:-1}
-        aria-label={`Shot ${i+1}: ${q.title}, ${start} to ${end} seconds, ${counts.actions} actions, ${counts.states} visual states`}
+    <div className="shot-strip" role="tablist" aria-label="Shots in this scene">{timedShots(p.shots).map(({shot:q,start,end},i)=>{const counts=motionSummaryLabel([q]);return <button type="button" key={q.id} id={`shot-tab-${q.id}`} role="tab" aria-controls={`shot-panel-${q.id}`} aria-selected={q.id===current} tabIndex={q.id===current?0:-1}
+        aria-label={`Shot ${i+1}: ${q.title}, ${start} to ${end} seconds, ${counts}`}
         className={blocks.some(x=>x.shotId===q.id)?'blocked':undefined} onClick={()=>setOpen(q.id)} onKeyDown={e=>{
           const next=e.key==='Home'?0:e.key==='End'?p.shots.length-1:e.key==='ArrowRight'?(i+1)%p.shots.length:e.key==='ArrowLeft'?(i-1+p.shots.length)%p.shots.length:-1;
           if(next<0)return;e.preventDefault();setOpen(p.shots[next]!.id);(e.currentTarget.parentElement?.querySelectorAll('[role="tab"]')[next] as HTMLElement)?.focus();
-        }}><strong>Shot {i+1}</strong><span className="shot-tab-copy"><b>{q.title}</b><small>{start}–{end}s · {q.camera}</small></span><span className="shot-tab-counts">{counts.actions} actions · {counts.states} states</span></button>})}</div>
+        }}><strong>Shot {i+1}</strong><span className="shot-tab-copy"><b>{q.title}</b><small>{start}–{end}s · {q.camera}</small></span><span className="shot-tab-counts">{counts}</span></button>})}</div>
     <ol className="script-cards shot-cards">{timedShots(p.shots).map(({shot:q,start,end},i)=>{
       const subjects=[...cast.filter(x=>q.characterIds.includes(x.id)),...props.filter(x=>q.objectIds.includes(x.id))];
       const problems=blocks.filter(x=>x.shotId===q.id);
