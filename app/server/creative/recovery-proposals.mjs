@@ -93,9 +93,4 @@ export function proposeLegacyRecovery(raw){
 
 /** Rejected plans may have small timing drift, but a substantial missing
  * positive-duration portion is never recoverable by stretching the story. */
-export function missingContentIssue(raw,config){
- const scenes=rows(raw?.scenes);
- if(!scenes.length||scenes.some(s=>!Number.isSafeInteger(s?.seconds)||s.seconds<=0))return null;
- const total=scenes.reduce((n,s)=>n+s.seconds,0),missing=config.duration-total;
- return missing>Math.max(3,Math.round(config.duration*.2))?'Incomplete production content: returned '+total+'s of '+config.duration+'s ('+missing+'s missing). Supply the missing narrative scenes; the existing scenes will not be stretched.':null;
-}
+export {missingContentIssue} from './validation-rules.mjs';
