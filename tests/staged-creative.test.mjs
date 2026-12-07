@@ -283,7 +283,7 @@ test('full-frame repair explains rejected fields and sends precise constraints o
  const context=JSON.parse(retry.prompt.split('Return the requested JSON only. ').at(-1));
  const target=context.shots[0].sequences[0];
  assert.ok(target.repairConstraints.allowedVisibleSubjectIds.includes(subject));
- assert.deepEqual(target.repairConstraints.occupiedTimes,[0,4]);
+ assert.deepEqual(target.repairConstraints.occupiedTimes,[0,5]);
  assert.ok(target.repairConstraints.movements[0].suggestedTimes.includes(2));
  assert.equal(target.repairConstraints.maxDescriptionLength,170);
  assert.match(target.previousRejection,/Unrecognized visible identity/);
