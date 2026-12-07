@@ -263,7 +263,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
   const rejectedShots=(viewRepair?.candidates??[]).filter(q=>q.sequences.some(s=>skipped.has(s.id)));
   const selectedRepairShots=(viewRepair?.candidates??[]).filter(q=>repairShots.includes(q.id));
   const selectedRejected=selectedRepairShots.filter(q=>rejectedShots.some(r=>r.id===q.id));
-  const manualMotion=motionConcerns.filter(i=>i.repairability!=='local'&&!i.repair);
+  const manualMotion=motionConcerns.filter(i=>i.repairability!=='local'&&(!i.repair||(i.repair==='motion'&&!!viewRepair&&!viewRepair.candidates.some(q=>q.id===i.shotId))));
   const bulkTitle=bulkRepair==='repair'?'Repair all':'Approve all';
   const genDisabled=disabled||locked||configDirty||draftDirty||stale||dirtyNotes||config.mode==='Manual';
   const routeLimited=route&&limits.includes(route.provider);
@@ -780,9 +780,9 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
             {appliedRepairVersion===seenVersion&&<p role="status">Approved changes saved. Artwork and playback still need verification.</p>}
             {viewRepair?.attempt&&!pending.length&&repairJob?.state==='limit'&&<p role="status">{repairJob.route?.provider??'The provider'} reached its usage limit. No proposal was saved.</p>}
             {viewRepair?.attempt&&!pending.length&&!allResults.length&&repairJob&&['failed','cancelled','interrupted'].includes(repairJob.state)&&<p role="status">No proposal was saved. {repairJob.detail??repairJob.stage}</p>}
-            <div className="inline ready-issue-actions">
-               {rejectedShots.length>0&&<div className="soft-details form"><strong>Rejected proposals — review before retrying</strong><small>A retry is optional, uses AI tokens, and includes the previous rejection reasons. It does not guarantee success.</small><ul>{rejectedShots.map(q=><li key={q.id}><strong>{q.scene} · {q.title}</strong>{q.sequences.filter(s=>skipped.has(s.id)).map(s=><p key={s.id}>{skipped.get(s.id)}</p>)}</li>)}</ul><button type="button" disabled={repairUnavailable||pending.length>0} onClick={()=>setRepairShots(rejectedShots.slice(0,9).map(q=>q.id))}>Select rejected shots for review ({Math.min(9,rejectedShots.length)})</button></div>}
+            {rejectedShots.length>0&&<div className="soft-details form"><strong>Rejected proposals — review before retrying</strong><small>A retry is optional, uses AI tokens, and includes the previous rejection reasons. It does not guarantee success.</small><ul>{rejectedShots.map(q=><li key={q.id}><strong>{q.scene} · {q.title}</strong>{q.sequences.filter(s=>skipped.has(s.id)).map(s=><p key={s.id}>{skipped.get(s.id)}</p>)}</li>)}</ul><button type="button" disabled={repairUnavailable||pending.length>0} onClick={()=>setRepairShots(rejectedShots.slice(0,9).map(q=>q.id))}>Select rejected shots for review ({Math.min(9,rejectedShots.length)})</button></div>}
                {!!manualMotion.length&&<div className="soft-details form"><strong>Manual review required ({manualMotion.length})</strong><small>Open the affected shot using the warning below. For missing movement intentions, add the subject, intended movement and timing, then link distinct complete-shot states. For an intentional still, document the intended static result instead of an action.</small></div>}
+            <div className="inline ready-issue-actions">
               <button type="button" disabled={resultsUnavailable||!!busy} onClick={()=>void inspectAiRepair()}>{viewRepair?'Refresh saved proposals & scope (no AI)':'Review AI repair scope (no AI)'}</button>
               {!!viewRepair?.candidates.length&&<>
                 <button type="button" disabled={repairUnavailable||pending.length>0||!freshMotion.length} onClick={()=>setRepairShots(freshMotion.slice(0,9).map(s=>s.id))}>{freshMotion.length>9?'Select first 9 new shots':'Select all eligible'}</button>
