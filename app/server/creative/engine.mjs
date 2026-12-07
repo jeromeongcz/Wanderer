@@ -3,7 +3,7 @@ import {proposeLegacyRecovery} from './recovery-proposals.mjs';
 import {validateBeforeNormalization} from './validation-rules.mjs';
 import {repairCandidates,scopedRepair,reviewRepairResults} from './scoped-repair.mjs';
 import { proposeSafeBackgrounds } from '../../shared/scene-plan-repair.ts';
-import {proposeLocalRepairs} from '../../shared/local-plan-repair.ts';
+import {proposeLocalRepairs,proposeMotionLinkRepairs} from '../../shared/local-plan-repair.ts';
 import {effectiveGenerationQuality} from '../../shared/image-generation-v2.ts';
 import {synchronizeSpeech} from './speech-sync.mjs';
 import {migrateVisualConfig} from '../../shared/image-generation-v2.ts';
@@ -253,19 +253,24 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     const p=projectBy(id),c=read(id);requireVersion(body,c);
     if(c.approved||!c.draft||!wantsSequences(c.config.details?.fields))throw error(409,'Choose an unapproved sequence draft to review local repairs.');
     const library=all('SELECT l.*, a.mime,a.bytes FROM library_entries l JOIN assets a ON a.id=l.asset_id WHERE l.approved IS NOT NULL');
-    const review=draft=>inspectProduction({draft,previous:c.previousApproved,config:c.config,kind:p.kind,concept:p.premise,library,existingSceneAssets:c.existingSceneAssets}).issues.filter(i=>i.severity==='Blocking');
+    const scope=body.scope??'blockers';
+    if(!['blockers','motion'].includes(scope))throw error(400,'Invalid local repair scope.');
+    const motion=scope==='motion';
+    const propose=motion?proposeMotionLinkRepairs:proposeLocalRepairs;
+    const allIssues=draft=>inspectProduction({draft,previous:c.previousApproved,config:c.config,kind:p.kind,concept:p.premise,library,existingSceneAssets:c.existingSceneAssets}).issues;
+    const review=draft=>allIssues(draft).filter(i=>motion?((i.severity==='Warning'||i.severity==='Unverified')&&i.text.startsWith('Animation readiness:')):i.severity==='Blocking');
     const before=review(c.draft);
-    const {changes}=proposeLocalRepairs(c.draft);
+    const {changes}=propose(c.draft);
     const matches=(issue,change)=>issue.id===change.id;
     const available=changes.filter(change=>before.some(issue=>issue.repairId===change.id));
     // Bind the receipt to both the exact offered edits and their review context.
     const context=project=>[project.kind,project.premise,project.format];
-    const proposal=hash([id,c.version,c.config,c.draft,context(p),before,available]);
-    if(body.proposal===undefined)return {version:c.version,proposal,changes:available,total:before.length,repairable:before.filter(issue=>available.some(change=>matches(issue,change))).length,unresolved:before.filter(issue=>!available.some(change=>matches(issue,change))).map(({id,text,repairability,sceneId,shotId})=>({id,text,repairability,sceneId,shotId}))};
+    const proposal=hash([id,c.version,scope,c.config,c.draft,context(p),before,available]);
+    if(body.proposal===undefined)return {version:c.version,scope,proposal,changes:available,total:before.length,repairable:before.filter(issue=>available.some(change=>matches(issue,change))).length,unresolved:before.filter(issue=>!available.some(change=>matches(issue,change))).map(({id,text,repairability,sceneId,shotId})=>({id,text,repairability,sceneId,shotId}))};
     if(body.proposal!==proposal)throw conflict();
     if(body.confirm!==true||!Array.isArray(body.selected)||!body.selected.length||body.selected.some(id=>typeof id!=='string'||!available.some(x=>x.id===id))||new Set(body.selected).size!==body.selected.length)
       throw error(400,'Review and confirm the selected local repairs.');
-    const result=proposeLocalRepairs(c.draft,new Set(body.selected));
+    const result=propose(c.draft,new Set(body.selected));
     const reviewed=available.filter(change=>body.selected.includes(change.id));
     if(result.changes.length!==body.selected.length||hash(result.changes)!==hash(reviewed))throw conflict();
     // Revalidate a copy without saving any incidental normalization. Existing
@@ -285,19 +290,20 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
         if(!n)throw error(409,'The repair would introduce or reveal a different structural error. Nothing was saved. '+issue);
         counts.set(issue,n-1);
       }
-      if(result.changes.some(c=>c.edits.some(e=>'field' in e))&&nextStructural.length>=priorStructural.length)
+      if(!motion&&result.changes.some(c=>c.edits.some(e=>'field' in e))&&nextStructural.length>=priorStructural.length)
         throw error(409,'Cannot verify the selected technical correction until the other structural errors are resolved.');
     }
     const after=review(result.draft);
+    if(motion){const oldBlockers=allIssues(c.draft).filter(i=>i.severity==='Blocking');const nextBlockers=allIssues(result.draft).filter(i=>i.severity==='Blocking');if(hash(oldBlockers)!==hash(nextBlockers))throw error(409,'Motion repair would change creative blockers. Nothing was saved.');}
     const key=i=>i.id??stringify([i.area,i.sceneId,i.shotId,i.sequenceId,i.text]);
     const remaining=new Map();
     for(const i of before)remaining.set(key(i),(remaining.get(key(i))??0)+1);
     for(const i of after){
       const n=remaining.get(key(i))??0;
-      if(!n)throw error(409,'The repair would introduce a new blocker. Nothing was saved.');
+      if(!n)throw error(409,'The repair would introduce a new finding. Nothing was saved.');
       remaining.set(key(i),n-1);
     }
-    if(after.some(i=>result.changes.some(change=>matches(i,change))))throw error(409,'A selected local blocker remains. Nothing was saved.');
+    if(after.some(i=>result.changes.some(change=>matches(i,change))))throw error(409,'A selected local finding remains. Nothing was saved.');
     // Same synchronous versioned persistence as ordinary draft saving. No media writes
     // or provider calls; downstream fingerprints are checked on reapproval.
     tx(()=>{

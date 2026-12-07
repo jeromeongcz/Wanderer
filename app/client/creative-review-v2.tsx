@@ -1,5 +1,5 @@
 import { useMemo, type ReactNode } from 'react';
-import { AlertTriangle, ArrowRight, Ban, CircleCheck, Clapperboard, ClipboardCheck, Clock3, HardDrive, Layers, Link2, OctagonAlert, Smile, Users, Wrench } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Ban, CircleCheck, Clapperboard, ClipboardCheck, Clock3, HardDrive, Info, Layers, Link2, OctagonAlert, Smile, Users, Wrench } from 'lucide-react';
 import { inspectProduction } from '../shared/creative-review.ts';
 import type { Area,Repairability } from '../shared/creative-review.ts';
 import type { CreativeConfig,Draft } from '../shared/creative.ts';
@@ -13,7 +13,7 @@ type Report=NonNullable<ReturnType<typeof useProductionReview>>;
 const minutes=(seconds:number)=>seconds?((Math.round(seconds/6)/10)+' min'):'0 min';
 const places:Record<string,string>={scenes:'scene planning',identity:'visual identity',script:'script'};
 const repairLabels:Record<Repairability,string>={local:'Safe local fix',review:'Needs manual review',creative:'Creative decision · manual or optional AI',dependency:'Required input missing'};
-const levels=[['Blocking','blocking',OctagonAlert,'Blocking'],['Warning','warning',AlertTriangle,'Warnings'],['Unsupported','unsupported',Ban,'Unsupported'],['Unverified','warning',AlertTriangle,'Capabilities not verified']] as const;
+const levels=[['Blocking','blocking',OctagonAlert,'Blocking'],['Warning','warning',AlertTriangle,'Warnings'],['Unsupported','unsupported',Ban,'Unsupported'],['Unverified','warning',AlertTriangle,'Capabilities not verified'],['Info','info',Info,'Informational notices']] as const;
 export function ReviewV2({report,draft,go,repair,repairDisabled,repairToolbar,approveAll,proposals,shotChecks,skipped}:{
   report:Report;draft:Draft;go:(area:Area,sceneId?:string,shotId?:string)=>void;
   repair?:(kind:NonNullable<Report['issues'][number]['repair']>,shotId:string)=>void;repairDisabled?:boolean;
@@ -25,10 +25,10 @@ export function ReviewV2({report,draft,go,repair,repairDisabled,repairToolbar,ap
   const errors=by('Blocking').length;
   const matched=new Set<string>(),checkedShots=new Set<string>();
   const list=(items:Report['issues'],tone:string)=><ul className="ready-issues">{items.map((item,i)=>{
-    const sequence=tone==='blocking'?item.sequenceId:undefined;
+    const sequence=tone==='blocking'||item.repair==='motion'?item.sequenceId:undefined;
     const proposal=sequence&&!matched.has(sequence)?proposals?.get(sequence):undefined;
     if(proposal&&sequence)matched.add(sequence);
-    const check=tone==='blocking'&&item.repair==='motion'&&item.shotId&&!checkedShots.has(item.shotId)?shotChecks?.get(item.shotId):undefined;
+    const check=item.repair==='motion'&&item.shotId&&!checkedShots.has(item.shotId)?shotChecks?.get(item.shotId):undefined;
     if(check&&item.shotId)checkedShots.add(item.shotId);
     const reason=sequence?skipped?.get(sequence):undefined;
     return <li key={(item.id??item.text)+':'+i} className={'ready-issue '+tone}>
@@ -37,12 +37,13 @@ export function ReviewV2({report,draft,go,repair,repairDisabled,repairToolbar,ap
       <div className="inline ready-issue-actions">
         {check}
         <button type="button" onClick={()=>go(item.area,item.sceneId,item.shotId)}>Go to {places[item.area]??'brief'} <ArrowRight size={14}/></button>
-        {tone==='blocking'&&item.repair&&item.shotId&&repair&&<button type="button" disabled={repairDisabled} onClick={()=>repair(item.repair!,item.shotId!)}><Wrench size={14}/> Repair</button>}
+        {(tone==='blocking'||item.repair==='motion')&&item.repair&&item.shotId&&repair&&<button type="button" disabled={repairDisabled} onClick={()=>repair(item.repair!,item.shotId!)}><Wrench size={14}/> Repair</button>}
         {proposal?.button}
       </div>{proposal&&<div className="ready-proposal-details">{proposal.details}</div>}
     </li>;
   })}</ul>;
   const blockingList=errors?list(by('Blocking'),'blocking'):null;
+  const secondary=levels.slice(1).map(([severity,tone,Icon,label])=>{const items=by(severity);return {severity,tone,Icon,label,items,content:items.length?list(items,tone):null};});
   const unmatched=[...(proposals??[])].filter(([id])=>!matched.has(id));
   const unmatchedChecks=[...(shotChecks??[])].filter(([id])=>!checkedShots.has(id));
   const stats=[
@@ -62,16 +63,16 @@ export function ReviewV2({report,draft,go,repair,repairDisabled,repairToolbar,ap
         <small>{errors?'The plan cannot be approved until every blocking issue below is fixed.':'Nothing stops you from approving this plan.'}</small></div>
     </div>
     <div className="ready-counts">{levels.map(([severity,tone,Icon,label])=>{const n=by(severity).length;return <div key={severity} className={'ready-count '+tone+(n?' some':'')}><Icon size={16}/><strong>{n}</strong><small>{label}</small></div>;})}</div>
-    {(errors>0||unmatched.length>0)&&<section className="ready-block" aria-label="Fix these first">
-      <div className="repair-header"><h4><OctagonAlert size={15}/> Fix these first</h4>{approveAll}</div>
+    {(errors>0||unmatched.length>0||!!repairToolbar)&&<section className="ready-block" aria-label="Fix these first">
+      <div className="repair-header"><h4><OctagonAlert size={15}/> {errors?'Fix these first':'Review proposed motion repairs'}</h4>{approveAll}</div>
       {errors>0&&<p className="muted">{report.blockerCounts.local} safe local · {report.blockerCounts.review} manual review · {report.blockerCounts.creative} creative judgment · {report.blockerCounts.dependency} missing input</p>}
       {repairToolbar}
       {blockingList}
       {!!unmatched.length&&<ul className="ready-issues">{unmatched.map(([id,p])=><li className="ready-issue" key={id}><span className="ready-issue-text">{p.title}<small>Needs approval</small></span>{p.button}<div className="ready-proposal-details">{p.details}</div></li>)}</ul>}
       {!!unmatchedChecks.length&&<div className="inline">{unmatchedChecks.map(([id,check])=><span key={id}>{check}</span>)}</div>}
     </section>}
-    {levels.slice(1).map(([severity,tone,Icon,label])=>{const items=by(severity);return items.length?<details key={severity} className={'soft-details ready-more '+tone} open={!errors}>
-      <summary><Icon size={15}/> {label} · {items.length}</summary>{list(items,tone)}</details>:null;})}
+    {secondary.map(({severity,tone,Icon,label,items,content})=>{return items.length?<details key={severity} className={'soft-details ready-more '+tone} open={!errors&&severity!=='Info'}>
+      <summary><Icon size={15}/> {label} · {items.length}</summary>{content}</details>:null;})}
     <div className="ready-stats">{stats.map(([Icon,title,value,note])=><div key={title} className="ready-stat"><span className="asset-group-icon"><Icon size={15}/></span><div><strong>{title}</strong><p>{value}</p>{note&&<small>{note}</small>}</div></div>)}</div>
     <details className="soft-details"><summary><Link2 size={15}/> Asset dependencies · {report.assets.length}</summary><ul className="ready-assets">{report.assets.map(a=><li key={a.id+a.fingerprint}>
       <span className="chip">{a.status}</span><span className="ready-issue-text"><strong>{a.title}</strong><small>{a.category} · {a.uses.length} {a.uses.length===1?'shot':'shots'}</small></span>

@@ -3,7 +3,7 @@ import {poseRepairId} from './pose-timing-repair.ts';
 import {proposeLocalRepairs} from './local-plan-repair.ts';
 import {canProposeSequenceRepair,sequenceCameraCapability} from './production-capabilities.ts';
 import {sequenceReadiness} from './sequence-readiness.ts';
-import {evaluateMotionCoverage,missingMotionDirection,shotMotionSummary} from './motion-coverage.ts';
+import {evaluateMotionAtExportRates,missingMotionDirection,shotMotionSummary,safeMotionLink,motionLinkRepairId} from './motion-coverage.ts';
 import {wantsSequences} from './sequences.ts';
 import {effectiveGenerationQuality} from './image-generation-v2.ts';
 import type { CreativeConfig,Draft } from './creative.ts';
@@ -137,12 +137,16 @@ export function inspectProduction(input:Inputs){
       }
       if(wantsSequences(config.details?.fields)){
         for(const required of q.motionIntents??[]){
-          const unresolved=[24,30].map(fps=>evaluateMotionCoverage(required,q.sequences??[],fps,true)).find(result=>result.coverage==='unresolved');
-          if(unresolved)add(required.importance==='required'?'Warning':'Unverified','scenes','Animation readiness: '+tag+q.title+' · '+required.visible+' — '+unresolved.reason,id,q.id);
+          const unresolved=evaluateMotionAtExportRates(required,q.sequences??[]);
+          if(unresolved.coverage==='unresolved'){
+            const safe=safeMotionLink(required,q.sequences??[]);
+            const finding=motionLinkRepairId(id??'',q.id,required.id);
+            issues.push({id:finding,repairability:safe?'local':'creative',...(safe?{repairId:finding}:{}),severity:required.importance==='required'?'Warning':'Unverified',area:'scenes',text:'Animation readiness: '+tag+q.title+' · '+required.visible+' — '+unresolved.reason,sceneId:id,shotId:q.id,...(safe?{sequenceId:safe}:required.sequenceIds?.length===1?{sequenceId:required.sequenceIds[0],repair:'motion' as const}:{})});
+          }
         }
         if(missingMotionDirection([q])){
           const summary=shotMotionSummary([q]);
-          add('Warning','scenes','Animation readiness: '+tag+q.title+' describes physical movement without a linked motion intention.'+(summary.animated?' Review whether the authored visual changes depict the intended movement.':' No distinct full-frame progression is planned; verify that a still shot is intentional.'),id,q.id);
+          issues.push({id:JSON.stringify(['missing-motion-intention',id,q.id]),repairability:'creative',severity:'Warning',area:'scenes',text:'Animation readiness: '+tag+q.title+' describes physical movement without a linked motion intention.'+(summary.animated?' Review whether the authored visual changes depict the intended movement.':' No distinct full-frame progression is planned; verify that a still shot is intentional.'),sceneId:id,shotId:q.id});
         }
       }
       if(q.reuseIds.some(x=>brokenLink(x,library)))add('Unverified','scenes','Artwork readiness: '+tag+q.title+' links to an unavailable or unapproved library image.',id,q.id);
@@ -151,7 +155,7 @@ export function inspectProduction(input:Inputs){
       if(wantsSequences(config.details?.fields)){
         const camera=sequenceCameraCapability(q.camera);
         if(camera.state==='unsupported')add('Unverified','scenes','Animation readiness: '+tag+q.title+' requests '+q.camera+'; renderer support must be resolved before production.',id,q.id);
-        if(camera.approximation)add('Warning','scenes',tag+q.title+' · '+q.camera+' is '+camera.approximation+'.',id,q.id);
+        if(camera.approximation)add('Info','scenes',tag+q.title+' · '+q.camera+' is '+camera.approximation+'.',id,q.id);
       }else if(q.camera!=='Static')add('Unverified','scenes','Animation readiness: '+tag+q.title+' requests '+q.camera+'; execution must be checked before production.',id,q.id);
       for(const [index,m] of q.motions.entries()){
         if(m.entranceSeconds>m.start||m.end<m.start||m.exitSeconds+m.end>q.seconds)block('motion-interval','review','scenes',tag+q.title+' has motion outside its time range.',id,q.id,JSON.stringify([m.subjectId,index]));

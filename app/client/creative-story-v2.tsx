@@ -1,5 +1,5 @@
 import {motionTypes} from '../shared/motion-intent.ts';
-import {evaluateMotionCoverage,shotMotionSummary,motionSummaryLabel,missingMotionDirection} from '../shared/motion-coverage.ts';
+import {evaluateMotionAtExportRates,shotMotionSummary,motionSummaryLabel,missingMotionDirection} from '../shared/motion-coverage.ts';
 import type {MotionIntent} from '../shared/motion-intent.ts';
 import { cutSequences, plannedFrames } from '../shared/sequences.ts';
 import { SequencePlan } from './sequence-plan.tsx';
@@ -239,7 +239,7 @@ function MotionRequirements({shot,subjects,change}:{shot:ShotSpec;subjects:{id:s
     <h4>Planned movements · {items.length}</h4>
     <p className="muted">Describe what the viewer should see. Link complete visual-state sequences to show the movement; advanced structured actions are optional. Saving checks temporal coverage without AI.</p>
     {!items.length&&<p className="muted">{shotMotionSummary([shot]).still?'No movements recorded. A still composition may be intentional.':'No movements recorded. Review whether the visual states express the story beat.'}</p>}
-    {items.map(r=>{const derived=[24,30].map(fps=>evaluateMotionCoverage(r,shot.sequences??[],fps,true)).find(result=>result.coverage==='unresolved')??evaluateMotionCoverage(r,shot.sequences??[],30,true);return <fieldset key={r.id} className="form">
+    {items.map(r=>{const derived=evaluateMotionAtExportRates(r,shot.sequences??[]);return <fieldset key={r.id} className="form">
       <legend>{r.visible||'Motion requirement'}</legend>
       <div className="direction-grid">
         <label>Subject<select value={r.subjectId} onChange={e=>patch(r.id,{subjectId:e.target.value})}>{subjects.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>

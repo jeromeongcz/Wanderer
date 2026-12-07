@@ -14,39 +14,62 @@ const frameAt=(seconds:number,fps:number)=>Math.ceil(seconds*fps-1e-8);
 
 /** A change is evidence of temporal coverage, not of semantic or artistic correctness.
  * Use the same half-open frame windows as full-frame assembly. */
-export function fullFrameDepictsChange(sequence:Sequence,intent:Pick<Intent,'start'|'end'>&Partial<Pick<Intent,'subjectId'>>,fps=30){
-  if(!sequence.fullFrame||sequence.method!=='frames'||sequence.start>intent.start||sequence.end<intent.end||!Array.isArray(sequence.poses))return false;
-  const states=sequence.poses.map(value=>visualStateDescription(String(value)).toLowerCase());
-  if(states.some(s=>!s)||new Set(states).size<2)return false;
-  let durations:number[];
-  try{durations=poseDurations(sequence.poses,states.length,sequence.start,sequence.end)??sequence.poses.map(()=>(sequence.end-sequence.start)/states.length);}
-  catch{return false;}
-  let at=sequence.start,changed=false;
-  for(const [index,duration] of durations.entries()){
-    const first=frameAt(at,fps),after=frameAt(at+duration,fps);
-    if(after<=first)return false;
-    if(index>0&&states[index]!==states[index-1]&&first>=frameAt(intent.start,fps)&&first<frameAt(intent.end,fps)){
-      const before=stateDirectionAt(sequence,index-1)?.visibleSubjectIds,after=stateDirectionAt(sequence,index)?.visibleSubjectIds;
-      // A subject explicitly absent from both sides cannot be evidenced by
-      // this transition. Unknown legacy visibility and entry/exit remain valid.
-      if(!intent.subjectId||!before||!after||before.includes(intent.subjectId)||after.includes(intent.subjectId))changed=true;
-    }
-    at+=duration;
-  }
-  return changed;
+export type MotionDiagnosticCode='invalid-interval'|'unsupported-rate'|'missing-link'|'stale-link'|'missing-composition'|'still-composition'|'duplicate-states'|'invalid-state-timing'|'no-presentation-frame'|'outside-sequence'|'transition-outside-interval'|'subject-not-visible'|'unverified-action-coverage'|'ambiguous-link'|'covered';
+const diagnosticText:Record<MotionDiagnosticCode,string>={
+ 'invalid-interval':'Movement start and end must form a positive interval within the shot.',
+ 'unsupported-rate':'Motion coverage is verified at 24 and 30 fps.',
+ 'missing-link':'Link the intended movement to its complete visual progression.',
+ 'stale-link':'A linked sequence or action no longer exists. Review the intended link.',
+ 'missing-composition':'No complete visual composition is linked.',
+ 'still-composition':'The linked composition is a still. Add ordered visual changes or revise the movement intention.',
+ 'duplicate-states':'The linked composition needs distinct, nonempty visual states.',
+ 'invalid-state-timing':'Review the authored visual-state timestamps.',
+ 'no-presentation-frame':'At least one state has no presentation frame at this export rate.',
+ 'outside-sequence':'The linked composition does not span the intended movement interval.',
+ 'transition-outside-interval':'No distinct state transition falls inside the movement interval. Review the state and movement timestamps.',
+ 'subject-not-visible':'The intended subject is explicitly absent on both sides of each relevant transition. Review visibility and composition.',
+ 'unverified-action-coverage':'Linked structured actions do not establish supported, continuous movement coverage.',
+ 'ambiguous-link':'Multiple complete compositions could cover this movement. Choose the intended sequence.',
+ 'covered':''
+};
+function fullFrameDiagnostic(sequence:Sequence,intent:Pick<Intent,'start'|'end'>&Partial<Pick<Intent,'subjectId'>>,fps=30):MotionDiagnosticCode{
+ if(!sequence.fullFrame)return 'missing-composition';
+ if(sequence.method==='static')return 'still-composition';
+ if(sequence.method!=='frames'||!Array.isArray(sequence.poses))return 'missing-composition';
+ if(sequence.start>intent.start||sequence.end<intent.end)return 'outside-sequence';
+ const states=sequence.poses.map(value=>visualStateDescription(String(value)).toLowerCase());
+ if(states.some(s=>!s)||new Set(states).size<2)return 'duplicate-states';
+ let durations:number[];
+ try{durations=poseDurations(sequence.poses,states.length,sequence.start,sequence.end)??sequence.poses.map(()=>(sequence.end-sequence.start)/states.length);}
+ catch{return 'invalid-state-timing';}
+ let at=sequence.start,changed=false,transition=false;
+ for(const [index,duration] of durations.entries()){
+   const first=frameAt(at,fps),after=frameAt(at+duration,fps);
+   if(!Number.isFinite(duration)||after<=first)return 'no-presentation-frame';
+   if(index>0&&states[index]!==states[index-1]&&first>=frameAt(intent.start,fps)&&first<frameAt(intent.end,fps)){
+     transition=true;
+     const before=stateDirectionAt(sequence,index-1)?.visibleSubjectIds,after=stateDirectionAt(sequence,index)?.visibleSubjectIds;
+     if(!intent.subjectId||!before||!after||before.includes(intent.subjectId)||after.includes(intent.subjectId))changed=true;
+   }
+   at+=duration;
+ }
+ return changed?'covered':transition?'subject-not-visible':'transition-outside-interval';
 }
-
+export function fullFrameDepictsChange(sequence:Sequence,intent:Pick<Intent,'start'|'end'>&Partial<Pick<Intent,'subjectId'>>,fps=30){
+ return fullFrameDiagnostic(sequence,intent,fps)==='covered';
+}
 /** Recompute from authored links and the current schedule; never trust cached coverage.
  * The existing one-candidate full-frame inference remains optional for plan normalization.
  * No input mutation, AI, or image/asset readiness checks. */
-export function evaluateMotionCoverage(intent:Intent,sequences:Sequence[],fps=30,inferFullFrame=false):{coverage:MotionIntent['coverage'];reason:string;sequenceIds:string[]}{
+export function evaluateMotionCoverage(intent:Intent,sequences:Sequence[],fps=30,inferFullFrame=false):{coverage:MotionIntent['coverage'];reason:string;sequenceIds:string[];code:MotionDiagnosticCode}{
   let sequenceIds=[...new Set((intent.sequenceIds??[]).filter(id=>sequences.some(s=>s.id===id)))];
   if(inferFullFrame&&!intent.sequenceIds?.length&&!sequenceIds.length){
     const candidates=sequences.filter(s=>fullFrameDepictsChange(s,intent,fps));
     if(candidates.length===1)sequenceIds=[candidates[0]!.id];
   }
-  const unresolved=()=>({coverage:'unresolved' as const,reason:unresolvedMotionReason,sequenceIds});
-  if(!Array.isArray(intent.actionIds)||!Number.isFinite(intent.start)||!Number.isFinite(intent.end)||intent.end<=intent.start||intent.start<0||![24,30].includes(fps))return unresolved();
+  const unresolved=(code:MotionDiagnosticCode)=>({coverage:'unresolved' as const,reason:diagnosticText[code],sequenceIds,code});
+  if(!Array.isArray(intent.actionIds)||!Number.isFinite(intent.start)||!Number.isFinite(intent.end)||intent.end<=intent.start||intent.start<0)return unresolved('invalid-interval');
+  if(![24,30].includes(fps))return unresolved('unsupported-rate');
   const spans:[number,number][]=[];
   for(const sequence of sequences){
     if(sequenceIds.includes(sequence.id)&&fullFrameDepictsChange(sequence,intent,fps))
@@ -87,7 +110,14 @@ export function evaluateMotionCoverage(intent:Intent,sequences:Sequence[],fps=30
     cursor=Math.max(cursor,to);
     if(cursor>=end)break;
   }
-  return end>roundHalfUpMilliseconds(intent.start)&&cursor>=end?{coverage:'covered',reason:'',sequenceIds}:unresolved();
+  if(end>roundHalfUpMilliseconds(intent.start)&&cursor>=end)return {coverage:'covered',reason:'',sequenceIds,code:'covered'};
+  const linked=sequences.filter(s=>sequenceIds.includes(s.id)&&s.fullFrame);
+  if(linked.length){const code=fullFrameDiagnostic(linked[0]!,intent,fps);return unresolved(code==='covered'?'invalid-interval':code);}
+  if((intent.sequenceIds??[]).some(id=>!sequences.some(s=>s.id===id))||intent.actionIds.some(id=>!sequences.some(s=>s.actions?.some(a=>a.id===id))))return unresolved('stale-link');
+  if(intent.actionIds.length)return unresolved('unverified-action-coverage');
+  const candidates=sequences.filter(s=>s.fullFrame);
+  if(candidates.filter(s=>fullFrameDepictsChange(s,intent,fps)).length>1)return unresolved('ambiguous-link');
+  return unresolved(candidates.length?'missing-link':'missing-composition');
 }
 
 /** Authored plan counts, not generated image counts. Keep legacy action records
@@ -120,3 +150,19 @@ export function missingMotionDirection(shot:import('./creative-v2.ts').ShotSpec[
   if(/\b(?:intentional(?:ly)? still|motionless|no (?:visible )?(?:motion|movement)|frozen pose|held still)\b/i.test(direction))return false;
   return /\b(?:walks?|walking|runs?|running|steps? (?:in|out|into|toward|back)|stepping|enters?|entering|exits?|exiting|press(?:es|ing)?|push(?:es|ing)?|pulls?|pulling|turns?|turning|opens?|opening|closes?|closing|shuts?|shutting|reaches?|reaching|grabs?|grabbing|falls?|falling|rises?|rising|retreats?|retreating|sits down|stands up)\b/i.test(direction);
 }
+
+/** A link-only proposal must be unique and temporally supported at both
+ * export rates. Do not guess stale explicit references or replace actions. */
+export function safeMotionLink(intent:Intent,sequences:Sequence[]){
+ if(intent.sequenceIds?.length||!Array.isArray(intent.actionIds)||intent.actionIds.length)return null;
+ const candidates=sequences.filter(s=>s.fullFrame&&s.kind==='background'&&sequences.filter(x=>x.id===s.id).length===1&&[24,30].every(fps=>evaluateMotionCoverage({...intent,sequenceIds:[s.id]},sequences,fps).coverage==='covered'));
+ return candidates.length===1?candidates[0]!.id:null;
+}
+export function evaluateMotionAtExportRates(intent:Intent,sequences:Sequence[],inferFullFrame=false){
+ const inferred=inferFullFrame?safeMotionLink(intent,sequences):null;
+ const candidate=inferred?{...intent,sequenceIds:[inferred]}:intent;
+ const result24=evaluateMotionCoverage(candidate,sequences,24),result30=evaluateMotionCoverage(candidate,sequences,30);
+ const failure=result24.coverage==='unresolved'?{...result24,fps:24}:result30.coverage==='unresolved'?{...result30,fps:30}:null;
+ return failure?{...failure,reason:failure.reason+' ('+failure.fps+' fps)'}:{...result30,fps:30};
+}
+export const motionLinkRepairId=(sceneId:string,shotId:string,intentId:string)=>JSON.stringify(['motion-link',sceneId,shotId,intentId]);

@@ -1,3 +1,10 @@
+## Creative Studio V4.3 — motion planning and validation
+
+- Baseline main `8dbdfbf`: CI 47938432183 passed typecheck/build but failed the mocked browser suite because two progress summaries matched the same locator. Updated the locator to scope it to Generate Scenes & Shots.
+- Added shared motion diagnostic codes and dual-rate temporal checks, separate informational camera notices, staged prompt guidance (preserving V4.2 scene dependency fingerprints), revision-bound local missing-link repair and additive scoped full-frame AI proposals. Existing authored states, timing, identities and speech are not rewritten by the additive proposal path. No automatic AI retry.
+- Added direct authored timestamp editing, visibility summaries, motion warning preview and regression fixtures. Actual seven motion concerns from The Elevator to Nowhere cannot be diagnosed from the screenshot alone; live project data was unavailable. Screenshot baseline: 6 unresolved movements, 4 camera approximation notices, 1 missing movement intention. Synthetic regression cases are not a reconstruction of the saved project.
+- Remaining release gates: exact-head CI; end-to-end preview/apply/rollback and mobile acceptance; live Mac/ComfyUI/HyperFrames artwork and playback checks. Manual semantic judgment, ambiguous links, stale references, missing intentions and non-additive creative changes remain review tasks. No merge or local deployment.
+
 ## Creative Studio V4.1 — validation and motion hardening
 
 - Prior exact-head combined CI 47930479683 passed at 8139787; CI 47930873182 passed at dbdef72.
