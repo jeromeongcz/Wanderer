@@ -407,7 +407,21 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       return {...x,candidateCount:loaded.candidateCounts.get(x.fingerprint)??0,candidates,binding:bindings.get(x.fingerprint)??null,lifecycle:lifecycle(loaded,x,candidates,operations.get(x.fingerprint)??(failedPreparation?.items.some(p=>p.fingerprint===x.fingerprint)?'failed':null))};
     });
     const currentSlots=plan.assets.length-missing;
-    const preflight={policy:loaded.config.generation?.productionMode??'fast',capabilities:'unverified',summary:{planned:plan.assets.length,currentSlots,missing,readyMissing:opening.ready.length,deferred:opening.waiting.length,referenceBlockers:referenceNeeds.length,budgetRemaining:Number.isFinite(budget)?Math.max(0,budget-currentSlots):null,measuredSamples:measured.length},findings:plan.assets.flatMap(a=>[
+    // Count recorded consumption, not estimates. Include discarded originals
+    // because their compute was spent; exclude derived matte copies/imports.
+    const imageUsage=get(`SELECT COUNT(*) AS samples,COALESCE(SUM(json_extract(meta,'$.seconds')),0) AS seconds FROM imagegen_results
+      WHERE project_id=? AND json_extract(meta,'$.matteOf') IS NULL AND json_extract(meta,'$.model')!='local-import'
+      AND json_type(meta,'$.seconds') IN ('integer','real') AND json_extract(meta,'$.seconds')>0`,id);
+    const aiUsage=all(`SELECT process,state,json_extract(result_meta,'$.usage.input') AS input,json_extract(result_meta,'$.usage.output') AS output,json_extract(result_meta,'$.usage.reasoning') AS reasoning
+      FROM creative_jobs WHERE project_id=? AND result_meta IS NOT NULL`,id);
+    const totals={};
+    for(const job of aiUsage){
+      const row=totals[job.process]??={jobs:0,input:0,output:0,reasoning:0,inputSamples:0,outputSamples:0,reasoningSamples:0};
+      row.jobs++;
+      for(const key of ['input','output','reasoning'])if(Number.isFinite(job[key])&&job[key]>=0){row[key]+=job[key];row[key+'Samples']++;}
+    }
+    const resourceUsage={imageSamples:imageUsage.samples,imageSeconds:imageUsage.seconds,aiByProcess:totals};
+    const preflight={policy:loaded.config.generation?.productionMode??'fast',capabilities:'unverified',resourceUsage,summary:{planned:plan.assets.length,currentSlots,missing,readyMissing:opening.ready.length,deferred:opening.waiting.length,referenceBlockers:referenceNeeds.length,budgetRemaining:Number.isFinite(budget)?Math.max(0,budget-currentSlots):null,measuredSamples:measured.length},findings:plan.assets.flatMap(a=>[
       ...(missingRows.some(m=>m.fingerprint===a.fingerprint)&&a.referenceOutdated?[{fingerprint:a.fingerprint,severity:'blocking',code:'stale-reference',detail:'A relevant approved reference is outdated; review the dependency before replacing artwork.'}]:[]),
       ...(a.compiler?.requiredOmissions?.length?[{fingerprint:a.fingerprint,severity:'blocking',code:'prompt-budget',detail:'Essential prompt fields omitted: '+a.compiler.requiredOmissions.join(', ')}]:[]),
       ...(a.compiler?.textConflict?[{fingerprint:a.fingerprint,severity:'warning',code:'text-conflict',detail:'Required visible text may conflict with negative guidance.'}]:[]),
