@@ -393,7 +393,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     const referenceCandidates=imagegen.results().filter(r=>r.project_id===id&&r.requirement_id);
     const opening=openingGate(loaded,missingRows);
     const openingWaiting=openingGate(loaded,plan.assets).waiting;
-    const referenceNeeds=requiredReferences(id,loaded,opening.ready,references,referenceCandidates);
+    const referenceNeeds=requiredReferences(id,loaded,opening.ready,references,referenceCandidates,false,false,true);
     const referenceReadiness=requiredReferences(id,loaded,plan.assets,references,referenceCandidates,false,true);
     const missingReferences=imagegen.requirements?requiredReferences(id,loaded,plan.assets,references,referenceCandidates,true):[];
     const visualReviews=new Map(all('SELECT fingerprint,candidate_id,basis,review FROM sequence_visual_reviews WHERE project_id=?',id).map(r=>[r.fingerprint+':'+r.candidate_id+':'+r.basis,r.review]));
@@ -441,11 +441,11 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     return scene;
   }
   const requirementKind=role=>['character','expression','face','mouth'].includes(role)?'character':role==='object'?'object':'background';
-  function requiredReferences(id,loaded,frames,references,candidates,missingOnly=false,includeApproved=false){
+  function requiredReferences(id,loaded,frames,references,candidates,missingOnly=false,includeApproved=false,conditioningOnly=false){
     const prefs=migrateVisualConfig(loaded.config).generation, rows=new Map(references.map(r=>[r.key,r])), owners=new Map(references.map(r=>[r.id,r]));
     const result=new Map();
     for(const frame of frames){
-      const dependencies=frame.fullFrame&&frame.visualContext?.explicitVisibility?frame.visualContext.identities:frame.fullFrame?loaded.draft.scenes.flatMap(scene=>scene.production.shots.filter(shot=>frame.uses.some(use=>use.shotId===shot.id)).flatMap(shot=>[
+      const dependencies=conditioningOnly&&frame.fullFrame&&frame.guidedReview?(frame.conditioningIdentity?[frame.conditioningIdentity]:[]):frame.fullFrame&&frame.visualContext?.explicitVisibility?frame.visualContext.identities:frame.fullFrame?loaded.draft.scenes.flatMap(scene=>scene.production.shots.filter(shot=>frame.uses.some(use=>use.shotId===shot.id)).flatMap(shot=>[
         ...(prefs.characterConsistency?loaded.draft.characters.filter(c=>shot.characterIds?.includes(c.identity?.id)).map(c=>({kind:'character',name:c.name})):[]),
         ...(prefs.environmentConsistency?[{kind:'background',name:scene.environment}]:[]),
         ...(loaded.draft.props??[]).filter(p=>shot.objectIds?.includes(p.id)).map(p=>({kind:'object',name:p.name}))
@@ -496,7 +496,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     const gate=openingGate(loaded,frames,body);
     const references=imagegen.requirements?.list().filter(r=>r.project_id===id)??[];
     const candidates=imagegen.results().filter(r=>r.project_id===id&&r.requirement_id);
-    const needs=imagegen.requirements?requiredReferences(id,loaded,gate.ready,references,candidates):[];
+    const needs=imagegen.requirements?requiredReferences(id,loaded,gate.ready,references,candidates,false,false,true):[];
     const bypass=body.bypassConsistency===true&&frames.length===1&&Number.isSafeInteger(body.frame);
     return {...gate,needs,bypass};
   }
@@ -524,7 +524,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       const job=await imagegen.batch(id,{scope:'selected',requirementIds:referenceIds,confirm:body.confirm===true});
       return {...job,references:true,referenceIds,message:'Missing references are being generated. Existing drafts and approved references were kept.'};
     }
-    const missing=requiredReferences(id,loaded,scoped,refs,candidates);
+    const missing=requiredReferences(id,loaded,scoped,refs,candidates,false,false,true);
     const prefs=migrateVisualConfig(loaded.config).generation;
     if(missing.length){
       const referenceIds=missing.flatMap(r=>r.id?[r.id]:[]);
