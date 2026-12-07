@@ -1,3 +1,4 @@
+import {overlappingActionPairs} from '../../shared/action-schedule-repair.ts';
 import {motionTypes} from '../../shared/motion-intent.ts';
 import {randomUUID} from 'node:crypto';
 import {actionCategories,actionChannels,actionEventKinds,actionSchemaVersion,roundHalfUpMilliseconds,actionWallMilliseconds,actionTimeFitsSequence,staticHoldSpeedRepair} from '../../shared/actions.ts';
@@ -362,20 +363,10 @@ export {actionOccurrences} from '../../shared/action-occurrences.ts';
 
 /** Track names are ignored; this reports the real composition requirement for overlapping actions. */
 export function analyzeActionCompatibility(sequences){
-  const rows=[],entries=sequences.flatMap(sequence=>(sequence.actions??[]).map(action=>({sequence,action})));
-  for(let i=0;i<entries.length;i++)for(let j=i+1;j<entries.length;j++){
-      const {sequence:a,action:aa}=entries[i],{sequence:b,action:bb}=entries[j];
-      if(aa.id===bb.id||!aa.subjectId||aa.subjectId!==bb.subjectId)continue;
-      if(aa.timing.type!=='interval'||bb.timing.type!=='interval')continue;
-      const aStart=a.start+aa.timing.start/a.speed,aEnd=a.start+aa.timing.end/a.speed;
-      const bStart=b.start+bb.timing.start/b.speed,bEnd=b.start+bb.timing.end/b.speed;
-      if(aStart>=bEnd||bStart>=aEnd)continue;
-      let status;
-      if(aa.channel===bb.channel)status='conflicting';
-      else if(a.method==='frames'&&b.method==='frames')status='requires-combined-pose';
-      else if(a.method==='layered'&&b.method==='layered')status='available-but-unverified';
-      else status='unverified-compatibility';
-      rows.push({firstSequenceId:a.id,firstActionId:aa.id,secondSequenceId:b.id,secondActionId:bb.id,status,tracksSeparated:a.track!==b.track});
-  }
-  return rows;
+  return overlappingActionPairs(sequences).map(([first,second])=>{
+    const {seq:a,action:aa}=first,{seq:b,action:bb}=second;
+    const conflict=aa.channel===bb.channel||aa.dependencies?.conflicts?.includes(bb.id)||bb.dependencies?.conflicts?.includes(aa.id);
+    const status=conflict?'conflicting':a.method==='frames'&&b.method==='frames'?'requires-combined-pose':a.method==='layered'&&b.method==='layered'?'available-but-unverified':'unverified-compatibility';
+    return {firstSequenceId:a.id,firstActionId:aa.id,secondSequenceId:b.id,secondActionId:bb.id,status,tracksSeparated:a.track!==b.track};
+  });
 }
