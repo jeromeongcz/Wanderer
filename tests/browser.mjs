@@ -68,7 +68,10 @@ try {
   assert.equal(providerRequests,1,'script generation must not automatically call scene planning');
   await page.getByRole('tab',{name:/Script Writing/}).click();
   await page.getByRole('button',{name:'Approve Script',exact:true}).click();
-  const next=page.getByRole('button',{name:'Generate next missing scene',exact:true});
+  const next=page.getByRole('button',{name:'Generate Missing Scenes',exact:true});
+  const allScenes=page.getByRole('button',{name:'Generate All Scenes',exact:true});
+  await allScenes.waitFor();
+  assert.equal(await page.getByRole('button',{name:'Generate next missing scene',exact:true}).count(),0);
   await next.waitFor();
   // Simulate an already approved project saved by a release with the old quota.
   const legacyQuotaId=await page.evaluate(async()=>Object.keys((await (await fetch('/api/state')).json()).creative)[0]);
@@ -84,8 +87,8 @@ try {
   assert.equal(await next.isEnabled(),true);
   // Exercise a bounded batch whose first scene is saved before a later invalid result.
   failSecondSceneOnce=true;
-  await page.getByRole('button',{name:'Generate missing scenes (up to 3)',exact:true}).click();
-  await page.getByRole('dialog',{name:/Generate missing scenes & shots/}).getByRole('button',{name:'Yes, use AI'}).click();
+  await allScenes.click();
+  await page.getByRole('dialog',{name:/Generate all scenes & shots/}).getByRole('button',{name:'Yes, use AI'}).click();
   const failed=await page.waitForFunction(async()=>{
     const state=await (await fetch('/api/state')).json();
     const job=state.jobs.find(j=>j.process==='scene-shots'&&j.state==='failed');
@@ -142,6 +145,7 @@ try {
   assert.equal(providerRequests,3,'recovery must not call the AI provider');
   await page.getByText('2 of 2 scenes planned').waitFor();
   assert.equal(await next.isEnabled(),false);
+  assert.equal(await allScenes.isEnabled(),true,'all scenes can be explicitly regenerated');
   const reuse=await page.evaluate(async projectId=>{
     const state=await (await fetch('/api/state')).json(),creative=state.creative[projectId];
     const res=await fetch('/api/projects/'+projectId+'/creative/generate',{method:'POST',headers:{'content-type':'application/json','x-wanderer':'1'},body:JSON.stringify({version:creative.version,stage:'scene-shots',sceneId:creative.staging.scenes[0].id,reuseSaved:true})});
