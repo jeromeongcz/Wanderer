@@ -1,3 +1,10 @@
+## Creative Studio V4.1 — continued hardening
+
+- Verified prior exact-head combined CI 47924470559 at 4c29fc4.
+- Added project-scoped paginated raw provider response history and explicit completed-record cleanup preview/confirmation. Protect failed, interrupted, cancelled and recovery-candidate receipts. No cleanup of actual user data was performed.
+- Centralized legacy pre-normalization narrative completeness and nested full-frame hierarchy guards. Bounded recovery check cache; remove orphan rejected rows during explicit project deletion.
+- Added mocked API/browser and unit regression coverage. Latest CI pending; semantic visual motion verification, full unified repair registry and actual Mac/live provider acceptance remain open. No merge or deployment.
+
 ## Creative Studio V4.1 — reliability hardening
 
 - Implemented durable response receipts, staged and legacy missing-content guards, effective scene dependency fingerprints, exact recovery previews, canonical narrative salvage, shared playback conflict checks, explicit script unlocking and no-AI scene reconfirmation/cache reuse.
