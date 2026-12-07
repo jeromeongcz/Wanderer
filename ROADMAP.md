@@ -1,4 +1,7 @@
 # Master Development Roadmap V1
+
+## Visual Production V4
+See [composition-first roadmap](ROADMAP-VISUAL-PRODUCTION-V4.md) and [baseline evidence](docs/VISUAL-PRODUCTION-V4-EVIDENCE.md). V4 continues unfinished V3 prompt/reference work without replacing the existing full-frame workflow or HyperFrames. Phase 1 source investigation and read-only diagnostic added; CI and real project evidence pending.
 This is the original master scope; its checkboxes are not a complete statement of current implementation status. See `PROGRESS.md` and the linked specialized roadmaps for recorded implementation and verification evidence. Output first; no mandatory SVG or paid API.
 
 ## Production Simplification V6 — Full-Frame Only

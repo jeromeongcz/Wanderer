@@ -1,0 +1,42 @@
+# Visual Production V4 — Composition-First Generation, Visual Fidelity & Motion Continuity
+
+Base: main cb30a34c13f48429060f0e36a340fe047f671d92. Branch: feature/visual-production-v4.
+Supersedes overlapping unfinished V3 prompt/reference work, not Creative Studio V3 technical repair. Keep existing four-stage workflow, full-frame standard artwork, local SDXL/Animagine XL, native HyperFrames, existing progress/jobs, asset versions and approval controls. No mandatory 3D/layers, new model downloads, paid providers, automatic regeneration or main merge. One phase at a time; stop for review.
+
+## 1 — Baseline and investigation
+- [x] Preserve observed preview failure and source-level findings in docs/VISUAL-PRODUCTION-V4-EVIDENCE.md.
+- [x] Add local read-only evidence collector with regression test.
+- [ ] Capture actual project generation-time records and available historical ComfyUI graph on Mac. No fabricated parameters or inferred graph labeled as observed. Live access unavailable here.
+- [ ] Verify CI for this phase.
+
+## 2 — Purpose-specific references
+- [ ] Separate readiness from actual conditioning suitability. Character identity, location, object, style and composition are distinct purposes.
+- [ ] Verify installed node capabilities; use supported modes/crops/masks only with evidence. One identity branch is a real constraint. Expose omissions, purpose, actual weight and limitation; never silently drop a requested reference.
+- [ ] Keep explicit selection and consistency preferences independent; do not force a portrait or hallway composition. Test both failure families.
+
+## 3 — Structured composition-first compiler
+- [ ] Explicit visible subjects, placement/scale, environment, camera/framing, current state, unchanged continuity, style/light; preserve open-ended creative motion. State-specific prompts, no future action or audio notes. Complete fragments and record omissions; do not clip critical fields.
+- [ ] Distinguish visible exact text from captions and narrative; don't contradict authored indicator/text. Only use deterministic overlays where placement/perspective is actually supported; otherwise disclose.
+- [ ] Preserve historical artwork/version compatibility; effective prompt and compiler version are inspectable, no global invalidation.
+
+## 4 — Opening frame
+- [ ] Independent composition for each new shot. Optional approve-opening-frame-first setting, including batch mode off/on, exact dependencies, pause on failure and selective regeneration. Never auto-approve.
+
+## 5 — Adaptive continuity
+- [ ] State-aware reference selection/weight, source image, denoise, seed, graph method using authored visual change rather than keyword whitelist. Keep explicit overrides; validate capabilities and expose unsupported choices.
+- [ ] Persist requested recipe and finalized dispatched graph/parameters, including resolved dependency, effective conditioning and actual checkpoint. Unknown historical fields stay unknown. No extra automatic generation.
+
+## 6 — Action progression
+- [ ] Initial/intermediate/final visual states with visible differences, unchanged elements, timings and composition changes. Preserve creative approval separation. Interpolation/procedural tools only if verified and appropriate; camera motion/crossfade is not physical action.
+
+## 7 — Visual acceptance
+- [ ] Technical checks: integrity/dimensions, blank and near-duplicate evidence; meaningful visual change and human/explicit vision review. Never claim artistic verification from generation success.
+- [ ] Version-specific inspection for intended composition, identity/clothing, location, framing, action, cropping, unwanted reference composition, required readable text. Keep technical readiness and subjective review separate.
+
+## 8 — Existing production UI
+- [ ] Effective prompt/graph and reference selection/omission, dependency, version comparison and selective regeneration in existing Frame Details/Artwork/Animation. Mobile responsive, real progress and explicit approvals. Preserve old assets and candidates.
+
+## 9 — Acceptance
+- [ ] Synthetic regressions across genres, styles, subjects, composition and open-ended motion; typecheck/build and targeted tests.
+- [ ] Real project: After Hours, Doors begin to open, only when workspace accessible and generation explicitly authorized. Closed/partly open/open with matching elevator geometry, camera and light, clear reveal, no portrait replication; phone muted inspection. Preview, scrub and native export agree. No batch until this passes. Actual artistic quality cannot be established by synthetic tests.
+- [ ] Report tested/untested capabilities, actual usage and changed files; update PROGRESS.md. Commit and push each reviewed phase. No main merge without authorization.

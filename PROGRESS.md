@@ -1,3 +1,9 @@
+## Visual Production V4 — baseline investigation (phase 1)
+
+- Main baseline cb30a34c. Recorded the supplied 28-second preview observations and current source-level failure mechanisms, without inventing actual generation parameters.
+- Added read-only project-scoped local evidence collector and synthetic SQLite test separating recorded job recipes from result metadata; unknown finalized graphs remain unknown.
+- Phase 1 CI pending. Actual After Hours workspace, generation metadata and installed ComfyUI capabilities unavailable; live acceptance remains blocked. No generation, project edits or main merge.
+
 ## Creative Studio V3 — mobile repair acceptance (phase 8)
 
 - Phase 7 CI run 47760402725 passed: 268 unit tests, 2 platform-dependent skips, 13 mocked browser tests, browser smoke test and native HyperFrames repair test. The synthetic 3-second, 90-frame MP4 matched the sampled browser states including the repaired final-state boundary. Historical fingerprint regression passed.
