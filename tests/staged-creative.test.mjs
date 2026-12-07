@@ -153,3 +153,40 @@ test('retired action quota is ignored in settings, prompts and staged review',as
  const review=inspectProduction({draft,config:legacy,kind:p.kind,concept:p.premise,library:[],existingSceneAssets:{}});
  assert.ok(!review.issues.some(i=>i.id?.includes('action-count')||i.text.includes('distinct actions')));
 });
+
+test('shot summaries count full-frame states and movement intentions without inventing structured actions',async()=>{
+ const {shotMotionSummary,motionSummaryLabel,missingMotionDirection}=await import('../app/shared/motion-coverage.ts');
+ let draft=approveNarrative(compileNarrative(raw,null,p,config,namespace),p,config,namespace);
+ const result=plan(draft,draft.scenes[0]);
+ result.shots[0].movements=[{subjectId:draft.characters[0].identity.id,type:'walk',visible:'Mateo walks then stops',start:0,end:8,importance:'required'}];
+ draft=compileScene(result,draft,draft.scenes[0],p,config,namespace);
+ const [moving,unlinked]=draft.scenes[0].production.shots;
+ assert.equal(motionSummaryLabel([moving]),'1 movement · 2 visual states');
+ assert.equal(shotMotionSummary([moving]).actions,0);
+ assert.equal(shotMotionSummary([moving]).animated,true);
+ assert.equal(missingMotionDirection([moving]),false);
+ assert.equal(missingMotionDirection([unlinked]),true);
+ const still=structuredClone(moving);still.title='Quiet portrait';still.fields={Objective:'Intentional still'};still.motionIntents=[];
+ still.sequences=still.sequences.filter(s=>s.fullFrame).map(s=>({...s,method:'static',poses:[]}));
+ assert.equal(motionSummaryLabel([still]),'0 movements · 1 visual state');
+ assert.equal(shotMotionSummary([still]).still,true);
+ assert.equal(missingMotionDirection([still]),false);
+ still.title='Presses button';still.fields={};
+ assert.equal(missingMotionDirection([still]),true);
+ const legacy={...still,sequences:[{...still.sequences[0],fullFrame:false,actions:[{visualStates:[{},{}]}]}]};
+ assert.equal(motionSummaryLabel([legacy]),'1 action · 2 action states');
+ assert.equal(missingMotionDirection([legacy]),false);
+});
+test('review identifies required motion without full-frame progression without modifying the saved plan',async()=>{
+ const {inspectProduction}=await import('../app/shared/creative-review.ts');
+ let draft=approveNarrative(compileNarrative(raw,null,p,config,namespace),p,config,namespace);
+ const result=plan(draft,draft.scenes[0]);
+ result.shots[0].states=result.shots[0].states.slice(0,1);
+ result.shots[0].movements=[{subjectId:draft.characters[0].identity.id,type:'walk',visible:'Mateo walks then stops',start:0,end:8,importance:'required'}];
+ draft=compileScene(result,draft,draft.scenes[0],p,config,namespace);
+ const before=structuredClone(draft);
+ const review=inspectProduction({draft,config,kind:p.kind,concept:p.premise,library:[]});
+ assert.ok(review.issues.some(i=>i.severity==='Warning'&&i.text.includes('Mateo walks then stops')));
+ assert.ok(review.issues.some(i=>i.severity==='Warning'&&i.text.includes('without a linked motion intention')));
+ assert.deepEqual(draft,before);
+});

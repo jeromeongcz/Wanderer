@@ -3,7 +3,7 @@ import {poseRepairId} from './pose-timing-repair.ts';
 import {proposeLocalRepairs} from './local-plan-repair.ts';
 import {canProposeSequenceRepair,sequenceCameraCapability} from './production-capabilities.ts';
 import {sequenceReadiness} from './sequence-readiness.ts';
-import {evaluateMotionCoverage} from './motion-coverage.ts';
+import {evaluateMotionCoverage,missingMotionDirection,shotMotionSummary} from './motion-coverage.ts';
 import {wantsSequences} from './sequences.ts';
 import {effectiveGenerationQuality} from './image-generation-v2.ts';
 import type { CreativeConfig,Draft } from './creative.ts';
@@ -135,9 +135,15 @@ export function inspectProduction(input:Inputs){
         if(issue.poseTiming)issues.push({id:poseRepairId(id!,q.id,issue.sequenceId!),repairability:'review',severity:'Blocking',area:'scenes',text:tag+q.title+' · '+issue.text,sceneId:id,shotId:q.id,sequenceId:issue.sequenceId,poseTiming:true});
         else add(issue.blocking?'Blocking':'Unverified','scenes','Production readiness: '+tag+q.title+' · '+issue.text,id,q.id,repair,issue.sequenceId);
       }
-      if(wantsSequences(config.details?.fields))for(const required of q.motionIntents??[]){
-        const derived=evaluateMotionCoverage(required,q.sequences??[],30,true);
-        if(derived.coverage==='unresolved')add('Unverified','scenes','Animation readiness: '+tag+q.title+' · '+required.visible+' — '+derived.reason,id,q.id);
+      if(wantsSequences(config.details?.fields)){
+        for(const required of q.motionIntents??[]){
+          const unresolved=[24,30].map(fps=>evaluateMotionCoverage(required,q.sequences??[],fps,true)).find(result=>result.coverage==='unresolved');
+          if(unresolved)add(required.importance==='required'?'Warning':'Unverified','scenes','Animation readiness: '+tag+q.title+' · '+required.visible+' — '+unresolved.reason,id,q.id);
+        }
+        if(missingMotionDirection([q])){
+          const summary=shotMotionSummary([q]);
+          add('Warning','scenes','Animation readiness: '+tag+q.title+' describes physical movement without a linked motion intention.'+(summary.animated?' Review whether the authored visual changes depict the intended movement.':' No distinct full-frame progression is planned; verify that a still shot is intentional.'),id,q.id);
+        }
       }
       if(q.reuseIds.some(x=>brokenLink(x,library)))add('Unverified','scenes','Artwork readiness: '+tag+q.title+' links to an unavailable or unapproved library image.',id,q.id);
       if(!config.dialogue&&q.dialogue.length)block('dialogue-disabled','review','script',tag+'remove shot dialogue or enable dialogue in the brief.',id,q.id);

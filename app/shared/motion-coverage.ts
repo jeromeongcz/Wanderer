@@ -89,3 +89,34 @@ export function evaluateMotionCoverage(intent:Intent,sequences:Sequence[],fps=30
   }
   return end>roundHalfUpMilliseconds(intent.start)&&cursor>=end?{coverage:'covered',reason:'',sequenceIds}:unresolved();
 }
+
+/** Authored plan counts, not generated image counts. Keep legacy action records
+ * separate from creative movement intentions and complete-shot occurrences. */
+export function shotMotionSummary(shots:import('./creative-v2.ts').ShotSpec[]){
+  const sequences=shots.flatMap(shot=>shot.sequences??[]);
+  const actions=sequences.flatMap(sequence=>sequence.actions??[]);
+  const fullFrames=sequences.filter(s=>s.fullFrame&&s.kind==='background');
+  const fullFrameStates=fullFrames.reduce((n,s)=>n+(s.method==='static'?1:s.method==='frames'?s.poses.length:0),0);
+  const actionStates=actions.reduce((n,a)=>n+(a.visualStates?.length??0),0);
+  const animated=fullFrames.some(s=>s.method==='frames'&&new Set(s.poses.map(p=>visualStateDescription(p).toLowerCase()).filter(Boolean)).size>=2);
+  return {sequences:sequences.length,movements:shots.reduce((n,s)=>n+(s.motionIntents?.length??0),0),actions:actions.length,fullFrameStates,actionStates,fullFrame:fullFrames.length>0,animated,
+    still:fullFrames.length>0&&fullFrames.every(s=>s.method==='static')};
+}
+export function motionSummaryLabel(shots:import('./creative-v2.ts').ShotSpec[]){
+  const s=shotMotionSummary(shots);
+  const legacy=s.actions+' action'+(s.actions===1?'':'s')+' · '+s.actionStates+' action state'+(s.actionStates===1?'':'s');
+  if(!s.fullFrame&&!s.movements)return legacy;
+  return [s.movements+' movement'+(s.movements===1?'':'s'),s.fullFrameStates+' visual state'+(s.fullFrameStates===1?'':'s'),...(s.actions?[legacy]:[])].join(' · ');
+}
+/** A deliberately conservative English-language advisory, not a semantic
+ * classifier. Never infer a mandatory action or rewrite a still composition.
+ * Inspect shot-specific direction, not narration or adjacent scene beats. */
+export function missingMotionDirection(shot:import('./creative-v2.ts').ShotSpec[]){
+  const s=shotMotionSummary(shot);
+  if(!s.fullFrame||s.movements||s.actions)return false;
+  const q=shot[0];
+  if(!q||shot.length!==1||q.sequences?.some(x=>x.method==='procedural'&&['environment','lighting'].includes(x.kind)))return false;
+  const direction=[q.title,q.fields.Objective,q.fields.Poses,q.fields.Expressions,q.fields['Environmental motion']].filter(Boolean).join(' ');
+  if(/\b(?:intentional(?:ly)? still|motionless|no (?:visible )?(?:motion|movement)|frozen pose|held still)\b/i.test(direction))return false;
+  return /\b(?:walks?|walking|runs?|running|steps? (?:in|out|into|toward|back)|stepping|enters?|entering|exits?|exiting|press(?:es|ing)?|push(?:es|ing)?|pulls?|pulling|turns?|turning|opens?|opening|closes?|closing|shuts?|shutting|reaches?|reaching|grabs?|grabbing|falls?|falling|rises?|rising|retreats?|retreating|sits down|stands up)\b/i.test(direction);
+}
