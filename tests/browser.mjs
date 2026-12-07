@@ -68,6 +68,8 @@ try {
   assert.equal(providerRequests,1,'script generation must not automatically call scene planning');
   await page.getByRole('tab',{name:/Script Writing/}).click();
   await page.getByRole('button',{name:'Approve Script',exact:true}).click();
+  await page.getByRole('tab',{name:/Visual Identity/}).and(page.locator('[aria-selected="true"]')).waitFor();
+  await page.getByRole('tab',{name:/Scene & Shot Planning/}).click();
   const next=page.getByRole('button',{name:'Generate Missing Scenes',exact:true});
   const allScenes=page.getByRole('button',{name:'Generate All Scenes',exact:true});
   await allScenes.waitFor();
@@ -144,6 +146,10 @@ try {
   assert.deepEqual(recovered.draft.scenes[0],creative.draft.scenes[0]);
   assert.equal(providerRequests,3,'recovery must not call the AI provider');
   await page.getByText('2 of 2 scenes planned').waitFor();
+  const progression=page.locator('[aria-label="Full-frame visual progression"]:visible');
+  await progression.waitFor();
+  await progression.getByLabel('Complete composition').waitFor();
+  assert.equal(await page.getByText('No actions planned',{exact:true}).count(),0);
   assert.equal(await next.isEnabled(),false);
   assert.equal(await allScenes.isEnabled(),true,'all scenes can be explicitly regenerated');
   const reuse=await page.evaluate(async projectId=>{
@@ -208,6 +214,9 @@ try {
   }
   const initialRepair=await request(repairBase+'draft',{version:repairVersion,draft:repairDraft});
   await mobile.goto(url+'#project='+repairProject.id);await mobile.reload();
+  await mobile.getByRole('tab',{name:/Scene & Shot Planning/}).click();
+  await mobile.locator('[aria-label="Full-frame visual progression"]:visible').getByLabel('Visual state 1',{exact:true}).waitFor();
+  assert.equal(await mobile.evaluate(()=>document.documentElement.scrollWidth),390);
   await mobile.getByRole('tab',{name:/Review & Approval/}).click();
   const all=mobile.getByRole('button',{name:/Fix All Blockers \(2 safe\)/});
   await all.waitFor();assert.equal(await all.isEnabled(),true);
