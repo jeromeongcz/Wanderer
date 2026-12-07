@@ -1,9 +1,16 @@
+## Creative Studio V3 — mobile repair acceptance (phase 8)
+
+- Phase 7 CI run 47760402725 passed: 268 unit tests, 2 platform-dependent skips, 13 mocked browser tests, browser smoke test and native HyperFrames repair test. The synthetic 3-second, 90-frame MP4 matched the sampled browser states including the repaired final-state boundary. Historical fingerprint regression passed.
+- Improve repair results with original/resolved/remaining counts, modified scene/shot counts, zero AI usage and honest downstream review guidance. Add an indeterminate bulk checkbox and mobile wrapping for long repair details.
+- Extend the existing browser suite to exercise preview, cancel, partial selection, repeated repair, saved draft versions, no automatic approval and no additional provider requests on a phone viewport. Phase 8 CI pending.
+- Actual Mac/After Hours data unavailable. No actual project visual quality claim or automatic historical ID renaming. No main merge.
+
 ## Creative Studio V3 — historical artwork and native acceptance (phase 7)
 
 - Phase 6 CI run 47759647551 passed typecheck, build, unit and mocked browser suites, including injected database rollback, stale receipt protection and downstream selective reapproval/export gate tests.
 - Added conservative read-only adoption of historical full-frame pose timestamp keys using up to 30 retained approved snapshots. Recompute the entire current legacy recipe with the old pose text; require the exact ordered visual descriptions, scope and current reference revision. Existing bindings, history and metadata are not rewritten. Missing historical evidence remains a limitation.
 - Added a historical fingerprint regression and a real HyperFrames render/browser scrub acceptance test using three synthetic color plates and repaired timestamps. CI runs it in the existing isolated loopback namespace. No AI generation or new benchmark project.
-- Phase 7 CI pending; actual Mac project and artistic quality remain unverified. No merge to main.
+- Phase 7 CI passed (run 47760402725); actual Mac project and artistic quality remain unverified. No merge to main.
 
 ## Creative Studio V3 — integration hardening (phase 6)
 

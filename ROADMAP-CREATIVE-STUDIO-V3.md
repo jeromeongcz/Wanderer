@@ -25,7 +25,9 @@ Branch: feature/creative-studio-v3. No main merge without authorization.
 - Add injected SQLite write-failure regression and changed-project-context receipt regression. Phase 6 CI passed typecheck, build, unit and mocked browser suites (run 47759647551), including the Phase 5 downstream approvals and export-gate regression.
 ## Phase 7: historical artwork and native acceptance
 - Match retained approved full-frame timestamp variants against the complete current legacy recipe, including current reference revision. Reuse only an existing matching key; do not change old bindings or metadata. Bounded to the latest 30 retained approved snapshots, and only used when current requirements are missing and unmatched approved bindings exist. If history is unavailable, do not guess.
-- Add synthetic historical-key regression and a loopback-only native HyperFrames MP4 and browser scrubbing test using local color plates, not generated art. CI pending.
+- Add synthetic historical-key regression and a loopback-only native HyperFrames MP4 and browser scrubbing test using local color plates, not generated art. Phase 7 CI passed (run 47760402725): 268 unit tests, two platform skips, 13 mocked browser tests, browser smoke and native repair export test.
+## Phase 8: mobile repair acceptance
+- Surface before/after counts, affected scene/shot counts and zero AI usage. Test real UI cancellation, partial selection and explicit approval on mobile. CI pending.
 ## Further phases (not implemented)
 - Add further independently safe structured action and derived-field repair rules. Coverage values now refresh through validation and are derived live; explicit repair does not rewrite unrelated saved derived fields. Duplicate historical identifiers require a verified dependency graph before any rename; do not guess ambiguous changes.
 - Broader cross-rule grouping, actual saved After Hours regression, historical fingerprints without retained evidence and real project visual acceptance remain open.

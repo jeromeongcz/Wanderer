@@ -202,8 +202,11 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
     if(!timingPreview||repairUnavailable||timingPreview.version!==seenVersion)return;
     setBusy('Applying local repairs');setError('');setFeedback('');
     try{
-      const result=await request<Creative&{timingRepair:{resolved:number;remaining:number;changed:number}}>(`/projects/${project.id}/creative/timing-repair`,{version:timingPreview.version,proposal:timingPreview.proposal,confirm:true,selected:ids});
-      reset(result);setTimingPreview(null);setFeedback(`Resolved ${result.timingRepair.resolved} blockers; ${result.timingRepair.remaining} remain. ${result.timingRepair.changed} fields updated. No artwork was deleted or generated. 0 AI requests. Review and approve the plan yourself.`);
+      const result=await request<Creative&{timingRepair:{before:number;resolved:number;remaining:number;changed:number;aiRequests:number;aiTokens:number}}>(`/projects/${project.id}/creative/timing-repair`,{version:timingPreview.version,proposal:timingPreview.proposal,confirm:true,selected:ids});
+      const scope=timingPreview.changes.filter(c=>ids.includes(c.id));
+      const scenes=new Set(scope.map(c=>c.sceneId)).size,shots=new Set(scope.map(c=>c.shotId)).size;
+      const summary=result.timingRepair;
+      reset(result);setTimingPreview(null);setFeedback(`Resolved ${summary.resolved} of ${summary.before} blockers; ${summary.remaining} remain. ${summary.changed} fields updated across ${scenes} scene(s) and ${shots} shot(s). No artwork was deleted or generated. Compatible artwork is retained; review affected playback and composition after reapproving. ${summary.aiRequests} AI requests · ${summary.aiTokens} AI tokens. Review and approve the plan yourself.`);
     }catch(e){setTimingPreview(null);setError(e instanceof Error?e.message:'Local repair was not saved.');}
     finally{setBusy('');refresh();}
   }
