@@ -1,3 +1,4 @@
+import {safeMotionLink,evaluateMotionAtExportRates,motionLinkRepairId} from './motion-coverage.ts';
 import {proposeActionSchedule} from './action-schedule-repair.ts';
 import type {Draft} from './creative.ts';
 import {proposeFinalPoseRepairs,type PoseTimingChange} from './pose-timing-repair.ts';
@@ -100,4 +101,30 @@ export function proposeLocalRepairs(source:Draft,selected?:ReadonlySet<string>){
     }
   }
   return {draft,changes,manual};
+}
+
+/** Motion-only repair uses the same receipt/apply contract as local timing fixes.
+ * No timing, visibility, creative descriptions or artwork metadata are changed. */
+export function proposeMotionLinkRepairs(source:Draft,selected?:ReadonlySet<string>){
+ const draft=structuredClone(source),changes:LocalRepairChange[]=[];
+ const ids=draft.scenes.flatMap(s=>s.production?[s.production.id,...s.production.shots.flatMap(q=>[q.id,...(q.sequences??[]).map(x=>x.id)])]:[]);
+ for(const scene of draft.scenes){
+  if(!scene.production||ids.filter(id=>id===scene.production!.id).length!==1)continue;
+  for(const shot of scene.production.shots){
+   if(ids.filter(id=>id===shot.id).length!==1)continue;
+   for(const intent of shot.motionIntents??[]){
+    if(shot.motionIntents!.filter(x=>x.id===intent.id).length!==1)continue;
+    const sequenceId=safeMotionLink(intent,shot.sequences??[]);
+    if(!sequenceId||ids.filter(id=>id===sequenceId).length!==1)continue;
+    const id=motionLinkRepairId(scene.production.id,shot.id,intent.id);
+    if(selected&&!selected.has(id))continue;
+    const edit={index:0,field:'Movement link · '+intent.visible,before:display(intent.sequenceIds??[]),after:display([sequenceId])};
+    changes.push({id,sceneId:scene.production.id,shotId:shot.id,sequenceId,scene:scene.title,shot:shot.title,sequence:'Motion intention',before:edit.before,after:edit.after,edits:[edit],reason:'Link the unique complete composition with temporal coverage at both export rates. Creative meaning and actual artwork remain unverified.'});
+    intent.sequenceIds=[sequenceId];
+    const result=evaluateMotionAtExportRates(intent,shot.sequences??[]);
+    intent.coverage=result.coverage;intent.reason=result.reason;
+   }
+  }
+ }
+ return {draft,changes,manual:[]};
 }
