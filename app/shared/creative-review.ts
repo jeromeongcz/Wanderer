@@ -1,6 +1,9 @@
 import {safeBackground} from './scene-plan-repair.ts';
+import {poseRepairId} from './pose-timing-repair.ts';
+import {proposeLocalRepairs} from './local-plan-repair.ts';
 import {canProposeSequenceRepair,sequenceCameraCapability} from './production-capabilities.ts';
 import {sequenceReadiness} from './sequence-readiness.ts';
+import {evaluateMotionCoverage} from './motion-coverage.ts';
 import {wantsSequences} from './sequences.ts';
 import {effectiveGenerationQuality} from './image-generation-v2.ts';
 import type { CreativeConfig,Draft } from './creative.ts';
@@ -9,7 +12,8 @@ import type { ImageGenRequirement,ImageGenResult,LibraryEntry } from './model.ts
 import { resolvedStyle,speakingSeconds } from './creative-v2.ts';
 
 export type Area='research'|'script'|'scenes'|'identity'|'review';
-export type Issue={severity:'Blocking'|'Warning'|'Info'|'Unsupported'|'Unverified';area:Area;text:string;sceneId?:string;shotId?:string;sequenceId?:string;repair?:'background'|'motion'};
+export type Repairability='local'|'review'|'creative'|'dependency';
+export type Issue={id?:string;repairability?:Repairability;repairId?:string;severity:'Blocking'|'Warning'|'Info'|'Unsupported'|'Unverified';area:Area;text:string;sceneId?:string;shotId?:string;sequenceId?:string;repair?:'background'|'motion';poseTiming?:true};
 export type RequirementStatus='Existing'|'Reusable'|'Required'|'Variation'|'Outdated'|'Unverified';
 type Usage={sceneId:string;shotId:string};
 export type Requirement={id:string;category:string;title:string;uses:Usage[];compatible:string[];status:RequirementStatus;fingerprint:string};
@@ -76,20 +80,23 @@ export function inspectProduction(input:Inputs){
   const {draft,config,kind,concept,library,images=[]}=input;
   const issues:Issue[]=[];
   const add=(severity:Issue['severity'],area:Area,text:string,sceneId?:string,shotId?:string,repair?:Issue['repair'],sequenceId?:string)=>issues.push({severity,area,text,...(sceneId?{sceneId}:{}),...(shotId?{shotId}:{}),...(repair?{repair}:{}),...(sequenceId?{sequenceId}:{})});
+  const block=(code:string,repairability:Repairability,area:Area,text:string,sceneId?:string,shotId?:string,subject?:string)=>{
+    issues.push({id:JSON.stringify([code,area,sceneId,shotId,subject]),repairability,severity:'Blocking',area,text,sceneId,shotId});
+  };
   const fact=factualKinds.has(kind);
   if(!concept.trim())add('Info','research','Add a concept in Research & Ideas so the next collaborator understands the brief.');
-  if(!draft.logline.trim()||!draft.storyArc.trim())add('Blocking','script','Write a hook and story arc.');
+  if(!draft.logline.trim()||!draft.storyArc.trim())block('story-incomplete','creative','script','Write a hook and story arc.');
   const seconds=draft.scenes.reduce((n,s)=>n+s.seconds,0);
-  if(seconds!==config.duration)add('Blocking','scenes','Scene timing totals '+seconds+'s; the brief targets '+config.duration+'s.');
+  if(seconds!==config.duration)block('scene-total','review','scenes','Scene timing totals '+seconds+'s; the brief targets '+config.duration+'s.');
   if(!Object.keys(draft.artDirection?.fields??{}).length)add('Warning','identity','Project art direction is empty. Set a baseline to make the shots visually consistent.');
   if(!draft.continuity?.trim())add('Info','identity','No explicit continuity rules are saved. Add rules if identities or story details must carry across shots.');
   const available=new Set(library.filter(eligible).map(x=>x.id));
   const ids=new Set<string>();
   for(const item of [...draft.characters,...draft.environments,...(draft.props??[])]){
     const meta='id' in item?item:item.identity;
-    if(!meta||ids.has(meta.id))add('Blocking','identity','Resolve missing or duplicate identity IDs.');
+    if(!meta||ids.has(meta.id))block('identity-id','review','identity','Resolve missing or duplicate identity IDs.',undefined,undefined,JSON.stringify([meta?.id,item.name]));
     if(meta)ids.add(meta.id);
-    if(!item.description.trim())add('Blocking','identity','Describe '+item.name+' before approving.');
+    if(!item.description.trim())block('identity-description','creative','identity','Describe '+item.name+' before approving.',undefined,undefined,JSON.stringify([meta?.id,item.name]));
     if(meta?.referenceIds.some(x=>!available.has(x)))add('Unverified','identity','A selected reference for '+item.name+' is unavailable; resolve it before artwork generation.');
   }
   if(draft.artDirection?.referenceIds.some(x=>!available.has(x)))add('Unverified','identity','A selected style reference is unavailable; resolve it before artwork generation.');
@@ -99,12 +106,12 @@ export function inspectProduction(input:Inputs){
     const id=scene.production?.id,tag=scene.title+': ';
     const picks=scene.production?.shots??[];
     shots+=picks.length;
-    if(!scene.beat||!scene.shot||!scene.art||!scene.motion||!scene.transition||!scene.audio)add('Blocking','scenes',tag+'finish the production directions and story beat.',id);
-    if(!scene.narration&&!scene.dialogue.length)add(fact?'Blocking':'Info','script',tag+(fact?'add factual narration or dialogue.':'no spoken script; leave blank if the shot is intentionally silent.'),id);
+    if(!scene.beat||!scene.shot||!scene.art||!scene.motion||!scene.transition||!scene.audio)block('directions-incomplete','creative','scenes',tag+'finish the production directions and story beat.',id);
+    if(!scene.narration&&!scene.dialogue.length){if(fact)block('factual-script','creative','script',tag+'add factual narration or dialogue.',id);else add('Info','script',tag+'no spoken script; leave blank if the shot is intentionally silent.',id);}
     const speech=speakingSeconds([scene.narration,...scene.dialogue.map(x=>x.line)].join(' '));
     if(speech>scene.seconds)add('Warning','script',tag+'estimated speech lasts '+speech+'s for '+scene.seconds+'s of picture.',id);
-    if(fact&&(!scene.sourceIds.length||scene.sourceIds.some(x=>!refSources.has(x))))add('Blocking','scenes',tag+'cite a reviewed source.',id);
-    if(!picks.length||picks.reduce((n,q)=>n+q.seconds,0)!==scene.seconds)add('Blocking','scenes',tag+'shot lengths must equal scene duration.',id);
+    if(fact&&(!scene.sourceIds.length||scene.sourceIds.some(x=>!refSources.has(x))))block('reviewed-source','dependency','scenes',tag+'cite a reviewed source.',id);
+    if(!picks.length||picks.reduce((n,q)=>n+q.seconds,0)!==scene.seconds)block('shot-total','review','scenes',tag+'shot lengths must equal scene duration.',id);
     const spoken=picks.flatMap(q=>[...(q.sequences??[])].sort((a,b)=>a.start-b.start))
       .filter(s=>s.method==='audio'&&(s.kind==='narration'||s.kind==='dialogue'));
     const timedNarration=spoken.filter(s=>s.kind==='narration').map(s=>speechText(s.description)).join(' ');
@@ -113,7 +120,7 @@ export function inspectProduction(input:Inputs){
     for(const q of picks){
       if(wantsSequences(config.details?.fields)&&config.minActionsPerShot){
         const actions=q.sequences?.reduce((total,sequence)=>total+(sequence.actions?.length??0),0)??0;
-        if(actions<config.minActionsPerShot)add('Blocking','scenes',tag+q.title+` has ${actions} planned action${actions===1?'':'s'}; add at least ${config.minActionsPerShot} distinct actions.`,id,q.id);
+        if(actions<config.minActionsPerShot)block('action-count','creative','scenes',tag+q.title+` has ${actions} planned action${actions===1?'':'s'}; add at least ${config.minActionsPerShot} distinct actions.`,id,q.id);
       }
       const cues=[...(q.sequences??[])].filter(s=>s.method==='audio').sort((a,b)=>a.start-b.start);
       const narration=cues.filter(s=>s.kind==='narration').map(s=>speechText(s.description)).join(' ');
@@ -129,21 +136,23 @@ export function inspectProduction(input:Inputs){
         const background=issue.missingBackground&&wantsSequences(config.details?.fields)?
           safeBackground(q,environmentId,new Set(),{fullFrame:true}):environmentId?safeBackground(q,environmentId):null;
         const repair=background?'background':sequence&&canProposeSequenceRepair(sequence)?'motion':undefined;
-        add(issue.blocking?'Blocking':'Unverified','scenes','Production readiness: '+tag+q.title+' · '+issue.text,id,q.id,repair,issue.sequenceId);
+        if(issue.poseTiming)issues.push({id:poseRepairId(id!,q.id,issue.sequenceId!),repairability:'review',severity:'Blocking',area:'scenes',text:tag+q.title+' · '+issue.text,sceneId:id,shotId:q.id,sequenceId:issue.sequenceId,poseTiming:true});
+        else add(issue.blocking?'Blocking':'Unverified','scenes','Production readiness: '+tag+q.title+' · '+issue.text,id,q.id,repair,issue.sequenceId);
       }
       if(wantsSequences(config.details?.fields))for(const required of q.motionIntents??[]){
-        if(required.coverage==='unresolved')add('Unverified','scenes','Animation readiness: '+tag+q.title+' · '+required.visible+' — '+required.reason,id,q.id);
+        const derived=evaluateMotionCoverage(required,q.sequences??[],30,true);
+        if(derived.coverage==='unresolved')add('Unverified','scenes','Animation readiness: '+tag+q.title+' · '+required.visible+' — '+derived.reason,id,q.id);
       }
       if(q.reuseIds.some(x=>brokenLink(x,library)))add('Unverified','scenes','Artwork readiness: '+tag+q.title+' links to an unavailable or unapproved library image.',id,q.id);
-      if(!config.dialogue&&q.dialogue.length)add('Blocking','script',tag+'remove shot dialogue or enable dialogue in the brief.',id,q.id);
+      if(!config.dialogue&&q.dialogue.length)block('dialogue-disabled','review','script',tag+'remove shot dialogue or enable dialogue in the brief.',id,q.id);
       if(speakingSeconds([q.fields.Narration??'',...q.dialogue.map(x=>x.line)].join(' '))>q.seconds)add('Warning','scenes',tag+q.title+' has more estimated speech than screen time.',id);
       if(wantsSequences(config.details?.fields)){
         const camera=sequenceCameraCapability(q.camera);
         if(camera.state==='unsupported')add('Unverified','scenes','Animation readiness: '+tag+q.title+' requests '+q.camera+'; renderer support must be resolved before production.',id,q.id);
         if(camera.approximation)add('Warning','scenes',tag+q.title+' · '+q.camera+' is '+camera.approximation+'.',id,q.id);
       }else if(q.camera!=='Static')add('Unverified','scenes','Animation readiness: '+tag+q.title+' requests '+q.camera+'; execution must be checked before production.',id,q.id);
-      for(const m of q.motions){
-        if(m.entranceSeconds>m.start||m.end<m.start||m.exitSeconds+m.end>q.seconds)add('Blocking','scenes',tag+q.title+' has motion outside its time range.',id,q.id);
+      for(const [index,m] of q.motions.entries()){
+        if(m.entranceSeconds>m.start||m.end<m.start||m.exitSeconds+m.end>q.seconds)block('motion-interval','review','scenes',tag+q.title+' has motion outside its time range.',id,q.id,JSON.stringify([m.subjectId,index]));
       }
       if(q.fields['Environmental motion'])add('Info','scenes',tag+q.title+' environmental direction will be resolved during artwork and animation production.',id);
     }
@@ -172,7 +181,16 @@ export function inspectProduction(input:Inputs){
   ] as const){
     if(settings[key]&&Number(settings[key])<value)add('Warning','research',key+' exceeded: '+value+' '+unit+' planned.');
   }
-  return {issues,assets,seconds,shots,newImages,existing,reusable,time,timeSaved:countSaved*typical,measured:observations.length,
+  // One candidate per root cause; ordinary review never changes the draft.
+  const local=wantsSequences(config.details?.fields)?proposeLocalRepairs(draft):null;
+  const candidates=local?.changes??[];
+  for(const finding of local?.manual??[])issues.push({...finding,repairability:'review',severity:'Blocking',area:'scenes'});
+  const fixes=new Set(candidates.map(c=>c.id));
+  for(const issue of issues)if(issue.poseTiming&&issue.id&&fixes.has(issue.id)){issue.repairability='local';issue.repairId=issue.id;}
+  for(const change of candidates)if(change.edits.some(edit=>'field' in edit))issues.push({id:change.id,repairId:change.id,repairability:'local',severity:'Blocking',area:'scenes',sceneId:change.sceneId,shotId:change.shotId,sequenceId:change.sequenceId,text:change.scene+': '+change.shot+' · '+change.sequence+' · '+change.edits.map(edit=>('field' in edit?edit.field:'Pose')+' is invalid').join('; ')+'. '+change.reason});
+  const blockerCounts={local:0,review:0,creative:0,dependency:0};
+  for(const issue of issues)if(issue.severity==='Blocking')blockerCounts[issue.repairability??'review']++;
+  return {issues,blockerCounts,assets,seconds,shots,newImages,existing,reusable,time,timeSaved:countSaved*typical,measured:observations.length,
     storageBytes:assets.flatMap(a=>a.compatible).filter((v,i,a)=>a.indexOf(v)===i).reduce((n,id)=>n+(library.find(x=>x.id===id)?.bytes??0),0),
     complexity:settings['Production complexity']||(assets.length>15||shots>14?'High':assets.length>6||shots>6?'Moderate':'Low'),
     poses:assets.filter(a=>a.category==='pose').length,expressions:assets.filter(a=>a.category==='expression').length};

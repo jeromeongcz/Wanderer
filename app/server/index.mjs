@@ -453,10 +453,10 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       const body=await jsonBody(req,16_000);
       return reply(res,body.operation==='start'?202:200,await creative.scopedProductionRepair(scopedRepairRoute[1],body));
     }
-    const planning=idRoute('projects','/creative/(config|draft|generate|approve|unlock|restore|production-repair)').exec(p);
+    const planning=idRoute('projects','/creative/(config|draft|generate|approve|unlock|restore|production-repair|timing-repair)').exec(p);
     if(method==='POST'&&planning){
       const [,id,op]=planning;const b=await jsonBody(req,op==='draft'?650_000:40_000);
-      const map={config:'saveConfig',draft:'saveDraft',generate:'generate',approve:'approve',unlock:'unlock',restore:'restore','production-repair':'productionRepair'};
+      const map={config:'saveConfig',draft:'saveDraft',generate:'generate',approve:'approve',unlock:'unlock',restore:'restore','production-repair':'productionRepair','timing-repair':'timingRepair'};
       return reply(res,op==='generate'?202:200,await creative[map[op]](id,b));
     }
     if (method==='POST'&&p==='/api/projects') {

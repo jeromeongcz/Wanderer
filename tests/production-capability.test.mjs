@@ -83,7 +83,7 @@ import {validateMotionIntents} from '../app/server/creative/motion-intent.mjs';
 test('explicit intent requires the same motion type, subject, distinct images and full time coverage',()=>{
   const req={id:'stairs',subjectId:'actor',visible:'Step down several stair treads',type:'stair-descent',start:0,end:3,evidence:'Shot direction',importance:'required',actionIds:['steps']};
   const action={id:'steps',subjectId:'actor',category:'character',motionType:'stair-descent',productionMethod:'frames',
-    timing:{type:'interval',start:0,end:3},visualStates:[{at:0,description:'Plant lead foot'},{at:2,description:'Transfer weight and pass'}]};
+    timing:{type:'interval',start:0,end:3},speed:1,transition:{duration:0,easing:'linear'},visualStates:[{id:'plant',at:0,description:'Plant lead foot',prompt:'Lead foot planted'},{id:'transfer',at:2,description:'Transfer weight and pass',prompt:'Weight transfer'}]};
   const seq={kind:'character',subjectId:'actor',start:0,end:3,speed:1,method:'frames',actionSchemaVersion:1,actions:[action]};
   const evaluate=(s=seq,r=req,opts={})=>validateMotionIntents([r],{sequences:[s],seconds:3,subjects:['actor'],...opts})[0];
   assert.equal(evaluate().coverage,'covered');

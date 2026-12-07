@@ -1,6 +1,7 @@
 import {renderingStyleRegistry,renderingStyleByName,type RenderingStyle} from '../shared/rendering-styles.ts';
 import {migrateVisualConfig,effectiveGenerationQuality} from '../shared/image-generation-v2.ts';
 import { ReviewV2, useProductionReview } from './creative-review-v2.tsx';
+import {TimingRepairDialog,type TimingRepairPreview} from './timing-repair-dialog.tsx';
 import { index, oneOf, useRemembered } from './remember.ts';
 import { wantsSequences } from '../shared/sequences.ts';
 import type { BriefDetails } from '../shared/creative-v2.ts';
@@ -96,6 +97,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
     if(group)group.issues.push(item);else groups.push({sceneId:item.sceneId,shotId:item.shotId,issues:[item]});
     return groups;
   },[]);
+  const [timingPreview,setTimingPreview]=useState<TimingRepairPreview|null>(null);
   const [backgroundProposal,setBackgroundProposal]=useState<{version:number;proposal:string;shotId?:string;changes:{shotId:string;title:string;description:string;seconds:number}[]}|null>(null);
   const sceneRepairOpener=useRef<HTMLElement|null>(null);
   const [sceneRepair,setSceneRepair]=useState<{kind:'background'|'motion'|'results';shotId:string}|null>(null);
@@ -192,6 +194,26 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
   const resultsUnavailable=!online||stale||draftDirty||configDirty;
   const repairUnavailable=disabled||resultsUnavailable;
   const repairVisible=!locked&&!newVideo&&wantsSequences(config.details?.fields);
+  const timingCount=repairVisible?(report?.blockerCounts.local??0):0;
+  async function previewTimingRepair(){
+    if(repairUnavailable)return;
+    setBusy('Checking local repairs');setError('');setFeedback('');
+    try{setTimingPreview(await request<TimingRepairPreview>(`/projects/${project.id}/creative/timing-repair`,{version:seenVersion}));}
+    catch(e){setError(e instanceof Error?e.message:'Could not check local repairs.');}
+    finally{setBusy('');}
+  }
+  async function applyTimingRepair(ids:string[]){
+    if(!timingPreview||repairUnavailable||timingPreview.version!==seenVersion)return;
+    setBusy('Applying local repairs');setError('');setFeedback('');
+    try{
+      const result=await request<Creative&{timingRepair:{before:number;resolved:number;remaining:number;changed:number;aiRequests:number;aiTokens:number}}>(`/projects/${project.id}/creative/timing-repair`,{version:timingPreview.version,proposal:timingPreview.proposal,confirm:true,selected:ids});
+      const scope=timingPreview.changes.filter(c=>ids.includes(c.id));
+      const scenes=new Set(scope.map(c=>c.sceneId)).size,shots=new Set(scope.map(c=>c.shotId)).size;
+      const summary=result.timingRepair;
+      reset(result);setTimingPreview(null);setFeedback(`Resolved ${summary.resolved} of ${summary.before} blockers; ${summary.remaining} remain. ${summary.changed} fields updated across ${scenes} scene(s) and ${shots} shot(s). No artwork was deleted or generated. Compatible artwork is retained; review affected playback and composition after reapproving. ${summary.aiRequests} AI requests · ${summary.aiTokens} AI tokens. Review and approve the plan yourself.`);
+    }catch(e){setTimingPreview(null);setError(e instanceof Error?e.message:'Local repair was not saved.');}
+    finally{setBusy('');refresh();}
+  }
   const viewRepair=repairVisible&&aiRepair?.version===seenVersion&&!draftDirty&&!configDirty?aiRepair:null;
   const pending=viewRepair?.attempt?.proposal??[];
   const jobId=viewRepair?.attempt?.jobId;
@@ -703,7 +725,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
         </section>}
         {report&&<ReviewV2 draft={draft} report={report} repair={repairVisible?openRepair:undefined} repairDisabled={repairUnavailable}
           proposals={proposals} skipped={skipped} shotChecks={shotChecks}
-          approveAll={pending.length>0&&<button type="button" className="primary" disabled={repairUnavailable} onClick={()=>void applyAiRepair(jobId!)}>Approve all ({pending.length})</button>}
+          approveAll={<>{repairVisible&&!!blocked&&<button type="button" className="primary" disabled={repairUnavailable||!timingCount} onClick={()=>void previewTimingRepair()}><Wrench size={14}/> Fix All Blockers ({timingCount} safe)</button>}{pending.length>0&&<button type="button" className="primary" disabled={repairUnavailable} onClick={()=>void applyAiRepair(jobId!)}>Approve all ({pending.length})</button>}</>}
           repairToolbar={repairVisible&&report.issues.some(x=>x.repair==='motion')?<div id="scoped-motion-repair" tabIndex={-1} className="ready-repair-toolbar">
             {!!allResults.length&&<details className="soft-details" open={!pending.length}><summary>Saved repair results ({allResults.length})</summary>
               <RepairResults results={allResults} approve={id=>proposals.get(id)?.button}/></details>}
@@ -750,6 +772,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
         <ol>{persisted.history.map(v=><li key={v.version}><span>Version {v.version} · {new Date(v.created).toLocaleString()}{v.approved?' · approved snapshot':''}</span> <button type="button" disabled={disabled||stale||draftDirty||configDirty||v.version===seenVersion}
           onClick={()=>void send('restore','Restoring saved draft',{version:seenVersion,restoreVersion:v.version})}>Restore version {v.version}</button></li>)}</ol></details>}
     </section>}
+    {timingPreview&&<TimingRepairDialog key={timingPreview.proposal} preview={timingPreview} busy={!!busy} stale={stale||draftDirty||configDirty||timingPreview.version!==seenVersion} onCancel={()=>setTimingPreview(null)} onApply={ids=>void applyTimingRepair(ids)}/>}
     {asking&&<AiConfirmDialog ask={asking.ask} onCancel={()=>finishAiConfirm(false)} onConfirm={()=>finishAiConfirm(true)}/>}
     <div className={'plan-bar'+workProps(barWork).className} style={workProps(barWork).style} role="region" aria-label="Creative plan actions"
       title="Generate plan: one request returns the script, storyboard and scene specifications together. Matching drafts are reused locally. Free OpenRouter models run with no output cap from Wanderer; local CLI providers report usage only when available.">

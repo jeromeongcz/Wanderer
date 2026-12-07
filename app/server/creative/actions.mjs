@@ -1,6 +1,6 @@
 import {motionTypes} from '../../shared/motion-intent.ts';
 import {randomUUID} from 'node:crypto';
-import {actionCategories,actionChannels,actionEventKinds,actionSchemaVersion,roundHalfUpMilliseconds} from '../../shared/actions.ts';
+import {actionCategories,actionChannels,actionEventKinds,actionSchemaVersion,roundHalfUpMilliseconds,actionWallMilliseconds,actionTimeFitsSequence,staticHoldSpeedRepair} from '../../shared/actions.ts';
 import {sequenceMethods} from '../../shared/sequences.ts';
 import {CreativeError,collectValidation,throwValidation} from './providers.mjs';
 
@@ -95,19 +95,18 @@ function fitFullFrameSchedule(actions,sequence){
 }
 
 function validateTiming(raw,sequence,cycle){
-  const v=asObject(raw,'action timing'),durationMs=cycle?secMs(cycle.duration,'cycle duration'):secMs(sequence.end-sequence.start,'sequence duration');
-  const speed=sequence.speed;
+  const v=asObject(raw,'action timing'),durationMs=cycle?secMs(cycle.duration,'cycle duration'):null;
   if(v.type==='interval'){
     const startMs=secMs(asNumber(v.start,'action start',0,600),'action start');
     const endMs=secMs(asNumber(v.end,'action end',0,600),'action end');
     if(endMs<=startMs)fail('Positive-duration action collapsed or has no duration after millisecond normalization.');
     if(cycle){
       if(endMs>durationMs)fail('Action interval exceeds its authored cycle.');
-    }else if(endMs/speed>durationMs+1e-7){
+    }else if(!actionTimeFitsSequence(sequence,endMs)){
       fail('Action playback exceeds its scheduled sequence.');
     }
-    const effectiveStartMs=secMs((sequence.start??0)+(startMs/1000)/speed,'effective action start');
-    const effectiveEndMs=secMs((sequence.start??0)+(endMs/1000)/speed,'effective action end');
+    const effectiveStartMs=actionWallMilliseconds(sequence,startMs/1000);
+    const effectiveEndMs=actionWallMilliseconds(sequence,endMs/1000);
     if(effectiveEndMs<=effectiveStartMs)fail('Positive-duration action collapsed to zero after playback-speed evaluation.');
     return {type:'interval',start:msSeconds(startMs),end:msSeconds(endMs)};
   }
@@ -116,10 +115,10 @@ function validateTiming(raw,sequence,cycle){
     if(!actionEventKinds.includes(v.eventKind))fail('Invalid action event kind.');
     if(cycle){
       if(atMs>durationMs)fail('Action event exceeds its authored cycle.');
-    }else if(atMs/speed>durationMs+1e-7){
+    }else if(!actionTimeFitsSequence(sequence,atMs)){
       fail('Action event exceeds its scheduled sequence.');
     }
-    const wallMs=secMs((sequence.start??0)+(atMs/1000)/speed,'effective action event time');
+    const wallMs=actionWallMilliseconds(sequence,atMs/1000);
     const sequenceEndMs=secMs(sequence.end,'sequence end');
     if(wallMs===sequenceEndMs&&!['exit','transition'].includes(v.eventKind))fail('An event at the sequence endpoint must be an explicit exit or transition.');
     return {type:'event',at:msSeconds(atMs),eventKind:v.eventKind};
@@ -214,7 +213,7 @@ function validateAction(raw,{sequence,cycle,ai,existingIdsByKey,actionsById}){
   if(ai&&['rig','layered','unsupported'].includes(method))fail('Generated action '+v.name+' uses '+method+', which this production workflow cannot render.');
   // Playback speed does not change a static image's hold. Do not apply
   // this default to frame, procedural, audio, or otherwise moving actions.
-  const proposedSpeed=ai&&method==='static'&&timing.type==='interval'&&v.hold===true&&v.speed===0?1:v.speed??1;
+  const proposedSpeed=(ai?staticHoldSpeedRepair({productionMethod:method,timing,hold:v.hold,speed:v.speed}):null)??v.speed??1;
   if(!Number.isFinite(proposedSpeed)||proposedSpeed<.1||proposedSpeed>8)
     fail('Invalid action speed: '+JSON.stringify(proposedSpeed)+' (expected 0.1–8).');
   const speed=proposedSpeed,intensity=asNumber(v.intensity??50,'action intensity',0,100);
@@ -359,51 +358,7 @@ export function actionTimingStatus(sequence){
   return sequence.actions.length?'available':'enhancement-required';
 }
 
-/** Evaluates action occurrences using authored seconds, quantizing only final boundaries. */
-export function* actionOccurrences(sequence){
-  const actions=sequence.actions;
-  if(!Array.isArray(actions)||sequence.actionSchemaVersion!==actionSchemaVersion)return;
-  const sequenceStart=sequence.start,sequenceEnd=sequence.end,duration=sequenceEnd-sequenceStart,speed=sequence.speed;
-  const cycle=sequence.actionCycle;
-  if(!cycle){
-    for(const action of actions){
-      if(action.timing.type==='event'){
-        const at=roundHalfUpMilliseconds(sequenceStart+action.timing.at/speed);
-        const end=roundHalfUpMilliseconds(sequenceEnd);
-        if(at<end||(at===end&&['exit','transition'].includes(action.timing.eventKind)))yield {actionId:action.id,type:'event',eventKind:action.timing.eventKind,atMs:at};
-      }else{
-        const start=roundHalfUpMilliseconds(sequenceStart+action.timing.start/speed),end=roundHalfUpMilliseconds(sequenceStart+action.timing.end/speed);
-        if(end>start)yield {actionId:action.id,type:'interval',startMs:start,endMs:end};
-      }
-    }
-    return;
-  }
-  const cycleMs=roundHalfUpMilliseconds(cycle.duration),phaseMs=cycle.phase*1000;
-  const sequenceStartMs=roundHalfUpMilliseconds(sequenceStart),sequenceEndMs=roundHalfUpMilliseconds(sequenceEnd);
-  for(const action of actions){
-    for(let index=0;;index++){
-      if(action.timing.type==='event'){
-        const authoredAt=roundHalfUpMilliseconds(action.timing.at);
-        // Endpoint events are the next cycle's start. Their first occurrence is cycle 1, never the initial sequence boundary.
-        const cycleBoundary=(authoredAt===cycleMs?(index+1)*cycleMs:index*cycleMs);
-        const exact=sequenceStart+(cycleBoundary-phaseMs)/1000/speed;
-        if(exact<sequenceStart-1e-9)continue;
-        const at=roundHalfUpMilliseconds(exact);
-        if(at>sequenceEndMs)break;
-        if(at===sequenceEndMs&&!['exit','transition'].includes(action.timing.eventKind))break;
-        if(at>=sequenceStartMs)yield {actionId:action.id,type:'event',eventKind:action.timing.eventKind,atMs:at,cycle:index};
-      }else{
-        const exactStart=sequenceStart+(index*cycleMs+action.timing.start*1000-phaseMs)/1000/speed;
-        const exactEnd=sequenceStart+(index*cycleMs+action.timing.end*1000-phaseMs)/1000/speed;
-        if(exactEnd<=sequenceStart+1e-9)continue;
-        const start=exactStart<=sequenceStart?sequenceStartMs:roundHalfUpMilliseconds(exactStart);
-        const end=Math.min(sequenceEndMs,roundHalfUpMilliseconds(exactEnd));
-        if(start>=sequenceEndMs)break;
-        if(end>start)yield {actionId:action.id,type:'interval',startMs:start,endMs:end,cycle:index};
-      }
-    }
-  }
-}
+export {actionOccurrences} from '../../shared/action-occurrences.ts';
 
 /** Track names are ignored; this reports the real composition requirement for overlapping actions. */
 export function analyzeActionCompatibility(sequences){

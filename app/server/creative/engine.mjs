@@ -1,5 +1,6 @@
 import {repairCandidates,scopedRepair,reviewRepairResults} from './scoped-repair.mjs';
 import { proposeSafeBackgrounds } from '../../shared/scene-plan-repair.ts';
+import {proposeLocalRepairs} from '../../shared/local-plan-repair.ts';
 import {effectiveGenerationQuality} from '../../shared/image-generation-v2.ts';
 import {synchronizeSpeech} from './speech-sync.mjs';
 import {migrateVisualConfig} from '../../shared/image-generation-v2.ts';
@@ -214,6 +215,66 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     const validated=validatePlan(body.draft,c.config,p.kind,false,opts);
     const draft=guardVisual(c.draft,validatePlan(synchronizeSpeech(c.draft,validated,error),c.config,p.kind,false,opts));
     tx(()=>{persist(id,{...c,draft,version:c.version+1});afterPersist?.(c.version+1);});publish();return read(id);
+  }
+  function timingRepair(id,body){
+    const p=projectBy(id),c=read(id);requireVersion(body,c);
+    if(c.approved||!c.draft||!wantsSequences(c.config.details?.fields))throw error(409,'Choose an unapproved sequence draft to review local repairs.');
+    const library=all('SELECT l.*, a.mime,a.bytes FROM library_entries l JOIN assets a ON a.id=l.asset_id WHERE l.approved IS NOT NULL');
+    const review=draft=>inspectProduction({draft,previous:c.previousApproved,config:c.config,kind:p.kind,concept:p.premise,library,existingSceneAssets:c.existingSceneAssets}).issues.filter(i=>i.severity==='Blocking');
+    const before=review(c.draft);
+    const {changes}=proposeLocalRepairs(c.draft);
+    const matches=(issue,change)=>issue.id===change.id;
+    const available=changes.filter(change=>before.some(issue=>issue.repairId===change.id));
+    // Bind the receipt to both the exact offered edits and their review context.
+    const context=project=>[project.kind,project.premise,project.format];
+    const proposal=hash([id,c.version,c.config,c.draft,context(p),before,available]);
+    if(body.proposal===undefined)return {version:c.version,proposal,changes:available,total:before.length,repairable:before.filter(issue=>available.some(change=>matches(issue,change))).length,unresolved:before.filter(issue=>!available.some(change=>matches(issue,change))).map(({id,text,repairability,sceneId,shotId})=>({id,text,repairability,sceneId,shotId}))};
+    if(body.proposal!==proposal)throw conflict();
+    if(body.confirm!==true||!Array.isArray(body.selected)||!body.selected.length||body.selected.some(id=>typeof id!=='string'||!available.some(x=>x.id===id))||new Set(body.selected).size!==body.selected.length)
+      throw error(400,'Review and confirm the selected local repairs.');
+    const result=proposeLocalRepairs(c.draft,new Set(body.selected));
+    const reviewed=available.filter(change=>body.selected.includes(change.id));
+    if(result.changes.length!==body.selected.length||hash(result.changes)!==hash(reviewed))throw conflict();
+    // Revalidate a copy without saving any incidental normalization. Existing
+    // structural failures may remain in a historical draft, but never accept a
+    // newly revealed or changed structural failure as a successful repair.
+    const structuralIssues=draft=>{
+      try{validatePlan(structuredClone(draft),c.config,p.kind,false,validation(id,{workInProgress:draft.schemaVersion===2}));return [];}
+      catch(e){if(!(e instanceof CreativeError)||e.status!==400)throw e;return e.issues??[e.message];}
+    };
+    const priorStructural=structuralIssues(c.draft),nextStructural=structuralIssues(result.draft);
+    if(nextStructural.length){
+      if(priorStructural.length>=50||nextStructural.length>=50)throw error(409,'Too many structural errors to verify a safe partial repair.');
+      const counts=new Map();
+      for(const issue of priorStructural)counts.set(issue,(counts.get(issue)??0)+1);
+      for(const issue of nextStructural){
+        const n=counts.get(issue)??0;
+        if(!n)throw error(409,'The repair would introduce or reveal a different structural error. Nothing was saved. '+issue);
+        counts.set(issue,n-1);
+      }
+      if(result.changes.some(c=>c.edits.some(e=>'field' in e))&&nextStructural.length>=priorStructural.length)
+        throw error(409,'Cannot verify the selected technical correction until the other structural errors are resolved.');
+    }
+    const after=review(result.draft);
+    const key=i=>i.id??stringify([i.area,i.sceneId,i.shotId,i.sequenceId,i.text]);
+    const remaining=new Map();
+    for(const i of before)remaining.set(key(i),(remaining.get(key(i))??0)+1);
+    for(const i of after){
+      const n=remaining.get(key(i))??0;
+      if(!n)throw error(409,'The repair would introduce a new blocker. Nothing was saved.');
+      remaining.set(key(i),n-1);
+    }
+    if(after.some(i=>result.changes.some(change=>matches(i,change))))throw error(409,'A selected local blocker remains. Nothing was saved.');
+    // Same synchronous versioned persistence as ordinary draft saving. No media writes
+    // or provider calls; downstream fingerprints are checked on reapproval.
+    tx(()=>{
+      const latest=read(id);requireVersion(body,latest);
+      if(latest.approved||hash([latest.config,latest.draft,context(projectBy(id))])!==hash([c.config,c.draft,context(p)]))throw conflict();
+      persist(id,{...c,draft:result.draft,version:c.version+1});
+    });
+    publish();
+    return {...read(id),timingRepair:{before:before.length,resolved:before.length-after.length,remaining:after.length,
+      changed:result.changes.reduce((n,c)=>n+c.edits.length,0),aiRequests:0,aiTokens:0}};
   }
   async function productionRepair(id,body){
     projectBy(id);
@@ -599,7 +660,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
       }
     });
   }
-  return {stats,read,catalog,verifyOpenRouterKey,signIn,saveRoutes,initialize,saveConfig,saveDraft,productionRepair,scopedProductionRepair,generate,approve,unlock,restore,recover,retry,recoverRejected,previewRejected,
+  return {stats,read,catalog,verifyOpenRouterKey,signIn,saveRoutes,initialize,saveConfig,saveDraft,timingRepair,productionRepair,scopedProductionRepair,generate,approve,unlock,restore,recover,retry,recoverRejected,previewRejected,
     clearLimit(provider){if(!providers.includes(provider))throw error(400,'Unknown provider.');run('DELETE FROM creative_limits WHERE provider=?',provider);publish();},
     mark(id){if(id)run('UPDATE creative_notices SET seen=1 WHERE id=?',id);else run('UPDATE creative_notices SET seen=1');},
     cancel(job){const s=active.get(job);if(!s)return false;s.controller.abort();return true;},

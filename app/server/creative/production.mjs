@@ -1,4 +1,5 @@
 import {validateMotionIntents} from './motion-intent.mjs';
+import {identityAliases} from '../../shared/identity-reference-repair.ts';
 import { repairPlanLengths, repairShot, uniqueIds } from './repair.mjs';
 import { sequencesSchema, structuredActionSchema, validateSequences } from './sequences.mjs';
 import { analyzeActionCompatibility } from './actions.mjs';
@@ -91,17 +92,7 @@ export function validateProduction(raw,plan,{namespace='legacy',sceneLinks=[],ba
   const characters=upgrade(plan.characters,raw.characters,'character'),environments=upgrade(plan.environments,raw.environments,'environment');
   const props=list(raw.props??[],24,'props',x=>({...identity(x,'object',ai),name:text(x.name,70,'prop name',true),description:text(x.description,600,'prop appearance')}));
   distinct([...characters.map(x=>x.identity.id),...environments.map(x=>x.identity.id),...props.map(x=>x.id)],'identity');
-  const aliases=members=>{
-    const candidates=new Map();
-    for(const member of members){
-      const id=member.identity?.id??member.id;
-      for(const alias of [id,member.name,id.replace(/^(?:char(?:acter)?|prop|obj(?:ect)?|env(?:ironment)?)[_-]/i,'')]){
-        const key=alias.trim().toLowerCase(),ids=candidates.get(key)??new Set();ids.add(id);candidates.set(key,ids);
-      }
-    }
-    return Object.fromEntries([...candidates].filter(([,ids])=>ids.size===1).map(([key,ids])=>[key,[...ids][0]]));
-  };
-  const subjectAliases={character:aliases(characters),object:aliases(props),environment:aliases(environments)};
+  const subjectAliases={character:identityAliases(characters,true),object:identityAliases(props,true),environment:identityAliases(environments,true)};
   const issues=[];
   const scenes=plan.scenes.map((s,i)=>collectValidation(issues,`Scene ${i+1} (${s.title})`,()=>{
     const legacy=raw.scenes[i].production==null;

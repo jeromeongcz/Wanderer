@@ -335,3 +335,60 @@ test('offline ComfyUI reports unverified capabilities and does not enqueue seque
   assert.equal((await f.state()).jobs.length,before);
   assert.equal(mock.state.submissions,0);
 });
+
+test('reviewed endpoint repair preserves prepared artwork and unrelated approvals after creative reapproval',async t=>{
+  const {newSequence}=await import('../app/shared/sequences.ts');
+  const f=await app(t);
+  const {base,draft,approve}=await project(f,d=>{
+    const scene=d.scenes[0];scene.narration='';
+    for(const [i,shot] of scene.production.shots.entries()){
+      shot.camera='Static';shot.fields.Narration='';shot.motions=[];
+      shot.sequences=[{...newSequence(shot.seconds),id:shot.id+'-full',fullFrame:true,subjectId:'cedar-forest',name:'Complete shot',description:'Complete forest composition',method:i===0?'frames':'static',frameHint:i===0?2:1,poses:i===0?['0s - Traveler faces forward',(shot.seconds-1)+'s - Traveler turns']:[]}];
+    }
+  });
+  const approved=await approve();assert.equal(approved.status,200,JSON.stringify(approved.body));
+  const [shot,other]=draft.scenes[0].production.shots,scope=base+'/sequences';
+  const initial=(await f.get(scope)).body;
+  assert.equal(initial.assets.length,3);
+  for(const [i,asset] of initial.assets.entries()){
+    const rgba=Buffer.alloc(32*32*4,255);rgba[0]=20+i*50;
+    const image=encodePng({width:32,height:32,rgba});
+    const imported=await fetch(f.url()+'/api'+scope+'/import/'+asset.fingerprint,{method:'POST',headers:{'Content-Type':'image/png','X-Wanderer':'1','X-File-Name':'fixture.png'},body:image});
+    assert.equal(imported.status,201,await imported.clone().text());
+  }
+  const prep=await f.post(scope+'/prepare',{});assert.equal(prep.status,202,JSON.stringify(prep.body));
+  await until(async()=>(await job(f,prep.body.id))?.state==='completed','Prepare fixture',30000);
+  assert.equal((await f.post(scope+'/approve-frames',{})).status,200);
+  const preview=await f.post(scope+'/preview',{all:true,fps:30});assert.equal(preview.status,200,JSON.stringify(preview.body));
+  assert.equal((await f.post(scope+'/approve-shots',{fps:30,expectedVersions:preview.body.reviewVersions})).status,200);
+  const compose=await f.post(base+'/compose/approve',{version:0,fps:30});assert.equal(compose.status,200,JSON.stringify(compose.body));
+  const before=(await f.get(scope)).body;
+  assert.equal(before.approvals.visuals,true);assert.equal(before.approvals.compose,true);
+  const unlocked=await f.post(base+'/creative/unlock',{version:approved.body.version});
+  assert.equal(unlocked.status,200,JSON.stringify(unlocked.body));
+  const changed=structuredClone(unlocked.body.draft),target=changed.scenes[0].production.shots[0];
+  target.sequences[0].poses[1]=target.seconds+'s - Traveler turns';
+  const saved=await f.post(base+'/creative/draft',{version:unlocked.body.version,draft:changed});
+  assert.equal(saved.status,200,JSON.stringify(saved.body));
+  const proposal=await f.post(base+'/creative/timing-repair',{version:saved.body.version});
+  assert.equal(proposal.status,200,JSON.stringify(proposal.body));assert.equal(proposal.body.repairable,1);
+  const repaired=await f.post(base+'/creative/timing-repair',{version:saved.body.version,proposal:proposal.body.proposal,confirm:true,selected:proposal.body.changes.map(c=>c.id)});
+  assert.equal(repaired.status,200,JSON.stringify(repaired.body));assert.equal(repaired.body.approved,null);
+  assert.equal(repaired.body.draft.scenes[0].production.shots[0].sequences[0].poses[1],(target.seconds-.5)+'s - Traveler turns');
+  const again=await f.post(base+'/creative/approve',{version:repaired.body.version,continue:true});assert.equal(again.status,200,JSON.stringify(again.body));
+  const after=(await f.get(scope)).body;
+  const bindings=sheet=>sheet.assets.map(a=>[a.fingerprint,a.binding?.asset_id,a.binding?.approved]).sort((a,b)=>a[0].localeCompare(b[0]));
+  assert.deepEqual(bindings(after),bindings(before));
+  assert.ok(after.approvals.shots.find(s=>s.id===other.id).approved);
+  assert.equal(after.approvals.shots.find(s=>s.id===shot.id).approved,false);
+  assert.equal(after.approvals.shots.find(s=>s.id===shot.id).ready,true);
+  assert.equal(after.approvals.compose,false);
+  const blocked=await f.post(base+'/export',{sceneId:null,resolution:'720p',fps:30,quality:'draft',captions:'off',transition:'Cut'});
+  assert.equal(blocked.status,409,JSON.stringify(blocked.body));
+  const updated=await f.post(scope+'/preview',{shotId:shot.id,fps:30});
+  assert.equal(updated.status,200,JSON.stringify(updated.body));
+  assert.notDeepEqual(updated.body.reviewVersions[shot.id],preview.body.reviewVersions[shot.id]);
+  assert.equal((await f.post(scope+'/approve-shots',{shotId:shot.id,fps:30,expectedVersions:updated.body.reviewVersions})).status,200);
+  assert.equal((await f.post(base+'/compose/approve',{version:0,fps:30})).status,200);
+  assert.equal((await f.get(scope)).body.approvals.compose,true);
+});

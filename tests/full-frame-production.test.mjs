@@ -4,11 +4,13 @@ import {hasBackgroundCoverage} from '../app/shared/production-capabilities.ts';
 import {sequenceReadiness} from '../app/shared/sequence-readiness.ts';
 import {newSequence} from '../app/shared/sequences.ts';
 import {compileShots} from '../app/server/sequence/assemble.mjs';
-import {planAssets} from '../app/server/sequence/assets.mjs';
+import {planAssets,historicalPoseVariants} from '../app/server/sequence/assets.mjs';
 import {sequenceFramesAt} from '../app/shared/sequence-frame.ts';
 import {inspectProduction} from '../app/shared/creative-review.ts';
 import {configDefault,validatePlan} from '../app/server/creative/schema.mjs';
 import {forestPlan} from '../benchmarks/sequence-v3/plan.mjs';
+import {evaluateMotionCoverage} from '../app/shared/motion-coverage.ts';
+import {validateMotionIntents} from '../app/server/creative/motion-intent.mjs';
 
 const fullFrame=(overrides={})=>({...newSequence(4),id:'full-frame',kind:'background',fullFrame:true,
   method:'static',description:'Complete shot composition',...overrides});
@@ -121,4 +123,63 @@ test('legacy layered shots still need continuous background coverage',()=>{
   assert.equal(hasBackgroundCoverage(4,[legacy,character]),true);
   assert.equal(hasBackgroundCoverage(4,[legacy,{...legacy,start:3.5,end:4}]),true);
   assert.equal(hasBackgroundCoverage(4,[{...legacy,end:1},{...legacy,start:1.01}]),false);
+});
+
+test('motion coverage is recomputed from visible presentation states, not stale saved flags',()=>{
+  const intent={id:'turn',subjectId:'mara',type:'turn',visible:'Mara turns toward the window',evidence:'Shot direction',start:0,end:1,importance:'required',actionIds:[],sequenceIds:['full-frame'],coverage:'covered',reason:''};
+  const sequence=fullFrame({end:1,method:'frames',poses:['0s - Facing forward','1s - Facing window'],frameHint:2});
+  const draft={scenes:[{title:'Bedroom',transition:'cut',production:{id:'scene',shots:[{id:'shot',title:'Turn',seconds:1,fields:{},characterIds:['mara'],objectIds:[],camera:'Static',dialogue:[],sequences:[sequence],motionIntents:[intent]}]}}]};
+  const requirements={sequences:[{sequenceId:sequence.id,assets:['a','b']}],combinedRequirements:[]};
+  const geometry={x:0,y:0,width:100,height:100,w:100,h:100};
+  const frames=new Map([['a',{assetId:'a.png',geometry,digest:'a'}],['b',{assetId:'b.png',geometry,digest:'b'}]]);
+  const original=structuredClone(draft);
+  assert.equal(evaluateMotionCoverage(intent,[sequence],30).coverage,'unresolved');
+  assert.throws(()=>compileShots(draft,requirements,frames,{fps:30}),/Required movement is not covered/);
+  assert.deepEqual(draft,original);
+  sequence.poses[1]='0.965s - Facing window';
+  assert.equal(evaluateMotionCoverage(intent,[sequence],30).coverage,'covered');
+  assert.equal(evaluateMotionCoverage(intent,[sequence],24).coverage,'unresolved');
+  assert.throws(()=>compileShots(draft,requirements,frames,{fps:24}),/Required movement is not covered/);
+  sequence.poses[1]='0.5s - Facing window';intent.coverage='unresolved';intent.reason='Outdated cached status';
+  const refreshed=validateMotionIntents([intent],{sequences:[sequence],seconds:1,subjects:['mara']});
+  assert.equal(refreshed[0].coverage,'covered');assert.equal(intent.coverage,'unresolved');
+  for(const fps of [24,30]){
+    const [compiled]=compileShots(draft,requirements,frames,{fps});
+    assert.equal(sequenceFramesAt(compiled.layers[0],0.5,fps)[0].frame.src,'b.png');
+  }
+  assert.equal(intent.coverage,'unresolved');
+  assert.equal(evaluateMotionCoverage({...intent,sequenceIds:['missing']},[sequence],30,true).coverage,'unresolved');
+});
+
+test('historical literal-pose artwork is adopted only when ordered visual descriptions and the full recipe still match',()=>{
+  const sequence=fullFrame({subjectId:'room',method:'frames',poses:['0s - Mara faces forward','3s - Mara turns'],frameHint:2});
+  const old={characters:[],environments:[{name:'Room',description:'Stone room',identity:{id:'room',fields:{},referenceIds:['ref-room']}}],props:[],artDirection:{fields:{},referenceIds:[]},scenes:[{title:'Night',environment:'Room',transition:'Cut',production:{id:'scene',style:{},shots:[{id:'shot',title:'Turn',seconds:4,fields:{},style:{},characterIds:[],objectIds:[],camera:'Static',sequences:[sequence]}]}}]};
+  const history=historicalPoseVariants([old]);
+  const prior=planAssets(old);
+  const bindings=prior.assets.map((a,i)=>({fingerprint:a.fingerprint,assetId:'prepared-'+i,approved:1}));
+  const preservedFingerprints=new Set(bindings.map(a=>a.fingerprint));
+  const current=structuredClone(old);
+  current.scenes[0].production.shots[0].sequences[0].poses[1]='3.5s - Mara turns';
+  const options={config:{style:'Illustrated'},approvedAssets:bindings,preservedFingerprints,historicalPoses:history};
+  const adopted=planAssets(current,options);
+  assert.deepEqual(adopted.assets.map(a=>a.fingerprint),prior.assets.map(a=>a.fingerprint));
+  assert.deepEqual(adopted.assets.map(a=>a.assetId),bindings.map(a=>a.assetId));
+  assert.deepEqual(adopted.assets.map(a=>a.duration),[3.5,.5]);
+  assert.equal(old.scenes[0].production.shots[0].sequences[0].poses[1],'3s - Mara turns');
+  for(const change of [
+    d=>{d.scenes[0].production.shots[0].sequences[0].poses[1]='3.5s - Mara sits';},
+    d=>{d.scenes[0].production.shots[0].camera='Wide shot';},
+    d=>{d.environments[0].identity.referenceIds=['different-ref'];},
+    d=>{d.scenes[0].production.shots[0].sequences[0].id='unrelated';}
+  ]){
+    const edited=structuredClone(current);change(edited);
+    assert.notEqual(planAssets(edited,options).assets[1].assetId,'prepared-1');
+  }
+  // A changed reference revision must never revive the old approved image.
+  const revised=planAssets(old,{identityDependencies:new Map([['background:room','old-revision']])});
+  const revisedBindings=revised.assets.map((a,i)=>({fingerprint:a.fingerprint,assetId:'revised-'+i,approved:1}));
+  const revisedOptions={...options,approvedAssets:revisedBindings,preservedFingerprints:new Set(revisedBindings.map(a=>a.fingerprint)),identityDependencies:new Map([['background:room','old-revision']])};
+  assert.deepEqual(planAssets(current,revisedOptions).assets.map(a=>a.assetId),revisedBindings.map(a=>a.assetId));
+  const outdated=planAssets(current,{...revisedOptions,identityDependencies:new Map([['background:room','new-revision']])});
+  assert.ok(outdated.assets.every(a=>!a.assetId));
 });

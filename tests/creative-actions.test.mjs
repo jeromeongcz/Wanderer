@@ -3,7 +3,8 @@ import test from 'node:test';
 import {validateActionCollection,validateActionExtension,actionOccurrences,analyzeActionCompatibility} from '../app/server/creative/actions.mjs';
 import {roundHalfUpMilliseconds} from '../app/shared/actions.ts';
 import {generationScope,planAssets} from '../app/server/sequence/assets.mjs';
-import {repairShot} from '../app/server/creative/repair.mjs';
+import {repairShot,uniqueIds} from '../app/server/creative/repair.mjs';
+import {identityAliases,resolveIdentityAlias} from '../app/shared/identity-reference-repair.ts';
 import {forestPlan} from '../benchmarks/sequence-v3/plan.mjs';
 import {configDefault,validatePlan} from '../app/server/creative/schema.mjs';
 
@@ -330,4 +331,48 @@ test('production changes retain a per-action-frame lineage while changing the cu
   const revised=planAssets(plan).assets.find(x=>x.actionId===walk.actions[0].id);
   assert.notEqual(first.fingerprint,revised.fingerprint);
   assert.equal(first.baseFingerprint,revised.baseFingerprint);
+});
+
+test('action validation agrees with the rounded playback clock at fractional speeds',()=>{
+  for(const [start,end,speed,local] of [[0,1,1.2345,1.235],[2,3,1.2345,1.235],[.3,1.3,1.2345,1.235]]){
+    const input=sequence([action('fractional',{type:'interval',start:0,end:local})],{start,end,speed});
+    const result=validateActionExtension(input,{ai:true});
+    const reopened=validateActionExtension({...input,...result});
+    assert.deepEqual(reopened,result);
+    assert.equal(result.actions[0].timing.end,local);
+    assert.equal([...actionOccurrences({...input,...result})][0].endMs,roundHalfUpMilliseconds(end));
+    const tooLong={...input,actions:[{...result.actions[0],timing:{type:'interval',start:0,end:local+.002}}]};
+    assert.throws(()=>validateActionExtension(tooLong),/exceeds its scheduled sequence/);
+  }
+});
+test('rounded local endpoints that actually exceed the wall clock are rejected',()=>{
+  const input=sequence([action('slow',{type:'interval',start:0,end:.334})],{end:1,speed:.3335});
+  assert.throws(()=>validateActionExtension(input,{ai:true}),/exceeds its scheduled sequence/);
+});
+
+test('registered identity aliases reconcile generated shot membership and dialogue without guessing',()=>{
+  const members=[{name:'Traveler',id:'character-traveler'},{name:'Guide',id:'character-guide'}];
+  const aliases=identityAliases(members,true),cast=members.map(x=>x.id);
+  assert.equal(resolveIdentityAlias(' TRAVELER ',aliases,cast),'character-traveler');
+  assert.equal(resolveIdentityAlias('Guide',aliases,['character-traveler'],cast),null);
+  assert.equal(resolveIdentityAlias('constructor',aliases,cast),null);
+  const raw={id:'shot',seconds:4,characterIds:['Traveler'],objectIds:[],dialogue:[{speakerId:'Traveler',line:'Keep going.'}],motions:[],assets:[]};
+  const fixed=repairShot(raw,{cast,subjectAliases:{character:aliases}});
+  assert.deepEqual(fixed.characterIds,['character-traveler']);
+  assert.deepEqual(fixed.dialogue,[{speakerId:'character-traveler',line:'Keep going.'}]);
+  assert.equal(raw.dialogue[0].speakerId,'Traveler');
+});
+test('generated duplicate sequences are remapped only when the shot scope resolves the link',()=>{
+  const shots=[{id:'one',sequences:[{id:'seq'}],motionIntents:[{sequenceIds:['seq']}]},{id:'two',sequences:[{id:'seq'}],motionIntents:[{sequenceIds:['seq']}]}];
+  uniqueIds([{production:{shots}}]);
+  assert.notEqual(shots[0].sequences[0].id,shots[1].sequences[0].id);
+  assert.deepEqual(shots[1].motionIntents[0].sequenceIds,[shots[1].sequences[0].id]);
+  const ambiguous={id:'three',sequences:[{id:'same'},{id:'same'}],motionIntents:[{sequenceIds:['same']}]};
+  assert.throws(()=>uniqueIds([{production:{shots:[ambiguous]}}]),/ambiguous motion-intent references/);
+});
+
+test('repeated events use their authored interior cycle offset and shared playback clock',()=>{
+  const input=sequence([action('pulse',{type:'event',at:.4,eventKind:'trigger'},{category:'environment',subjectId:'forest',channel:'environment',initialState:'',finalState:'',progression:[],productionMethod:'procedural',details:{targetLayer:'mist'}})],{loop:true,speed:2,start:.5,end:2,actionCycle:{duration:1,phase:.2,finalBehavior:'truncate'}});
+  input.actions=validateActionCollection(input.actions,{sequence:input,ai:true});
+  assert.deepEqual([...actionOccurrences(input)].map(x=>x.atMs),[600,1100,1600]);
 });

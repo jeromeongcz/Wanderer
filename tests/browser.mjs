@@ -89,7 +89,62 @@ try {
   await mobile.getByRole('heading',{name:'New video',exact:true}).waitFor();
   await mobile.getByText('Full-frame shots',{exact:true}).waitFor();
   assert.equal(await mobile.evaluate(()=>document.documentElement.scrollWidth),390);
-  console.log('Browser checks passed: stale local settings cannot select a legacy mode, V2 full-frame plan and approval, Visuals & Animation entry, legacy archive notice, mobile layout.');
+  // Exercise the real repair UI on a phone viewport without generating a plan or images.
+  const request=async(path,body)=>{
+    const response=await fetch(url+'/api'+path,body===undefined?undefined:{method:'POST',headers:{'content-type':'application/json','x-wanderer':'1'},body:JSON.stringify(body)});
+    const value=await response.json();assert.ok(response.ok,JSON.stringify(value));return value;
+  };
+  const state=await request('/state');
+  const config=structuredClone(Object.values(state.creative).find(c=>c.approved).config);
+  const repairProject=await request('/projects',{title:'Mobile timing repair fixture',kind:'Folklore',format:'9:16',premise:draft.logline,config});
+  const repairBase='/projects/'+repairProject.id+'/creative/';
+  const repairVersion=(await request('/state')).creative[repairProject.id].version;
+  const repairDraft=structuredClone(draft);
+  repairDraft.title='Mobile timing repair fixture';
+  for(const scene of repairDraft.scenes){
+    const q=scene.production.shots[0];
+    Object.assign(q.sequences[0],{method:'frames',frameHint:2,poses:['0s - Forest is still',q.seconds+'s - Leaves move']});
+  }
+  const initialRepair=await request(repairBase+'draft',{version:repairVersion,draft:repairDraft});
+  await mobile.goto(url+'#project='+repairProject.id);await mobile.reload();
+  await mobile.getByRole('tab',{name:/Review & Approval/}).click();
+  const all=mobile.getByRole('button',{name:/Fix All Blockers \(2 safe\)/});
+  await all.waitFor();assert.equal(await all.isEnabled(),true);
+  const approve=mobile.getByRole('button',{name:'Approve & Continue to Visuals',exact:true});
+  assert.equal(await approve.isEnabled(),false);
+  await all.click();
+  let dialog=mobile.getByRole('dialog',{name:'Fix All Blockers',exact:true});
+  await dialog.waitFor();
+  const fit=await dialog.evaluate(el=>({width:el.getBoundingClientRect().width,viewport:window.innerWidth,scroll:el.scrollWidth,client:el.clientWidth}));
+  assert.ok(fit.width<=fit.viewport&&fit.scroll<=fit.client+1,JSON.stringify(fit));
+  await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
+  await dialog.waitFor({state:'hidden'});
+  assert.equal((await request('/state')).creative[repairProject.id].version,initialRepair.version);
+  await all.click();await dialog.waitFor();
+  await dialog.getByRole('checkbox').nth(2).uncheck();
+  assert.equal(await dialog.getByRole('checkbox').first().evaluate(el=>el.indeterminate),true);
+  await dialog.getByRole('button',{name:'Apply 1 safe fixes',exact:true}).click();
+  await dialog.waitFor({state:'hidden'});
+  await mobile.getByRole('status').filter({hasText:'Resolved 1 of 2 blockers; 1 remain.'}).waitFor();
+  const partial=(await request('/state')).creative[repairProject.id];
+  assert.equal(partial.approved,null);
+  assert.equal(partial.version,initialRepair.version+1);
+  assert.equal(partial.draft.scenes[0].production.shots[0].sequences[0].poses[1],'14.5s - Leaves move');
+  assert.equal(partial.draft.scenes[1].production.shots[0].sequences[0].poses[1],'15s - Leaves move');
+  assert.equal(await approve.isEnabled(),false);
+  await mobile.getByRole('button',{name:/Fix All Blockers \(1 safe\)/}).click();
+  await dialog.waitFor();
+  await dialog.getByRole('button',{name:'Apply 1 safe fixes',exact:true}).click();
+  await dialog.waitFor({state:'hidden'});
+  await mobile.getByRole('status').filter({hasText:'Resolved 1 of 1 blockers; 0 remain.'}).waitFor();
+  const repaired=(await request('/state')).creative[repairProject.id];
+  assert.equal(repaired.approved,null);
+  assert.equal(repaired.version,initialRepair.version+2);
+  for(const scene of repaired.draft.scenes)assert.equal(scene.production.shots[0].sequences[0].poses[1],'14.5s - Leaves move');
+  await approve.waitFor();assert.equal(await approve.isEnabled(),true);
+  assert.equal(await mobile.evaluate(()=>document.documentElement.scrollWidth),390);
+  assert.equal(providerRequests,1,'repair UI made no additional AI requests');
+  console.log('Browser checks passed: legacy isolation, full-frame approval, mobile layout and reviewed partial local repairs with explicit approval.');
 }finally{
   await browser?.close();
   await server.close();

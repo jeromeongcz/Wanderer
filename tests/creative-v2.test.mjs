@@ -456,3 +456,218 @@ test('unusable scoped results are saved, reviewable after restart and impossible
   assert.deepEqual((await f.state()).creative[id].draft,saved.body.draft);
   assert.equal(spend,1);
 });
+
+test('bulk local repair preserves unselected blockers, revisions and artwork requirements without provider requests',async t=>{
+  const {newSequence}=await import('../app/shared/sequences.ts');
+  const {planAssets}=await import('../app/server/sequence/assets.mjs');
+  let calls=0;
+  const f=await setup(t,async()=>{calls++;throw Error('Local repair must not dispatch AI.');});
+  const id=(await f.project()).body.id;
+  const config={...configDefault,details:{research:'disabled',fields:{'Production plan format':'Sequences'}}};
+  const configured=await f.doc(id,'config',{version:0,config});
+  assert.equal(configured.status,200,JSON.stringify(configured.body));
+  const input=plan();input.logline='';
+  const shots=input.scenes.flatMap(s=>s.production.shots);
+  for(const [i,shot] of shots.entries()){
+    const sequence={...newSequence(shot.seconds),fullFrame:true,description:'Complete shot composition',method:i<2?'frames':'static'};
+    if(i<2){sequence.poses=['0s - Mira waits',(shot.seconds/2)+'s - Mira looks back',shot.seconds+'s - Mira faces forward'];sequence.frameHint=3;}
+    shot.sequences=[sequence];
+  }
+  const saved=await f.doc(id,'draft',{version:configured.body.version,draft:input});
+  assert.equal(saved.status,200,JSON.stringify(saved.body));
+  const version=saved.body.version,op='timing-repair';
+  const preview=await f.doc(id,op,{version});
+  assert.equal(preview.status,200,JSON.stringify(preview.body));
+  assert.equal(preview.body.total,3);assert.equal(preview.body.repairable,2);
+  assert.equal(preview.body.unresolved[0].repairability,'creative');
+  assert.deepEqual((await f.state()).creative[id].draft,saved.body.draft);
+  const body={version,proposal:preview.body.proposal,selected:[preview.body.changes[0].id]};
+  assert.equal((await f.doc(id,op,body)).status,400);
+  assert.equal((await f.doc(id,op,{...body,confirm:true,selected:[preview.body.changes[0].id,'unknown']})).status,400);
+  assert.equal((await f.doc(id,op,{...body,confirm:true,proposal:'stale'})).status,409);
+  assert.deepEqual((await f.state()).creative[id].draft,saved.body.draft);
+  const one=await f.doc(id,op,{...body,confirm:true});
+  assert.equal(one.status,200,JSON.stringify(one.body));
+  assert.deepEqual(one.body.timingRepair,{before:3,resolved:1,remaining:2,changed:1,aiRequests:0,aiTokens:0});
+  assert.equal(one.body.approved,null);
+  const expected=structuredClone(saved.body.draft);
+  expected.scenes[0].production.shots[0].sequences[0].poses[2]=preview.body.changes[0].after;
+  assert.deepEqual(one.body.draft,expected);
+  assert.ok(one.body.history.some(v=>v.version===version));
+  assert.equal((await f.doc(id,op,{...body,confirm:true})).status,409);
+  const second=await f.doc(id,op,{version:one.body.version});
+  assert.equal(second.body.repairable,1);
+  const applied=await f.doc(id,op,{version:one.body.version,proposal:second.body.proposal,confirm:true,selected:second.body.changes.map(x=>x.id)});
+  assert.equal(applied.status,200,JSON.stringify(applied.body));
+  assert.equal(applied.body.timingRepair.remaining,1);
+  assert.equal(applied.body.approved,null);
+  const again=await f.doc(id,op,{version:applied.body.version});
+  assert.equal(again.body.repairable,0);assert.equal(again.body.total,1);
+  // Compare valid recipes with identical visual descriptions and different timestamps.
+  const prior=structuredClone(applied.body.draft);
+  for(const shot of prior.scenes[0].production.shots)shot.sequences[0].poses[2]=(shot.seconds-.25)+'s - Mira faces forward';
+  const old=planAssets(prior,{config:saved.body.config});
+  const approvedAssets=[...old.assets.values()].map((asset,i)=>({fingerprint:asset.fingerprint,assetId:'approved-'+i,approved:1}));
+  const next=planAssets(applied.body.draft,{config:saved.body.config,approvedAssets});
+  assert.deepEqual([...next.assets.keys()],[...old.assets.keys()]);
+  assert.ok([...next.assets.values()].every(asset=>asset.assetId));
+  assert.notDeepEqual([...next.assets.values()].map(a=>a.duration),[...old.assets.values()].map(a=>a.duration));
+  assert.equal(calls,0);
+});
+
+test('local repair recovers a missing derived full-frame hint and a static held action speed in a historical draft',async t=>{
+  const {newSequence}=await import('../app/shared/sequences.ts');
+  const {proposeLocalRepairs}=await import('../app/shared/local-plan-repair.ts');
+  let calls=0;
+  const f=await setup(t,async()=>{calls++;throw Error('No provider should run.');});
+  const id=(await f.project()).body.id;
+  const config={...configDefault,details:{research:'disabled',fields:{'Production plan format':'Sequences'}}};
+  const configured=await f.doc(id,'config',{version:0,config});
+  assert.equal(configured.status,200,JSON.stringify(configured.body));
+  const input=plan();
+  const shots=input.scenes.flatMap(s=>s.production.shots);
+  for(const shot of shots)shot.sequences=[{...newSequence(shot.seconds),fullFrame:true,description:'Complete shot'}];
+  const seq=shots[1].sequences[0];
+  seq.actionSchemaVersion=1;
+  seq.actions=[{id:'hold-1',name:'Hold',category:'character',subjectId:input.characters[0].identity.id,channel:'body',timing:{type:'interval',start:0,end:2},objective:'Stay still',description:'Hold the position',initialState:'Still',progression:[],finalState:'Still',direction:'',speed:1,intensity:50,transition:{duration:0,easing:'linear'},hold:true,productionMethod:'static',keyStates:[],guidance:{},dependencies:{previous:[],next:[],concurrent:[],requires:[],conflicts:[]},details:{}}];
+  const saved=await f.doc(id,'draft',{version:configured.body.version,draft:input});
+  assert.equal(saved.status,200,JSON.stringify(saved.body));
+  const historical=structuredClone(saved.body.draft);
+  delete historical.scenes[0].production.shots[0].sequences[0].frameHint;
+  historical.scenes[0].production.shots[1].sequences[0].actions[0].speed=0;
+  const db=new DatabaseSync(join(f.workspace,'wanderer.sqlite'));
+  try{db.prepare('UPDATE creative_plans SET draft=? WHERE project_id=?').run(JSON.stringify(historical),id);}finally{db.close();}
+  const proposed=proposeLocalRepairs(historical);
+  assert.equal(proposed.changes.length,2);
+  assert.deepEqual(proposed.draft,saved.body.draft);
+  const op='timing-repair',version=saved.body.version;
+  const preview=await f.doc(id,op,{version});
+  assert.equal(preview.status,200,JSON.stringify(preview.body));
+  assert.equal(preview.body.repairable,2);
+  assert.deepEqual((await f.state()).creative[id].draft,historical);
+  const first=await f.doc(id,op,{version,proposal:preview.body.proposal,confirm:true,selected:[preview.body.changes[0].id]});
+  assert.equal(first.status,200,JSON.stringify(first.body));
+  assert.equal(first.body.timingRepair.remaining,1);
+  const next=await f.doc(id,op,{version:first.body.version});
+  assert.equal(next.body.repairable,1);
+  const applied=await f.doc(id,op,{version:first.body.version,proposal:next.body.proposal,confirm:true,selected:next.body.changes.map(c=>c.id)});
+  assert.equal(applied.status,200,JSON.stringify(applied.body));
+  assert.deepEqual(applied.body.draft,saved.body.draft);
+  assert.equal(applied.body.approved,null);
+  assert.equal(applied.body.timingRepair.remaining,0);
+  assert.equal(calls,0);
+});
+
+test('local identity repair groups exact registered aliases without changing identities, references or shot content',async t=>{
+  const {newSequence}=await import('../app/shared/sequences.ts');
+  const {proposeLocalRepairs}=await import('../app/shared/local-plan-repair.ts');
+  let calls=0;
+  const f=await setup(t,async()=>{calls++;throw Error('Local identity repair must not dispatch AI.');});
+  const id=(await f.project()).body.id;
+  const cfg={...configDefault,details:{research:'disabled',fields:{'Production plan format':'Sequences'}}};
+  const configured=await f.doc(id,'config',{version:0,config:cfg});
+  assert.equal(configured.status,200,JSON.stringify(configured.body));
+  const input=plan();
+  for(const shot of input.scenes.flatMap(s=>s.production.shots))shot.sequences=[{...newSequence(shot.seconds),fullFrame:true,description:'Complete shot',subjectId:input.environments[0].identity.id}];
+  input.scenes[0].production.shots[0].dialogue=[{speakerId:input.characters[0].identity.id,line:'The lantern is lit.'}];
+  const saved=await f.doc(id,'draft',{version:configured.body.version,draft:input});
+  assert.equal(saved.status,200,JSON.stringify(saved.body));
+  const historical=structuredClone(saved.body.draft),shot=historical.scenes[0].production.shots[0];
+  shot.characterIds=[' MIRA '];shot.objectIds=['Lantern'];shot.dialogue[0].speakerId='mira';shot.sequences[0].subjectId='Forest';
+  const db=new DatabaseSync(join(f.workspace,'wanderer.sqlite'));
+  try{db.prepare('UPDATE creative_plans SET draft=? WHERE project_id=?').run(JSON.stringify(historical),id);}finally{db.close();}
+  const proposal=proposeLocalRepairs(historical);
+  assert.equal(proposal.changes.length,1);
+  assert.equal(proposal.changes[0].edits.length,4);
+  assert.deepEqual(proposal.draft,saved.body.draft);
+  const version=saved.body.version,op='timing-repair';
+  const preview=await f.doc(id,op,{version});
+  assert.equal(preview.status,200,JSON.stringify(preview.body));
+  assert.equal(preview.body.repairable,1);
+  assert.deepEqual((await f.state()).creative[id].draft,historical);
+  const fixed=await f.doc(id,op,{version,proposal:preview.body.proposal,confirm:true,selected:preview.body.changes.map(x=>x.id)});
+  assert.equal(fixed.status,200,JSON.stringify(fixed.body));
+  assert.deepEqual(fixed.body.draft,saved.body.draft);assert.equal(fixed.body.approved,null);
+  assert.equal(fixed.body.timingRepair.remaining,0);assert.equal(calls,0);
+});
+test('unknown and ambiguous identity references and duplicate persistent IDs remain manual blockers',async()=>{
+  const {newSequence}=await import('../app/shared/sequences.ts');
+  const {proposeLocalRepairs}=await import('../app/shared/local-plan-repair.ts');
+  const input=plan(),shot=input.scenes[0].production.shots[0];
+  shot.sequences=[{...newSequence(shot.seconds),fullFrame:true,description:'Complete shot',subjectId:'Forest'}];
+  input.props.push({...newIdentity(),name:'Forest',description:'An unrelated prop'});
+  let report=proposeLocalRepairs(input);
+  assert.equal(report.changes.length,0);
+  assert.ok(report.manual.some(x=>/identity references require review/.test(x.text)));
+  assert.deepEqual(report.draft,input);
+  input.props.pop();
+  shot.sequences[0].subjectId=input.props[0].id;
+  report=proposeLocalRepairs(input);
+  assert.equal(report.changes.length,0);
+  assert.ok(report.manual.length);
+  shot.sequences[0].subjectId=input.environments[0].identity.id;
+  input.scenes[1].production.shots[0].id=shot.id;
+  report=proposeLocalRepairs(input);
+  assert.equal(report.changes.length,0);
+  assert.ok(report.manual.some(x=>/Duplicate shot ID/.test(x.text)));
+  const review=inspectProduction({draft:input,config:{...configDefault,details:{research:'disabled',fields:{'Production plan format':'Sequences'}}},kind:'Folklore',concept:'Premise',library:[]});
+  assert.ok(review.issues.some(i=>i.severity==='Blocking'&&i.repairability==='review'&&/Duplicate shot ID/.test(i.text)));
+});
+
+test('local repair transaction rolls back draft, history and project changes on persistence failure',async t=>{
+  const {newSequence}=await import('../app/shared/sequences.ts');
+  let calls=0;
+  const f=await setup(t,async()=>{calls++;throw Error('Unexpected AI dispatch.');});
+  const id=(await f.project()).body.id;
+  const config={...configDefault,details:{research:'disabled',fields:{'Production plan format':'Sequences'}}};
+  const configured=await f.doc(id,'config',{version:0,config});
+  assert.equal(configured.status,200,JSON.stringify(configured.body));
+  const input=plan();
+  for(const shot of input.scenes.flatMap(s=>s.production.shots))shot.sequences=[{...newSequence(shot.seconds),fullFrame:true,description:'Complete shot'}];
+  const target=input.scenes[0].production.shots[0],seq=target.sequences[0];
+  Object.assign(seq,{method:'frames',frameHint:2,poses:['0s - Mira waits',target.seconds+'s - Mira turns']});
+  const saved=await f.doc(id,'draft',{version:configured.body.version,draft:input});
+  assert.equal(saved.status,200,JSON.stringify(saved.body));
+  const preview=await f.doc(id,'timing-repair',{version:saved.body.version});
+  assert.equal(preview.status,200,JSON.stringify(preview.body));assert.equal(preview.body.repairable,1);
+  const apply={version:saved.body.version,proposal:preview.body.proposal,confirm:true,selected:preview.body.changes.map(c=>c.id)};
+  const db=new DatabaseSync(join(f.workspace,'wanderer.sqlite'));
+  const snapshot=()=>({
+    plan:db.prepare('SELECT * FROM creative_plans WHERE project_id=?').get(id),
+    history:db.prepare('SELECT * FROM creative_history WHERE project_id=? ORDER BY version').all(id),
+    project:db.prepare('SELECT * FROM projects WHERE id=?').get(id)
+  });
+  try{
+    const before=snapshot();
+    db.exec("CREATE TRIGGER test_repair_history_failure BEFORE INSERT ON creative_history BEGIN SELECT RAISE(ABORT,'Injected history write failure'); END;");
+    const failed=await f.doc(id,'timing-repair',apply);
+    assert.ok(failed.status>=400,JSON.stringify(failed.body));
+    assert.deepEqual(snapshot(),before);
+    db.exec('DROP TRIGGER test_repair_history_failure');
+    // The original receipt is still valid after a genuine rollback.
+    const repaired=await f.doc(id,'timing-repair',apply);
+    assert.equal(repaired.status,200,JSON.stringify(repaired.body));
+    assert.equal(repaired.body.version,saved.body.version+1);
+    assert.equal(repaired.body.timingRepair.resolved,1);
+    assert.equal(repaired.body.approved,null);assert.equal(calls,0);
+  }finally{db.close();}
+});
+test('local repair receipt rejects changed project context even without a new draft revision',async t=>{
+  const {newSequence}=await import('../app/shared/sequences.ts');
+  const f=await setup(t,async()=>{throw Error('Unexpected AI dispatch.');});
+  const id=(await f.project()).body.id;
+  const configured=await f.doc(id,'config',{version:0,config:{...configDefault,details:{research:'disabled',fields:{'Production plan format':'Sequences'}}}});
+  const input=plan();
+  for(const shot of input.scenes.flatMap(s=>s.production.shots))shot.sequences=[{...newSequence(shot.seconds),fullFrame:true,description:'Complete shot'}];
+  const shot=input.scenes[0].production.shots[0];
+  Object.assign(shot.sequences[0],{method:'frames',frameHint:2,poses:['0s - Mira waits',shot.seconds+'s - Mira turns']});
+  const saved=await f.doc(id,'draft',{version:configured.body.version,draft:input});
+  assert.equal(saved.status,200,JSON.stringify(saved.body));
+  const preview=await f.doc(id,'timing-repair',{version:saved.body.version});
+  assert.equal(preview.body.repairable,1);
+  const db=new DatabaseSync(join(f.workspace,'wanderer.sqlite'));
+  try{db.prepare('UPDATE projects SET premise=? WHERE id=?').run('Changed premise',id);}finally{db.close();}
+  const rejected=await f.doc(id,'timing-repair',{version:saved.body.version,proposal:preview.body.proposal,confirm:true,selected:preview.body.changes.map(c=>c.id)});
+  assert.equal(rejected.status,409,JSON.stringify(rejected.body));
+  assert.deepEqual((await f.state()).creative[id].draft,saved.body.draft);
+});

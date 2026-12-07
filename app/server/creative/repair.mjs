@@ -1,6 +1,9 @@
 import {safeBackground} from '../../shared/scene-plan-repair.ts';
+import {resolveIdentityAlias} from '../../shared/identity-reference-repair.ts';
+import {CreativeError} from './providers.mjs';
+import {proposeFinalPoseTiming} from '../../shared/pose-timing-repair.ts';
 import { assetKinds, cameraMoves } from '../../shared/creative-v2.ts';
-import { sequenceKinds, sequenceMethods } from '../../shared/sequences.ts';
+import { sequenceKinds, sequenceMethods,fullFrameHintRepair } from '../../shared/sequences.ts';
 
 /**
  * The AI follows the plan's shape but sometimes gets a cross-reference or a sum slightly wrong (a sequence naming a subject
@@ -65,9 +68,13 @@ export function repairShot(raw,{cast=[],props=[],environment='',complete=false,s
   const seconds=Math.round(fit(raw.seconds,1,600,3));
   const sourceDuration=Number.isFinite(sourceSeconds)&&sourceSeconds>0?sourceSeconds:Number.isFinite(raw.seconds)&&raw.seconds>0?raw.seconds:seconds;
   const timeScale=seconds/sourceDuration,scaleTime=value=>Number.isFinite(value)?Math.round(value*timeScale*1000)/1000:value;
-  const characterIds=new Set((Array.isArray(raw.characterIds)?raw.characterIds:[]).filter(id=>cast.includes(id)));
-  const objectIds=new Set((Array.isArray(raw.objectIds)?raw.objectIds:[]).filter(id=>props.includes(id)));
-  const resolve=(value,category)=>subjectAliases[category]?.[String(value).trim().toLowerCase()]??value;
+  const registered=[...cast,...props,...(environment?[environment]:[])];
+  const resolve=(value,category)=>{
+    const allowed=category==='character'?cast:category==='object'?props:category==='environment'?[environment].filter(Boolean):[];
+    return resolveIdentityAlias(value,subjectAliases[category]??{},allowed,registered)??value;
+  };
+  const characterIds=new Set((Array.isArray(raw.characterIds)?raw.characterIds:[]).map(id=>resolve(id,'character')).filter(id=>cast.includes(id)));
+  const objectIds=new Set((Array.isArray(raw.objectIds)?raw.objectIds:[]).map(id=>resolve(id,'object')).filter(id=>props.includes(id)));
   const scaleAction=action=>{
     if(!action||typeof action!=='object'||Array.isArray(action))return action;
     const timing=action.timing&&typeof action.timing==='object'?action.timing:null;
@@ -89,7 +96,7 @@ export function repairShot(raw,{cast=[],props=[],environment='',complete=false,s
   }):raw.sequences;
   // A real character or prop that is referred to but not listed on the shot joins the shot.
   const join=id=>{if(cast.includes(id))characterIds.add(id);else if(props.includes(id))objectIds.add(id);else return false;return true;};
-  const dialogue=rows(raw.dialogue,12).filter(d=>cast.includes(d.speakerId)&&clip(d.line,500).trim()).map(d=>{characterIds.add(d.speakerId);return {speakerId:d.speakerId,line:clip(d.line,500)};});
+  const dialogue=rows(raw.dialogue,12).map(d=>({...d,speakerId:resolve(d.speakerId,'character')})).filter(d=>cast.includes(d.speakerId)&&clip(d.line,500).trim()).map(d=>{characterIds.add(d.speakerId);return {speakerId:d.speakerId,line:clip(d.line,500)};});
   const motions=rows(raw.motions,16).filter(m=>typeof m.capability==='string'&&typeof m.action==='string'&&join(m.subjectId)).map(m=>{
     m={...m,capability:clip(m.capability,120),action:clip(m.action,120)};
     const start=fit(scaleTime(m.start),0,seconds),end=fit(scaleTime(m.end),start,seconds,seconds);
@@ -147,7 +154,7 @@ export function repairShot(raw,{cast=[],props=[],environment='',complete=false,s
     if(end<=start){start=0;end=seconds;}
     // AI often treats the last pose as an end marker. A pose needs a visible
     // hold, so adjust only an otherwise valid ordered endpoint collection.
-    if(method==='frames'&&poses.length>=2){
+    if(s.fullFrame!==true&&method==='frames'&&poses.length>=2){
       const entries=poses.map(p=>/^\s*(\d+(?:\.\d+)?)\s*s?\s*([-:—]\s*.+)$/.exec(p));
       if(entries.every(Boolean)){
         const times=entries.map(p=>Number(p[1]));
@@ -177,7 +184,7 @@ export function repairShot(raw,{cast=[],props=[],environment='',complete=false,s
     return {id:/^[\w-]{1,80}$/.test(s.id)?s.id:`seq-${raw.id??'shot'}-${i+1}`.replace(/[^\w-]/g,'').slice(0,80),name,kind,fullFrame:s.fullFrame===true,subjectId,
       track:clip(s.track,60).trim()||kind,start,end,speed:fit(s.speed,.1,8,1),loop,hold:!!s.hold,method,
       perspective:clip(s.perspective,160),description:clip(s.description,500).trim()||name,action:clip(s.action,160),positive:clip(s.positive,650),
-      negative:clip(s.negative,400),alpha:!!s.alpha,poses,frameHint:Math.round(fit(s.frameHint,0,24)),continuity:clip(s.continuity,400),reuseKey:clip(s.reuseKey,80),
+      negative:clip(s.negative,400),alpha:!!s.alpha,poses,frameHint:fullFrameHintRepair({...s,kind,method,poses})??Math.round(fit(s.frameHint,0,24)),continuity:clip(s.continuity,400),reuseKey:clip(s.reuseKey,80),
       ...(Object.hasOwn(s,'actions')?{actions:s.actions}:{}),...(Object.hasOwn(s,'actionSchemaVersion')?{actionSchemaVersion:s.actionSchemaVersion}:{}),
       ...(actionCycle!==undefined?{actionCycle}:{})};
   });
@@ -191,6 +198,8 @@ export function repairShot(raw,{cast=[],props=[],environment='',complete=false,s
       if(bg)sequences.unshift(bg);
     }
   }
+  // Normalize the same unambiguous endpoint error before an AI draft is saved.
+  for(const sequence of Array.isArray(sequences)?sequences:[]){const fix=proposeFinalPoseTiming(sequence);if(fix)sequence.poses=fix.poses;}
   return {...raw,seconds,characterIds:[...characterIds],objectIds:[...objectIds],dialogue,motions,sequences,
     ...(repairedMotionIntents===undefined?{}:{motionIntents:repairedMotionIntents}),
     camera:cameraMoves.includes(raw.camera)?raw.camera:'Static',
@@ -240,7 +249,12 @@ export function uniqueIds(scenes){
   const own=(set,id)=>{let next=id,n=1;while(set.has(next))next=`${id.slice(0,74)}-${++n}`;set.add(next);return next;};
   for(const scene of scenes)for(const shot of scene.production.shots){
     shot.id=own(used.shot,shot.id);
-    const sequenceIds=new Map();
+    const sequenceIds=new Map(),localIds=new Set();
+    for(const q of shot.sequences??[]){
+      if(localIds.has(q.id)&&(shot.motionIntents??[]).some(intent=>intent.sequenceIds?.includes(q.id)))
+        throw new CreativeError(400,'Duplicate sequence ID '+q.id+' has ambiguous motion-intent references. Choose the intended sequence before saving.','validation');
+      localIds.add(q.id);
+    }
     for(const q of shot.sequences??[]){
       const before=q.id;q.id=own(used.sequence,q.id);
       if(!sequenceIds.has(before))sequenceIds.set(before,q.id);

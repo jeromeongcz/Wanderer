@@ -1,3 +1,61 @@
+## Creative Studio V3 — mobile repair acceptance (phase 8)
+
+- Phase 7 CI run 47760402725 passed: 268 unit tests, 2 platform-dependent skips, 13 mocked browser tests, browser smoke test and native HyperFrames repair test. The synthetic 3-second, 90-frame MP4 matched the sampled browser states including the repaired final-state boundary. Historical fingerprint regression passed.
+- Improve repair results with original/resolved/remaining counts, modified scene/shot counts, zero AI usage and honest downstream review guidance. Add an indeterminate bulk checkbox and mobile wrapping for long repair details.
+- Extend the existing browser suite to exercise preview, cancel, partial selection, repeated repair, saved draft versions, no automatic approval and no additional provider requests on a phone viewport. Phase 8 CI pending.
+- Actual Mac/After Hours data unavailable. No actual project visual quality claim or automatic historical ID renaming. No main merge.
+
+## Creative Studio V3 — historical artwork and native acceptance (phase 7)
+
+- Phase 6 CI run 47759647551 passed typecheck, build, unit and mocked browser suites, including injected database rollback, stale receipt protection and downstream selective reapproval/export gate tests.
+- Added conservative read-only adoption of historical full-frame pose timestamp keys using up to 30 retained approved snapshots. Recompute the entire current legacy recipe with the old pose text; require the exact ordered visual descriptions, scope and current reference revision. Existing bindings, history and metadata are not rewritten. Missing historical evidence remains a limitation.
+- Added a historical fingerprint regression and a real HyperFrames render/browser scrub acceptance test using three synthetic color plates and repaired timestamps. CI runs it in the existing isolated loopback namespace. No AI generation or new benchmark project.
+- Phase 7 CI passed (run 47760402725); actual Mac project and artistic quality remain unverified. No merge to main.
+
+## Creative Studio V3 — integration hardening (phase 6)
+
+- Phase 5 run 47759145011 passed typecheck/build but failed two unit regressions: the motion fixture lacked playback speed/transition, and the new downstream test omitted the required preview scope. Supplied the missing fields without weakening the assertions.
+- Bind local repair receipts to the project context, reviewed blockers and exact offered edits. Verify the selected proposal again and confirm the draft/context inside the write transaction. Added synthetic persistence-failure rollback and stale-context tests.
+- Phase 6 CI pending. Actual After Hours project, historical compiler fingerprint reuse across timestamp changes and native visual export acceptance remain unverified. No automatic AI calls, artwork regeneration or main merge.
+
+## Creative Studio V3 — authoritative motion coverage (phase 5)
+
+- Phase 4 CI run 47758120949 passed typecheck, build, unit and mocked browser suites.
+- Extracted the existing occurrence evaluator into shared playback code; server callers keep the existing exported interface. Corrected interior repeating-event offsets without shifting interval boundaries.
+- Creative review, motion requirements and animation compilation recompute temporal coverage from the current schedule rather than trusting persisted coverage flags. Complete frames must have real presentation intervals; native frame actions use the existing action scheduling evaluator. Preserve the creative/production boundary: unresolved movement is a readiness issue, not an automatic creative blocker.
+- Explicit plan validation refreshes derived coverage; ordinary review remains non-mutating. A linked sequence's timing does not prove semantic motion or artwork quality. No new AI dispatch or regeneration.
+- Added synthetic coverage, cycle-event and downstream approval regression tests. Phase 5 CI pending; real After Hours data, visual export acceptance and historical compiler fingerprint adoption remain unverified.
+
+## Creative Studio V3 — identity reference reconciliation (phase 4)
+
+- Phase 3 CI run 47757201203 passed type checking, production build, unit tests and mocked browser suites.
+- Added one grouped, revision-bound repair for explicit, exact registered identity aliases in existing scene/shot membership, dialogue, sequence, action and motion-intent references. Case/whitespace normalization is allowed, but fuzzy matches, out-of-scope identities, role changes and ambiguous names remain manual. Existing identity IDs and approved reference media are not rewritten.
+- Reused the alias resolver in AI-generated shot membership and dialogue normalization. Duplicate persistent scene/shot/sequence/action IDs and duplicate motion-intent IDs now have explicit review blockers. New generated sequences sharing an ID can be remapped only where shot-local links are unambiguous; ambiguous same-shot links are rejected. Automatic renaming of historical IDs remains deliberately disabled because external media/approval lineage cannot be inferred safely.
+- Added synthetic API and unit regression tests for grouped alias repair, duplicate detection, ambiguous/wrong-role references, and generation-time scoped remapping. Updated the 12-pose fixture to use globally unique shot IDs.
+- Phase 4 CI pending. The actual After Hours draft, historical asset lineage and downstream playback/export acceptance remain unverified. Further structured-action recovery and derived coverage refresh remain open.
+
+## Creative Studio V3 — action clock and derived-field repair (phase 3)
+
+- Phase 2 CI run 47756286915 passed typecheck, production build, unit tests and mocked browser suites.
+- Use shared wall-clock millisecond conversion for non-looping action validation and playback, so fractional-speed rounding is accepted only when the evaluated endpoint fits. Real overruns remain errors.
+- Extend Fix All Blockers to invalid complete-shot image-count hints and zero speed on explicitly static held intervals, with shared normalization helpers and field-level preview. No moving action or authored identity is guessed.
+- Historical partial structural corrections compare pre/post validation issues and reject newly revealed errors or unverifiable selected technical fixes. Strict ordinary draft save and approval remain in place.
+- Added synthetic action clock and historical draft repair regression tests. Phase 3 CI pending; actual After Hours data, identity alias repairs, broader action repairs, export/approval integration and historical artwork fingerprint acceptance remain open.
+
+## Creative Studio V3 — grouped repair and classification (phase 2)
+
+- Phase 1 CI run 47755554460 passed typecheck, production build, unit tests and mocked browser suites.
+- Extended the existing pure timing repair to normalize negligible floating-point boundary drift; grouped first/final corrections within the same pose sequence. Non-negligible overruns, duplicate states and ambiguous clocks are not guessed.
+- Added stable issue identifiers, explicit repairability categories and shared counts in Review & Approval. The confirmation lists unresolved blockers and every changed field. No additional provider path.
+- Added API regression for partial selection, confirmation, invalid/stale proposals, previous version preservation, zero provider requests, idempotent rescanning and matching current compiled artwork fingerprints across timing-only changes. These are synthetic fixtures, not the saved After Hours draft.
+- Phase 2 CI is pending. Further repair rules for structured action timing, uniquely resolvable identity/ID errors, and derived fields remain to be designed against existing validators. Actual Mac project, visual acceptance, and legacy fingerprint reuse remain unverified.
+
+## Creative Studio V3 — local final-pose repair (phase 1)
+
+- Added a shared, non-mutating final-pose boundary repair for unambiguous full-frame sequences, checking visibility at 24 and 30 fps using the shared frame evaluator. AI shot normalization reuses it. Ambiguous overruns, loops and other blockers are deliberately left for review.
+- Review & Approval now reports invalid full-frame pose timing as blocking and offers a revision-bound Fix All Blockers timing preview with selectable changes. Apply validates the exact proposed draft and rejects new blockers; versioned persistence keeps history. No image or provider dispatch is performed by the repair endpoint.
+- Added synthetic twelve-shot, short-hold and ambiguous-timing tests. CI/typecheck/build and real Mac draft verification remain pending. The original After Hours draft is not available through GitHub. Broader blocker repair categories and full downstream acceptance remain open; see ROADMAP-CREATIVE-STUDIO-V3.md. No changes to main or existing projects.
+
 ## Endpoint pose timing and approval parity — 2026-12-07
 
 - Shared sequence readiness now marks concrete pose scheduling failures as Blocking in Creative Review, matching the artwork planner invoked by approval. Missing artwork and speculative artistic capability still do not block creative approval. Endpoint poses explain their zero screen time and identify the affected scene/shot/sequence.

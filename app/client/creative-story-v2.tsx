@@ -1,4 +1,5 @@
 import {motionTypes} from '../shared/motion-intent.ts';
+import {evaluateMotionCoverage} from '../shared/motion-coverage.ts';
 import type {MotionIntent} from '../shared/motion-intent.ts';
 import { cutSequences, plannedFrames } from '../shared/sequences.ts';
 import { SequencePlan } from './sequence-plan.tsx';
@@ -238,7 +239,7 @@ function MotionRequirements({shot,subjects,change}:{shot:ShotSpec;subjects:{id:s
   return <section className="shot-motion form">
     <h4>Required movement · {items.length}</h4>
     <p className="muted">Describe what the viewer should see. Link matching actions or complete visual-state sequences. Saving checks coverage without AI.</p>
-    {items.map(r=><fieldset key={r.id} className="form">
+    {items.map(r=>{const derived=evaluateMotionCoverage(r,shot.sequences??[],30,true);return <fieldset key={r.id} className="form">
       <legend>{r.visible||'Motion requirement'}</legend>
       <div className="direction-grid">
         <label>Subject<select value={r.subjectId} onChange={e=>patch(r.id,{subjectId:e.target.value})}>{subjects.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
@@ -251,9 +252,9 @@ function MotionRequirements({shot,subjects,change}:{shot:ShotSpec;subjects:{id:s
       </div><datalist id={'motion-types-'+r.id}>{motionTypes.map(x=><option key={x} value={x}/>)}</datalist>
       <Selection label="Linked actions" options={actions} value={r.actionIds} onChange={actionIds=>patch(r.id,{actionIds})}/>
       <Selection label="Linked full-frame visual states" options={visualSequences} value={r.sequenceIds??[]} onChange={sequenceIds=>patch(r.id,{sequenceIds})}/>
-      <small>{r.coverage==='covered'?'Covered by scheduled production states or actions, not yet visually verified.':r.reason}</small>
+      <small>{derived.coverage==='covered'?'Covered by scheduled production states or actions, not yet visually verified.':derived.reason}</small>
       <button type="button" onClick={()=>change(items.filter(x=>x.id!==r.id))}>Remove motion requirement</button>
-    </fieldset>)}
+    </fieldset>;})}
     <button type="button" disabled={!subjects.length||items.length>=32} onClick={()=>change([...items,{id:newId(),subjectId:subjects[0]!.id,type:'other',visible:'',start:0,end:shot.seconds,evidence:'',importance:'required',actionIds:[],sequenceIds:[],coverage:'unresolved',reason:'Describe the movement and link applicable actions or complete visual states.'}])}>Add motion requirement</button>
   </section>;
 }

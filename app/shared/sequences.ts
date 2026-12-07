@@ -60,6 +60,15 @@ export function cutSequences(sequences:Sequence[]|undefined,start:number,end:num
 // How many still images one sequence asks for. The server plans with this same rule, so Shot Planning shows the real number.
 export const qualityCaps:Record<string,number>={Draft:4,Cinematic:8,Premium:12};
 const actionFrames=(s:Sequence)=>/walk|run/.test(s.action.toLowerCase())?8:/idle|breathe/.test(s.action.toLowerCase())?4:6;
+/** Complete-shot artwork count is derived from authored visual states, never a hint.
+ * Repair only a missing or invalid hint; retain every valid explicit setting. */
+export function fullFrameHintRepair(s:Pick<Sequence,'fullFrame'|'kind'|'method'|'poses'|'frameHint'>):number|null{
+  if(!s.fullFrame||s.kind!=='background'||(Number.isInteger(s.frameHint)&&s.frameHint>=0&&s.frameHint<=24))return null;
+  if(s.method==='static')return 1;
+  if(s.method!=='frames'||!Array.isArray(s.poses)||s.poses.some(p=>typeof p!=='string'||!visualStateDescription(p)))return null;
+  const count=new Set(s.poses.map(p=>visualStateDescription(p).toLowerCase())).size;
+  return count>=2&&count<=24&&count===s.poses.length?count:null;
+}
 export function plannedFrames(s:Sequence,quality:string):{count:number;why:string}{
   if(s.method==='static')return {count:1,why:'A static sequence uses one image.'};
   if(s.method!=='frames')return {count:0,why:s.method==='unsupported'?'This method cannot be produced here.':`The ${s.method} method asks for no separate frame images.`};
