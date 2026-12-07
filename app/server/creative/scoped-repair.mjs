@@ -1,5 +1,5 @@
 import {evaluateMotionAtExportRates} from '../../shared/motion-coverage.ts';
-import {stateProgression,stateDirectionAt,visualStateId,visualStateDescription} from '../../shared/sequences.ts';
+import {stateProgression,stateDirectionAt,visualStateId} from '../../shared/sequences.ts';
 import {randomUUID} from 'node:crypto';
 import {canProposeSequenceRepair as canRepair,sequenceMethodCapability} from '../../shared/production-capabilities.ts';
 import {motionTypes} from '../../shared/motion-intent.ts';
@@ -78,9 +78,9 @@ export function scopedRepair(draft,ids){
   const targets=[], scopes=[],fullFrameScopes=new Map();
   for(const scene of draft.scenes)for(const shot of scene.production.shots){
     if(!selected.has(shot.id))continue;
-    const sequences=(shot.sequences??[]).filter(canRepair);
-    const env=draft.environments.find(e=>e.name===scene.environment)?.identity?.id;
-    for(const sequence of sequences)if(fullFrameRepairIntents(shot,sequence).length)fullFrameScopes.set(sequence.id,{shot,visibleIds:[...shot.characterIds,...shot.objectIds,...(env?[env]:[])]});
+    const sequences=(shot.sequences??[]).filter(x=>eligibleFor(shot,x));
+    const env=draft.environments?.find(e=>e.name===scene.environment)?.identity?.id;
+    for(const sequence of sequences)if(fullFrameRepairIntents(shot,sequence).length)fullFrameScopes.set(sequence.id,{shot,visibleIds:[...(shot.characterIds??[]),...(shot.objectIds??[]),...(env?[env]:[])]});
     const miniature=sequences.map(s=>({id:s.id,name:s.name,kind:s.kind,subjectId:s.subjectId,start:s.start,end:s.end,method:s.method,
       action:s.action,poses:s.poses,...(fullFrameScopes.has(s.id)?{fullFrame:true,description:s.description,stateDirections:s.stateDirections,requiredMovements:fullFrameRepairIntents(shot,s)}:{}),actions:(s.actions??[]).map(a=>({id:a.id,name:a.name,category:a.category,subjectId:a.subjectId,
         type:a.motionType,timing:a.timing,description:a.description,initialState:a.initialState,finalState:a.finalState,visualStates:a.visualStates?.map(x=>({at:x.at,description:x.description}))}))}));
