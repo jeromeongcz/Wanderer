@@ -585,7 +585,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     return createHash('sha256').update(JSON.stringify([project,plan,refs,bindings,libraries,settings()])).digest('hex');
   };
   // Include candidate availability in the short-lived compilation lease, without changing persisted retry signatures.
-  const generationRevision=projectId=>createHash('sha256').update(JSON.stringify([signatureOf(projectId),all('SELECT id,state,meta FROM imagegen_results WHERE project_id=? ORDER BY id',projectId)])).digest('hex');
+  const generationRevision=projectId=>createHash('sha256').update(JSON.stringify([signatureOf(projectId),all('SELECT id,state,meta FROM imagegen_results WHERE project_id=? ORDER BY id',projectId),get("SELECT name FROM sqlite_master WHERE type='table' AND name='sequence_visual_reviews'")?all('SELECT fingerprint,candidate_id,basis,review FROM sequence_visual_reviews WHERE project_id=? ORDER BY fingerprint,candidate_id,basis',projectId):[]])).digest('hex');
   const retryableJobs=()=>new Set(all(`SELECT DISTINCT r.job_id FROM imagegen_jobs r JOIN jobs j ON j.id=r.job_id
     JOIN imagegen_image_tasks t ON t.job_id=r.job_id AND t.state!='completed' LEFT JOIN imagegen_job_retries u ON u.parent_id=r.job_id
     WHERE u.parent_id IS NULL AND j.state IN ('failed','interrupted','cancelled','completed') AND json_extract(r.request,'$.signature') IS NOT NULL`).map(x=>x.job_id));
