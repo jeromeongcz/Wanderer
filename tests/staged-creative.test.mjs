@@ -109,3 +109,10 @@ test('V4.1 recovered narrative retains recognized canonical guidance without tru
  assert.equal(partial.characters[0].identity.fields.Clothing,'White office shirt');
  assert.equal(partial.characters[0].identity.approved,false);
 });
+
+
+test('legacy full-plan validation refuses missing narrative duration before normalization',async()=>{
+ const {validatePlan}=await import('../app/server/creative/schema.mjs');
+ const incomplete={...raw,scenes:raw.scenes.slice(0,1)};
+ assert.throws(()=>validatePlan(incomplete,config,p.kind,false,{ai:true}),/157s missing/);
+});
