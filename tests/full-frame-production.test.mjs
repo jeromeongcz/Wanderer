@@ -361,3 +361,19 @@ test('V5.1 AI reconciliation preserves protected manual state instructions or re
  assert.equal(stateDirectionAt(result,1).manualOverride,true);
  assert.throws(()=>reconcileVisualOccurrences(old,{...next,poses:['0s - Closed hatch','2s - New hallway'],stateDirections:[]}),/manually directed visual state/);
 });
+
+
+test('V5.1 selected-reference dependency ignores unused alternate revisions and retains exact approved prior evidence',()=>{
+ const sequence=fullFrame({subjectId:'cabin',stateDirections:[{state:'Static composition',change:'new-composition',preserve:'Same cabin',primaryConditioningId:'cabin'}]});
+ const draft={characters:[],environments:[{name:'Cabin',description:'Brass cabin',identity:{id:'cabin',fields:{},referenceIds:['chosen','alternate']}}],props:[],artDirection:{fields:{}},scenes:[{title:'Reveal',environment:'Cabin',production:{id:'scene',shots:[{id:'shot',title:'Reveal',seconds:4,fields:{Framing:'Wide view'},characterIds:[],objectIds:[],camera:'Static',sequences:[sequence]}]}}]};
+ const config={renderingStyle:'Illustrated',generation:{productionMode:'guided',environmentConsistency:true}};
+ const original={config,libraryRevisions:new Map([['chosen','approved:one'],['alternate','approved:two']])};
+ const old=planAssets(draft,original).assets[0];
+ const selected={config,libraryRevisions:new Map([['chosen','approved:one'],['alternate','stale:missing']]),resolveReference:()=>({id:'chosen',asset:'one'}),preservedFingerprints:new Set([old.fingerprint]),approvedAssets:[{fingerprint:old.fingerprint,assetId:'old-art',approved:1}],savedReferenceEvidence:[{base:old.baseFingerprint,key:old.fingerprint,libraryId:'chosen',asset:'one',style:null}]};
+ const current=planAssets(draft,selected).assets[0];
+ assert.equal(current.referenceOutdated,false);
+ assert.deepEqual(current.referenceDependencies.libraries,[['chosen','approved:one']]);
+ assert.equal(current.assetId,'old-art');assert.equal(current.fingerprint,old.fingerprint);
+ const changed=planAssets(draft,{...selected,resolveReference:()=>({id:'chosen',asset:'new-one'})}).assets[0];
+ assert.equal(changed.assetId,null);assert.notEqual(changed.fingerprint,old.fingerprint);
+});
