@@ -78,6 +78,7 @@ export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSe
         if(s.fullFrame&&s.method==='frames')row.progression=stateProgression(s);
         const count=plannedFrames(s,quality).count;
         if(s.fullFrame&&s.method==='frames'&&count<2)throw new CreativeError(409,s.name+': add at least two distinct complete visual states.');
+        if(s.fullFrame&&s.method==='frames'&&count!==s.poses.length)throw new CreativeError(409,s.name+': repeated visual-state descriptions must be distinguished for each timed occurrence. No authored state was dropped.');
         let durations;try{durations=poseDurations(states,count,s.start,s.end);}catch(e){throw new CreativeError(409,s.name+': '+e.message);}
         for(let i=0;i<count;i++){
           const pose=s.method==='frames'?states[Math.floor(i*states.length/count)]??'':'';
