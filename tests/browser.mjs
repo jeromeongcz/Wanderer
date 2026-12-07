@@ -21,7 +21,15 @@ const scene=(title,seconds)=>{
 const draft={schemaVersion:2,title:'Forest at Dusk',logline:'A traveler hears the forest.',storyArc:'She pauses and listens.',script:{Setup:'A traveler enters the forest.'},characters:[],
   environments:[{name:'Forest',description:'A cedar forest at dusk.',identity:newIdentity()}],props:[],artDirection:{fields:{'Art style':'Dark comic illustration'}},continuity:'Keep the cedar forest and dusk palette consistent.',scenes:[scene('The Entrance',15),scene('The Whisper',15)]};
 const creativeAdapters={Codex:{catalog:async()=>[{id:'fixture-model',label:'Fixture model',reasoning:['default','low']}],
-  generate:async()=>{providerRequests++;return {result:structuredClone(draft),actualModel:'fixture-model',usage:{input:210,output:300,reasoning:null}};}}};
+  generate:async(_route,prompt,schema)=>{providerRequests++;let result;
+    if(schema.properties?.scenes&&!schema.properties.scenes.items.properties.production){
+      result={title:draft.title,logline:draft.logline,storyArc:draft.storyArc,script:[{key:'Setup',value:draft.script.Setup}],characters:[],environments:draft.environments.map(({name,description})=>({name,description})),props:[],scenes:draft.scenes.map(({title,seconds,beat,narration,dialogue,characters,environment,sourceIds})=>({title,seconds,beat,narration,dialogue,characters,environment,sourceIds}))};
+    }else if(schema.properties?.shots){
+      const brief=JSON.parse(prompt.slice(prompt.lastIndexOf('\n')+1)),s=brief.scene;
+      result={objective:s.beat,emotion:'Quiet',style:[],shots:[{title:s.title+' wide',seconds:s.seconds,fields:[{key:'Objective',value:s.beat},{key:'Framing',value:'Wide view'}],characterIds:[],objectIds:[],camera:'Static',narration:s.narration,dialogue:[],states:[{at:0,description:'Complete forest view',change:'new-composition',preserve:'Same forest',visibleSubjectIds:[brief.environment[0].id],focus:'Forest',framing:'Wide view',visibleText:''}],movements:[]}]};
+    }else result=structuredClone(draft);
+    return {result,actualModel:'fixture-model',usage:{input:210,output:300,reasoning:null}};
+  }}};
 const server=await start({port:0,dir,creativeAdapters});
 const url=`http://127.0.0.1:${server.port}`;
 const chrome=process.env.WANDERER_BROWSER;
@@ -50,14 +58,28 @@ try {
   await generate.click();
   await page.getByRole('dialog',{name:/with AI/}).getByRole('button',{name:'Yes, use AI'}).click();
   await page.getByRole('heading',{name:'Forest at Dusk'}).waitFor();
-  await page.getByRole('tab',{name:/Scene & Shot Planning/}).click();
-  await page.getByRole('tab',{name:/Shot/}).first().waitFor();
+  await page.getByRole('tab',{name:/Script Writing/}).click();
+  await page.getByRole('button',{name:'Approve Script',exact:true}).waitFor();
   const review=page.getByRole('tab',{name:/Review & Approval/});
+  await review.click();
+  assert.equal(await page.getByRole('button',{name:'Approve plan',exact:true}).isEnabled(),false);
+  assert.equal(providerRequests,1,'script generation must not automatically call scene planning');
+  await page.getByRole('tab',{name:/Script Writing/}).click();
+  await page.getByRole('button',{name:'Approve Script',exact:true}).click();
+  const next=page.getByRole('button',{name:'Generate next missing scene',exact:true});
+  await next.waitFor();
+  for(let i=1;i<=2;i++){
+    await next.click();
+    await page.getByRole('dialog',{name:/Generate scenes & shots/}).getByRole('button',{name:'Yes, use AI'}).click();
+    await page.getByText(new RegExp(i+' of 2 scenes planned')).waitFor();
+  }
+  assert.equal(providerRequests,3);
+  assert.equal(await next.isEnabled(),false);
   await review.click();
   await page.getByRole('region',{name:'Production readiness'}).getByText('30s · 2 scenes · 2 shots',{exact:true}).waitFor();
   await page.getByRole('button',{name:'Approve plan',exact:true}).click();
   await page.getByText('Plan approved. Scenes are available in Visuals & Animation.').waitFor();
-  assert.equal(providerRequests,1);
+  assert.equal(providerRequests,3);
   await page.getByRole('button',{name:'Continue to Visuals'}).click();
   await page.getByText('Sequence artwork',{exact:false}).first().waitFor().catch(()=>{});
   await page.getByRole('navigation',{name:'Production steps'}).getByRole('button',{name:/Visuals & Animation/}).waitFor();
@@ -143,7 +165,7 @@ try {
   for(const scene of repaired.draft.scenes)assert.equal(scene.production.shots[0].sequences[0].poses[1],'14.5s - Leaves move');
   await approve.waitFor();assert.equal(await approve.isEnabled(),true);
   assert.equal(await mobile.evaluate(()=>document.documentElement.scrollWidth),390);
-  assert.equal(providerRequests,1,'repair UI made no additional AI requests');
+  assert.equal(providerRequests,3,'repair UI made no additional AI requests');
   console.log('Browser checks passed: legacy isolation, full-frame approval, mobile layout and reviewed partial local repairs with explicit approval.');
 }finally{
   await browser?.close();
