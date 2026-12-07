@@ -10,7 +10,7 @@ const identityKeys={
 };
 /** Explicit current-state and stable shot fields are not filtered by keywords.
  * Legacy mixed-purpose instructions remain optional, not authoritative. */
-export function compileFullFrameVisual({shot,sequence,scene,subjects,style,visual,state,draft}){
+export function compileFullFrameVisual({shot,sequence,scene,subjects,style,visual,state,stateDirection,draft}){
  const fields=shot.fields??{},animated=sequence.method==='frames',fragments=[];
  const add=(label,value,required=false)=>{
    const v=text(value);if(v)fragments.push({label,value:v,required});
@@ -24,6 +24,7 @@ export function compileFullFrameVisual({shot,sequence,scene,subjects,style,visua
  add('Perspective',sequence.perspective,true);
  add('Complete artwork direction',sequence.description,true);
  add('Visible text',fields['Visible text'],true);
+ add('Preserve in this state',stateDirection?.preserve,true);
  // Camera movement describes an authored shot, not the preceding reference pose.
  add('Camera direction',shot.camera);
  for(const p of pairs(fields,['Lighting','Atmosphere']))add(p.label,p.value);

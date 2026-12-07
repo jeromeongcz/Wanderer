@@ -31,6 +31,7 @@ Supersedes overlapping unfinished V3 prompt/reference work, not Creative Studio 
 - [ ] Persist requested recipe and finalized dispatched graph/parameters, including resolved dependency, effective conditioning and actual checkpoint. Unknown historical fields stay unknown. No extra automatic generation.
 
 ## 6 — Action progression
+- [x] Optional exact-description state directions with change magnitude and preservation notes, validated on save, preserved across timestamp-only repair and filtered when poses are edited/trimmed. Ordered initial/intermediate/final state metadata; state-specific prompt and generation policy. No movement whitelist or automatic interpolation. CI pending.
 - [ ] Initial/intermediate/final visual states with visible differences, unchanged elements, timings and composition changes. Preserve creative approval separation. Interpolation/procedural tools only if verified and appropriate; camera motion/crossfade is not physical action.
 
 ## 7 — Visual acceptance

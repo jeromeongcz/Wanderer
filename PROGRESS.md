@@ -1,3 +1,7 @@
+## Visual Production V4 — authored visual state progression (phase 6)
+
+- Add optional manual per-state change magnitude and preservation directions, keyed to exact authored descriptions rather than timing or position. The existing full-frame pose schedule remains authoritative. Use the directions for the current frame only; keep historical media and do not reuse old keys when new preservation text changes the recipe. Add Creative Studio controls and targeted tests. No automatic interpolator or new AI calls. CI pending.
+
 ## Visual Production V4 — adaptive continuity and dispatch evidence (phase 5)
 
 - Complete shots use a state-change policy rather than action regexes. Unknown magnitude permits more meaningful change; explicit subtle/structural/new composition and denoise remain available. Defaults are not calibrated on the actual Mac. No automatic interpolation or live generation.

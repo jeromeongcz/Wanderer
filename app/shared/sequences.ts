@@ -4,6 +4,8 @@ export const sequenceKinds=['background','midground','foreground','character','e
 export const sequenceMethods=['static','frames','procedural','layered','rig','audio','unsupported'] as const;
 export type SequenceKind=typeof sequenceKinds[number];
 export type SequenceMethod=typeof sequenceMethods[number];
+export const visualChangeMagnitudes=['unknown','subtle','structural','new-composition'] as const;
+export type VisualStateDirection={state:string;change:typeof visualChangeMagnitudes[number];preserve:string};
 export type Sequence={
   id:string; name:string; kind:SequenceKind; subjectId:string; track:string;
   /** A background-kind sequence whose images contain the complete shot composition. */
@@ -12,6 +14,8 @@ export type Sequence={
   method:SequenceMethod; perspective:string; description:string; action:string;
   positive:string; negative:string; alpha:boolean; poses:string[]; frameHint:number;
   continuity:string; reuseKey:string;
+  /** Optional manual per-state production direction, matched by description not timestamp. */
+  stateDirections?:VisualStateDirection[];
   /** Optional structured-action v1 extension. Omitted for legacy sequences. */
   actionSchemaVersion?:number; actions?:StructuredAction[]; actionCycle?:ActionCycle;
 };
@@ -19,6 +23,9 @@ export const wantsSequences=(fields?:Record<string,string>)=>fields?.['Productio
 export const newSequence=(seconds:number):Sequence=>({id:crypto.randomUUID(),name:'Background',kind:'background',subjectId:'',track:'background',start:0,end:seconds,speed:1,loop:false,hold:false,method:'static',perspective:'',description:'',action:'',positive:'',negative:'',alpha:false,poses:[],frameHint:1,continuity:'',reuseKey:''});
 const timedLine=/^\s*(\d+(?:\.\d+)?)\s*s?\s*[-:—]\s*(.+)$/;
 export const visualStateDescription=(pose:string)=>pose.trim().replace(timedLine,'$2').trim();
+export function stateProgression(s:Sequence){
+ const states=s.poses.map(visualStateDescription);return states.map((state,i)=>{const match=s.poses[i]?.match(timedLine);const direction=s.stateDirections?.find(d=>d.state===state);return {state,index:i,role:i===0?'initial':i===states.length-1?'final':'intermediate',at:match?Number(match[1]):s.start+(s.end-s.start)*i/Math.max(states.length,1),change:i===0?'new-composition':direction?.change??'unknown',preserve:direction?.preserve??''};});
+}
 export function trimSequence(s:Sequence,from:number,to:number,offset=0):Sequence{
   const first=Math.max(s.start,from),last=Math.min(s.end,to);
   const clip={...s,start:first-offset,end:last-offset};
@@ -38,9 +45,9 @@ export function trimSequence(s:Sequence,from:number,to:number,offset=0):Sequence
   if(keys[0]!.at!==s.start||keys.some((k,i)=>k.at>=s.end||i>0&&k.at<=keys[i-1]!.at))return clip;
   const active=keys.filter(k=>k.at<=first).at(-1)!;
   const retained=[{...active,at:first},...keys.filter(k=>k.at>first&&k.at<last)];
-  if(retained.length===1)return {...clip,method:'static',frameHint:1,poses:[active.pose],
+  if(retained.length===1)return {...clip,stateDirections:undefined,method:'static',frameHint:1,poses:[active.pose],
     positive:[active.pose,s.positive].filter(Boolean).join(', ').slice(0,650),loop:false};
-  return {...clip,poses:retained.map(k=>`${k.at-offset}s - ${k.pose}`),frameHint:retained.length};
+  return {...clip,poses:retained.map(k=>`${k.at-offset}s - ${k.pose}`),frameHint:retained.length,...(s.stateDirections?{stateDirections:s.stateDirections.filter(d=>retained.some(k=>k.pose.trim()===d.state))}:{})};
 }
 export function cutSequences(sequences:Sequence[]|undefined,start:number,end:number,copy=false,remapped?:Map<string,string>){
   const clips=sequences?.filter(s=>s.start<end&&s.end>start).map(s=>trimSequence(s,start,end,start));

@@ -2,7 +2,7 @@ import {motionTypes} from '../../shared/motion-intent.ts';
 import {nativeSequenceMethods} from '../../shared/production-capabilities.ts';
 import { CreativeError,collectValidation,throwValidation } from './providers.mjs';
 import { randomUUID } from 'node:crypto';
-import { sequenceKinds, sequenceMethods,visualStateDescription } from '../../shared/sequences.ts';
+import { sequenceKinds, sequenceMethods,visualStateDescription,visualChangeMagnitudes } from '../../shared/sequences.ts';
 import { actionCategories, actionChannels, actionEventKinds } from '../../shared/actions.ts';
 import { actionDetailKeys, actionTransparency, validateActionExtension } from './actions.mjs';
 
@@ -70,6 +70,16 @@ export function validateSequences(raw,{seconds,characters=[],objects=[],environm
     if(fullFrame&&(kind!=='background'||!['static','frames'].includes(method)||bool('alpha')))bad('A complete shot illustration must be an opaque static or frame-based background sequence.');
     const sequence={id,name,kind,fullFrame,subjectId,track,start,end,speed,loop:bool('loop'),hold:bool('hold'),method,perspective:text('perspective',160),description,
       action:text('action',160),positive:text('positive',650),negative:text('negative',400),alpha:bool('alpha'),poses,frameHint,continuity:text('continuity',400),reuseKey:text('reuseKey',80)};
+    if(input.stateDirections!==undefined){
+      if(!Array.isArray(input.stateDirections)||input.stateDirections.length>24)bad('Invalid visual-state direction list.');
+      const seen=new Set(),descriptions=new Set(poses.map(visualStateDescription));
+      const directions=input.stateDirections.map(d=>{
+        if(!d||typeof d.state!=='string'||!descriptions.has(d.state)||seen.has(d.state)||!visualChangeMagnitudes.includes(d.change)||typeof d.preserve!=='string'||d.preserve.length>400||d.preserve.includes('\0'))bad('Visual-state direction must match one distinct authored state, with a valid change magnitude and preservation instruction.');
+        seen.add(d.state);return {state:d.state,change:d.change,preserve:d.preserve.trim()};
+      });
+      if(directions.length&&(!fullFrame||method!=='frames'))bad('State change directions apply only to complete frame sequences.');
+      if(directions.length)sequence.stateDirections=directions;
+    }
     const actionExtension=validateActionExtension({...input,characters,objects,environments:[environment],...sequence},{ai,existingIdsByKey:ai?dependencyIds:existingActionIdsByKey,dependencyIds});
     return {...sequence,...actionExtension};
   }));

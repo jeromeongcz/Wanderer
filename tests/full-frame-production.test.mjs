@@ -183,3 +183,20 @@ test('historical literal-pose artwork is adopted only when ordered visual descri
   const outdated=planAssets(current,{...revisedOptions,identityDependencies:new Map([['background:room','new-revision']])});
   assert.ok(outdated.assets.every(a=>!a.assetId));
 });
+
+test('manual full-frame state direction follows exact descriptions and changes only the intended prompt',()=>{
+ const sequence=fullFrame({method:'frames',poses:['0s - Closed hatch','1s - Half open hatch','3s - Open hatch'],frameHint:3});
+ const draft={characters:[],environments:[],props:[],artDirection:{fields:{}},scenes:[{title:'Reveal',environment:'',production:{id:'scene',shots:[{id:'shot',title:'Reveal',seconds:4,fields:{Framing:'Static wide view'},characterIds:[],objectIds:[],camera:'Static',sequences:[sequence]}]}}]};
+ const old=planAssets(draft,{config:{style:'Illustrated'}});
+ sequence.stateDirections=[{state:'Half open hatch',change:'structural',preserve:'Same brass hinges and viewpoint'}];
+ const plan=planAssets(draft,{config:{style:'Illustrated'},preservedFingerprints:new Set(old.assets.map(a=>a.fingerprint))});
+ assert.equal(plan.sequences[0].progression.length,3);
+ assert.equal(plan.sequences[0].progression[1].at,1);
+ assert.equal(plan.sequences[0].progression[1].change,'structural');
+ assert.equal(plan.assets[1].visualContext.stateChange,'structural');
+ assert.match(plan.assets[1].prompt,/Same brass hinges and viewpoint/);
+ assert.doesNotMatch(plan.assets[0].prompt,/Same brass hinges and viewpoint/);
+ assert.notEqual(plan.assets[1].fingerprint,old.assets[1].fingerprint);
+ assert.equal(plan.assets[0].fingerprint,old.assets[0].fingerprint);
+ assert.equal(plan.assets[2].fingerprint,old.assets[2].fingerprint);
+});

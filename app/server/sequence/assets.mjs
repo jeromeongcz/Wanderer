@@ -1,6 +1,6 @@
 import {compileImagePrompt,migrateVisualConfig,timedPose,poseDurations} from '../../shared/image-generation-v2.ts';
 import {compileFullFrameVisual} from './visual-spec.mjs';
-import { plannedFrames,visualStateDescription } from '../../shared/sequences.ts';
+import { plannedFrames,visualStateDescription,stateProgression } from '../../shared/sequences.ts';
 import {CreativeError} from '../creative/providers.mjs';
 import {createHash} from 'node:crypto';
 import {resolvedStyle} from '../../shared/creative-v2.ts';
@@ -75,6 +75,7 @@ export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSe
         }
         if(s.fullFrame||(['frames','static'].includes(s.method)&&!(s.method==='frames'&&s.actions?.some(action=>action.productionMethod==='frames'&&action.visualStates?.length)))){
         const states=[...new Set(s.poses)];
+        if(s.fullFrame&&s.method==='frames')row.progression=stateProgression(s);
         const count=plannedFrames(s,quality).count;
         if(s.fullFrame&&s.method==='frames'&&count<2)throw new CreativeError(409,s.name+': add at least two distinct complete visual states.');
         let durations;try{durations=poseDurations(states,count,s.start,s.end);}catch(e){throw new CreativeError(409,s.name+': '+e.message);}
@@ -87,7 +88,8 @@ export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSe
             [...fullFrameSubjects.flatMap(x=>(x.identity??x).referenceIds??[]),...(spec?.referenceIds??[])]:
             [...(spec?.referenceIds??[])])],styleRefs=[...new Set(draft.artDirection?.referenceIds??[])].filter(x=>!identityRefs.includes(x));
           const refs=[...identityRefs,...styleRefs];
-          const visualContext=s.fullFrame?{framing:compact(shot.shot,shot.composition,shot.fields?.Framing,s.perspective),focus:shot.fields?.['Visual focus']??'',
+          const stateDirection=s.fullFrame?s.stateDirections?.find(d=>d.state===visualStateDescription(pose)):null;
+          const visualContext=s.fullFrame?{stateChange:i===0?'new-composition':stateDirection?.change??'unknown',preserve:stateDirection?.preserve??'',framing:compact(shot.shot,shot.composition,shot.fields?.Framing,s.perspective),focus:shot.fields?.['Visual focus']??'',
             state:timedPose(pose,i,count,s.start,s.end).pose,previousState:i>0?timedPose(states[Math.floor((i-1)*states.length/count)]??'',i-1,count,s.start,s.end).pose:null,stateIndex:i,stateCount:count,
             identities:fullFrameSubjects.map(x=>({name:x.name,kind:shot.characterIds?.includes((x.identity??x).id)?'character':shot.objectIds?.includes((x.identity??x).id)?'object':'background',referenceIds:(x.identity??x).referenceIds??[]}))}:null;
 
@@ -103,16 +105,17 @@ export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSe
           const compiled=compileImagePrompt({subject:fullFrameContext||subject?.description||subject?.name||s.name,fields:{...spec?.fields,...style},identityCues:characterIdentityCues,environment:subject?.description||s.description,fullFrame:s.fullFrame===true,
             pose:timedPose(pose,i,count,s.start,s.end).pose,perspective:s.perspective,positive:compact(fullFrameContext,s.description,s.positive,spec?.fields?.['Positive prompt'],style['Positive prompt'],s.alpha?'isolated complete subject on plain background':''),
             negative:compact(spec?.fields?.['Negative prompt'],style['Negative prompt'],s.negative),theme:visual.visualTheme,style:visual.renderingStyle,kind,role:s.kind,tags:visual.renderingStyle==='Anime'});
-          const fullCompiled=config&&s.fullFrame?compileFullFrameVisual({shot,sequence:s,scene,style,visual,state:visualContext.state,draft,subjects:fullFrameSubjects.map((subject,index)=>({subject,kind:visualContext.identities[index].kind}))}):null;
+          const fullCompiled=config&&s.fullFrame?compileFullFrameVisual({shot,sequence:s,scene,style,visual,state:visualContext.state,stateDirection,draft,subjects:fullFrameSubjects.map((subject,index)=>({subject,kind:visualContext.identities[index].kind}))}):null;
           const prompt=config?(fullCompiled??compiled).positive:legacyPrompt,negative=config?(fullCompiled??compiled).negative:legacyNegative;
           // Preserve stored artwork fingerprints across compiler migration. Changed creative specifications still invalidate them.
           const currentFingerprint=id([s.reuseKey||s.id,s.kind,...(s.fullFrame?['full-frame']:[]),s.subjectId,s.perspective,s.alpha,s.method,format,prompt,negative,refs,i,count]);
           const earlierKeys=[...(fullCompiled?[id([s.reuseKey||s.id,s.kind,'full-frame',s.subjectId,s.perspective,s.alpha,s.method,format,compiled.positive,compiled.negative,refs,i,count])]:[]),...([compiled.negative,compiled.previousNegative].map(n=>id([s.reuseKey||s.id,s.kind,...(s.fullFrame?['full-frame']:[]),s.subjectId,s.perspective,s.alpha,s.method,format,compiled.previousPositive,n,refs,i,count])))];
+          const aliases=stateDirection?.preserve?[]:[...earlierKeys,legacyFingerprint,...historicalKeys];
           const baseFingerprint=preservedFingerprints.has(currentFingerprint)?currentFingerprint:
-            ([...earlierKeys,legacyFingerprint,...historicalKeys].find(key=>preservedFingerprints.has(key))??(config?currentFingerprint:legacyFingerprint));
+            (aliases.find(key=>preservedFingerprints.has(key))??(config?currentFingerprint:legacyFingerprint));
           const consistency=kind==='character'?visual.generation.characterConsistency:kind==='background'?visual.generation.environmentConsistency:true;
           const referenceRevision=consistency&&subject?.name?identityDependencies.get(kind+':'+subject.name.trim().toLowerCase()):null;
-          const revised=referenceRevision?[baseFingerprint,...earlierKeys,legacyFingerprint,...historicalKeys].map(key=>({base:key,version:id([key,referenceRevision])})):null;
+          const revised=referenceRevision?[baseFingerprint,...aliases].map(key=>({base:key,version:id([key,referenceRevision])})):null;
           const adopted=revised?.find(x=>preservedFingerprints.has(x.version))??revised?.[0];
           const fingerprint=adopted?.version??baseFingerprint;
           const existing=assets.get(fingerprint);
