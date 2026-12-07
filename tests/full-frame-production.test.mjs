@@ -377,3 +377,22 @@ test('V5.1 selected-reference dependency ignores unused alternate revisions and 
  const changed=planAssets(draft,{...selected,resolveReference:()=>({id:'chosen',asset:'new-one'})}).assets[0];
  assert.equal(changed.assetId,null);assert.notEqual(changed.fingerprint,old.fingerprint);
 });
+
+test('V5.2 per-subject state overrides replace inherited clothing and preserve unaffected identity',async()=>{
+ const {validateSequences}=await import('../app/server/creative/sequences.mjs');
+ const sequence=fullFrame({method:'frames',poses:['0s - Traveler waits','2s - Traveler changes coat'],frameHint:2,stateDirections:[{state:'Traveler changes coat',change:'structural',preserve:'Same face and location',subjectStates:[{identityId:'traveler',clothing:'Red raincoat',pose:'Standing upright'}]}]});
+ const draft={characters:[{name:'Traveler',description:'Traveler in a blue coat',identity:{id:'traveler',fields:{Clothing:'Blue coat',Hair:'Black hair','Facial characteristics':'Freckles'},referenceIds:[]}}],environments:[],props:[],artDirection:{fields:{}},scenes:[{title:'One',environment:'',production:{id:'scene',shots:[{id:'shot',title:'Coat',seconds:4,fields:{Framing:'Wide view'},characterIds:['traveler'],objectIds:[],camera:'Static',sequences:[sequence]}]}}]};
+ const [first,last]=planAssets(draft,{config:{renderingStyle:'Illustrated'}}).assets;
+ assert.match(first.prompt,/Blue coat/i);assert.match(last.prompt,/Red raincoat/);assert.doesNotMatch(last.prompt,/Blue coat/i);assert.match(last.prompt,/Freckles/);assert.match(last.prompt,/Standing upright/);
+ assert.equal(last.compiler.resolvedSpecification.subjectStates[0].identityId,'traveler');
+ const options={seconds:4,characters:['traveler'],objects:[],environment:''};
+ assert.equal(validateSequences([sequence],options)[0].stateDirections[0].subjectStates[0].clothing,'Red raincoat');
+ assert.throws(()=>validateSequences([{...sequence,stateDirections:[{...sequence.stateDirections[0],visibleSubjectIds:[]}]}],options),/distinct visible registered identities/);
+});
+
+test('V5.2 specification reports invisible conditioning as a blocking structured conflict',()=>{
+ const sequence=fullFrame({stateDirections:[{state:'Static composition',change:'new-composition',preserve:'Same room',visibleSubjectIds:[],primaryConditioningId:'traveler'}]});
+ const draft={characters:[{name:'Traveler',identity:{id:'traveler',fields:{}}}],environments:[],props:[],artDirection:{fields:{}},scenes:[{title:'One',environment:'',production:{id:'scene',shots:[{id:'shot',title:'Room',seconds:4,fields:{},characterIds:['traveler'],objectIds:[],sequences:[sequence]}]}}]};
+ const row=planAssets(draft,{config:{renderingStyle:'Illustrated'}}).assets[0];
+ assert.ok(row.compiler.conflicts.some(c=>c.code==='invisible-primary'&&c.severity==='blocking'));
+});
