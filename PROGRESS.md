@@ -1,3 +1,9 @@
+## Creative Studio V3 — local final-pose repair (phase 1)
+
+- Added a shared, non-mutating final-pose boundary repair for unambiguous full-frame sequences, checking visibility at 24 and 30 fps using the shared frame evaluator. AI shot normalization reuses it. Ambiguous overruns, loops and other blockers are deliberately left for review.
+- Review & Approval now reports invalid full-frame pose timing as blocking and offers a revision-bound Fix All Blockers timing preview with selectable changes. Apply validates the exact proposed draft and rejects new blockers; versioned persistence keeps history. No image or provider dispatch is performed by the repair endpoint.
+- Added synthetic twelve-shot, short-hold and ambiguous-timing tests. CI/typecheck/build and real Mac draft verification remain pending. The original After Hours draft is not available through GitHub. Broader blocker repair categories and full downstream acceptance remain open; see ROADMAP-CREATIVE-STUDIO-V3.md. No changes to main or existing projects.
+
 ## Shot duration normalization handoff — 2026-12-07
 
 - Fixed validateShot dropping sourceSeconds supplied by scene duration normalization. The existing repairShot conversion now receives the original shot duration and scales dependent action intervals, progression, visual states, transitions, cycles, motion and sequence pose times together.

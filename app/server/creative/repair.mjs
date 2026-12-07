@@ -1,4 +1,5 @@
 import {safeBackground} from '../../shared/scene-plan-repair.ts';
+import {proposeFinalPoseTiming} from '../../shared/pose-timing-repair.ts';
 import { assetKinds, cameraMoves } from '../../shared/creative-v2.ts';
 import { sequenceKinds, sequenceMethods } from '../../shared/sequences.ts';
 
@@ -178,6 +179,8 @@ export function repairShot(raw,{cast=[],props=[],environment='',complete=false,s
       if(bg)sequences.unshift(bg);
     }
   }
+  // Normalize the same unambiguous endpoint error before an AI draft is saved.
+  for(const sequence of Array.isArray(sequences)?sequences:[]){const fix=proposeFinalPoseTiming(sequence);if(fix)sequence.poses=fix.poses;}
   return {...raw,seconds,characterIds:[...characterIds],objectIds:[...objectIds],dialogue,motions,sequences,
     ...(repairedMotionIntents===undefined?{}:{motionIntents:repairedMotionIntents}),
     camera:cameraMoves.includes(raw.camera)?raw.camera:'Static',

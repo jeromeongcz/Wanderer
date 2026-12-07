@@ -11,7 +11,7 @@ export function effectKind(s:Pick<Sequence,'kind'|'action'|'description'>){
 }
 
 export function sequenceReadiness(shot:{seconds:number;sequences?:Sequence[]},quality:string,fps=30){
-  const issues:{text:string;sequenceId?:string;missingBackground?:true}[]=[],sequences=shot.sequences??[];
+  const issues:{text:string;sequenceId?:string;missingBackground?:true;poseTiming?:true}[]=[],sequences=shot.sequences??[];
   const issue=(text:string,s?:Sequence)=>issues.push({text,sequenceId:s?.id});
   if(!hasBackgroundCoverage(shot.seconds,sequences))
     issues.push({text:'Add a complete shot image or background sequence covering the entire shot.',missingBackground:true});
@@ -41,7 +41,7 @@ export function sequenceReadiness(shot:{seconds:number;sequences?:Sequence[]},qu
           }
         }
       }
-      catch(e){issue(s.name+': '+(e as Error).message,s);}
+      catch(e){issues.push({text:s.name+': '+(e as Error).message,sequenceId:s.id,...(s.fullFrame?{poseTiming:true as const}:{})});}
     }
   }
   return issues;

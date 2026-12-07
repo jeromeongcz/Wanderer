@@ -9,7 +9,7 @@ import type { ImageGenRequirement,ImageGenResult,LibraryEntry } from './model.ts
 import { resolvedStyle,speakingSeconds } from './creative-v2.ts';
 
 export type Area='research'|'script'|'scenes'|'identity'|'review';
-export type Issue={severity:'Blocking'|'Warning'|'Info'|'Unsupported'|'Unverified';area:Area;text:string;sceneId?:string;shotId?:string;sequenceId?:string;repair?:'background'|'motion'};
+export type Issue={severity:'Blocking'|'Warning'|'Info'|'Unsupported'|'Unverified';area:Area;text:string;sceneId?:string;shotId?:string;sequenceId?:string;repair?:'background'|'motion';poseTiming?:true};
 export type RequirementStatus='Existing'|'Reusable'|'Required'|'Variation'|'Outdated'|'Unverified';
 type Usage={sceneId:string;shotId:string};
 export type Requirement={id:string;category:string;title:string;uses:Usage[];compatible:string[];status:RequirementStatus;fingerprint:string};
@@ -129,7 +129,8 @@ export function inspectProduction(input:Inputs){
         const background=issue.missingBackground&&wantsSequences(config.details?.fields)?
           safeBackground(q,environmentId,new Set(),{fullFrame:true}):environmentId?safeBackground(q,environmentId):null;
         const repair=background?'background':sequence&&canProposeSequenceRepair(sequence)?'motion':undefined;
-        add('Unverified','scenes','Production readiness: '+tag+q.title+' · '+issue.text,id,q.id,repair,issue.sequenceId);
+        if(issue.poseTiming)issues.push({severity:'Blocking',area:'scenes',text:tag+q.title+' · '+issue.text,sceneId:id,shotId:q.id,sequenceId:issue.sequenceId,poseTiming:true});
+        else add('Unverified','scenes','Production readiness: '+tag+q.title+' · '+issue.text,id,q.id,repair,issue.sequenceId);
       }
       if(wantsSequences(config.details?.fields))for(const required of q.motionIntents??[]){
         if(required.coverage==='unresolved')add('Unverified','scenes','Animation readiness: '+tag+q.title+' · '+required.visible+' — '+required.reason,id,q.id);
