@@ -32,3 +32,9 @@ Always-visible header near theme and notification controls: provider, model, rea
 - [ ] AI-18 Local processing without AI calls
 ## Acceptance
 Phase 1 header/settings shell; phase 2 adapters and routing; phase 8 full queue integration; phase 10 benchmark quality/usage. Test all three providers where credentials available, model discovery, supported/unsupported reasoning, inheritance, free-only rejection (including stale/unknown prices), limits, settings changes during active jobs, concurrent header states, local/idle states, no silent fallback, no fabricated usage. Live checks pending until authorized. Default model choices remain user-configurable; do not assume particular models are available or free.
+
+## Visual Production V5 — AI and deterministic work
+
+Codex, Claude Code and OpenRouter Free remain the supported creative-provider routes. Ask the planner for visible story changes and concise stable identity facts, not repeated production prose. AI-authored visual-state occurrence indices are normalized locally. Structural edits, prompt resolution, reference selection, preflight, generation recipes, visual review and artwork lifecycle require no mandatory provider call.
+
+The preflight resource report sums only recorded input, output and reasoning token values by creative process and counts samples separately; absent usage stays unknown. Measured local original image times exclude derived matte copies and imported artwork. These records are not billing estimates, and no comparative token-saving claim is made without measured equivalent plans.
