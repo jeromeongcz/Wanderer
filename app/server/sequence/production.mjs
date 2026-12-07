@@ -214,12 +214,14 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       });
     }));
     const reviewRecords=new Map(all('SELECT fingerprint,candidate_id,basis,review FROM sequence_visual_reviews WHERE project_id=?',id).map(r=>[r.fingerprint+':'+r.candidate_id+':'+r.basis,r.review]));
-    const visualRejected=new Map();
+    const visualRejected=new Map(),visualAccepted=new Set(),visualReviewed=new Set();
     for(const frame of plan.assets){const bound=bindings.get(frame.fingerprint);if(!bound?.approved||!frame.fullFrame)continue;
       const assessment=candidateVisualReview(id,frame,bound.original_id,reviewRecords).visualReview;
+      if(assessment?.status==='accepted')visualAccepted.add(frame.fingerprint);
+      if(assessment?.status==='accepted'||assessment?.override)visualReviewed.add(frame.fingerprint);
       if(assessment?.status==='needs-correction'&&!assessment.override)visualRejected.set(frame.fingerprint,assessment);
     }
-    const loaded={candidateCounts,project,draft,recovered,plan,shots,byKey,bindings,budget,byVersion,config,adjustments,attachments,fps,staleSources,visualRejected};
+    const loaded={candidateCounts,project,draft,recovered,plan,shots,byKey,bindings,budget,byVersion,config,adjustments,attachments,fps,staleSources,visualRejected,visualAccepted,visualReviewed};
     const saved=all('SELECT * FROM sequence_landmarks WHERE project_id=?',id);
     loaded.landmarks=new Map(saved.map(row=>{
       const frames=currentFrames(loaded,row.sequence_id);
@@ -392,7 +394,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       const candidates=artworkCandidates(loaded,x).map(c=>({...c,...candidateVisualReview(id,x,c.id,visualReviews)}));
       return {...x,candidateCount:loaded.candidateCounts.get(x.fingerprint)??0,candidates,binding:bindings.get(x.fingerprint)??null,lifecycle:lifecycle(loaded,x,candidates,operations.get(x.fingerprint)??(failedPreparation?.items.some(p=>p.fingerprint===x.fingerprint)?'failed':null))};
     });
-    return {...plan,openingFrameApproval:{enabled:loaded.config.generation?.approveOpeningFrameFirst===true,waiting:openingWaiting,readyMissing:opening.ready.length},nativeCutout:process.platform==='darwin',selectedFps:fps,preparationResults,failedPreparation,referenceReadiness,missingReferences,voiceOptions:language==='English'?voiceOptions():[],recoveredShots:loaded.recovered,referenceCandidates,references,referenceNeeds,summary:{...plan.summary,missing,estimatedSeconds:missing*mean,estimate:useMs?'recent mean for this project':'planning fallback'},shots,audio,approvals,landmarks:landmarkReport,attachments:Object.fromEntries(attachments),adjustments:Object.fromEntries(adjustments),budget:Number.isFinite(budget)?budget:null,assets:artworkRows};
+    return {...plan,openingFrameApproval:{enabled:loaded.config.generation?.productionMode==='guided'||loaded.config.generation?.approveOpeningFrameFirst===true,waiting:openingWaiting,readyMissing:opening.ready.length},nativeCutout:process.platform==='darwin',selectedFps:fps,preparationResults,failedPreparation,referenceReadiness,missingReferences,voiceOptions:language==='English'?voiceOptions():[],recoveredShots:loaded.recovered,referenceCandidates,references,referenceNeeds,summary:{...plan.summary,missing,estimatedSeconds:missing*mean,estimate:useMs?'recent mean for this project':'planning fallback'},shots,audio,approvals,landmarks:landmarkReport,attachments:Object.fromEntries(attachments),adjustments:Object.fromEntries(adjustments),budget:Number.isFinite(budget)?budget:null,assets:artworkRows};
   }
   function candidateHistory(id,fingerprint,before,skip=[]){
     const {plan,byVersion,staleSources}=load(id);
@@ -558,11 +560,15 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       const history=byKey.get(x.fingerprint)?.[0]?.meta;
       const openingKey=sequence?.fullFrame&&sequence.method==='frames'?sequence.assets[0]:null;
       const openingBinding=openingKey&&chosen.frame>0?bindings.get(openingKey):null;
-      const gated=loaded.config.generation?.approveOpeningFrameFirst===true&&!!openingKey;
+      const guided=loaded.config.generation?.productionMode==='guided';
+      const gated=(guided||loaded.config.generation?.approveOpeningFrameFirst===true)&&!!openingKey;
+      const acceptedPrevious=previous?.approved&&!loaded.visualRejected.has(previousKey)&&(!guided||!x.fullFrame||loaded.visualAccepted.has(previousKey));
+      const acceptedOpening=openingBinding?.approved&&!loaded.visualRejected.has(openingKey)&&(!guided||loaded.visualAccepted.has(openingKey));
+      if(guided&&x.fullFrame&&body?.sourceId&&!plan.assets.some(a=>loaded.visualAccepted.has(a.fingerprint)&&bindings.get(a.fingerprint)?.original_id===body.sourceId))throw err(409,'Guided production requires a visually accepted source artwork. Choose an accepted frame or remove the source.');
       const provisional=!gated&&!chosen.actionId&&!previous?.approved&&previousKey
-        ?byKey.get(previousKey)?.find(c=>currentCandidate(c)&&c.id!==previous?.original_id&&c.meta.inspection&&c.meta.checkpoint):null;
+        ?byKey.get(previousKey)?.find(c=>currentCandidate(c)&&c.id!==previous?.original_id&&c.meta.inspection&&c.meta.checkpoint&&candidateVisualReview(id,plan.assets.find(a=>a.fingerprint===previousKey)??{},c.id).visualReview?.status!=='needs-correction'):null;
       return {...x,actionId:chosen.actionId??null,actionFrame:chosen.actionFrame??null,requirementId:chosen.requirementId??null,
-        pose,choice:Object.hasOwn(own,x.fingerprint)?own[x.fingerprint]:undefined,previous:previous?.approved?previous.original_id:gated&&openingBinding?.approved?openingBinding.original_id:provisional?.id??null,
+        pose,choice:Object.hasOwn(own,x.fingerprint)?own[x.fingerprint]:undefined,previous:acceptedPrevious?previous.original_id:gated&&acceptedOpening?openingBinding.original_id:provisional?.id??null,
         dependency:!gated&&!chosen.actionId&&previousKey!==x.fingerprint&&queuedKeys.has(previousKey)?previousKey:null,seed:history?.seed,checkpoint:body?.checkpoint??null,sceneId:link.scene_id,
         name:action?seq.name+' · '+action.name+' · '+x.change:seq.name+' · frame '+(chosen.frame+1)};
     });
@@ -870,6 +876,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
         const compiled=compile(id,{shotId:q.id},loaded,fps)[0];
         const fingerprint=shotSignature(compiled);
         if(loaded.plan.assets.some(a=>loaded.visualRejected.has(a.fingerprint)&&a.uses.some(u=>u.shotId===q.id)))throw err(409,'This shot has artwork marked Needs correction. Resolve or explicitly acknowledge the visual issue before approving the shot.');
+        if(loaded.config.generation?.productionMode==='guided'&&loaded.plan.assets.some(a=>a.fullFrame&&a.uses.some(u=>u.shotId===q.id)&&!loaded.visualReviewed.has(a.fingerprint)))throw err(409,'Guided production requires a visual assessment for each active complete-shot artwork. Review or explicitly acknowledge the outstanding visual issue before approving the shot.');
         if(compiled.actionWarnings?.length)throw new CreativeError(409,compiled.actionWarnings[0].detail+' Adjust the action timing or select a frame rate where every state is visible.');
         return {id:q.id,sceneId:q.sceneId,approved:prior.get(q.id)===fingerprint,ready:true,fingerprint};
       }catch(e){
