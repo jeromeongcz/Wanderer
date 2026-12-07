@@ -282,6 +282,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       const references=new Map(tables.map(table=>[table,all('PRAGMA foreign_key_list("'+table.replaceAll('"','""')+'")')]));
       tx(()=>{
         store.exec('PRAGMA defer_foreign_keys=ON');
+        run('DELETE FROM creative_rejected WHERE job IN (SELECT id FROM creative_jobs WHERE project_id=?)',id);
         run('UPDATE assets SET scene_id=NULL,project_id=NULL WHERE scene_id IN (SELECT id FROM scenes WHERE project_id=?)',id);
         const removed=new Map();
         const processed=new Map();
@@ -312,7 +313,6 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
           if(table==='assets'||!rowids.size)continue;
           const ids=[...rowids];run('DELETE FROM "'+table+'" WHERE rowid IN ('+ids.map(()=>'?').join(',')+')',...ids);
         }
-        run('DELETE FROM creative_rejected WHERE job NOT IN (SELECT id FROM creative_jobs)');
         run('DELETE FROM projects WHERE id=?',project.id);
       });
       publish();return reply(res,200,{id});
