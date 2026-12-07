@@ -536,6 +536,11 @@ test('phone visual assessment is version-specific and never approves artwork or 
   await card.getByText('Visual assessment · Needs correction',{exact:true}).waitFor();
   const saved=(await f.get(setup.scope)).body.assets.find(a=>a.fingerprint===row.fingerprint);
   assert.equal(saved.binding,null);assert.equal(saved.candidates[0].visualReview.status,'needs-correction');
+  await gallery.getByRole('button',{name:'Needs correction',exact:true}).click();await card.waitFor();
+  await gallery.getByRole('button',{name:'Needs review',exact:true}).click();await card.waitFor({state:'hidden'});
+  await gallery.getByRole('button',{name:'All',exact:true}).click();await card.waitFor();
+  await page.setViewportSize({width:320,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),320);
+  await page.setViewportSize({width:390,height:844});
   assert.equal(mock.state.submissions,0);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),390);
  }finally{await browser.close();}
