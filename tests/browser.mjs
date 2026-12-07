@@ -93,6 +93,24 @@ try {
   assert.equal(creative.staging.scriptApproved,true);
   assert.deepEqual(creative.staging.scenes.map(x=>x.planned),[true,false]);
   assert.equal(creative.approved,null);
+  const historyCheck=await page.evaluate(async projectId=>{
+    const base='/api/projects/'+projectId+'/creative/';
+    const post=async(path,body)=>{const r=await fetch(base+path,{method:'POST',headers:{'content-type':'application/json','x-wanderer':'1'},body:JSON.stringify(body)});if(!r.ok)throw Error(await r.text());return r.json();};
+    const history=await (await fetch(base+'response-history')).json();
+    const failed=history.items.find(x=>x.state==='failed'&&x.ordinal===2);
+    const detail=await post('response-detail',{receipt:failed.id});
+    const preview=await post('response-retention',{keep:0});
+    // Explicit test-only cleanup: retain every receipt from failed batch.
+    const applied=await post('response-retention',{keep:0,token:preview.token,confirm:true});
+    const after=await (await fetch(base+'response-history')).json();
+    return {history,detail,preview,applied,after};
+  },job.project_id);
+  assert.equal(historyCheck.history.total,3);
+  assert.equal(JSON.parse(historyCheck.detail.result).shots[0].seconds,14);
+  assert.equal(historyCheck.preview.count,1);
+  assert.equal(historyCheck.applied.count,1);
+  assert.equal(historyCheck.after.total,2);
+  assert.ok(historyCheck.after.items.every(x=>x.state==='failed'));
   const recovered=await page.evaluate(async id=>{
     const post=async(path,body)=>{
       const res=await fetch('/api/jobs/'+id+'/'+path,{method:'POST',headers:{'content-type':'application/json','x-wanderer':'1'},body:JSON.stringify(body)});
