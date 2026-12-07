@@ -1,3 +1,9 @@
+## Visual Production V5 — remaining implementation refinement (December 7, 2026)
+
+- Combined previous CI 47814757127 passed. Extended structured state overrides (lighting, atmosphere, camera direction, perspective, continuity), normalized AI-authored occurrence indices and reconciled exact same-scope identities. Added stable occurrence artwork keys and exact historical positional aliases for compatible retained artwork.
+- Added Scene Assets review/correction/outdated filters, distinct visual/technical status counts, navigation from preflight to frame requirements, and recorded local-image time and provider token usage by process without estimating missing measurements. Updated architecture, workflow, UI/UX and AI-provider documentation.
+- CI 47816253899, 47816754852 and 47817034473 passed. New occurrence reuse and narrow-screen filter regressions and latest combined verification remain pending. No live generation, Mac sync, main merge or artwork deletion. Actual Mac artistic acceptance, comparative provider usage, exact tokenizer support and conditioning calibration remain unverified.
+
 ## Visual Production V5 — cross-phase implementation (December 7, 2026)
 
 - Extended full-frame state direction to stable sequence-scoped occurrence IDs, preserving repeated timed states and retaining directions through explicit row edits and trimming. Legacy state IDs are deterministic until saved by the editor; no destructive migration.
