@@ -8,7 +8,7 @@ This branch is incremental. Keep four stages, full-frame art, ComfyUI, native Hy
 | Phase | Status | Evidence / remaining work |
 | --- | --- | --- |
 | 1 Baseline | Initial | Branch created; V4 source review and baseline CI established. Mac historical generation evidence still unavailable. |
-| 2 Unified visual states | Partial | Static directions use same controls as animated states; trimming preserves applicable direction. Persistent state IDs and migration across description edits still open. |
+| 2 Unified visual states | Partial | Static directions use same controls as animated states; trimming preserves applicable direction. Repeated timed descriptions now trigger a matching readiness and asset-planning error instead of silently losing or misaligning occurrences; distinct descriptions remain an interim requirement. Persistent state IDs, true repeated-occurrence support and migration across description edits still open. |
 | 3 Creative Studio | Partial | Provider schema and prompt support static specifications and explicit shot-description replacement. Deeper schema simplification, deterministic repair and provider usage comparison open. |
 | 4 Preflight | Partial | Scoped, read-only prompt and visual-review findings alongside existing references, opening dependencies and estimates. Live capability preflight and richer finding navigation open. |
 | 5 Prompt compiler | Partial | Explicit shot-description override replaces inherited contradictory prose and suppresses mixed legacy artwork guidance; unrelated historical artwork preserved. Typed effective specification and checkpoint-specific compilation/tokenizer work open. |
