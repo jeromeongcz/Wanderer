@@ -1,6 +1,6 @@
 import type {Sequence} from './sequences.ts';
 import {fullFrameCompositionIssue,hasBackgroundCoverage,sequenceMethodCapability} from './production-capabilities.ts';
-import {plannedFrames,visualStateDescription} from './sequences.ts';
+import {plannedFrames,visualStateDescription,ambiguousStateDirections} from './sequences.ts';
 import {poseDurations} from './image-generation-v2.ts';
 
 export function effectKind(s:Pick<Sequence,'kind'|'action'|'description'>){
@@ -26,9 +26,9 @@ export function sequenceReadiness(shot:{seconds:number;sequences?:Sequence[]},qu
       issue(s.name+' does not describe a supported procedural effect. Use fog, rain, snow, wind, water, fire, particles, shadows or lighting, or choose artwork.',s);continue;
     }
     if(s.method==='frames'){
-      const poses=s.fullFrame?[...new Map(s.poses.map(p=>[visualStateDescription(p).toLowerCase(),p])).values()]:[...new Set(s.poses)], count=plannedFrames(s,quality).count;
-      if(s.fullFrame&&poses.length<2){issue(s.name+' needs at least two distinct complete visual states.',s,true);continue;}
-      if(s.fullFrame&&poses.length!==s.poses.length){issue(s.name+' contains repeated visual-state descriptions. Describe each timed occurrence distinctly until stable state IDs are available; no state will be silently dropped.',s,true);continue;}
+      const poses=s.fullFrame?s.poses:[...new Set(s.poses)], count=plannedFrames(s,quality).count;
+      if(s.fullFrame&&new Set(poses.map(p=>visualStateDescription(p).toLowerCase())).size<2){issue(s.name+' needs at least two distinct complete visual states.',s,true);continue;}
+      if(s.fullFrame&&ambiguousStateDirections(s)){issue(s.name+' has ambiguous repeated visual-state directions. Assign each direction to its exact occurrence.',s,true);continue;}
       try{
         const timed=poseDurations(poses,count,s.start,s.end);
         if(s.fullFrame){
