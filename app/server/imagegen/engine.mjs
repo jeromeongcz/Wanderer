@@ -459,6 +459,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
             try{
               await listener.opened;
               if(!resumed){
+                assertDispatchCurrent(req,item);
                 let reference=null,pose=null,source=null;
                 if(item.reference){
                   setProgress(job,total,offset,label+' · preparing local reference');
@@ -484,6 +485,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
                 }
                 const workflow=buildWorkflow({checkpoint:item.checkpoint,positive:item.positive,negative:item.negative,width:item.width,height:item.height,
                   seed:(item.seed+c)>>>0,steps:item.steps,cfg:item.cfg,sampler:item.sampler,scheduler:item.scheduler,reference,pose,source,denoise:item.denoise??1,verifiedCheckpoint:item.verifiedCheckpoint});
+                assertDispatchCurrent(req,item);
                 setProgress(job,total,offset,`${label} · queued in ComfyUI`);
                 run('INSERT INTO imagegen_dispatch_evidence VALUES (?,?,?,?,?,NULL)',promptId,job,i,JSON.stringify(workflow),Date.now());
                 await submitSafely({comfy,workflow,promptId,clientId,signal:controller.signal});
@@ -585,7 +587,21 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     return createHash('sha256').update(JSON.stringify([project,plan,refs,bindings,libraries,settings()])).digest('hex');
   };
   // Include candidate availability in the short-lived compilation lease, without changing persisted retry signatures.
-  const generationRevision=projectId=>createHash('sha256').update(JSON.stringify([signatureOf(projectId),all('SELECT id,state,meta FROM imagegen_results WHERE project_id=? ORDER BY id',projectId),get("SELECT name FROM sqlite_master WHERE type='table' AND name='sequence_visual_reviews'")?all('SELECT fingerprint,candidate_id,basis,review FROM sequence_visual_reviews WHERE project_id=? ORDER BY fingerprint,candidate_id,basis',projectId):[]])).digest('hex');
+  const reviewRevision=projectId=>get("SELECT name FROM sqlite_master WHERE type='table' AND name='sequence_visual_reviews'")?all('SELECT fingerprint,candidate_id,basis,review FROM sequence_visual_reviews WHERE project_id=? ORDER BY fingerprint,candidate_id,basis',projectId):[];
+  const generationRevision=projectId=>createHash('sha256').update(JSON.stringify([signatureOf(projectId),all('SELECT id,state,meta FROM imagegen_results WHERE project_id=? ORDER BY id',projectId),reviewRevision(projectId)])).digest('hex');
+  // Unlike the compilation lease, this revision must not change merely because
+  // the running job saves a new candidate. It guards the authored inputs,
+  // approved dependencies and visual reviews until each new dispatch.
+  const dispatchRevision=projectId=>createHash('sha256').update(JSON.stringify([signatureOf(projectId),reviewRevision(projectId)])).digest('hex');
+  function assertDispatchCurrent(req,item){
+    if(!req.dispatchRevision||!item.sequenceKey)return;
+    const projectId=projectOf(item.sceneId).project.id;
+    if(req.dispatchRevision!==dispatchRevision(projectId))throw err(409,'Production inputs changed during generation. Saved drafts are kept; inspect the remaining artwork and start a current request.','recipe_changed');
+    for(const asset of [item.source?.asset,item.reference?.asset,item.reference?.styleReference?.asset,item.pose?.asset,item.source?.mask].filter(Boolean)){
+      if(!get('SELECT id FROM assets WHERE id=?',asset)||get("SELECT id FROM imagegen_results WHERE id=? AND state='discarded'",asset))
+        throw err(409,'A saved generation dependency is no longer available. Inspect the remaining artwork and start a current request.','recipe_changed');
+    }
+  }
   const retryableJobs=()=>new Set(all(`SELECT DISTINCT r.job_id FROM imagegen_jobs r JOIN jobs j ON j.id=r.job_id
     JOIN imagegen_image_tasks t ON t.job_id=r.job_id AND t.state!='completed' LEFT JOIN imagegen_job_retries u ON u.parent_id=r.job_id
     WHERE u.parent_id IS NULL AND j.state IN ('failed','interrupted','cancelled','completed') AND json_extract(r.request,'$.signature') IS NOT NULL`).map(x=>x.job_id));
@@ -641,11 +657,11 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       throw err(409,who?.kind==='export'?'A video render is running. Image generation waits so the Mac is not overloaded.':'Another heavy job is running. Try again when it finishes.','busy');
     }
     const total=items.reduce((n,i)=>n+i.count*i.steps,0);
+    const request={items,signature:signatureOf(projectId),...(items.some(i=>i.sequenceKey)?{dispatchRevision:dispatchRevision(projectId)}:{})};
     try{
       tx(()=>{
         run('INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?,?,?)',job,sceneId,name,'running','Starting ComfyUI job',0,total,Date.now(),Date.now(),null);
-        const signature=signatureOf(projectOf(sceneId).project.id);
-        run('INSERT INTO imagegen_jobs VALUES (?,?,0,NULL,?)',job,JSON.stringify({items,signature}),randomUUID());
+        run('INSERT INTO imagegen_jobs VALUES (?,?,0,NULL,?)',job,JSON.stringify(request),randomUUID());
         if(retry)run('INSERT INTO imagegen_job_retries VALUES (?,?)',retry.parent,job);
         const count=items.reduce((n,i)=>n+i.count,0);
         for(let i=0;i<count;i++){
@@ -655,7 +671,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       });
     }catch(e){lock.release(job);throw e;}
     publish();
-    void runJob(job,{items},{comfy,version:health.version});
+    void runJob(job,request,{comfy,version:health.version});
     return {id:job};
   }
   async function retryJob(id){
