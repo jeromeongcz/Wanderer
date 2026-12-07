@@ -45,11 +45,13 @@ export function buildWorkflow({checkpoint,positive,negative,width,height,seed,st
     if(typeof adapter!=='string'||!/(^|[\\/])ip-adapter-plus_sdxl_vit-h\.safetensors$/i.test(adapter))throw new Error('Use the SDXL Plus ViT-H adapter.');
     if(typeof clip!=='string'||!/(^|[\\/])CLIP-ViT-H-14-laion2B-s32B-b79K\.safetensors$/i.test(clip))throw new Error('Use the matching CLIP Vision ViT-H encoder.');
     limit(weight,.05,1.25,'Reference strength');
+    const startAt=limit(reference.startAt??0,0,1,'Reference start'),endAt=limit(reference.endAt??1,0,1,'Reference end');
+    if(endAt<=startAt)throw new Error('Reference conditioning must end after it begins.');
     flow[8]={class_type:'LoadImage',inputs:{image:filename}};
     flow[9]={class_type:'IPAdapterModelLoader',inputs:{ipadapter_file:adapter}};
     flow[10]={class_type:'CLIPVisionLoader',inputs:{clip_name:clip}};
     flow[11]={class_type:'IPAdapterAdvanced',inputs:{model:['1',0],ipadapter:['9',0],image:['8',0],clip_vision:['10',0],
-      weight,weight_type:'linear',combine_embeds:'concat',start_at:0,end_at:1,embeds_scaling:'V only'}};
+      weight,weight_type:'linear',combine_embeds:'concat',start_at:startAt,end_at:endAt,embeds_scaling:'V only'}};
     flow[5].inputs.model=['11',0];
     if(reference.styleOnly){
       flow[11].inputs.weight_type='style transfer';
@@ -57,7 +59,7 @@ export function buildWorkflow({checkpoint,positive,negative,width,height,seed,st
       const style=reference.styleReference;
       if(!/^wanderer-style-[0-9a-f-]{36}\.(png|jpg|webp) \[temp\]$/.test(style.filename))throw new Error('Use a local style reference.');limit(style.weight,.05,1.25,'Style reference strength');
       flow[12]={class_type:'LoadImage',inputs:{image:style.filename}};
-      flow[13]={class_type:'IPAdapterAdvanced',inputs:{...flow[11].inputs,model:['11',0],image:['12',0],weight:style.weight,weight_type:'style transfer'}};
+      flow[13]={class_type:'IPAdapterAdvanced',inputs:{...flow[11].inputs,model:['11',0],image:['12',0],weight:style.weight,weight_type:'style transfer',start_at:0,end_at:1}};
       flow[5].inputs.model=['13',0];
     }
   }

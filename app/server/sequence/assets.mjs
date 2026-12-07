@@ -1,5 +1,6 @@
-import {compileImagePrompt,migrateVisualConfig,timedPose,poseDurations} from '../../shared/image-generation-v2.ts';
-import { plannedFrames,visualStateDescription } from '../../shared/sequences.ts';
+import {compileImagePrompt,migrateVisualConfig,timedPose,poseDurations,preferredShotIdentity} from '../../shared/image-generation-v2.ts';
+import {compileFullFrameVisual} from './visual-spec.mjs';
+import { plannedFrames,visualStateDescription,stateProgression,stateDirectionAt,visualStateId,ambiguousStateDirections } from '../../shared/sequences.ts';
 import {CreativeError} from '../creative/providers.mjs';
 import {createHash} from 'node:crypto';
 import {resolvedStyle} from '../../shared/creative-v2.ts';
@@ -33,7 +34,27 @@ export function historicalPoseVariants(snapshots){
   return variants;
 }
 
-export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSeconds,format='16:9',fps=30,approvedAssets=[],layered=false,rig=false,config=null,preservedFingerprints=new Set(),identityDependencies=new Map(),attachments=new Map(),historicalPoses=new Map()}={}){
+/** Retained snapshots can prove an unchanged occurrence's old position/count.
+ * Never infer an identity from a rewritten description or another sequence. */
+export function historicalStatePositions(snapshots){
+  const positions=new Map();
+  for(const draft of snapshots.slice(0,30))for(const scene of draft?.scenes??[])for(const shot of scene.production?.shots??[])for(const sequence of shot.sequences??[]){
+    if(!sequence.fullFrame||!['static','frames'].includes(sequence.method)||!scene.production.id||!shot.id||!sequence.id)continue;
+    const states=sequence.method==='static'?['']:sequence.poses??[];
+    if(states.length>24)continue;
+    const ids=states.map((_,i)=>visualStateId(sequence,i));
+    if(new Set(ids).size!==ids.length)continue;
+    for(let i=0;i<states.length;i++){
+      const state=visualStateDescription(states[i]),key=JSON.stringify([scene.production.id,shot.id,sequence.id,ids[i],sequence.method,state]);
+      const values=positions.get(key)??[];
+      if(!values.some(p=>p.index===i&&p.count===states.length))values.push({index:i,count:states.length});
+      positions.set(key,values);
+    }
+  }
+  return positions;
+}
+
+export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSeconds,format='16:9',fps=30,approvedAssets=[],layered=false,rig=false,config=null,preservedFingerprints=new Set(),identityDependencies=new Map(),libraryRevisions=null,attachments=new Map(),historicalPoses=new Map(),historicalPositions=new Map(),resolveReference=null,savedReferenceEvidence=[]}={}){
   const identities=new Map([...draft.characters,...draft.environments,...(draft.props??[])].map(x=>[(x.identity??x).id,x]));
   const assets=new Map(), sequences=[],combinedRequirements=[];
   const approved=new Map(approvedAssets.filter(x=>x.approved&&x.assetId&&x.fingerprint).map(x=>[x.fingerprint,x.assetId]));
@@ -73,22 +94,27 @@ export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSe
           row.method='unsupported';row.reason='Requires an unavailable '+s.method+' capability';
         }
         if(s.fullFrame||(['frames','static'].includes(s.method)&&!(s.method==='frames'&&s.actions?.some(action=>action.productionMethod==='frames'&&action.visualStates?.length)))){
-        const states=[...new Set(s.poses)];
+        const states=s.fullFrame?s.poses:[...new Set(s.poses)];
+        if(s.fullFrame&&s.method==='frames')row.progression=stateProgression(s);
         const count=plannedFrames(s,quality).count;
-        if(s.fullFrame&&s.method==='frames'&&count<2)throw new CreativeError(409,s.name+': add at least two distinct complete visual states.');
+        if(s.fullFrame&&s.method==='frames'&&new Set(states.map(p=>visualStateDescription(p).toLowerCase())).size<2)throw new CreativeError(409,s.name+': add at least two distinct complete visual states.');
+        if(s.fullFrame&&ambiguousStateDirections(s))throw new CreativeError(409,s.name+': repeated visual-state directions require explicit occurrence IDs.');
         let durations;try{durations=poseDurations(states,count,s.start,s.end);}catch(e){throw new CreativeError(409,s.name+': '+e.message);}
         for(let i=0;i<count;i++){
           const pose=s.method==='frames'?states[Math.floor(i*states.length/count)]??'':'';
           const legacyPromptFor=state=>compact(fullFrameContext,subject?.name,subject?.description,Object.entries(spec?.fields??{}).sort().map(([k,v])=>k+': '+v).join('; '),visualStyle,s.perspective,s.description,s.action,s.positive,state,s.alpha?'Isolated complete subject with clean silhouette, for a transparent layer':'',s.continuity?'Continuity: '+s.continuity:'');
           const legacyPrompt=legacyPromptFor(pose);
           const legacyNegative=compact(style['Negative prompt'],s.negative,'illegible text, inconsistent costume, distorted anatomy');
+          const stateDirection=s.fullFrame?stateDirectionAt(s,i):null;
+          const explicitVisibility=Array.isArray(stateDirection?.visibleSubjectIds);
+          const visibleSubjects=explicitVisibility?fullFrameSubjects.filter(x=>stateDirection.visibleSubjectIds.includes((x.identity??x).id)):fullFrameSubjects;
           const identityRefs=[...new Set(s.fullFrame?
-            [...fullFrameSubjects.flatMap(x=>(x.identity??x).referenceIds??[]),...(spec?.referenceIds??[])]:
+            [...visibleSubjects.flatMap(x=>(x.identity??x).referenceIds??[]),...(!explicitVisibility?spec?.referenceIds??[]:[])]:
             [...(spec?.referenceIds??[])])],styleRefs=[...new Set(draft.artDirection?.referenceIds??[])].filter(x=>!identityRefs.includes(x));
           const refs=[...identityRefs,...styleRefs];
-          const visualContext=s.fullFrame?{framing:compact(shot.shot,shot.composition,shot.fields?.Framing,s.perspective),
-            state:timedPose(pose,i,count,s.start,s.end).pose,
-            identities:fullFrameSubjects.map(x=>({name:x.name,kind:shot.characterIds?.includes((x.identity??x).id)?'character':shot.objectIds?.includes((x.identity??x).id)?'object':'background',referenceIds:(x.identity??x).referenceIds??[]}))}:null;
+          const visualContext=s.fullFrame?{explicitVisibility,stateChange:i===0?'new-composition':stateDirection?.change??'unknown',preserve:stateDirection?.preserve??'',framing:stateDirection?.framing||compact(shot.shot,shot.composition,shot.fields?.Framing,s.perspective),focus:stateDirection?.focus||shot.fields?.['Visual focus']||'',
+            state:timedPose(pose,i,count,s.start,s.end).pose,previousState:i>0?timedPose(states[Math.floor((i-1)*states.length/count)]??'',i-1,count,s.start,s.end).pose:null,stateIndex:i,stateCount:count,
+            identities:visibleSubjects.map(x=>({id:(x.identity??x).id,name:x.name,kind:shot.characterIds?.includes((x.identity??x).id)?'character':shot.objectIds?.includes((x.identity??x).id)?'object':'background',referenceIds:(x.identity??x).referenceIds??[]}))}:null;
 
           // Never let an arbitrary reuse label override changed content, framing/perspective or identity.
           const legacyKey=state=>id([s.reuseKey||s.id,s.kind,...(s.fullFrame?['full-frame']:[]),s.subjectId,s.perspective,s.alpha,s.method,format,legacyPromptFor(state),legacyNegative,refs,i,count]);
@@ -102,20 +128,51 @@ export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSe
           const compiled=compileImagePrompt({subject:fullFrameContext||subject?.description||subject?.name||s.name,fields:{...spec?.fields,...style},identityCues:characterIdentityCues,environment:subject?.description||s.description,fullFrame:s.fullFrame===true,
             pose:timedPose(pose,i,count,s.start,s.end).pose,perspective:s.perspective,positive:compact(fullFrameContext,s.description,s.positive,spec?.fields?.['Positive prompt'],style['Positive prompt'],s.alpha?'isolated complete subject on plain background':''),
             negative:compact(spec?.fields?.['Negative prompt'],style['Negative prompt'],s.negative),theme:visual.visualTheme,style:visual.renderingStyle,kind,role:s.kind,tags:visual.renderingStyle==='Anime'});
-          const prompt=config?compiled.positive:legacyPrompt,negative=config?compiled.negative:legacyNegative;
+          const fullCompiled=config&&s.fullFrame?compileFullFrameVisual({shot,sequence:s,scene,style,visual,state:visualContext.state,stateDirection,draft,subjects:visibleSubjects.map((subject,index)=>({subject,kind:visualContext.identities[index].kind}))}):null;
+          if(fullCompiled){const effective=fullCompiled.compiler.resolvedSpecification;visualContext.framing=effective.framing;visualContext.focus=effective.focus;visualContext.primaryConditioningId=effective.primaryConditioningId;if(effective.subjectStates?.length)visualContext.subjectStates=effective.subjectStates;}
+          const prompt=config?(fullCompiled??compiled).positive:legacyPrompt,negative=config?(fullCompiled??compiled).negative:legacyNegative;
           // Preserve stored artwork fingerprints across compiler migration. Changed creative specifications still invalidate them.
-          const currentFingerprint=id([s.reuseKey||s.id,s.kind,...(s.fullFrame?['full-frame']:[]),s.subjectId,s.perspective,s.alpha,s.method,format,prompt,negative,refs,i,count]);
-          const earlierKeys=[compiled.negative,compiled.previousNegative].map(n=>id([s.reuseKey||s.id,s.kind,...(s.fullFrame?['full-frame']:[]),s.subjectId,s.perspective,s.alpha,s.method,format,compiled.previousPositive,n,refs,i,count]));
+          const positionalKey=(index,total)=>id([s.reuseKey||s.id,s.kind,...(s.fullFrame?['full-frame']:[]),s.subjectId,s.perspective,s.alpha,s.method,format,prompt,negative,refs,index,total]);
+          const positionalFingerprint=positionalKey(i,count);
+          const occurrenceKey=s.fullFrame&&s.visualStateIds?.length===count?id(['visual-occurrence-v1',s.id,visualStateId(s,i),s.kind,s.subjectId,s.perspective,s.alpha,s.method,format,prompt,negative,refs]):null;
+          const currentFingerprint=occurrenceKey??positionalFingerprint;
+          const historicalOccurrenceKeys=occurrenceKey?(historicalPositions.get(JSON.stringify([sceneId,shot.id,s.id,visualStateId(s,i),s.method,visualStateDescription(pose)]))??[]).map(p=>positionalKey(p.index,p.count)):[];
+          const earlierKeys=[...(fullCompiled?[id([s.reuseKey||s.id,s.kind,'full-frame',s.subjectId,s.perspective,s.alpha,s.method,format,compiled.positive,compiled.negative,refs,i,count])]:[]),...([compiled.negative,compiled.previousNegative].map(n=>id([s.reuseKey||s.id,s.kind,...(s.fullFrame?['full-frame']:[]),s.subjectId,s.perspective,s.alpha,s.method,format,compiled.previousPositive,n,refs,i,count])))];
+          const newOverrides=!!(s.method==='static'&&stateDirection)||['subjectStates','primaryConditioningId','shotDescription','composition','foreground','midground','background','lighting','atmosphere','perspective','cameraDirection','continuity'].some(k=>stateDirection?.[k]!==undefined);
+          const oldCompiler=fullCompiled&&!newOverrides?compileFullFrameVisual({shot,sequence:s,scene,style,visual,state:visualContext.state,stateDirection,draft,subjects:visibleSubjects.map((subject,index)=>({subject,kind:visualContext.identities[index].kind})),legacyBudget:true}):null;
+          const oldCompilerKey=oldCompiler?id([s.reuseKey||s.id,s.kind,'full-frame',s.subjectId,s.perspective,s.alpha,s.method,format,oldCompiler.positive,oldCompiler.negative,refs,i,count]):null;
+          const compatibleOccurrenceKeys=occurrenceKey?[positionalFingerprint,...historicalOccurrenceKeys]:[];
+          const aliases=[...new Set([...compatibleOccurrenceKeys,...(newOverrides?[]:[...(oldCompilerKey?[oldCompilerKey]:[]),...(stateDirection&&(stateDirection.preserve||explicitVisibility||stateDirection.visibleText!==undefined||['focus','placement','framing','expression','changes'].some(k=>stateDirection[k]))?[]:[...earlierKeys,legacyFingerprint,...historicalKeys])])])];
           const baseFingerprint=preservedFingerprints.has(currentFingerprint)?currentFingerprint:
-            ([...earlierKeys,legacyFingerprint,...historicalKeys].find(key=>preservedFingerprints.has(key))??(config?currentFingerprint:legacyFingerprint));
+            (aliases.find(key=>preservedFingerprints.has(key))??(config?currentFingerprint:legacyFingerprint));
           const consistency=kind==='character'?visual.generation.characterConsistency:kind==='background'?visual.generation.environmentConsistency:true;
-          const referenceRevision=consistency&&subject?.name?identityDependencies.get(kind+':'+subject.name.trim().toLowerCase()):null;
-          const revised=referenceRevision?[baseFingerprint,...earlierKeys,legacyFingerprint,...historicalKeys].map(key=>({base:key,version:id([key,referenceRevision])})):null;
+          const primaryKey=kind+':'+(subject?.name??'').trim().toLowerCase();
+          const enabled=k=>k==='character'?visual.generation.characterConsistency:k==='background'?visual.generation.environmentConsistency:true;
+          const guided=s.fullFrame&&visual.generation.productionMode==='guided';
+          const explicitPrimary=s.fullFrame&&visualContext.primaryConditioningId?visualContext.identities.find(x=>x.id===visualContext.primaryConditioningId):null;
+          const conditioningIdentity=s.fullFrame?(explicitPrimary??(guided?preferredShotIdentity(visualContext.identities,visual.generation,visualContext.framing,visualContext.focus):null)):null;
+          const conditioningIdentities=s.fullFrame?((guided||explicitPrimary)?(conditioningIdentity?[conditioningIdentity]:[]):visualContext.identities.filter(x=>enabled(x.kind))):[];
+          const identityKeys=s.fullFrame?[...new Set(conditioningIdentities.map(x=>x.kind+':'+x.name.trim().toLowerCase()))].sort():consistency&&subject?.name?[primaryKey]:[];
+          const selectedReference=s.fullFrame&&(guided||explicitPrimary)&&resolveReference?resolveReference(visualContext,conditioningIdentity?.id,visual,guided):null;
+          // When the shared resolver has a usable concrete image, unused alternatives
+          // cannot make the selected recipe stale. Retain conservative legacy
+          // dependency behavior when no compatible image can be resolved.
+          const revisions=identityKeys.flatMap(key=>identityDependencies.has(key)&&(!selectedReference||identityDependencies.get(key)==='reference:'+selectedReference.id)?[[key,identityDependencies.get(key)]]:[]);
+          const explicitIds=s.fullFrame?conditioningIdentities.flatMap(x=>x.referenceIds):consistency?identityRefs:[];
+          const libraryKeys=[...new Set([...(selectedReference?[selectedReference.id]:explicitIds),...styleRefs])].sort();
+          const libraries=libraryRevisions?libraryKeys.map(key=>[key,selectedReference?.id===key?'approved:'+selectedReference.asset:libraryRevisions.get(key)??'stale:missing']):[];
+          const referenceDependencies={identities:revisions,libraries};
+          // Preserve the historical single-primary-identity key exactly. A multi-identity
+          // recipe without recorded complete dependency evidence cannot be assumed current.
+          const referenceRevision=revisions.length===1&&revisions[0][0]===primaryKey&&!libraries.length?revisions[0][1]:revisions.length||libraries.length?'dependencies-v2:'+id(referenceDependencies):null;
+          const referenceOutdated=[...revisions,...libraries].some(([,value])=>value.startsWith('stale:'));
+          const revised=referenceRevision?[baseFingerprint,...aliases].map(key=>({base:key,version:id([key,referenceRevision])})):null;
           const adopted=revised?.find(x=>preservedFingerprints.has(x.version))??revised?.[0];
-          const fingerprint=adopted?.version??baseFingerprint;
+          const exactPrior=selectedReference&&savedReferenceEvidence.find(e=>[currentFingerprint,baseFingerprint,...aliases].includes(e.base)&&e.libraryId===selectedReference.id&&e.asset===selectedReference.asset&&JSON.stringify(e.style??null)===JSON.stringify(styleRefs.length===1?{libraryId:styleRefs[0],asset:(libraryRevisions?.get(styleRefs[0])??'').replace(/^approved:/,'')}:null)&&preservedFingerprints.has(e.key));
+          const fingerprint=exactPrior?.key??adopted?.version??baseFingerprint;
           const existing=assets.get(fingerprint);
           if(existing)existing.uses.push({...use,frame:i});
-          else assets.set(fingerprint,{visualContext,fingerprint,baseFingerprint:adopted?.base??baseFingerprint,referenceOutdated:referenceRevision?.startsWith('stale:')??false,role:s.fullFrame?'full-frame':s.kind,fullFrame:s.fullFrame===true,alpha:s.alpha,prompt,negative,refs,identityRefs,styleRefs,subjectId:s.subjectId,subjectName:subject?.name??'',frame:i,change:compact(s.action,pose),sequenceId:s.id,duration:durations?.[i]??null,compiler:config?compiled.compiler:null,assetId:approved.get(fingerprint)??null,uses:[{...use,frame:i}]});
+          else assets.set(fingerprint,{visualContext,...(s.fullFrame?{visualStateId:visualStateId(s,i),guidedReview:guided,conditioningIdentity:conditioningIdentity??null}:{}),fingerprint,baseFingerprint:exactPrior?.base??adopted?.base??baseFingerprint,referenceOutdated,referenceDependencies,identityRevision:referenceRevision,styleRevision:libraryRevisions?id(libraries.filter(([key])=>styleRefs.includes(key))):null,role:s.fullFrame?'full-frame':s.kind,fullFrame:s.fullFrame===true,alpha:s.alpha,prompt,negative,refs,identityRefs,styleRefs,subjectId:s.subjectId,subjectName:subject?.name??'',frame:i,change:compact(s.action,pose),sequenceId:s.id,duration:durations?.[i]??null,compiler:config?(fullCompiled??compiled).compiler:null,assetId:approved.get(fingerprint)??null,uses:[{...use,frame:i}]});
           row.assets.push(fingerprint);
         }
         }

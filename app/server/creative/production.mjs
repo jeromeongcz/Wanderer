@@ -1,4 +1,5 @@
 import {validateMotionIntents} from './motion-intent.mjs';
+import {visualStateDescription,visualStateId,stateDirectionAt,staticVisualState} from '../../shared/sequences.ts';
 import {identityAliases} from '../../shared/identity-reference-repair.ts';
 import { repairPlanLengths, repairShot, uniqueIds } from './repair.mjs';
 import { sequencesSchema, structuredActionSchema, validateSequences } from './sequences.mjs';
@@ -144,6 +145,29 @@ function reconcile(old, next, ai, label){
   if(next.locked&&!next.approved)bad('Approve '+label+' before locking it.');
   return {...next,revision:old.revision+(changed?1:0),approved:changed?false:next.approved,locked:changed?false:next.locked};
 }
+/** Reuse occurrence IDs only when the previous scope and visible description
+ * can be matched unambiguously. AI rewrites are not implicit manual edits. */
+export function reconcileVisualOccurrences(previous,next){
+  if(previous===next||!previous?.fullFrame||!next.fullFrame||previous.method!==next.method)return next;
+  const oldStates=previous.method==='static'?[staticVisualState]:previous.poses;
+  const states=next.method==='static'?[staticVisualState]:next.poses;
+  const used=new Set(oldStates.map((_,i)=>visualStateId(previous,i)));
+  const ids=states.map((pose,index)=>{
+    const desc=visualStateDescription(pose);
+    const oldMatches=oldStates.flatMap((p,i)=>visualStateDescription(p)===desc?[i]:[]);
+    const newMatches=states.filter(p=>visualStateDescription(p)===desc);
+    if(oldMatches.length===1&&newMatches.length===1)return visualStateId(previous,oldMatches[0]);
+    const exactOld=oldStates.flatMap((p,i)=>p===pose?[i]:[]);
+    if(exactOld.length===1&&states.filter(p=>p===pose).length===1&&oldMatches.length>1&&newMatches.length>1)return visualStateId(previous,exactOld[0]);
+    let key=fallbackId(next.id,'state:'+index+':'+pose),n=0;
+    while(used.has(key))key=fallbackId(next.id,'state:'+index+':'+pose+':'+(++n));
+    used.add(key);return key;
+  });
+  const manual=new Map(oldStates.flatMap((_,i)=>{const d=stateDirectionAt(previous,i);return d?.manualOverride?[[visualStateId(previous,i),d]]:[];}));
+  if([...manual.keys()].some(id=>!ids.includes(id)))bad('AI refinement would replace a manually directed visual state. Edit or clear that direction explicitly before regenerating.');
+  const directions=states.flatMap((_,i)=>{const direction=manual.get(ids[i])??stateDirectionAt(next,i);return direction?[{...direction,state:visualStateDescription(states[i]),stateId:ids[i]}]:[];});
+  return {...next,visualStateIds:ids,...(directions.length?{stateDirections:directions}:{})};
+}
 export function guardVisual(before,plan,ai=false){
   if(!before){before={characters:[],environments:[],props:[]};}
   for(const key of ['characters','environments','props']){
@@ -160,6 +184,22 @@ export function guardVisual(before,plan,ai=false){
       if(!x.identity)return checked;
       const {name,description,...data}=checked;return {name,description,identity:data};
     });
+  }
+  if(ai){
+    const oldSequences=new Map((before.scenes??[]).flatMap(scene=>(scene.production?.shots??[]).flatMap(shot=>(shot.sequences??[]).map(sequence=>[JSON.stringify([scene.production.id,shot.id,sequence.id]),sequence]))));
+    const seen=new Set();
+    for(const scene of plan.scenes??[])for(const shot of scene.production?.shots??[])if(shot.sequences){
+      const environment=plan.environments.find(x=>x.name===scene.environment)?.identity?.id??'';
+      shot.sequences=shot.sequences.map(sequence=>{
+        const key=JSON.stringify([scene.production.id,shot.id,sequence.id]);seen.add(key);
+        const previous=oldSequences.get(key);
+        if(previous?.stateDirections?.some(d=>d.manualOverride)&&(!sequence.fullFrame||previous.method!==sequence.method))bad('AI refinement would replace a manually directed visual sequence. Clear the manual directions explicitly before regenerating.');
+        return reconcileVisualOccurrences(previous,sequence);
+      });
+      if(shot.sequences.some(s=>s.stateDirections?.some(d=>d.manualOverride)))
+        validateSequences(shot.sequences,{seconds:shot.seconds,characters:shot.characterIds,objects:shot.objectIds,environment});
+    }
+    for(const [key,previous] of oldSequences)if(!seen.has(key)&&previous.stateDirections?.some(d=>d.manualOverride))bad('AI refinement would remove a manually directed visual sequence. Clear the manual directions explicitly before regenerating.');
   }
   plan.artDirection=ai&&before.artDirection?.approved?before.artDirection:reconcile(before.artDirection,plan.artDirection,ai,'project style');
   return plan;
@@ -184,8 +224,9 @@ export function targetedRefinement(request, draft, config){
     const names=draft.characters.filter(x=>scene.characters.includes(x.name)).map(x=>({id:x.identity.id,name:x.name}));
     const props=draft.props.map(x=>({id:x.id,name:x.name}));
     return {process:'shot',schema:shotSpecSchema,prompt:intro+'Refine only this shot. Preserve ID, duration, existing asset references and script. Use key/value arrays for direction fields. '+JSON.stringify({shot,cast:names,props,objective:scene.production.objective,instruction}),
-      payload:r,apply(raw){const q=validateShot({...obj(raw,'shot result'),id:shot.id,seconds:shot.seconds,reuseIds:shot.reuseIds,dialogue:shot.dialogue},names.map(x=>x.id),props.map(x=>x.id));
-        if(shot.sequences!==undefined)q.sequences=shot.sequences;
+      payload:r,apply(raw){const environment=draft.environments.find(x=>x.name===scene.environment)?.identity?.id??'';
+        const incoming=obj(raw,'shot result');
+        const q=validateShot({...incoming,id:shot.id,seconds:shot.seconds,reuseIds:shot.reuseIds,dialogue:shot.dialogue,sequences:shot.sequences,motionIntents:shot.motionIntents},names.map(x=>x.id),props.map(x=>x.id),{environment});
         q.fields.Narration=shot.fields.Narration??'';
         return {...draft,scenes:draft.scenes.map(s=>s===scene?{...s,production:{...s.production,shots:s.production.shots.map(x=>x===shot?q:x)}}:s)};}};
   }

@@ -9,6 +9,7 @@ import {newSequence} from '../app/shared/sequences.ts';
 import {encodePng} from '../app/server/imagegen/matte.mjs';
 import {configDefault} from '../app/server/creative/schema.mjs';
 import {probe} from '../app/server/export/native.mjs';
+import {visualReviewCriteria} from '../app/shared/visual-review.ts';
 
 const colors=[[210,35,35],[35,210,35],[35,35,210]];
 const dominant=rgb=>rgb.indexOf(Math.max(...rgb))===0&&rgb[0]>rgb[1]+80&&rgb[0]>rgb[2]+80?0:
@@ -24,6 +25,7 @@ test('reviewed final-state repair survives native HyperFrames export and browser
   scene.seconds=3;scene.narration='';scene.production.shots=[shot];
   shot.seconds=3;shot.camera='Static';shot.fields={Framing:'Wide shot'};shot.motions=[];shot.dialogue=[];
   const sequence={...newSequence(3),id:'repair-native-frame',fullFrame:true,subjectId:'cedar-forest',name:'Complete shot',description:'Three successive complete views',method:'frames',frameHint:3,poses:['0s - First view','1s - Second view','3s - Final view']};
+  sequence.stateDirections=[{state:'Final view',change:'structural',preserve:'Keep the framing constant',visibleSubjectIds:['cedar-forest'],framing:'Static wide view',visibleText:'',foreground:'Final complete view'}];
   shot.sequences=[sequence];
   shot.motionIntents=[{id:'reveal',subjectId:'cedar-forest',type:'reveal',visible:'Reveal three successive views',evidence:'Shot direction',start:0,end:3,importance:'required',actionIds:[],sequenceIds:[sequence.id]}];
   const created=await f.post('/projects',{title:'Repair timing fixture',kind:'Folklore',format:'16:9',premise:draft.logline});
@@ -35,9 +37,12 @@ test('reviewed final-state repair survives native HyperFrames export and browser
   const fixed=await post('/creative/timing-repair',{version:saved.version,proposal:repair.proposal,confirm:true,selected:repair.changes.map(c=>c.id)});
   assert.equal(fixed.approved,null);assert.equal(fixed.timingRepair.aiRequests,0);
   assert.equal(fixed.draft.scenes[0].production.shots[0].sequences[0].poses[2],'2.5s - Final view');
+  assert.deepEqual(fixed.draft.scenes[0].production.shots[0].sequences[0].stateDirections,sequence.stateDirections);
   await post('/creative/approve',{version:fixed.version,continue:true});
   const scope=(await f.get(base+'/sequences')).body;
   assert.equal(scope.assets.length,3);
+  assert.match(scope.assets[2].prompt,/Keep the framing constant/);
+  assert.doesNotMatch(scope.assets[0].prompt,/Keep the framing constant/);
   for(const asset of scope.assets){
     const response=await fetch(f.url()+'/api'+base+'/sequences/import/'+asset.fingerprint,{method:'POST',headers:{'Content-Type':'image/png','X-Wanderer':'1','X-File-Name':'fixture.png'},body:plate(asset.frame)});
     assert.equal(response.status,201,await response.clone().text());
@@ -68,6 +73,16 @@ test('reviewed final-state repair survives native HyperFrames export and browser
       return rgb&&dominant(rgb)===expected;
     },'Repaired preview at '+at,4000);
   }
+  // Visual acceptance must be independent of successful technical playback.
+  const reviewed=(await f.get(base+'/sequences')).body.assets[2],candidate=reviewed.candidates.find(c=>c.id===reviewed.binding.original_id);
+  assert.ok(candidate.visualReviewBasis);
+  const review={fingerprint:reviewed.fingerprint,candidateId:candidate.id,basis:candidate.visualReviewBasis,confirm:true,notes:'Synthetic test only',checks:Object.fromEntries(visualReviewCriteria.map(c=>[c.id,c.id==='state'?'issue':c.optional?'not-applicable':'pass']))};
+  await post('/sequences/visual-review',review);
+  await post('/sequences/approve-shots',{shotId:shot.id,expectedVersions:preview.reviewVersions,fps:30},409);
+  await post('/compose/approve',{version:0,fps:30},409);
+  const stillPreview=await post('/sequences/preview',{all:true,fps:30});
+  assert.deepEqual(stillPreview.reviewVersions,preview.reviewVersions);
+  await post('/sequences/visual-review',{...review,checks:{...review.checks,state:'pass'},notes:'Synthetic inspection completed'});
   await post('/sequences/approve-shots',{expectedVersions:preview.reviewVersions,fps:30});
   await post('/compose/approve',{version:0,fps:30});
   const rendered=await run('/export',{sceneId:null,resolution:'720p',fps:30,quality:'draft',captions:'off',transition:'Cut'});

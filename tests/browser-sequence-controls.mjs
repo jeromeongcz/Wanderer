@@ -200,7 +200,7 @@ test('required references send the user directly to review without losing shot s
     assert.equal(await blockedGenerate.getAttribute('aria-describedby'),'sequence-generation-help');
     await required.click();
     await panel.getByText('References needed for '+setup.shot.title,{exact:true}).waitFor();
-    await panel.getByText(/Create or choose the required references/).waitFor();
+    await panel.getByRole('status').filter({hasText:/Create or choose the required references/}).waitFor();
     assert.equal(await panel.getByLabel('Shot',{exact:true}).inputValue(),setup.shot.id);
     assert.equal(await panel.getByRole('button',{name:'References',exact:true}).getAttribute('aria-pressed'),'true');
     assert.equal(mock.state.submissions,0,'opening review must not start image generation');
@@ -281,6 +281,14 @@ test('Scene Assets keeps scope and model filters across workspaces and reviews a
     assert.equal(await model.inputValue(),'sdxl');
     await model.selectOption('local-import');
     const approved=gallery.getByRole('article',{name:/Approved/});
+    await approved.getByRole('button',{name:/View .* full size/}).click();
+    const artworkViewer=page.getByRole('dialog',{name:'Full size frame'});await artworkViewer.waitFor();
+    assert.equal(await artworkViewer.locator('.big-frame img').getAttribute('src'),'/api/assets/'+first.binding.asset_id);
+    await page.keyboard.press('Escape');await artworkViewer.waitFor({state:'hidden'});
+    await gallery.getByRole('button',{name:'Contact sheet',exact:true}).click();
+    await gallery.getByRole('region',{name:'Artwork contact sheet'}).getByRole('button',{name:/full size/}).first().click();
+    await artworkViewer.waitFor();await artworkViewer.getByRole('button',{name:'Close',exact:true}).click();
+    await gallery.getByRole('button',{name:'Hide contact sheet',exact:true}).click();
     await approved.getByRole('button',{name:'Regenerate'}).click();
     let dialog=await generationDialog(page);
     assert.equal(mock.state.submissions,0);
@@ -492,4 +500,48 @@ test('model settings refresh, persist role defaults and require confirmation on 
       await page.close();
     }
   }finally{await browser.close();}
+});
+
+test('phone visual assessment is version-specific and never approves artwork or starts generation',async t=>{
+ const {visualReviewCriteria}=await import('../app/shared/visual-review.ts');
+ const mock=await mockComfy();t.after(()=>mock.close());
+ const f=await app(t,{mock}),setup=await sequenceControlFixture(f,{prepare:false,fullFrame:true});
+ const sheet=(await f.get(setup.scope)).body,row=sheet.assets.find(a=>a.fullFrame&&a.uses.some(u=>u.shotId===setup.shot.id));
+ assert.ok(row);
+ const bytes=encodePng({width:32,height:32,rgba:Buffer.alloc(32*32*4,255)});
+ const imported=await fetch(f.url()+'/api'+setup.scope+'/import/'+row.fingerprint,{method:'POST',headers:{'Content-Type':'image/png','X-Wanderer':'1','X-File-Name':'inspection-fixture.png'},body:bytes});
+ assert.equal(imported.status,201,await imported.clone().text());
+ const browser=await chromium.launch({executablePath:process.env.WANDERER_BROWSER,args:['--no-sandbox','--disable-dev-shm-usage']});
+ try{
+  const page=await browser.newPage({viewport:{width:390,height:844}});
+  await page.goto(f.url()+'/#project='+setup.id,{waitUntil:'domcontentloaded'});
+  const panel=page.getByRole('region',{name:'Automatic sequence production'});
+  await openMoreTools(panel);await panel.getByRole('button',{name:'Scene Assets',exact:true}).click();
+  await panel.getByLabel('Shot',{exact:true}).selectOption(setup.shot.id);
+  const gallery=panel.getByRole('region',{name:'Scene Assets gallery'}),card=gallery.getByRole('article',{name:/Draft/});
+  await card.getByRole('button',{name:/View .* full size/}).click();
+  const viewer=page.getByRole('dialog',{name:'Full size frame'});await viewer.waitFor();
+  const actual=(await f.get(setup.scope)).body.assets.find(a=>a.fingerprint===row.fingerprint).candidates[0];
+  assert.equal(await viewer.locator('.big-frame img').getAttribute('src'),'/api/assets/'+actual.id);
+  await viewer.locator('.big-frame img').evaluate(img=>img.decode());
+  assert.equal(await viewer.locator('.big-frame img').evaluate(img=>img.naturalWidth),32);
+  assert.ok(await viewer.evaluate(el=>el.getBoundingClientRect().width<=innerWidth&&el.getBoundingClientRect().height<=innerHeight));
+  await viewer.getByRole('button',{name:'Close',exact:true}).click();await viewer.waitFor({state:'hidden'});
+  await card.getByText('Visual assessment · Not reviewed',{exact:true}).click();
+  const submit=card.getByRole('button',{name:'Save visual assessment'});assert.equal(await submit.isDisabled(),true);
+  for(const criterion of visualReviewCriteria)await card.getByLabel(criterion.label,{exact:true}).selectOption(criterion.id==='state'?'issue':criterion.optional?'not-applicable':'pass');
+  await card.getByLabel('Visual review notes').fill('Synthetic inspection fixture; state needs correction.');
+  const response=page.waitForResponse(r=>r.url().endsWith(setup.scope+'/visual-review')&&r.request().method()==='POST');
+  await submit.click();assert.equal((await response).status(),200);
+  await card.getByText('Visual assessment · Needs correction',{exact:true}).waitFor();
+  const saved=(await f.get(setup.scope)).body.assets.find(a=>a.fingerprint===row.fingerprint);
+  assert.equal(saved.binding,null);assert.equal(saved.candidates[0].visualReview.status,'needs-correction');
+  await gallery.getByRole('button',{name:'Needs correction',exact:true}).click();await card.waitFor();
+  await gallery.getByRole('button',{name:'Needs review',exact:true}).click();await card.waitFor({state:'hidden'});
+  await gallery.getByRole('button',{name:'All',exact:true}).click();await card.waitFor();
+  await page.setViewportSize({width:320,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),320);
+  await page.setViewportSize({width:390,height:844});
+  assert.equal(mock.state.submissions,0);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),390);
+ }finally{await browser.close();}
 });

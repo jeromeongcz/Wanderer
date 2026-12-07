@@ -1,3 +1,120 @@
+## Visual Production V5.2 — stabilization and artwork quality (December 7, 2026)
+
+- Created feature/visual-production-v5.2 from verified V5.1 commit 45c4d60 (CI 47821367745). Added structured visible-subject state overrides, shared structural conflict findings, compiler V9 conservative final prompt budget evidence and optional bounded per-frame reference conditioning adjustments.
+- Added read-only saved version/adjacent state comparisons, observed saved candidates per accepted generated state, and scoped sequence retry leases. Existing projects, assets, four stages and local-first generation remain intact.
+- Added focused regressions for subject-state precedence, invalid visibility, blocking conflicts, budget evidence, conditioning limits and unrelated-library retry. Early V5.2 CI 47822716957 and 47823019199 succeeded. Final exact-head combined CI remains to be checked.
+- Roadmap and live acceptance procedure: ROADMAP-VISUAL-PRODUCTION-V5.2.md and docs/VISUAL-PRODUCTION-V5.2-ACCEPTANCE.md. No actual Mac/ComfyUI generation, empirically calibrated presets, tokenizer verification, main merge or Mac synchronization. Dedicated semantic repair proposal interface and some quality/compatibility refinements remain open.
+
+## Visual Production V5.1 — source-review hardening (December 7, 2026)
+
+- Implemented authoritative resolved framing/focus, explicit primary conditioning identity, merged-shot validation and protected manual state directions, shared reference suitability, independent/pure-text generation options, and retry-time visual-review leases.
+- Narrowed dispatch dependency checks and introduced exact selected-reference dependency tracking with conservative approved-artwork reuse. Compiler V8 preserves semantic fragment requirements. Recovery options remain accessible after failed inspection, and optional full-frame pose guides use existing capability checks.
+- Added regressions for rejected opening retry, pure text generation, resolved composition, manual direction retention, and unused alternative-reference revisions. Initial version assertion and unintended reference prerequisite failures were corrected. CI 47820743979 succeeded before the last shared resolver/dependency slice; final combined CI remains outstanding.
+- See ROADMAP-VISUAL-PRODUCTION-V5.1.md for implementation boundaries. Live Mac/ComfyUI artwork acceptance unavailable; no main merge, local sync, artwork deletion or regeneration.
+
+## Visual Production V5 — remaining implementation refinement (December 7, 2026)
+
+- Combined previous CI 47814757127 passed. Extended structured state overrides (lighting, atmosphere, camera direction, perspective, continuity), normalized AI-authored occurrence indices and reconciled exact same-scope identities. Added stable occurrence artwork keys and exact historical positional aliases for compatible retained artwork.
+- Added Scene Assets review/correction/outdated filters, distinct visual/technical status counts, navigation from preflight to frame requirements, and recorded local-image time and provider token usage by process without estimating missing measurements. Updated architecture, workflow, UI/UX and AI-provider documentation.
+- CI 47816253899, 47816754852 and 47817034473 passed. New occurrence reuse and narrow-screen filter regressions and latest combined verification remain pending. No live generation, Mac sync, main merge or artwork deletion. Actual Mac artistic acceptance, comparative provider usage, exact tokenizer support and conditioning calibration remain unverified.
+
+## Visual Production V5 — cross-phase implementation (December 7, 2026)
+
+- Extended full-frame state direction to stable sequence-scoped occurrence IDs, preserving repeated timed states and retaining directions through explicit row edits and trimming. Legacy state IDs are deterministic until saved by the editor; no destructive migration.
+- Added an independently inspectable effective visual specification, conservative checkpoint-specific formatting after routing, guided primary-identity reference selection, and explicit reference suitability diagnostics. Existing fast-mode reference policy remains available.
+- Added dispatch-time revision protection, guided defaults for new Create Video drafts, required applicable visual assessments, read-only local capability preflight, and project-wide image budget / estimate evidence. Reduced redundant provider planning guidance. No AI inference, live artwork generation or user project writes performed.
+- Regression coverage added for repeated state timing, occurrence identity, prompt formatting, guided dependencies, review applicability and changing production inputs during a queued sequence. CI 47813401485 and 47813532720 succeeded; CI 47813755559 typecheck/build passed but one existing cut-out test timed out (290 passed, 2 skipped). Final combined CI is outstanding.
+- Phase details and limitations: ROADMAP-VISUAL-PRODUCTION-V5.md. Mac/ComfyUI capability measurements and After Hours artistic acceptance remain blocked by unavailable local workspace. No main merge or Mac synchronization.
+
+## Visual Production V4 — integration hardening H: combined acceptance
+
+- Hardening A–G implementation committed. Completed CI runs through D/E passed unit tests, typecheck and build but browser tests still failed (reference-confirmation wording and decorative SVG locators); Phase F corrected those causes, latest F/G/H combined verification remains pending.
+- Extend the existing native HyperFrames repair fixture to preserve structured state-specific visibility/foreground through Creative Studio timing repair, prove visual rejection blocks shot/composition approval but not preview, then resolve review and test actual MP4 frame boundaries. Phone thumbnail tests check exact saved original, decoded image size and modal viewport. No new benchmark project or live generation.
+- Update controlled local acceptance instructions. No access to Mac workspace, original After Hours records, installed node capability or actual artistically meaningful door-reveal output. No project edits, provider calls, model downloads, Mac sync or main merge.
+
+## Visual Production V4 — integration hardening G: visual acceptance
+
+- Failed exact-version visual assessment blocks final approval of shots using that image and dependent generation under the optional opening gate. Technical binding and preview remain available; revoke affected shot and composition approval without deleting artwork. Resolve by re-review, new candidate, or explicit exact-review acknowledgement with a recorded reason (not a visual pass). Re-approve the shot manually. Add backend regression and visual-assessment UI acknowledgement.
+- CI pending. No local ComfyUI generation or project changes.
+
+## Visual Production V4 — integration hardening F: prompt/reference conflict resolution
+
+- State directions can replace or explicitly omit inherited composition, foreground, midground and background. New state framing supersedes inherited camera framing; explicit physical changes supersede mixed whole-shot artwork prose. Essential identity/lighting/style and state fragments are prioritized under prompt pressure; complete omissions remain explicit. Retain exact previous compiler keys when no newly authored override invalidates them. Add one-frame composition-only option with explicit consistency bypass, never silently disable identity conditioning.
+- Correct thumbnail viewer decorative icon accessibility and reference confirmation wording for prior browser failures. Add prompt override regression. CI pending; actual ComfyUI calibration remains unavailable.
+
+## Visual Production V4 — integration hardening D/E: readiness and recipe verification
+
+- Shared generation prerequisite resolver provides opening gate, required references, explicit single-frame bypass and inspection diagnostics for direct/bulk routes. Budget applies to newly required slots rather than existing versions. Installed model/node capability and single-heavy-job safeguards remain in the common image engine.
+- Inspected single-frame recipes include server-computed receipt over current plan/settings/references/bindings and exact resolved generation inputs. Reject changed receipts before dispatch; preserve inspected seed. Normal batch generation retains saved job recipes, provisional dependency resolution and actual dispatched graphs. Retry signatures now include bindings and library state conservatively. Added receipt regression; CI pending. No live provider requests or image generation.
+
+## Visual Production V4 — integration hardening C: visual-state specification
+
+- Add optional exact-state visible identity IDs, focus, framing, placement, expression, physical changes and visible text. Strict provider schema and AI direction prompt request these; old plans with absent directions remain valid. Preserve state directions through AI shot normalization. Validate against shot membership; explicit empty visible list differs from inherited membership. State compiler and reference readiness consume the selected visible identities. Manual editor supports choosing actual visible identities and exact text.
+- Add regression for off-screen character exclusion, changed indicator text, and selective identity dependencies. CI pending; no live provider requests or artwork edits.
+
+## Visual Production V4 — artwork thumbnail popup
+
+- Extend shared full-size artwork viewer across reference review, saved reference versions, action states, comparison and contact sheet. Existing gallery/Frame Details now pass exact original and prepared assets and honor selected display. Click/tap opens saved image; Escape/Close, original/prepared and next/previous where appropriate. Compact responsive thumbnails are CSS-sized saved images, not new generated media.
+- Correct two browser-test issues identified in Phase A: duplicate reference instructions require status-scoped locator; visual assessment select now has explicit accessible label. Add phone popup regression coverage, including exact source URL and close. CI pending.
+
+## Visual Production V4 — integration hardening B: reference dependencies
+
+- Full-frame keys include all enabled identity revisions and explicit reference/style asset versions, not only the primary sequence subject. Preserve legacy single-primary keys, keep unproven older multi-reference artwork in history instead of asserting its dependency currency. Record the dependency vector in new image metadata. Check actual selected library assets and prior-state source keys against current approvals; include library state in shot approval cache invalidation.
+- Added multi-identity selective invalidation and style-revision test. Historical multi-reference evidence may be incomplete; no automatic regeneration or destructive migration. Phase A typecheck/build/unit suite passed, two browser locator regressions remained. CI pending.
+
+## Visual Production V4 — integration hardening A: artwork lifecycle
+
+- Baseline 6cae6d8 failed CI run 47786321512 (281 passed, one uniform-image test failure, two skips); corrected the fixture to separately exercise a genuinely uniform opaque image.
+- Shared lifecycle distinguishes historical binding, technical approval, current candidates, known stale source lineage, visual review and per-image job state. Missing generation can replace stale-only candidates without deleting versions. Bulk approval cannot silently revive a revoked binding; explicitly reviewed current candidates can be approved. Known obsolete source candidates must be regenerated or have their source restored. Regression exercises replacement, regeneration, preparation and reapproval. Same-state source edits remain current when approved; cross-state obsolete source lineage remains invalidated.
+- Client consumes server lifecycle, labels and counts. Visual review remains advisory until Phase G. Complete multi-identity/style revision lineage, unified readiness and actual Mac acceptance remain later phases. CI pending. No live generation, project edits or main merge.
+
+## Visual Production V4 — acceptance coverage (phase 9)
+
+- Phases 3–6 passed unit tests/typecheck/build; existing merged-main browser failures persisted until the Phase 8 UI integration. Phase 7 added semantic uncertainty categories; one exact count assertion failed, corrected to verify all seven categories and the uniform-image warning. Phase 8 verification pending.
+- Added cross-style state-isolation regressions, phone visual assessment persistence/no-generation test, and native playback fixture coverage for preservation instructions surviving a timing repair. See docs/VISUAL-PRODUCTION-V4-ACCEPTANCE.md for the controlled Mac acceptance sequence. CI pending.
+- All nine phases have implementation work on the feature branch. Actual installed ComfyUI capabilities, original After Hours metadata, artistic calibration and real shot acceptance remain unverified. No live image generation, provider inference, project edits, Mac sync or main merge.
+
+## Visual Production V4 — production workspace integration (phase 8)
+
+- Present exact saved candidate visual assessment and recorded generation evidence in Frame Details and Scene Assets, including current state, conditioning, source, effective prompt and confirmed workflow JSON. Unknown historical workflow remains unknown. No automatic approval or regeneration.
+- Restore reference-review navigation and scoped heading/accessibility, clarify missing-reference and artwork counts, and keep no-missing reference feedback. Phase 4/5 CI passed unit tests/typecheck/build and resolved the missing-reference-after-approval regression; four preexisting browser regressions were stale/missing control names/navigation. UI integration targets these while preserving reference readiness logic. CI pending.
+
+## Visual Production V4 — separate visual acceptance records (phase 7)
+
+- Add conservative sampled uniform/blank artwork warnings; keep exact/near duplicate signals and distinguish pixel checks from subjective image quality. No inference or AI requests.
+- Add explicit human assessment with composition, state, identity, environment, framing, progression, reference leakage, cropping and visible-text checks. Store per candidate and current visual recipe, reject stale or incomplete review, do not alter technical binding or other versions. Imported/older artwork is unreviewed until explicitly assessed. API tests added; UI next. CI pending.
+
+## Visual Production V4 — authored visual state progression (phase 6)
+
+- Add optional manual per-state change magnitude and preservation directions, keyed to exact authored descriptions rather than timing or position. The existing full-frame pose schedule remains authoritative. Use the directions for the current frame only; keep historical media and do not reuse old keys when new preservation text changes the recipe. Add Creative Studio controls and targeted tests. No automatic interpolator or new AI calls. CI pending.
+
+## Visual Production V4 — adaptive continuity and dispatch evidence (phase 5)
+
+- Complete shots use a state-change policy rather than action regexes. Unknown magnitude permits more meaningful change; explicit subtle/structural/new composition and denoise remain available. Defaults are not calibrated on the actual Mac. No automatic interpolation or live generation.
+- Persist exact finalized graph by prompt ID before dispatch, distinguish accepted evidence from unknown history, preserve resolved provisional source and graph on completed results. Inspector exposes change magnitude and rationale; tests added. CI pending.
+
+## Visual Production V4 — optional opening-frame approval (phase 4)
+
+- Add validated opt-in opening-frame gate; legacy projects retain batch mode by default. Gate all missing/deferred full-frame states server-side, including direct targeted generation, while preview inspection remains read-only. Opening candidates must be prepared and explicitly approved. A bulk replacement queues only the opening while deferring dependents; no existing approval/media is automatically removed. Surface eligible/deferred image counts and use only approved sources in guided continuation.
+- Correct missing-only readiness for requirements not synchronized yet, and accept stable scoped reference keys to generate such rows after sync. Add synthetic gate regression. CI pending; no live provider/image calls or main merge.
+
+## Visual Production V4 — composition-first prompt compilation (phase 3)
+
+- Phase 1 unit tests/typecheck/build passed, with five merged-main browser regressions involving V3 reference readiness/UI (run 47782535406). Phase 2 typecheck/build passed but the mock environment style capability was missing; explicitly declare it in the positive test while retaining rejection coverage (run 47783041900).
+- Add a full-frame compiler that prioritizes authored current visual state, composition, framing and placement, then visual identities, environment, continuity and style. Preserve complete fragments, record omissions, reject missing essential fragments unless a user explicitly corrects the prompt. Do not feed the entire animated action into every image. Exact visible text retains punctuation and avoids the default unwanted-text negative; legibility remains unverified, and authored conflicts are reported. Explicit visual focus can override heuristic reference ranking.
+- Preserve old compiler fingerprints as aliases and do not regenerate saved media. Add targeted synthetic tests. CI pending; real project metadata and ComfyUI artistic results remain unavailable.
+
+## Visual Production V4 — purpose-aware reference conditioning (phase 2)
+
+- Automatic full-frame character/object conditioning uses conservative weights and a delayed bounded sampling window; environment references retain style guidance. Explicit overrides and legacy isolated asset recipes remain available. The second style reference is not silently discarded when an environment identity is selected.
+- Actual graph consumes the weight/window; inspect capability for style transfer before dispatch. Expose purpose, parameters and limitations in the existing inspector. Add graph and policy regression tests. These are uncalibrated defaults, not proof of improved output or isolated identity. Live ComfyUI/After Hours evidence remains unavailable; no generation or model downloads. CI pending.
+
+## Visual Production V4 — baseline investigation (phase 1)
+
+- Main baseline cb30a34c. Recorded the supplied 28-second preview observations and current source-level failure mechanisms, without inventing actual generation parameters.
+- Added read-only project-scoped local evidence collector and synthetic SQLite test separating recorded job recipes from result metadata; unknown finalized graphs remain unknown.
+- Phase 1 CI pending. Actual After Hours workspace, generation metadata and installed ComfyUI capabilities unavailable; live acceptance remains blocked. No generation, project edits or main merge.
+
 ## Creative Studio V3 — mobile repair acceptance (phase 8)
 
 - Phase 7 CI run 47760402725 passed: 268 unit tests, 2 platform-dependent skips, 13 mocked browser tests, browser smoke test and native HyperFrames repair test. The synthetic 3-second, 90-frame MP4 matched the sampled browser states including the repaired final-state boundary. Historical fingerprint regression passed.

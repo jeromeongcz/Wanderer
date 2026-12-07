@@ -3,8 +3,8 @@ import {renderingStyles,renderingStyleByName,renderingStyleRegistryVersion} from
 import type {RenderingStyle} from './rendering-styles.ts';
 export {renderingStyles};
 export type {RenderingStyle};
-export type GenerationPreferences={checkpoint:string|null;characterConsistency:boolean;environmentConsistency:boolean;frameContinuity:boolean;poseGuidance:'auto'|'off';referenceGeneration:'auto'|'manual';quality:'project'|'Draft'|'Cinematic'|'Premium';inspection:boolean;maxRetries:number;seedMode:'auto'|'sequence'|'manual';seed:number};
-export const generationDefaults:GenerationPreferences={checkpoint:null,characterConsistency:true,environmentConsistency:true,frameContinuity:true,poseGuidance:'auto',referenceGeneration:'auto',quality:'project',inspection:true,maxRetries:1,seedMode:'auto',seed:1};
+export type GenerationPreferences={checkpoint:string|null;characterConsistency:boolean;environmentConsistency:boolean;frameContinuity:boolean;approveOpeningFrameFirst:boolean;productionMode?:'guided'|'fast';poseGuidance:'auto'|'off';referenceGeneration:'auto'|'manual';quality:'project'|'Draft'|'Cinematic'|'Premium';inspection:boolean;maxRetries:number;seedMode:'auto'|'sequence'|'manual';seed:number};
+export const generationDefaults:GenerationPreferences={checkpoint:null,characterConsistency:true,environmentConsistency:true,frameContinuity:true,approveOpeningFrameFirst:false,productionMode:'fast',poseGuidance:'auto',referenceGeneration:'auto',quality:'project',inspection:true,maxRetries:1,seedMode:'auto',seed:1};
 type VisualConfig={style?:string;visualTheme?:string;renderingStyle?:string;generation?:Partial<GenerationPreferences>};
 export function migrateVisualConfig(c:VisualConfig,approvedArtDirection?:Record<string,string>){
   const legacy=c.style??'AI decides';
@@ -77,7 +77,7 @@ export function compileImagePrompt({subject='',fields={},identityCues=[],environ
   const previousNegative=compact([clean(negative),common,single],100);
   return {positive:pos,negative:neg,previousPositive,previousNegative,compiler:{version:role?5:4,styleRegistryVersion:renderingStyleRegistryVersion,styleGuidance:technique?.positive??style,negativeStyleGuidance:technique?.negative??'',wordBudget:budget,conditioning:'Word budget is conservative; exact checkpoint tokenizer usage is unavailable.'}};
 }
-export function selectShotReference(candidates:{id:string;name:string;kind:string;enabled:boolean;available:boolean}[],framing=''){
+export function selectShotReference(candidates:{id:string;name:string;kind:string;enabled:boolean;available:boolean}[],framing='',focus=''){
   const text=framing.toLowerCase();
   const scored=candidates.map(c=>{
     const named=!!c.name&&text.includes(c.name.toLowerCase());
@@ -85,11 +85,31 @@ export function selectShotReference(candidates:{id:string;name:string;kind:strin
       c.kind==='object'?/close.?up|insert|detail|macro/i.test(text):/establishing|environment|landscape|empty|wide/i.test(text);
     return {...c,score:(named?100:0)+(focus?40:0)+(c.kind==='character'?10:c.kind==='object'?5:0)};
   });
-  const eligible=scored.filter(c=>c.enabled&&c.available).sort((a,b)=>b.score-a.score||a.id.localeCompare(b.id));
+  const target=focus.trim().toLowerCase(),matches=(c:typeof scored[number])=>!!target&&(target===c.name.toLowerCase()||target===c.kind||target==='environment'&&c.kind==='background');
+  const eligible=scored.filter(c=>c.enabled&&c.available).sort((a,b)=>Number(matches(b))-Number(matches(a))||b.score-a.score||a.id.localeCompare(b.id));
   const selected=eligible[0];
   return {selectedId:selected?.id??null,limitation:'The current workflow conditions one identity image; other visible identities remain textual guidance.',
     references:scored.map(c=>({id:c.id,name:c.name,kind:c.kind,selected:c.id===selected?.id,
       reason:!c.enabled?'Identity consistency disabled':!c.available?'No compatible approved image available':c.id===selected?.id?'Best available match for the shot framing and visible subjects':'Lower shot relevance; one identity image supported'}))};
+}
+/** Select a primary identity before checking image availability. Guided
+ * production then waits for that intended identity instead of silently
+ * substituting an unrelated but already-approved reference. */
+export function preferredShotIdentity<T extends {id:string;name:string;kind:string}>(identities:T[],prefs:Pick<GenerationPreferences,'characterConsistency'|'environmentConsistency'>,framing='',focus=''):T|undefined{
+  const candidates=identities.map(i=>({...i,enabled:i.kind==='character'?prefs.characterConsistency:i.kind==='background'?prefs.environmentConsistency:true,available:true}));
+  const choice=selectShotReference(candidates,framing,focus).selectedId;
+  return identities.find(i=>i.id===choice);
+}
+/** A single whole-image adapter cannot isolate physical identity from composition.
+ * Restrict automatic influence, not creative intent. Explicit user choices remain
+ * available, and these conservative defaults require live artistic acceptance. */
+export function shotReferenceConditioning({kind,weight,explicit=false,hasStyle=false,framing=''}:{kind:string;weight:number;explicit?:boolean;hasStyle?:boolean;framing?:string}){
+  const purpose=kind==='background'?'environment':kind==='character'?'character-identity':kind==='object'?'object-identity':'identity';
+  const closeFocus=kind==='character'&&/\b(?:portrait|face close.up|facial close.up|headshot)\b/i.test(framing);
+  const styleOnly=kind==='background'&&!explicit&&!hasStyle;
+  const effective=explicit?weight:kind==='background'?Math.min(weight,.35):kind==='character'?Math.min(weight,closeFocus?.45:.30):Math.min(weight,.35);
+  return {purpose,weight:effective,styleOnly,startAt:explicit?0:styleOnly?0:.25,endAt:explicit||styleOnly?1:.85,
+    reason:explicit?'Explicit reference selection; whole-image influence remains.':styleOnly?'Location appearance guidance, not a geometry constraint.':'Reduced, delayed whole-image identity conditioning to give the authored composition more influence. Identity isolation is not guaranteed.'};
 }
 export function chooseGenerationMethod({previous=false,reference=false,pose=false,change='',continuity=true,mask=false}:{previous?:boolean;reference?:boolean;pose?:boolean;change?:string;continuity?:boolean;mask?:boolean}){
   if(mask)return {method:'inpainting',denoise:.45};
@@ -100,6 +120,17 @@ export function chooseGenerationMethod({previous=false,reference=false,pose=fals
     return {method:'image-to-image',denoise:.65};
   if(previous&&continuity&&!/wide|close.?up|perspective|walk|run|turn around|new shot/i.test(change))return {method:/expression|eyes|smile|frown/i.test(change)?'expression-guided':'image-to-image',denoise:.32};
   return {method:reference?'reference-to-image':'text-to-image',denoise:1};
+}
+/** For a complete shot, change intent is explicit or unknown, not inferred from action keywords.
+ * Defaults are conservative uncalibrated settings; only visual review confirms them. */
+export function chooseFullFrameMethod({previous=false,reference=false,pose=false,mask=false,continuity=true,change='unknown',sourceExplicit=false}:{previous?:boolean;reference?:boolean;pose?:boolean;mask?:boolean;continuity?:boolean;change?:string;sourceExplicit?:boolean}){
+ if(mask)return {method:'inpainting',denoise:.45,reason:'Explicit regional correction mask'};
+ if(pose)return {method:'pose-guided',denoise:1,reason:'Explicit supported pose guidance'};
+ if(previous&&(continuity||sourceExplicit)&&change!=='new-composition'){
+   const denoise=change==='subtle'?.4:change==='structural'?.75:.68;
+   return {method:'image-to-image',denoise,reason:change==='unknown'?'Unspecified change magnitude: allow meaningful structural change; review the resulting state.':'Authored '+change+' change; retain source composition while permitting change.'};
+ }
+ return {method:reference?'reference-to-image':'text-to-image',denoise:1,reason:change==='new-composition'?'New composition requested: do not inherit preceding pixels.':'Independent complete-shot composition.'};
 }
 export function timedPose(value:string,index:number,count:number,start:number,end:number){
   const m=/^\s*(\d+(?:\.\d+)?)\s*s?\s*[-:—]\s*(.+)$/.exec(value);

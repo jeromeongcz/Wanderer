@@ -22,7 +22,7 @@ export const identityFields={
   environment:['Location description','Architecture','Landscape','Atmosphere','Lighting','Color palette','Environmental details','Time of day variations','Weather variations'],
   object:['Materials','Colors','Relative scale','Required variations','Animation requirements'],
 } as const;
-export const shotFields=['Objective','Foreground','Midground','Background','Subject placement','Poses','Expressions','Clothing variations','Framing','Camera angle','Lighting','Atmosphere','Environmental motion','Narration','Ambient audio','Sound effects','Transition','Image generation instructions','Continuity'] as const;
+export const shotFields=['Objective','Foreground','Midground','Background','Subject placement','Poses','Expressions','Clothing variations','Framing','Camera angle','Lighting','Atmosphere','Environmental motion','Narration','Ambient audio','Sound effects','Transition','Image generation instructions','Continuity','Visual focus','Visible subjects','Visible text'] as const;
 export const cameraMoves=['Static','Pan','Tilt','Zoom','Dolly','Tracking','Shake','Focus','Parallax','Cinematic'] as const;
 export const subjectActions=['Idle','Breathing','Walking','Running','Jumping','Sitting','Gestures','Talking','Blinking','Facial expressions','Hair movement','Clothing movement','Object interaction'] as const;
 export const capabilities=['Flat-image transformation','Layered animation','Procedural animation','Pose sequence','Segmented character','Skeletal rig','Facial animation','Unsupported or future capability'] as const;

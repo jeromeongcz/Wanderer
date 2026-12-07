@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,writeFile,rm,readFile,symlink} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {compileImagePrompt,migrateVisualConfig,chooseGenerationMethod,selectShotReference,generationPreset,stableSeed,poseDurations,workload} from '../app/shared/image-generation-v2.ts';
+import {compileImagePrompt,migrateVisualConfig,chooseGenerationMethod,chooseFullFrameMethod,selectShotReference,shotReferenceConditioning,generationPreset,stableSeed,poseDurations,workload} from '../app/shared/image-generation-v2.ts';
 import {discoverRegistry,routeCheckpoint} from '../app/server/imagegen/registry.mjs';
 import {buildWorkflow,models,validateWorkflow} from '../app/server/imagegen/workflow.mjs';
 import {inspectArtwork} from '../app/server/imagegen/inspection.mjs';
@@ -22,7 +22,7 @@ import {renderingStyleRegistry,renderingStyles,renderingStyleRegistryVersion} fr
 
 function image(w=32,h=32,n=1){const rgba=Buffer.alloc(w*h*4);for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=(y*w+x)*4;rgba[i]=n*20;rgba[i+1]=y%255;rgba[i+2]=x%255;rgba[i+3]=x>w*.25&&x<w*.75&&y>h*.1&&y<h*.9?255:0;}return encodePng({width:w,height:h,rgba});}
 const wait=async(fn)=>{for(let i=0;i<200;i++){const r=fn();if(r)return r;await new Promise(r=>setTimeout(r,5));}assert.fail('Timed out');};
-async function harness(t,{nodes=true,style='Photorealistic',quality='Draft',generation={},checkpoints=['sd_xl_base_1.0.safetensors','animagine-xl-3.1.safetensors'],modify=()=>{}}={}){
+async function harness(t,{nodes=true,styleTransfer=false,style='Photorealistic',quality='Draft',generation={},checkpoints=['sd_xl_base_1.0.safetensors','animagine-xl-3.1.safetensors'],modify=()=>{}}={}){
  const dir=await mkdtemp(join(tmpdir(),'wanderer-v2-')),media=join(dir,'media');await mkdir(media);
  const store=createStore(join(dir,'db.sqlite')),events=[],jobs=new Map(),submissions=[];
  const publish=()=>events.push(store.all('SELECT stage,state,done,total FROM jobs'));
@@ -33,7 +33,7 @@ async function harness(t,{nodes=true,style='Photorealistic',quality='Draft',gene
   if(path==='/system_stats')data={system:{comfyui_version:'mock-v2',ram_total:16e9,ram_free:4e9}};
   else if(path==='/object_info/CheckpointLoaderSimple')data={CheckpointLoaderSimple:{input:{required:{ckpt_name:[checkpoints]}}}};
   else if(path.startsWith('/object_info/')){
-   const node=path.split('/').at(-1),opts={ipadapter_file:[['ip-adapter-plus_sdxl_vit-h.safetensors']],clip_name:[['CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors']],control_net_name:[['openpose-sdxl.safetensors']]};
+   const node=path.split('/').at(-1),opts={ipadapter_file:[['ip-adapter-plus_sdxl_vit-h.safetensors']],clip_name:[['CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors']],control_net_name:[['openpose-sdxl.safetensors']],...(styleTransfer?{weight_type:[['linear','style transfer']]}:{})};
    if(!nodes)return Response.json({}, {status:404});data={[node]:{input:{required:opts}}};
   }else if(path==='/upload/image')data={name:opt.body.get('image').name,type:'temp',subfolder:''};
   else if(path==='/prompt'){
@@ -170,6 +170,7 @@ test('full-frame dispatch selects the approved character rather than the sequenc
  const item=(await h.sequences.inspectGeneration(h.id,row.uses[0])).items[0];
  assert.equal(item.reference.libraryId,h.requirements.list().find(r=>r.kind==='character').library_id);
  assert.ok(item.referenceSelection.references.some(r=>r.kind==='background'&&!r.selected));
+ assert.equal(item.reference.purpose,'character-identity');assert.equal(item.reference.weight,.45);assert.equal(item.reference.startAt,.25);assert.equal(item.reference.endAt,.85);
 });
 
 test('Night Office Tower and Mateo readiness includes outdated and missing full-frame identities',async t=>{
@@ -196,7 +197,7 @@ test('Night Office Tower and Mateo readiness includes outdated and missing full-
 });
 
 test('automatic full-frame environment reference guides style without fixing camera geometry',async t=>{
- const h=await harness(t,{generation:{environmentConsistency:true}});
+ const h=await harness(t,{styleTransfer:true,generation:{environmentConsistency:true}});
  const scene=h.store.get('SELECT id FROM scenes WHERE project_id=?',h.id).id,asset='environment-ref';
  await writeFile(join(h.media,asset),image());
  h.store.run('INSERT INTO assets (id,scene_id,name,mime,bytes,created) VALUES (?,?,?,?,?,?)',asset,scene,'tower.png','image/png',100,Date.now());
@@ -209,10 +210,23 @@ test('automatic full-frame environment reference guides style without fixing cam
  assert.equal(automatic.reference.styleOnly,true);assert.equal(automatic.reference.weight,.35);
  const explicit=(await h.imagegen.inspectSequences(project,[row],{referenceId:entry.id}))[0];
  assert.equal(explicit.reference.styleOnly,undefined);
+ const calibrated=(await h.imagegen.inspectSequences(project,[row],{frame:0,referenceId:entry.id,referenceWeight:.25,referenceStart:.1,referenceEnd:.65}))[0];
+ assert.equal(calibrated.reference.weight,.25);assert.equal(calibrated.reference.startAt,.1);assert.equal(calibrated.reference.endAt,.65);
+ assert.ok(calibrated.warnings.some(w=>w.includes('Explicit conditioning adjustment')));
+ await assert.rejects(h.imagegen.inspectSequences(project,[row],{frame:0,referenceId:entry.id,referenceStart:.9,referenceEnd:.2}),/end after it starts/);
+ const emptyState={...row,visualContext:{explicitVisibility:true,identities:[],focus:'environment',framing:'Empty elevator interior'}};
+ const offState=(await h.imagegen.inspectSequences(project,[emptyState],{referenceId:entry.id}))[0];
+ assert.equal(offState.reference.libraryId,entry.id);
+ assert.equal(offState.referenceSelection.selectedId,entry.id);
+ assert.ok(offState.referenceSelection.references.some(r=>r.id===entry.id&&r.selected&&r.kind==='unverified'));
+ assert.ok(offState.warnings.some(w=>w.includes('not verified as suitable')));
 });
 test('local inspection compares decoded pixels, validates integrity and reports semantic uncertainty',()=>{
  const bytes=image(),first=inspectArtwork(bytes,{width:32,height:32,alpha:true}),second=inspectArtwork(bytes,{previous:first});
- assert.ok(second.warnings.some(x=>/Identical/.test(x)));assert.equal(second.unverified.length,4);
+ assert.ok(second.warnings.some(x=>/Identical/.test(x)));assert.deepEqual(second.unverified,['subject identity','pose semantics','shot composition','environment continuity','visible text legibility','comic panel layout','rendering style']);
+ assert.ok(!second.warnings.some(x=>/uniform sampled luminance/.test(x)));assert.equal(second.version,2);
+ const flat=encodePng({width:32,height:32,rgba:Buffer.alloc(32*32*4,255)});
+ assert.ok(inspectArtwork(flat).warnings.some(x=>/uniform sampled luminance/.test(x)));
  assert.throws(()=>inspectArtwork(bytes,{width:64,height:64}));assert.throws(()=>inspectArtwork(bytes.subarray(0,30)));
 });
 test('integrated dispatch uses project quality/style, saves immutable routing, preserves approvals and supports targeted retry',async t=>{
@@ -283,7 +297,33 @@ test('accepted previous frame drives img2img for small changes while determinist
  const preparedNew=h.sequences.prepare(h.id,{fingerprint:row.fingerprint,candidateId:newer.id});await wait(()=>h.job(preparedNew.id).state!=='running');
  const approval=h.sequences.approveFrames(h.id,{fingerprint:row.fingerprint,candidateId:newer.id});
  assert.equal(approval.dependentFrames,1);
- assert.equal(h.sequences.inspect(h.id).assets.find(a=>a.fingerprint===second.fingerprint).binding.approved,null);
+ const stale=h.sequences.inspect(h.id).assets.find(a=>a.fingerprint===second.fingerprint);
+ assert.equal(stale.binding.approved,null);assert.equal(stale.lifecycle.status,'outdated');assert.equal(stale.lifecycle.approved,false);assert.equal(stale.lifecycle.needsGeneration,true);
+ assert.equal(stale.candidates.find(c=>c.id===secondCandidate.id).sourceOutdated,true);
+ assert.throws(()=>h.sequences.approveFrames(h.id,{fingerprint:second.fingerprint,candidateId:secondCandidate.id}),/outdated source/);
+ assert.throws(()=>h.sequences.approveFrames(h.id,{fingerprint:second.fingerprint}),/No new prepared/);
+ const regenerated=await h.sequences.generate(h.id,{sequenceId:seq.id,frame:1});await wait(()=>h.job(regenerated.id).state!=='running');
+ assert.equal(h.job(regenerated.id).state,'completed',h.job(regenerated.id).detail);
+ const refreshed=h.sequences.inspect(h.id).assets.find(a=>a.fingerprint===second.fingerprint);
+ const fresh=refreshed.candidates.find(c=>c.id!==secondCandidate.id);
+ assert.equal(fresh.meta.source.asset,newer.id);assert.equal(fresh.sourceOutdated,false);
+ assert.equal(refreshed.lifecycle.needsGeneration,false);assert.equal(refreshed.lifecycle.approved,false);
+ const prep=h.sequences.prepare(h.id,{fingerprint:second.fingerprint,candidateId:fresh.id});await wait(()=>h.job(prep.id).state!=='running');
+ const accepted=h.sequences.approveFrames(h.id,{fingerprint:second.fingerprint});assert.equal(accepted.approved,1);
+ const final=h.sequences.inspect(h.id).assets.find(a=>a.fingerprint===second.fingerprint);
+ assert.equal(final.binding.original_id,fresh.id);assert.equal(final.lifecycle.approved,true);assert.equal(final.lifecycle.status,'approved');
+ assert.ok(final.candidates.some(c=>c.id===secondCandidate.id&&c.sourceOutdated));
+ // A targeted correction using the currently approved version of the same
+ // state must remain current after replacing that version.
+ const edited=await h.sequences.generate(h.id,{sequenceId:seq.id,frame:1,replace:true,confirm:true,sourceId:fresh.id});await wait(()=>h.job(edited.id).state!=='running');
+ assert.equal(h.job(edited.id).state,'completed',h.job(edited.id).detail);
+ const corrected=h.sequences.inspect(h.id).assets.find(a=>a.fingerprint===second.fingerprint).candidates.find(c=>c.id!==fresh.id&&c.id!==secondCandidate.id);
+ assert.equal(corrected.meta.source.asset,fresh.id);
+ const prepCorrection=h.sequences.prepare(h.id,{fingerprint:second.fingerprint,candidateId:corrected.id});await wait(()=>h.job(prepCorrection.id).state!=='running');
+ assert.equal(h.sequences.approveFrames(h.id,{fingerprint:second.fingerprint,candidateId:corrected.id}).approved,1);
+ const editedFinal=h.sequences.inspect(h.id).assets.find(a=>a.fingerprint===second.fingerprint);
+ assert.equal(editedFinal.lifecycle.approved,true);assert.equal(editedFinal.binding.original_id,corrected.id);
+ assert.equal(editedFinal.candidates.find(c=>c.id===corrected.id).sourceOutdated,false);
 });
 
 test('cancel and duplicate prevention share the render lock and preserve completed assets',async t=>{
@@ -528,4 +568,276 @@ test('saved role preference is used or explained, and automatic routing can be r
  h.imagegen.saveSettings({roleDefaults:{character:null}});
  assert.match((await inspect()).routing,/Automatic/);
  assert.equal(h.submissions.length,0);
+});
+
+test('complete-shot identity conditioning reduces whole-image influence without discarding explicit choice',()=>{
+ const char=shotReferenceConditioning({kind:'character',weight:.75,framing:'Wide shot of a worker inside a factory'});
+ const env=shotReferenceConditioning({kind:'background',weight:.75});
+ const explicit=shotReferenceConditioning({kind:'character',weight:.75,explicit:true});
+ assert.equal(char.weight,.3);assert.equal(char.startAt,.25);assert.equal(char.endAt,.85);
+ assert.equal(env.styleOnly,true);assert.equal(env.weight,.35);
+ assert.equal(explicit.weight,.75);assert.equal(explicit.startAt,0);assert.equal(explicit.endAt,1);
+ const both=shotReferenceConditioning({kind:'background',weight:.65,hasStyle:true});
+ assert.equal(both.styleOnly,false); // do not silently drop a second style reference
+ const id='c931233a-1021-4222-ac74-19d431c9a93a',reference={...char,filename:'wanderer-ref-'+id+'.png [temp]',adapter:'ip-adapter-plus_sdxl_vit-h.safetensors',clip:'CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors'};
+ const base={checkpoint:'sd_xl_base_1.0.safetensors',positive:'Wide factory view',negative:'',width:576,height:1024,seed:2,...models.sdxl.defaults};
+ const flow=buildWorkflow({...base,reference});
+ assert.equal(flow[11].inputs.weight,.3);assert.equal(flow[11].inputs.start_at,.25);assert.equal(flow[11].inputs.end_at,.85);
+ assert.throws(()=>buildWorkflow({...base,reference:{...reference,startAt:.9,endAt:.2}}),/end after/);
+});
+
+test('composition-first state prompts preserve complete state and visible text without inheriting future action lists',()=>{
+ const draft=forestPlan(),shot=draft.scenes[0].production.shots[0],sequence=shot.sequences.find(s=>s.kind==='background');
+ sequence.fullFrame=true;sequence.alpha=false;sequence.method='frames';sequence.poses=['0s - The dial shows 2:15 above a closed hatch','1s - The hatch opens to reveal a bronze compass'];sequence.frameHint=2;
+ sequence.action='Future explosion in the next shot';sequence.positive='Later the compass vanishes';
+ shot.fields={Framing:'Wide view across the brass cabin',Foreground:'Closed metal hatch', 'Visible text':'2:15','Visual focus':'environment',Narration:'A narrator describes a dragon',Poses:'Then a dragon appears','Sound effects':'Loud thunder'};
+ const plan=planAssets(draft,{quality:'Draft',config:{renderingStyle:'Illustrated'}}),assets=plan.assets.filter(a=>a.sequenceId===sequence.id);
+ assert.equal(assets.length,2);assert.match(assets[0].prompt,/The dial shows 2:15 above a closed hatch/);assert.match(assets[1].prompt,/hatch opens to reveal a bronze compass/);
+ assert.doesNotMatch(assets[0].prompt,/bronze compass|Future explosion|compass vanishes|narrator|dragon|Loud thunder/);
+ assert.match(assets[0].prompt,/Visible text: 2:15/);assert.doesNotMatch(assets[0].negative,/unwanted text|no text/);
+ assert.equal(assets[0].compiler.version,9);assert.ok(assets[0].compiler.textLimitation);assert.equal(assets[0].visualContext.focus,'environment');
+ const refs=[{id:'character',kind:'character',name:'Traveler',enabled:true,available:true},{id:'environment',kind:'background',name:'Cabin',enabled:true,available:true}];
+ assert.equal(selectShotReference(refs,'Medium shot of Traveler','environment').selectedId,'environment');
+ sequence.poses[0]='0s - '+('Long visual state with a visible detail '.repeat(120));
+ const oversized=planAssets(draft,{quality:'Draft',config:{renderingStyle:'Illustrated'}}).assets.find(a=>a.sequenceId===sequence.id);
+ assert.ok(oversized.compiler.requiredOmissions.includes('Current visual state'));
+ assert.doesNotMatch(oversized.prompt,/Long visual state/);
+});
+
+test('optional opening-frame gate permits only openings until exact artwork approval',async t=>{
+ const h=await harness(t,{generation:{approveOpeningFrameFirst:true},modify:d=>{
+   const shot=d.scenes[0].production.shots[0],seq=shot.sequences.find(s=>s.kind==='background');
+   shot.sequences=[seq];Object.assign(seq,{fullFrame:true,alpha:false,method:'frames',frameHint:3,poses:['0s - The aperture is closed','1s - The aperture begins to open','2s - The aperture is open']});
+ }});
+ const seq=h.draft.scenes[0].production.shots[0].sequences[0],scope={sequenceId:seq.id};
+ const initial=h.sequences.inspect(h.id);assert.equal(initial.openingFrameApproval.enabled,true);assert.equal(initial.openingFrameApproval.waiting.length,2);
+ await assert.rejects(h.sequences.generate(h.id,{...scope,frame:1,confirm:true}),/approve the opening frame/);
+ const opening=await h.sequences.generate(h.id,{...scope,confirm:true});assert.equal(opening.deferred,2);await wait(()=>h.job(opening.id).state!=='running');
+ assert.equal(h.submissions.length,1);assert.equal(Object.values(h.submissions[0].prompt).some(n=>n.class_type==='VAEEncode'),false);
+ await assert.rejects(h.sequences.generate(h.id,{...scope,confirm:true}),/approve the opening frame/);
+ const row=h.sequences.inspect(h.id).assets.find(a=>a.sequenceId===seq.id&&a.frame===0);
+ assert.equal(row.binding,null);
+ const prepared=h.sequences.prepare(h.id,{fingerprint:row.fingerprint,candidateId:row.candidates[0].id});await wait(()=>h.job(prepared.id).state!=='running');
+ h.sequences.approveFrames(h.id,{fingerprint:row.fingerprint,candidateId:row.candidates[0].id});
+ assert.equal(h.sequences.inspect(h.id).openingFrameApproval.waiting.length,0);
+ const rest=await h.sequences.generate(h.id,{...scope,confirm:true});await wait(()=>h.job(rest.id).state!=='running');
+ assert.equal(h.job(rest.id).state,'completed',h.job(rest.id).detail);assert.equal(h.submissions.length,3);
+ const result=h.sequences.inspect(h.id).assets.filter(a=>a.sequenceId===seq.id);
+ assert.equal(result.filter(a=>a.binding).length,1);
+ assert.ok(result.slice(1).every(a=>a.candidates.length===1&&!a.binding));
+ const replacement=await h.sequences.generate(h.id,{...scope,replace:true,confirm:true});assert.equal(replacement.deferred,2);await wait(()=>h.job(replacement.id).state!=='running');assert.equal(h.submissions.length,4);
+});
+
+test('full-frame generation policy does not depend on action vocabulary',()=>{
+ const defaults=chooseFullFrameMethod({previous:true});assert.equal(defaults.method,'image-to-image');assert.equal(defaults.denoise,.68);
+ assert.equal(chooseFullFrameMethod({previous:true,change:'structural'}).denoise,.75);
+ assert.equal(chooseFullFrameMethod({previous:true,change:'subtle'}).denoise,.4);
+ assert.equal(chooseFullFrameMethod({previous:true,reference:true,change:'new-composition'}).method,'reference-to-image');
+ assert.equal(chooseFullFrameMethod({previous:true,mask:true}).method,'inpainting');
+ assert.equal(chooseFullFrameMethod({previous:false}).denoise,1);
+});
+test('saved generation metadata contains confirmed finalized workflow and resolved source',async t=>{
+ const h=await harness(t,{modify:d=>{const s=d.scenes[0].production.shots[0].sequences.find(s=>s.kind==='background');s.fullFrame=true;s.method='frames';s.poses=['0s - A sealed aperture','1s - The aperture uncovers a prism'];s.frameHint=2;s.alpha=false;}});
+ const seq=h.draft.scenes[0].production.shots[0].sequences.find(s=>s.fullFrame);
+ const job=await h.sequences.generate(h.id,{sequenceId:seq.id,confirm:true});
+ await wait(()=>h.job(job.id).state!=='running');assert.equal(h.job(job.id).state,'completed',h.job(job.id).detail);
+ const results=h.imagegen.results().filter(r=>r.job_id===job.id);
+ assert.equal(results.length,2);
+ for(const result of results){assert.equal(result.meta.dispatchEvidence,'confirmed');assert.deepEqual(result.meta.dispatchedWorkflow,h.submissions.find(s=>s.prompt_id===result.meta.promptId).prompt);}
+ const dependent=results.find(r=>r.meta.source?.provisional);assert.ok(dependent);assert.equal(dependent.meta.dispatchedWorkflow[5].inputs.denoise,.68);
+ assert.equal(dependent.meta.compositionReference.asset,dependent.meta.source.asset);
+});
+
+test('human visual review binds to an exact candidate and current directions without approving artwork',async t=>{
+ const {visualReviewCriteria}=await import('../app/shared/visual-review.ts');
+ const h=await harness(t,{modify:d=>{const s=d.scenes[0].production.shots[0].sequences.find(s=>s.kind==='background');s.fullFrame=true;s.alpha=false;}});
+ const row=h.sequences.inspect(h.id).assets.find(a=>a.fullFrame),scope=row.uses[0];
+ const job=await h.sequences.generate(h.id,scope);await wait(()=>h.job(job.id).state!=='running');
+ const candidate=h.sequences.inspect(h.id).assets.find(a=>a.fingerprint===row.fingerprint).candidates[0];
+ assert.ok(candidate.visualReviewBasis);assert.equal(candidate.visualReview,null);
+ const checks=Object.fromEntries(visualReviewCriteria.map(c=>[c.id,c.optional?'not-applicable':'pass']));
+ const request={candidateId:candidate.id,fingerprint:row.fingerprint,basis:candidate.visualReviewBasis,checks,notes:'Checked on preview',confirm:true};
+ assert.throws(()=>h.sequences.saveVisualReview(h.id,{...request,basis:'stale'}),/directions changed/);
+ assert.throws(()=>h.sequences.saveVisualReview(h.id,{...request,checks:{}}),/Review every/);
+ assert.throws(()=>h.sequences.saveVisualReview(h.id,{...request,checks:{...checks,composition:'not-applicable'}}),/Review Correct/);
+ const first=h.sequences.saveVisualReview(h.id,{...request,checks:{...checks,state:'issue'}});assert.equal(first.visualReview.status,'needs-correction');
+ const accepted=h.sequences.saveVisualReview(h.id,request);assert.equal(accepted.visualReview.status,'accepted');
+ const saved=h.sequences.inspect(h.id).assets.find(a=>a.fingerprint===row.fingerprint);assert.equal(saved.binding,null);assert.equal(saved.candidates[0].visualReview.status,'accepted');
+ const next=await h.sequences.generate(h.id,{...scope,replace:true,confirm:true});await wait(()=>h.job(next.id).state!=='running');
+ const newer=h.sequences.inspect(h.id).assets.find(a=>a.fingerprint===row.fingerprint).candidates.find(c=>c.id!==candidate.id);
+ assert.equal(newer.visualReview,null);assert.notEqual(newer.visualReviewBasis,candidate.visualReviewBasis);
+});
+
+test('composition-first compiler preserves independent visual beats across documentary, anime and cinematic shots',async()=>{
+ const {compileFullFrameVisual}=await import('../app/server/sequence/visual-spec.mjs');
+ for(const spec of [
+   {style:'Documentary',framing:'Macro view of a laboratory instrument',state:'The engraved scale reads 12:30',next:'A liquid sample crosses the scale',focus:'object',text:'12:30',preserve:'Same instrument and scale'},
+   {style:'Anime',framing:'Wide view of a volcanic crater',state:'A bridge spans the glowing fissure',next:'The bridge folds into a ring',focus:'environment',text:'',preserve:'Same crater rim and viewpoint'},
+   {style:'Photorealistic',framing:'Low angle inside a tram',state:'A traveler reaches for the overhead rail',next:'The traveler grips the rail with both hands',focus:'character',text:'',preserve:'Same coat, rail and camera'},
+ ]){
+   const shot={fields:{Framing:spec.framing,'Visual focus':spec.focus,'Visible text':spec.text,Narration:'VOICE_ONLY_MARKER',Poses:spec.next},camera:'Static'};
+   const sequence={method:'frames',description:'A complete shot',action:spec.next,positive:'FUTURE_ONLY_MARKER',negative:'',continuity:'Stable location'};
+   const input={shot,sequence,scene:{},subjects:[],style:{},visual:{renderingStyle:spec.style,visualTheme:''},draft:{},state:spec.state,stateDirection:{preserve:spec.preserve}};
+   const first=compileFullFrameVisual(input),last=compileFullFrameVisual({...input,state:spec.next});
+   assert.ok(first.positive.includes(spec.state));assert.ok(first.positive.includes(spec.framing));assert.ok(first.positive.includes(spec.preserve));assert.ok(first.positive.includes(spec.style));
+   assert.ok(!first.positive.includes(spec.next));assert.ok(!last.positive.includes(spec.state));assert.ok(last.positive.includes(spec.next));
+   assert.doesNotMatch(first.positive,/VOICE_ONLY_MARKER|FUTURE_ONLY_MARKER/);
+   assert.deepEqual(first.compiler.requiredOmissions,[]);
+   if(spec.text){assert.ok(first.positive.includes(spec.text));assert.doesNotMatch(first.negative,/unwanted text/);assert.ok(first.compiler.textLimitation);}
+ }
+});
+
+test('inspected recipe receipt rejects changed bindings and accepts unchanged exact seed and prompt',async t=>{
+ const h=await harness(t),row=h.sequences.inspect(h.id).assets.find(a=>a.role==='character'),scope=row.uses[0];
+ const {items:[item]}=await h.sequences.inspectGeneration(h.id,scope);
+ assert.match(item.inspectionReceipt,/^[a-f0-9]{64}$/);
+ await assert.rejects(h.sequences.generate(h.id,{...scope,seed:item.seed,inspectionReceipt:item.inspectionReceipt,positive:item.positive+' Changed text'}),/inspected generation recipe changed/);
+ assert.equal(h.submissions.length,0);
+ const job=await h.sequences.generate(h.id,{...scope,seed:item.seed,inspectionReceipt:item.inspectionReceipt});
+ await wait(()=>h.job(job.id).state!=='running');assert.equal(h.job(job.id).state,'completed');
+ assert.equal(h.submissions.length,1);
+ const result=h.imagegen.results().find(r=>r.job_id===job.id);
+ assert.equal(result.meta.seed,item.seed);assert.equal(result.meta.positive,item.positive);
+});
+
+test('state composition overrides remove explicitly superseded shot directions and protect essential identity/style under prompt pressure',async()=>{
+ const {compileFullFrameVisual}=await import('../app/server/sequence/visual-spec.mjs');
+ const shot={composition:'Closed aperture framing',shot:'Old wide framing',fields:{Foreground:'Closed aperture',Background:'Empty hall','Visible text':'3',Lighting:'Cold lamp'}};
+ const sequence={method:'frames',description:'Closed aperture before reveal',perspective:'Old camera',action:'Then reveal',positive:'Future pose',negative:'',continuity:''};
+ const style={};const visual={renderingStyle:'Illustrated',visualTheme:'Long optional direction '.repeat(300)};
+ const subjects=[{kind:'character',subject:{name:'Traveler',description:'Blue coat',identity:{fields:{Hair:'Black'}}}}];
+ const result=compileFullFrameVisual({shot,sequence,scene:{},subjects,style,visual,state:'The aperture is open',stateDirection:{composition:'View into opened aperture',foreground:'Open aperture',background:'',framing:'Close view',visibleText:'7',changes:'Aperture opens'},draft:{}});
+ assert.match(result.positive,/View into opened aperture/);assert.match(result.positive,/Open aperture/);assert.match(result.positive,/Visible text: 7/);assert.match(result.positive,/Blue coat/);assert.match(result.positive,/Illustrated/);
+ assert.doesNotMatch(result.positive,/Closed aperture|Empty hall|Old wide framing|Old camera|Visible text: 3/);
+ assert.ok(result.compiler.overrides.includes('foreground'));assert.deepEqual(result.compiler.requiredOmissions,[]);
+});
+
+test('failed assessment blocks final shot approval while leaving technical binding and preview available',async t=>{
+ const {visualReviewCriteria}=await import('../app/shared/visual-review.ts');
+ const h=await harness(t,{modify:d=>{
+   const shot=d.scenes[0].production.shots[0],s=shot.sequences.find(s=>s.kind==='background');
+   shot.sequences=[s];Object.assign(s,{fullFrame:true,alpha:false,method:'static',frameHint:1,poses:[]});
+   shot.motionIntents=[];shot.dialogue=[];shot.motions=[];
+ }});
+ const shot=h.draft.scenes[0].production.shots[0],row=h.sequences.inspect(h.id).assets.find(a=>a.uses.some(u=>u.shotId===shot.id));
+ const job=await h.sequences.generate(h.id,{shotId:shot.id});await wait(()=>h.job(job.id).state!=='running');
+ const candidate=h.sequences.inspect(h.id).assets.find(a=>a.fingerprint===row.fingerprint).candidates[0];
+ const prepared=h.sequences.prepare(h.id,{fingerprint:row.fingerprint,candidateId:candidate.id});await wait(()=>h.job(prepared.id).state!=='running');
+ h.sequences.approveFrames(h.id,{fingerprint:row.fingerprint,candidateId:candidate.id});
+ const request={fingerprint:row.fingerprint,candidateId:candidate.id,basis:candidate.visualReviewBasis,checks:Object.fromEntries(visualReviewCriteria.map(c=>[c.id,c.id==='state'?'issue':c.optional?'not-applicable':'pass'])),notes:'Missing visible change',confirm:true};
+ const failed=h.sequences.saveVisualReview(h.id,request).visualReview;
+ const status=h.sequences.approvalStatus(h.id).shots.find(s=>s.id===shot.id);
+ assert.equal(status.approved,false);assert.equal(status.ready,false);assert.match(status.reason,/Needs correction/);
+ assert.ok(h.sequences.inspect(h.id).assets.find(a=>a.fingerprint===row.fingerprint).binding.approved);
+ assert.equal(h.sequences.preview(h.id,{shotId:shot.id}).shots.length,1);
+ assert.throws(()=>h.sequences.approveShots(h.id,{shotId:shot.id}),/Needs correction/);
+ assert.throws(()=>h.sequences.saveVisualReview(h.id,{...request,acknowledge:true,reviewedAt:failed.reviewedAt,overrideReason:''}),/Explain why/);
+ const accepted=h.sequences.saveVisualReview(h.id,{...request,acknowledge:true,reviewedAt:failed.reviewedAt,overrideReason:'Intentional stillness for this shot'}).visualReview;
+ assert.equal(accepted.status,'needs-correction');assert.ok(accepted.override);
+ assert.equal(h.sequences.approvalStatus(h.id).shots.find(s=>s.id===shot.id).approved,false);
+ assert.equal(h.sequences.approveShots(h.id,{shotId:shot.id}).shots.find(s=>s.id===shot.id).approved,true);
+ h.sequences.saveVisualReview(h.id,request);
+ assert.equal(h.sequences.approvalStatus(h.id).shots.find(s=>s.id===shot.id).approved,false);
+});
+
+
+test('V5 checkpoint formatting retains authored content and explicit corrections',async()=>{
+ const {formatCheckpointPrompt}=await import('../app/server/sequence/visual-spec.mjs');
+ const prompt='Current visual state: empty room with an open hatch';
+ assert.equal(formatCheckpointPrompt(prompt,{model:'sdxl',renderingStyle:'Illustrated'}).positive,prompt);
+ const anime=formatCheckpointPrompt(prompt,{model:'animagine',renderingStyle:'Anime'});
+ assert.equal(anime.positive,'masterpiece, best quality, '+prompt);
+ assert.equal(formatCheckpointPrompt(anime.positive,{model:'animagine',renderingStyle:'Anime'}).positive,anime.positive);
+ assert.equal(formatCheckpointPrompt(prompt,{model:'animagine',renderingStyle:'Anime',explicit:true}).positive,prompt);
+});
+
+test('V5 guided review rejects skipping applicable optional criteria',async()=>{
+ const {visualReviewCriteria,validateVisualReview}=await import('../app/shared/visual-review.ts');
+ const checks=Object.fromEntries(visualReviewCriteria.map(c=>[c.id,c.optional?'not-applicable':'pass']));
+ assert.equal(validateVisualReview(checks).status,'accepted');
+ assert.throws(()=>validateVisualReview(checks,['text']),/Required visible text/);
+ assert.equal(validateVisualReview({...checks,text:'pass'},['text']).status,'accepted');
+});
+
+test('V5 queued sequence stops on changed inputs and keeps completed artwork',async t=>{
+ const h=await harness(t,{modify:d=>{const q=d.scenes[0].production.shots[0],s=q.sequences.find(s=>s.kind==='background');Object.assign(s,{fullFrame:true,method:'frames',alpha:false,poses:['0s - A sealed aperture','1s - The aperture opens'],frameHint:2});q.sequences=[s];}});
+ const seq=h.draft.scenes[0].production.shots[0].sequences[0];h.hold(true);
+ const job=await h.sequences.generate(h.id,{sequenceId:seq.id,confirm:true});
+ await wait(()=>h.submissions.length===1);
+ const config=JSON.parse(h.store.get('SELECT config FROM creative_plans WHERE project_id=?',h.id).config);
+ config.generation={...config.generation,frameContinuity:!config.generation.frameContinuity};
+ h.store.run('UPDATE creative_plans SET config=? WHERE project_id=?',JSON.stringify(config),h.id);
+ h.hold(false);
+ await wait(()=>h.job(job.id).state!=='running');
+ assert.equal(h.job(job.id).state,'failed');assert.match(h.job(job.id).detail,/Production inputs changed during generation/);
+ assert.equal(h.submissions.length,1);assert.equal(h.imagegen.results().filter(r=>r.job_id===job.id).length,1);
+});
+
+
+test('V5 preflight reports observed provider usage without estimating missing tokens',async t=>{
+ const h=await harness(t);
+ const record=(id,usage)=>h.store.run('INSERT INTO creative_jobs VALUES (?,?,?,?,?,?,?,?,?,?,?)',id,h.id,'plan',null,'completed','Draft saved','{}',JSON.stringify({usage}),Date.now(),Date.now(),null);
+ record('usage-fixture-1',{input:123,output:45,reasoning:null});record('usage-fixture-2',{input:null,output:5,reasoning:0});
+ const usage=h.sequences.inspect(h.id).preflight.resourceUsage;
+ assert.equal(usage.imageSamples,0);assert.equal(usage.imageSeconds,0);
+ assert.deepEqual(usage.aiByProcess.plan,{jobs:2,input:123,output:50,reasoning:0,inputSamples:1,outputSamples:2,reasoningSamples:1});
+});
+
+
+test('V5.1 retry rejects changed opening review even when technical binding is unchanged',async t=>{
+ const h=await harness(t,{generation:{productionMode:'guided',maxRetries:0},modify:d=>{
+   const q=d.scenes[0].production.shots[0],s=q.sequences.find(s=>s.kind==='background');
+   Object.assign(s,{fullFrame:true,method:'frames',alpha:false,poses:['0s - A sealed aperture','1s - The aperture opens'],frameHint:2});q.sequences=[s];
+ }});
+ const seq=h.draft.scenes[0].production.shots[0].sequences[0],scope={sequenceId:seq.id};
+ const job=await h.sequences.generate(h.id,{...scope,frame:0,confirm:true});
+ await wait(()=>h.job(job.id).state!=='running');
+ let row=h.sequences.inspect(h.id).assets.find(a=>a.sequenceId===seq.id&&a.frame===0);
+ const candidate=row.candidates[0],{visualReviewCriteria}=await import('../app/shared/visual-review.ts');
+ const checks=Object.fromEntries(visualReviewCriteria.map(c=>[c.id,'pass']));
+ const review={fingerprint:row.fingerprint,candidateId:candidate.id,basis:candidate.visualReviewBasis,checks,notes:'Opening accepted',confirm:true};
+ h.sequences.saveVisualReview(h.id,review);
+ const prepared=h.sequences.prepare(h.id,{fingerprint:row.fingerprint,candidateId:candidate.id});
+ await wait(()=>h.job(prepared.id).state!=='running');
+ h.sequences.approveFrames(h.id,{fingerprint:row.fingerprint,candidateId:candidate.id});
+ h.fail(5);
+ const dependent=await h.sequences.generate(h.id,{...scope,frame:1,confirm:true});
+ await wait(()=>h.job(dependent.id).state!=='running');
+ assert.equal(h.job(dependent.id).state,'failed');
+ h.sequences.saveVisualReview(h.id,{...review,checks:{...checks,state:'issue'},notes:'Opening is not correct'});
+ const count=h.submissions.length;
+ await assert.rejects(h.imagegen.retryJob(dependent.id),/review or production inputs changed/);
+ assert.equal(h.submissions.length,count);
+});
+
+test('V5.1 pure text recipe omits all image conditioning even when a preceding source exists',async t=>{
+ const h=await harness(t,{modify:d=>{const q=d.scenes[0].production.shots[0],s=q.sequences.find(s=>s.kind==='background');Object.assign(s,{fullFrame:true,method:'frames',alpha:false,poses:['0s - A sealed aperture','1s - The aperture opens'],frameHint:2});q.sequences=[s];}});
+ const seq=h.draft.scenes[0].production.shots[0].sequences[0];
+ const job=await h.sequences.generate(h.id,{sequenceId:seq.id,frame:0,confirm:true});
+ await wait(()=>h.job(job.id).state!=='running');
+ const {items}=await h.sequences.generate(h.id,{sequenceId:seq.id,frame:1,pureTextToImage:true,bypassConsistency:true},true);
+ assert.equal(items[0].reference,null);assert.equal(items[0].source,null);assert.equal(items[0].dependency,null);assert.equal(items[0].pose,null);
+ assert.equal(items[0].method,'text-to-image');assert.equal(items[0].denoise,1);
+});
+
+
+test('V5.2 conservative final prompt evidence never claims token measurement',async()=>{
+ const {formatCheckpointPrompt,promptBudgetEvidence}=await import('../app/server/sequence/visual-spec.mjs');
+ const prompt=Array.from({length:300},()=> 'detail').join(' ');
+ assert.equal(formatCheckpointPrompt(prompt,{model:'animagine',renderingStyle:'Anime'}).positive,prompt);
+ const measured=promptBudgetEvidence(prompt,'avoid duplicate subjects',{checkpoint:'actual.safetensors'});
+ assert.equal(measured.positiveWords,300);assert.equal(measured.tokenizer,'unverified');assert.equal(measured.overConservativeBudget,false);
+});
+
+test('V5.2 scoped retry survives unrelated approved library addition',async t=>{
+ const h=await harness(t,{generation:{maxRetries:0}});
+ const row=h.sequences.inspect(h.id).assets.find(a=>a.role==='character');
+ h.fail(1);const first=await h.sequences.generate(h.id,row.uses[0]);await wait(()=>h.job(first.id).state!=='running');
+ assert.equal(h.job(first.id).state,'failed');
+ const scene=h.store.get('SELECT id FROM scenes WHERE project_id=?',h.id).id,asset='unrelated-reference';
+ await writeFile(join(h.media,asset),image());
+ h.store.run('INSERT INTO assets (id,scene_id,name,mime,bytes,created) VALUES (?,?,?,?,?,?)',asset,scene,'unrelated.png','image/png',100,Date.now());
+ const entry=await h.artwork.promote(asset,{title:'Unrelated object',role:'Object',license:'Fixture',tags:[],parent:null});h.artwork.approve(entry.id);
+ const retry=await h.imagegen.retryJob(first.id);await wait(()=>h.job(retry.id).state!=='running');
+ assert.equal(h.job(retry.id).state,'completed',h.job(retry.id).detail);
 });
