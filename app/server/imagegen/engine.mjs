@@ -667,22 +667,24 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     catch(e){throw e instanceof ImageGenError?e:err(503,'ComfyUI is not reachable.','unreachable');}
     const projectId=projectOf(items[0].sceneId).project.id;
     if(expectedRevision!==null&&expectedRevision!==generationRevision(projectId))throw err(409,'Production inputs changed before generation preparation. Inspect and try again.','recipe_changed');
-    const beforeResolve=signatureOf(projectId);
+    const scopedRetry=retry?.dispatchRevisionVersion===2&&items.every(i=>i.sequenceKey&&!i.requirementId);
+    const retryLease=()=>dispatchRevision(projectId,items);
+    const beforeResolve=scopedRetry?retryLease():signatureOf(projectId);
     if(!retry)await resolveItems(items,{found,comfy});
-    if(beforeResolve!==signatureOf(projectOf(items[0].sceneId).project.id))throw err(409,'Production inputs changed during generation preparation. Inspect and try again.','recipe_changed');
+    if(beforeResolve!==(scopedRetry?retryLease():signatureOf(projectId)))throw err(409,'Production inputs changed during generation preparation. Inspect and try again.','recipe_changed');
     if(expectedRevision!==null&&expectedRevision!==generationRevision(projectId))throw err(409,'Production inputs changed during recipe resolution. Inspect and try again.','recipe_changed');
     if(inspectionReceipt){if(items.length!==1||inspectionReceipt!==recipeReceipt(projectId,items[0],beforeResolve))throw err(409,'The inspected generation recipe changed. Re-inspect this frame before generating.','recipe_changed');}
     if(retry){
       // Keep the exact saved model/prompt/seed, and reject changed settings rather than silently rerouting.
-      const current=signatureOf(projectOf(items[0].sceneId).project.id);
-      if(current!==retry.signature)throw err(409,'The project, image settings or references changed. Start a new generation from the current plan.');
+      const current=scopedRetry?retryLease():signatureOf(projectId);
+      if(current!==(scopedRetry?retry.dispatchRevision:retry.signature))throw err(409,'The project, image settings or references changed. Start a new generation from the current plan.');
       const proposed=await resolveItems(structuredClone(items),{found,comfy});
       const graphKeys=['checkpoint','reference','pose','source','method','denoise','dependency','positive','negative','sampler','scheduler'];
       for(let i=0;i<items.length;i++)if(graphKeys.some(k=>JSON.stringify(items[i][k])!==JSON.stringify(proposed[i][k])))
         throw err(409,'The installed image recipe has changed. Start a new generation from the current plan.');
       for(const item of items)if(item.requirementId&&item.identityRevision!==requirements.one(item.requirementId).identityRevision)
         throw err(409,'The reference appearance changed. Generate a current reference instead.');
-      if(current!==signatureOf(projectOf(items[0].sceneId).project.id)||items.some(i=>i.sequenceKey)&&retry.dispatchRevision!==dispatchRevision(projectId,retry.dispatchRevisionVersion===2?items:undefined))throw err(409,'Production inputs or visual reviews changed during retry. Try from the current plan.','recipe_changed');
+      if(current!==(scopedRetry?retryLease():signatureOf(projectId))||items.some(i=>i.sequenceKey)&&retry.dispatchRevision!==dispatchRevision(projectId,retry.dispatchRevisionVersion===2?items:undefined))throw err(409,'Production inputs or visual reviews changed during retry. Try from the current plan.','recipe_changed');
       if(get('SELECT retry_id FROM imagegen_job_retries WHERE parent_id=?',retry.parent))throw err(409,'This job already has a retry. Open the newest job in Jobs.');
     }
     if(!retry)items.sort((a,b)=>a.checkpoint.localeCompare(b.checkpoint));
@@ -726,9 +728,10 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     if(!retryableJobs().has(id))throw err(409,'This job has no retryable images or already has a newer attempt.');
     const saved=get('SELECT r.*,j.name FROM imagegen_jobs r JOIN jobs j ON j.id=r.job_id WHERE r.job_id=?',id);
     const {items,signature,dispatchRevision:originalDispatchRevision,dispatchRevisionVersion}=JSON.parse(saved.request);
-    if(!items?.length||signature!==signatureOf(projectOf(items[0].sceneId).project.id))
+    const scopedRetry=dispatchRevisionVersion===2&&items?.length&&items.every(i=>i.sequenceKey&&!i.requirementId);
+    if(!items?.length||!scopedRetry&&signature!==signatureOf(projectOf(items[0].sceneId).project.id))
       throw err(409,'The project, image settings or references changed. Start a new generation from the current plan.');
-    if(items.some(i=>i.sequenceKey)&&(!originalDispatchRevision||originalDispatchRevision!==dispatchRevision(projectOf(items[0].sceneId).project.id,dispatchRevisionVersion===2?items:undefined)))throw err(409,'The saved sequence review or production inputs changed, or the old job has no review lease. Inspect the current artwork and start a new generation.','recipe_changed');
+    if(items.some(i=>i.sequenceKey)&&(!originalDispatchRevision||originalDispatchRevision!==dispatchRevision(projectOf(items[0].sceneId).project.id,dispatchRevisionVersion===2?items:undefined)))throw err(409,'The saved sequence review or production inputs changed, or image settings or references changed, or the old job has no review lease. Inspect the current artwork and start a new generation.','recipe_changed');
     const completed=new Map(all("SELECT task_index,result_id FROM imagegen_image_tasks WHERE job_id=? AND state='completed'",id).map(t=>[t.task_index,t.result_id]));
     if(saved.prompt_id&&!completed.has(saved.current_index)){
       const current=await client().job(saved.prompt_id);
