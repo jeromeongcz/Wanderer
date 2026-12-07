@@ -105,6 +105,42 @@ function CreativeRecovery({job,close,done}:{job:Job;close:()=>void;done:()=>void
     </div>
   </Dialog>;
 }
+type ResponseHistoryPage={items:{id:string;job_id:string;ordinal:number;created:number;bytes:number;process:string;state:string;rejected:boolean;spec?:{stage?:string;sceneId?:string;version?:number};route?:{provider:string;model:string;reasoning:string};result_meta?:{usage?:{input?:number;output?:number;reasoning?:number}}}[];nextOffset:number|null;total:number};
+type RetentionPreview={token:string;count:number;bytes:number};
+function ResponseHistory({project,close}:{project:Project;close:()=>void}){
+  const [page,setPage]=useState<ResponseHistoryPage|null>(null),[offset,setOffset]=useState(0);
+  const [raw,setRaw]=useState<string|null>(null),[selected,setSelected]=useState(''),[problem,setProblem]=useState(''),[busy,setBusy]=useState(false);
+  const [keep,setKeep]=useState('50'),[preview,setPreview]=useState<RetentionPreview|null>(null);
+  const base='/projects/'+project.id+'/creative/';
+  async function load(next:number){
+    setBusy(true);setProblem('');setRaw(null);setSelected('');setPreview(null);
+    try{setPage(await request<ResponseHistoryPage>(base+'response-history?offset='+next));setOffset(next);}
+    catch(e){setProblem(errorMessage(e));}finally{setBusy(false);}
+  }
+  useEffect(()=>{void load(0);},[project.id]);
+  async function view(id:string){
+    setBusy(true);setProblem('');setRaw(null);setSelected(id);
+    try{const data=await request<{result:string}>(base+'response-detail',{receipt:id});setRaw(data.result);}
+    catch(e){setProblem(errorMessage(e));}finally{setBusy(false);}
+  }
+  async function cleanup(apply:boolean){
+    setBusy(true);setProblem('');
+    try{const data=await request<RetentionPreview>(base+'response-retention',{keep:Number(keep),...(apply&&preview?{token:preview.token,confirm:true}:{})});if(apply){await load(0);}else setPreview(data);}
+    catch(e){setProblem(errorMessage(e));setPreview(null);}finally{setBusy(false);}
+  }
+  return <Dialog title="AI response history" close={close}><div className="form dialog-form">
+    <strong>{project.title}</strong><p className="muted">Original provider responses, saved locally. Viewing them does not use AI or change the draft.</p>
+    {busy&&<progress aria-label="Loading response history"/>}{problem&&<p role="alert" className="error">{problem}</p>}
+    {page&&<><small>{page.total} saved responses · {page.items.length?offset+1:0}–{offset+page.items.length}</small>
+      {page.items.map(item=><div key={item.id} className="panel form"><strong>{item.spec?.stage??item.process} · response {item.ordinal}</strong><small>{date(item.created)} · {item.state} · {Math.ceil(item.bytes/1024)} KB</small><small>{item.route?.provider} · {item.route?.model}{item.rejected?' · recovery candidate retained':''}</small>{item.result_meta?.usage&&<small>Tokens: {item.result_meta.usage.input??'unknown'} input · {item.result_meta.usage.output??'unknown'} output</small>}<button disabled={busy} type="button" onClick={()=>void view(item.id)}>View original response</button>{selected===item.id&&raw!==null&&<label>Original response<textarea readOnly value={raw} rows={10} style={{width:'100%',fontFamily:'monospace'}}/></label>}</div>)}
+      <div className="inline"><button type="button" disabled={busy||offset===0} onClick={()=>void load(Math.max(0,offset-25))}>Previous</button><button type="button" disabled={busy||page.nextOffset===null} onClick={()=>{if(page.nextOffset!==null)void load(page.nextOffset);}}>Next</button></div></>}
+    <details><summary>Manage completed response retention</summary><p>Optional cleanup of older completed raw responses only. Failed, interrupted, cancelled and recovery candidates are protected. Drafts, artwork and reusable response cache are not deleted.</p>
+      <label>Keep newest completed responses<input type="number" min={0} max={100000} step={1} value={keep} onChange={e=>{setKeep(e.target.value);setPreview(null);}}/></label>
+      <button type="button" disabled={busy||keep===''||!Number.isSafeInteger(Number(keep))||Number(keep)<0||Number(keep)>100000} onClick={()=>void cleanup(false)}>Preview cleanup</button>
+      {preview&&<div className="form"><p>{preview.count} responses · {Math.ceil(preview.bytes/1024)} KB eligible for deletion.</p><button type="button" className="danger" disabled={busy||preview.count===0} onClick={()=>void cleanup(true)}>Confirm deleting {preview.count} completed responses</button></div>}
+    </details><button type="button" onClick={close}>Close</button>
+  </div></Dialog>;
+}
 function ProjectTitle({project,busy,save,followPlan}:{project:Project;busy:boolean;save:(title:string)=>void;followPlan:()=>void}) {
   const following=project.title_custom===0;
   const [title,setTitle]=useState(following?'':project.title);
@@ -178,6 +214,7 @@ export function Studio() {
   const [notes,setNotes]=useState<{project:string;value:string}|null>(null);
   const [creativeRetry,setCreativeRetry]=useState<Job|null>(null);
   const [creativeRecovery,setCreativeRecovery]=useState<Job|null>(null);
+  const [responseHistory,setResponseHistory]=useState<Project|null>(null);
   const [dialog,setDialog]=useState<DialogType>(null);
   const [deleteTarget,setDeleteTarget]=useState<{type:'project'|'asset';id:string;name:string}|null>(null);
   const [focusedJob,setFocusedJob]=useState('');
@@ -325,6 +362,7 @@ export function Studio() {
   const queuePanel=project?<>
               <section className="panel queue">
                 <div className="line"><h2>Job Queue <small>({projectJobs.filter(j=>j.state==='running').length} active)</small></h2><button className="text-button" onClick={()=>{setFocusedJob('');setDialog('jobs');}}>View all <ChevronRight size={15}/></button></div>
+                <button type="button" className="text-button" onClick={()=>setResponseHistory(project)}>AI response history</button>
                 {projectJobs.length?jobRows(projectJobs.slice(0,3)):<p className="muted">No jobs yet. Imported previews will appear here.</p>}
               </section>
   </>:null;
@@ -334,6 +372,7 @@ export function Studio() {
       lines:['Retries only the saved operation. If the plan or route changed, nothing is sent.','The previous attempt may have used tokens. Check provider usage before retrying.'],confirm:'Retry saved request'}}
       onCancel={()=>setCreativeRetry(null)} onConfirm={()=>{const id=creativeRetry.id;setCreativeRetry(null);void action('Retrying creative request',()=>request('/jobs/'+id+'/creative-retry',{confirm:true}));}}/>}
 
+    {responseHistory&&<ResponseHistory key={responseHistory.id} project={responseHistory} close={()=>setResponseHistory(null)}/>}
     {creativeRecovery&&<CreativeRecovery key={creativeRecovery.id} job={creativeRecovery} close={()=>setCreativeRecovery(null)} done={()=>{setCreativeRecovery(null);setFeedback('Saved result imported. Review the draft before approval.');}}/>}
     <header className="header">
       <button className="icon menu" onClick={()=>setLook({...look,sidebar:!look.sidebar})} aria-label="Toggle sidebar"><Menu size={18}/></button>
@@ -468,6 +507,7 @@ export function Studio() {
           </select></label>
         </div>
         {pending&&<Progress label={pending}/>}
+        {project&&<button type="button" className="subtle" onClick={()=>{setDialog(null);setResponseHistory(project);}}>AI response history · {project.title}</button>}
         {shownJobs.length?jobRows(shownJobs,true):<p className="activity-drop-empty">{jobFilter==='all'?'No jobs yet.':'No jobs match this filter.'}</p>}
         {error&&<p className="error" role="alert">{error}</p>}
       </Dropdown>}
