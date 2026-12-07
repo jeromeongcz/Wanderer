@@ -1,3 +1,10 @@
+## Creative Studio V4 — staged generation
+
+- Split generation into narrative-only script and independently approved, compact per-scene shot planning. Added locally compiled full-frame sequences, stable IDs, speech cues, revision-aware staged status, separate route and bounded missing scene batches.
+- Existing recovery and repair remain available; detect nested overlapping full-frame shot groups before legacy timing repair. No automatic invented scenes or inferred structural splitting.
+- Compiler tests and mocked browser staged flow added. Earlier combined CI 47918256307 succeeded; final exact-head verification required. General legacy action scheduling, automated structural repair proposals, and live provider calibration remain open.
+- See ROADMAP-CREATIVE-STUDIO-V4.md. No merge, deployment or live provider request.
+
 ## Visual Production V5.2 — stabilization and artwork quality (December 7, 2026)
 
 - Created feature/visual-production-v5.2 from verified V5.1 commit 45c4d60 (CI 47821367745). Added structured visible-subject state overrides, shared structural conflict findings, compiler V9 conservative final prompt budget evidence and optional bounded per-frame reference conditioning adjustments.
