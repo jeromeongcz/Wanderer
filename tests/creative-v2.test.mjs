@@ -690,3 +690,59 @@ test('targeted action refinement retains sibling dependencies and rejects a new 
  assert.throws(()=>target.apply({action:{...response.action,timing:{type:'interval',start:1,end:3}}}),/Overlapping actions conflict/);
  assert.deepEqual(draft,original);
 });
+
+test('four-scene planning batches preserve saved work, resume missing scenes and explicitly regenerate all',async t=>{
+  const raw=plan();
+  const scenes=Array.from({length:4},(_,i)=>({...raw.scenes[0],title:'Scene '+(i+1),seconds:[8,7,8,7][i]}));
+  const requests=[];
+  let failThird=true;
+  const f=await setup(t,async(_route,prompt,schema)=>{
+    let result;
+    if(schema.properties?.scenes&&!schema.properties.scenes.items.properties.production){
+      result={title:raw.title,logline:raw.logline,storyArc:raw.storyArc,script:[],characters:raw.characters.map(({name,description})=>({name,description})),environments:raw.environments.map(({name,description})=>({name,description})),props:[],scenes:scenes.map(({title,seconds,beat,narration,dialogue,characters,environment,sourceIds})=>({title,seconds,beat,narration,dialogue,characters,environment,sourceIds}))};
+    }else{
+      const brief=JSON.parse(prompt.slice(prompt.lastIndexOf('\n')+1)),s=brief.scene;
+      requests.push(s.title);
+      const invalid=failThird&&s.title==='Scene 3';
+      if(invalid)failThird=false;
+      result={objective:s.beat,emotion:'Quiet',style:[],shots:[{title:s.title+' wide',seconds:s.seconds-(invalid?1:0),fields:[{key:'Objective',value:s.beat},{key:'Framing',value:'Wide view'}],characterIds:brief.characters.map(x=>x.id),objectIds:[],camera:'Static',narration:s.narration,dialogue:[],states:[{at:0,description:'Complete forest view',change:'new-composition',preserve:'Same forest',visibleSubjectIds:[brief.environment[0].id],focus:'Forest',framing:'Wide view',visibleText:''}],movements:[]}]};
+    }
+    return {result,actualModel:'fixture',usage:{input:210,output:300,reasoning:null}};
+  });
+  const cfg={...configDefault,sceneCount:4,duration:30,renderingStyle:'Photorealistic',details:{research:'disabled',fields:{'Production plan format':'Sequences'}}};
+  const created=await f.call('/projects',{title:'Four scenes',kind:'Original short story',format:'16:9',premise:'Mira crosses the grove.',config:cfg});
+  assert.equal(created.status,201,JSON.stringify(created.body));
+  const id=created.body.id;
+  assert.equal((await f.call('/ai/routes',routes)).status,200);
+  const current=async()=>(await f.state()).creative[id];
+  let doc=await current();
+  const script=await f.doc(id,'generate',{version:doc.version,stage:'script'});
+  assert.equal(script.status,202,JSON.stringify(script.body));
+  await f.wait(script.body.id,'completed');
+  doc=await current();
+  const approved=await f.doc(id,'approve-script',{version:doc.version,confirmSources:true});
+  assert.equal(approved.status,200,JSON.stringify(approved.body));
+  doc=await current();
+  const ids=doc.staging.scenes.map(x=>x.id);
+  const all=await f.doc(id,'generate',{version:doc.version,stage:'scene-shots',sceneBatch:'all',sceneIds:ids,force:true});
+  assert.equal(all.status,202,JSON.stringify(all.body));
+  await f.wait(all.body.id,'failed');
+  doc=await current();
+  assert.deepEqual(requests,['Scene 1','Scene 2','Scene 3']);
+  assert.deepEqual(doc.staging.scenes.map(x=>x.planned),[true,true,false,false]);
+  const saved=structuredClone(doc.draft.scenes.slice(0,2));
+  const rejected=await f.doc(id,'generate',{version:doc.version,stage:'scene-shots',sceneBatch:'missing',sceneIds:ids,force:true});
+  assert.equal(rejected.status,400);
+  const missing=await f.doc(id,'generate',{version:doc.version,stage:'scene-shots',sceneBatch:'missing',sceneIds:ids.slice(2),force:true});
+  assert.equal(missing.status,202,JSON.stringify(missing.body));
+  await f.wait(missing.body.id,'completed');
+  doc=await current();
+  assert.deepEqual(doc.draft.scenes.slice(0,2),saved);
+  assert.equal(doc.staging.complete,true);
+  assert.equal(doc.approved,null);
+  const repeat=await f.doc(id,'generate',{version:doc.version,stage:'scene-shots',sceneBatch:'all',sceneIds:ids,force:true});
+  assert.equal(repeat.status,202,JSON.stringify(repeat.body));
+  await f.wait(repeat.body.id,'completed');
+  assert.deepEqual(requests,['Scene 1','Scene 2','Scene 3','Scene 3','Scene 4','Scene 1','Scene 2','Scene 3','Scene 4']);
+  assert.equal((await current()).staging.complete,true);
+});
