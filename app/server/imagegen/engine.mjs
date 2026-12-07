@@ -820,6 +820,9 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       if(fullFrame&&options.referenceId&&referenceSelection?.references.some(r=>r.selected&&r.reason.startsWith('Explicit override')||r.selected&&r.kind==='unverified'))
         warnings.push('Explicit identity override is not verified as suitable for this visible state. It may reproduce an unrelated subject, pose or background. Inspect the generated composition before approval.');
       if(compositionOnly)warnings.push('Explicit composition-only generation: no identity image conditioning; visual identity is unverified.');
+      const conflicts=row.compiler?.conflicts??[];
+      if(conflicts.some(c=>c.severity==='blocking')&&!inspectOnly)throw err(409,conflicts.filter(c=>c.severity==='blocking').map(c=>c.detail).join(' '),'visual_conflict');
+      warnings.push(...conflicts.map(c=>c.detail));
       if(row.compiler?.reviewWarnings?.length)warnings.push(...row.compiler.reviewWarnings);
       if(row.compiler?.overrides?.length)warnings.push('Current state overrides inherited directions: '+row.compiler.overrides.join(', ')+'.');
       if(fullFrame&&identityRefs.length>1)warnings.push('This ComfyUI workflow conditions one identity image per frame; other character and environment identities are included in the complete-shot prompt.');
