@@ -778,3 +778,40 @@ test('V5 preflight reports observed provider usage without estimating missing to
  assert.equal(usage.imageSamples,0);assert.equal(usage.imageSeconds,0);
  assert.deepEqual(usage.aiByProcess.plan,{jobs:2,input:123,output:50,reasoning:0,inputSamples:1,outputSamples:2,reasoningSamples:1});
 });
+
+
+test('V5.1 retry rejects changed opening review even when technical binding is unchanged',async t=>{
+ const h=await harness(t,{generation:{productionMode:'guided',maxRetries:0},modify:d=>{
+   const q=d.scenes[0].production.shots[0],s=q.sequences.find(s=>s.kind==='background');
+   Object.assign(s,{fullFrame:true,method:'frames',alpha:false,poses:['0s - A sealed aperture','1s - The aperture opens'],frameHint:2});q.sequences=[s];
+ }});
+ const seq=h.draft.scenes[0].production.shots[0].sequences[0],scope={sequenceId:seq.id};
+ const job=await h.sequences.generate(h.id,{...scope,frame:0,confirm:true});
+ await wait(()=>h.job(job.id).state!=='running');
+ let row=h.sequences.inspect(h.id).assets.find(a=>a.sequenceId===seq.id&&a.frame===0);
+ const candidate=row.candidates[0],{visualReviewCriteria}=await import('../app/shared/visual-review.ts');
+ const checks=Object.fromEntries(visualReviewCriteria.map(c=>[c.id,'pass']));
+ const review={fingerprint:row.fingerprint,candidateId:candidate.id,basis:candidate.visualReviewBasis,checks,notes:'Opening accepted',confirm:true};
+ h.sequences.saveVisualReview(h.id,review);
+ const prepared=h.sequences.prepare(h.id,{fingerprint:row.fingerprint,candidateId:candidate.id});
+ await wait(()=>h.job(prepared.id).state!=='running');
+ h.sequences.approveFrames(h.id,{fingerprint:row.fingerprint,candidateId:candidate.id});
+ h.fail(5);
+ const dependent=await h.sequences.generate(h.id,{...scope,frame:1,confirm:true});
+ await wait(()=>h.job(dependent.id).state!=='running');
+ assert.equal(h.job(dependent.id).state,'failed');
+ h.sequences.saveVisualReview(h.id,{...review,checks:{...checks,state:'issue'},notes:'Opening is not correct'});
+ const count=h.submissions.length;
+ await assert.rejects(h.imagegen.retryJob(dependent.id),/review or production inputs changed/);
+ assert.equal(h.submissions.length,count);
+});
+
+test('V5.1 pure text recipe omits all image conditioning even when a preceding source exists',async t=>{
+ const h=await harness(t,{modify:d=>{const q=d.scenes[0].production.shots[0],s=q.sequences.find(s=>s.kind==='background');Object.assign(s,{fullFrame:true,method:'frames',alpha:false,poses:['0s - A sealed aperture','1s - The aperture opens'],frameHint:2});q.sequences=[s];}});
+ const seq=h.draft.scenes[0].production.shots[0].sequences[0];
+ const job=await h.sequences.generate(h.id,{sequenceId:seq.id,frame:0,confirm:true});
+ await wait(()=>h.job(job.id).state!=='running');
+ const {items}=await h.sequences.generate(h.id,{sequenceId:seq.id,frame:1,pureTextToImage:true,bypassConsistency:true},true);
+ assert.equal(items[0].reference,null);assert.equal(items[0].source,null);assert.equal(items[0].dependency,null);assert.equal(items[0].pose,null);
+ assert.equal(items[0].method,'text-to-image');assert.equal(items[0].denoise,1);
+});
