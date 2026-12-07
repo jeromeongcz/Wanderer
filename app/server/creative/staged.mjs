@@ -57,12 +57,12 @@ export function compileNarrative(result,previous,p,config,namespace){
    const old=prior[key]?.find(y=>y.name===x.name);
    return old?.identity?{...x,identity:old.identity,...(old.identity.approved||old.identity.locked?{description:old.description}:{})}:x;
  });
- const candidate={...raw,schemaVersion:2,characters:withIdentities(raw.characters,'characters'),environments:withIdentities(raw.environments,'environments'),props:[...new Map([...(prior.props??[]).map(x=>[x.name,x]),...(raw.props??[]).map(x=>[x.name,(prior.props??[]).find(y=>y.name===x.name)??{...x,id:id(namespace,'prop',x.name),fields:{},referenceUses:[],referenceIds:[],approved:false,locked:false}])]).values()],artDirection:prior.artDirection??{fields:{}},continuity:prior.continuity??'',scenes:raw.scenes.map(s=>({...s,shot:'Pending scene planning',art:'Pending scene planning',motion:'Pending scene planning',transition:'Cut',audio:'Pending scene planning'}))};
+ const candidate={...raw,schemaVersion:2,characters:withIdentities(raw.characters,'characters'),environments:withIdentities(raw.environments,'environments'),props:[...new Map([...(prior.props??[]).map(x=>[x.name,x]),...(raw.props??[]).map(x=>[x.name,(prior.props??[]).find(y=>y.name===x.name)??{...x,id:id(namespace,'prop',x.name),fields:{},referenceUses:[],referenceIds:[],approved:false,locked:false}])]).values()],artDirection:prior.artDirection??{fields:{}},continuity:prior.continuity??'',scenes:raw.scenes.map((s,i)=>{const matches=prior.scenes?.filter(x=>x.title===s.title)??[];const sceneId=matches.length===1?matches[0].production?.id??id(namespace,'scene',i,s.title):id(namespace,'scene',i,s.title);return {...s,shot:'Pending scene planning',art:'Pending scene planning',motion:'Pending scene planning',transition:'Cut',audio:'Pending scene planning',production:{id:sceneId,objective:s.beat,emotion:'',style:{},shots:[{id:id(sceneId,'pending'),title:'Awaiting shot planning',seconds:s.seconds,fields:{},characterIds:[],objectIds:[],camera:'Static',dialogue:[],motions:[],assets:[],reuseIds:[],style:{}}]}};})};
  const normalized=validatePlan(candidate,config,p.kind,true,{production:true,namespace,baseline:previous});
  // Keep prior production when narrative is exactly the same; otherwise leave an explicit placeholder.
  for(const s of normalized.scenes){
    const old=previous?.scenes.find(x=>x.production?.id===s.production.id);
-   if(old&&hash(storyScene(old))===hash(storyScene(s)))s.production=old.production;
+   if(old&&hash(storyScene(old))===hash(storyScene(s))){s.production=old.production;for(const key of ['shot','art','motion','transition','audio'])s[key]=old[key];}
  }
  const draft=guardVisual(previous,normalized,true);
  return {...draft,stagedPlanning:{approvedScript:null,planned:{...previous?.stagedPlanning?.planned}}};
@@ -84,6 +84,7 @@ const cuesFor=(shot,shotId)=>{
 };
 export function compileScene(result,draft,scene,p,config,namespace){
  const raw=decodePlan(result),shots=list(raw?.shots,24,'scene shots');
+ if(shots.some(s=>s.sequences!==undefined||s.actions!==undefined||s.production!==undefined||s.shots!==undefined))fail('Return compact independent shot records; do not nest complete production sequences or shots inside a shot.');
  if(!shots.length||shots.some(s=>!Number.isSafeInteger(s.seconds)||s.seconds<1)||shots.reduce((n,s)=>n+s.seconds,0)!==scene.seconds)fail('Shot lengths must exactly cover the approved scene duration. No missing story content was invented.');
  const env=draft.environments.find(x=>x.name===scene.environment)?.identity?.id;
  const chars=draft.characters.filter(x=>scene.characters.includes(x.name)).map(x=>x.identity.id);
@@ -99,7 +100,7 @@ export function compileScene(result,draft,scene,p,config,namespace){
    const shotId=oldShots[index]?.title===s.title?oldShots[index].id:id(localId,'shot',index,s.title);
    const seqId=id(shotId,'complete-shot');
    const states=list(s.states,24,'visual states');
-   if(!states.length||states[0].at!==0||states.some((x,i)=>!Number.isFinite(x.at)||x.at<0||x.at>=s.seconds||i&&x.at<=states[i-1].at))fail('Shot '+s.title+': visual states must begin at zero and increase strictly inside the shot.');
+   if(!states.length||states[0].at!==0||states.some((x,i)=>!Number.isFinite(x.at)||x.at<0||x.at>=s.seconds||i&&x.at<=states[i-1].at||!visualChangeMagnitudes.includes(x.change)))fail('Shot '+s.title+': visual states must begin at zero and increase strictly inside the shot.');
    const descriptions=states.map(x=>compactText(x.description,states.length===1?400:170,'visual state'));
    if(states.length>1&&new Set(descriptions).size<2)fail('Shot '+s.title+': use a still or visibly different states.');
    const characterIds=list(s.characterIds,12,'shot cast'),objectIds=list(s.objectIds,24,'shot objects');
