@@ -1,4 +1,4 @@
-import {compileImagePrompt,migrateVisualConfig,timedPose,poseDurations} from '../../shared/image-generation-v2.ts';
+import {compileImagePrompt,migrateVisualConfig,timedPose,poseDurations,preferredShotIdentity} from '../../shared/image-generation-v2.ts';
 import {compileFullFrameVisual} from './visual-spec.mjs';
 import { plannedFrames,visualStateDescription,stateProgression,stateDirectionAt,visualStateId,ambiguousStateDirections } from '../../shared/sequences.ts';
 import {CreativeError} from '../creative/providers.mjs';
@@ -122,9 +122,12 @@ export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSe
           const consistency=kind==='character'?visual.generation.characterConsistency:kind==='background'?visual.generation.environmentConsistency:true;
           const primaryKey=kind+':'+(subject?.name??'').trim().toLowerCase();
           const enabled=k=>k==='character'?visual.generation.characterConsistency:k==='background'?visual.generation.environmentConsistency:true;
-          const identityKeys=s.fullFrame?[...new Set(visualContext.identities.filter(x=>enabled(x.kind)).map(x=>x.kind+':'+x.name.trim().toLowerCase()))].sort():consistency&&subject?.name?[primaryKey]:[];
+          const guided=s.fullFrame&&visual.generation.productionMode==='guided';
+          const conditioningIdentity=guided?preferredShotIdentity(visualContext.identities,visual.generation,visualContext.framing,visualContext.focus):null;
+          const conditioningIdentities=s.fullFrame?(guided?(conditioningIdentity?[conditioningIdentity]:[]):visualContext.identities.filter(x=>enabled(x.kind))):[];
+          const identityKeys=s.fullFrame?[...new Set(conditioningIdentities.map(x=>x.kind+':'+x.name.trim().toLowerCase()))].sort():consistency&&subject?.name?[primaryKey]:[];
           const revisions=identityKeys.flatMap(key=>identityDependencies.has(key)?[[key,identityDependencies.get(key)]]:[]);
-          const explicitIds=s.fullFrame?visualContext.identities.filter(x=>enabled(x.kind)).flatMap(x=>x.referenceIds):consistency?identityRefs:[];
+          const explicitIds=s.fullFrame?conditioningIdentities.flatMap(x=>x.referenceIds):consistency?identityRefs:[];
           const libraryKeys=[...new Set([...explicitIds,...styleRefs])].sort();
           const libraries=libraryRevisions?libraryKeys.map(key=>[key,libraryRevisions.get(key)??'stale:missing']):[];
           const referenceDependencies={identities:revisions,libraries};
@@ -137,7 +140,7 @@ export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSe
           const fingerprint=adopted?.version??baseFingerprint;
           const existing=assets.get(fingerprint);
           if(existing)existing.uses.push({...use,frame:i});
-          else assets.set(fingerprint,{visualContext,...(s.fullFrame?{visualStateId:visualStateId(s,i),guidedReview:visual.generation.productionMode==='guided'}:{}),fingerprint,baseFingerprint:adopted?.base??baseFingerprint,referenceOutdated,referenceDependencies,identityRevision:referenceRevision,styleRevision:libraryRevisions?id(libraries.filter(([key])=>styleRefs.includes(key))):null,role:s.fullFrame?'full-frame':s.kind,fullFrame:s.fullFrame===true,alpha:s.alpha,prompt,negative,refs,identityRefs,styleRefs,subjectId:s.subjectId,subjectName:subject?.name??'',frame:i,change:compact(s.action,pose),sequenceId:s.id,duration:durations?.[i]??null,compiler:config?(fullCompiled??compiled).compiler:null,assetId:approved.get(fingerprint)??null,uses:[{...use,frame:i}]});
+          else assets.set(fingerprint,{visualContext,...(s.fullFrame?{visualStateId:visualStateId(s,i),guidedReview:guided,conditioningIdentity:conditioningIdentity??null}:{}),fingerprint,baseFingerprint:adopted?.base??baseFingerprint,referenceOutdated,referenceDependencies,identityRevision:referenceRevision,styleRevision:libraryRevisions?id(libraries.filter(([key])=>styleRefs.includes(key))):null,role:s.fullFrame?'full-frame':s.kind,fullFrame:s.fullFrame===true,alpha:s.alpha,prompt,negative,refs,identityRefs,styleRefs,subjectId:s.subjectId,subjectName:subject?.name??'',frame:i,change:compact(s.action,pose),sequenceId:s.id,duration:durations?.[i]??null,compiler:config?(fullCompiled??compiled).compiler:null,assetId:approved.get(fingerprint)??null,uses:[{...use,frame:i}]});
           row.assets.push(fingerprint);
         }
         }
