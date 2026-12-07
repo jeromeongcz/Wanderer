@@ -105,6 +105,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
   const [bulkRepair,setBulkRepair]=useState<'repair'|'approve'|null>(null);
   const [aiRepair,setAiRepair]=useState<{version:number;route:Routes['default'];candidates:{id:string;scene:string;title:string;sequences:{id:string;name:string;method:string}[]}[];
     attempt:{jobId:string;results?:RepairResult[];skipped?:{sequenceId:string;title:string;reason:string}[];recovered?:boolean;proposal:{sequenceId:string;title:string;from:string;to:string;before:string;after:string;actions:{title:string;type:string;states:{at:number;description:string}[]}[]}[]|null}|null}|null>(null);
+  const [repairProjectId,setRepairProjectId]=useState<string|null>(null);
   const [appliedRepairVersion,setAppliedRepairVersion]=useState<number|null>(null);
   const repairJob=aiRepair?.attempt?jobs.find(job=>job.id===aiRepair.attempt?.jobId):undefined;
   const repairRouteLimited=!!aiRepair?.route&&limits.includes(aiRepair.route.provider);
@@ -177,14 +178,14 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
   // Terminal job updates can arrive without changing the creative draft/version.
   const repairJobSignal=jobs.filter(j=>j.project_id===project.id&&j.process==='shot').map(j=>[j.id,j.state,j.updated].join(':')).sort().join('|');
   const [requestedRepair,setRequestedRepair]=useState<{projectId:string;version:number;id:string}|null>(null);
-  const waitingForRepair=!!requestedRepair&&requestedRepair.projectId===project.id&&requestedRepair.version===seenVersion&&!jobs.some(j=>j.id===requestedRepair.id&&['completed','failed','cancelled','interrupted','limit'].includes(j.state));
+  const waitingForRepair=!!requestedRepair&&requestedRepair.projectId===project.id&&requestedRepair.version===seenVersion&&!(repairProjectId===project.id&&aiRepair?.version===seenVersion&&aiRepair.attempt?.jobId===requestedRepair.id&&aiRepair.attempt.proposal!==null)&&!jobs.some(j=>j.id===requestedRepair.id&&['completed','failed','cancelled','interrupted','limit'].includes(j.state));
   const repairReadEpoch=useRef(0);
   useEffect(()=>{
     if((tab!=='review'&&!(tab==='scenes'&&sceneRepair&&sceneRepair.kind!=='background'))||!online||locked||newVideo||stale||draftDirty||configDirty||!draft||active||busy||waitingForRepair||!wantsSequences(config.details?.fields))return;
     let cancelled=false;
     const epoch=++repairReadEpoch.current;
     void request<NonNullable<typeof aiRepair>>(`/projects/${project.id}/creative/scoped-production-repair`,{operation:'review',version:seenVersion})
-      .then(next=>{if(!cancelled&&epoch===repairReadEpoch.current&&next.version===seenVersion)setAiRepair(next);}).catch(()=>{/* Manual refresh remains available after a failed local read. */});
+      .then(next=>{if(!cancelled&&epoch===repairReadEpoch.current&&next.version===seenVersion){setRepairProjectId(project.id);setAiRepair(next);}}).catch(()=>{/* Manual refresh remains available after a failed local read. */});
     return ()=>{cancelled=true;};
   },[tab,sceneRepair?.kind,online,locked,!!newVideo,stale,draftDirty,configDirty,!!draft,active?.id,active?.state,busy,waitingForRepair,repairJobSignal,project.id,seenVersion]);
   function shotPatch(value:Partial<Shot>,at=selected){
@@ -226,7 +227,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
     }catch(e){setTimingPreview(null);setError(e instanceof Error?e.message:'Local repair was not saved.');}
     finally{setBusy('');refresh();}
   }
-  const viewRepair=repairVisible&&aiRepair?.version===seenVersion&&!draftDirty&&!configDirty?aiRepair:null;
+  const viewRepair=repairVisible&&repairProjectId===project.id&&aiRepair?.version===seenVersion&&!draftDirty&&!configDirty?aiRepair:null;
   const pending=viewRepair?.attempt?.proposal??[];
   const motionConcerns=report?.issues.filter(i=>['Warning','Unverified'].includes(i.severity)&&i.text.startsWith('Animation readiness:'))??[];
   const safeMotionCount=motionConcerns.filter(i=>i.repairability==='local'&&i.repairId).length;
@@ -297,7 +298,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
     const epoch=++repairReadEpoch.current;
     const next=await request<NonNullable<typeof aiRepair>>(`/projects/${project.id}/creative/scoped-production-repair`,{operation:'review',version});
     if(epoch!==repairReadEpoch.current||next.version!==version)return;
-    setAiRepair(next);
+    setRepairProjectId(project.id);setAiRepair(next);
     setRepairShots(ids=>(shotId?[shotId]:ids).filter(id=>next.candidates.some(shot=>shot.id===id)));
   }
   function openRepair(kind:'background'|'motion'|'results',shotId:string,opener?:HTMLElement){
@@ -774,7 +775,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
             {viewRepair?.attempt&&!pending.length&&repairJob?.state==='limit'&&<p role="status">{repairJob.route?.provider??'The provider'} reached its usage limit. No proposal was saved.</p>}
             {viewRepair?.attempt&&!pending.length&&!allResults.length&&repairJob&&['failed','cancelled','interrupted'].includes(repairJob.state)&&<p role="status">No proposal was saved. {repairJob.detail??repairJob.stage}</p>}
             <div className="inline ready-issue-actions">
-              <button type="button" disabled={repairUnavailable} onClick={()=>void inspectAiRepair()}>{viewRepair?'Refresh saved proposals & scope (no AI)':'Review AI repair scope (no AI)'}</button>
+              <button type="button" disabled={resultsUnavailable||!!busy} onClick={()=>void inspectAiRepair()}>{viewRepair?'Refresh saved proposals & scope (no AI)':'Review AI repair scope (no AI)'}</button>
               {!!viewRepair?.candidates.length&&<>
                 <button type="button" disabled={repairUnavailable} onClick={()=>setRepairShots(viewRepair.candidates.slice(0,9).map(s=>s.id))}>{viewRepair.candidates.length>9?'Select first 9':'Select all eligible'}</button>
                 {repairShots.length>0&&<button type="button" disabled={repairUnavailable} onClick={()=>setRepairShots([])}>Clear ({repairShots.length})</button>}
