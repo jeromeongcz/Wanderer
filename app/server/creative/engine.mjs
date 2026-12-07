@@ -559,7 +559,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
   async function generate(id,body,expectedFingerprint=null,repairShotIds=null){
     const p=projectBy(id),c=read(id);requireVersion(body,c);
     if(c.approved)throw error(409,'Unlock the approved plan before making a new draft.');
-    if(c.config.mode==='Manual')throw error(409,'Manual mode does not call an AI provider. Edit or import a draft locally.');
+    if(c.config.mode==='Manual'&&body.reuseSaved!==true)throw error(409,'Manual mode does not call an AI provider. Edit or import a draft locally.');
     const sourcesMode=body.sources===true;
     const stage=body.stage??null;
     if(stage!==null&&!['script','script-missing','scene-shots'].includes(stage))throw error(400,'Unknown staged creative operation.');
@@ -637,7 +637,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
               ...(c.config.sceneCount>0?{minItems:c.config.sceneCount}:{}),maxItems:c.config.sceneCount||Math.min(24,c.config.duration)}}}:schema;
           // A staged request already has bounded schema arrays and prompt size. Apply
           // an explicit output cap only to the provider that supports it.
-          const outputBudget=stage&&route.provider==='openrouter'?(stage==='scene-shots'?12000:8000):null;
+          const outputBudget=stage&&route.provider==='OpenRouter Free'?(stage==='scene-shots'?12000:8000):null;
           const answer=await adapters[route.provider].generate(route,input,responseSchema,outputBudget,controller.signal);
           // Commit before returning to any parser/compiler, cancellation check,
           // or validation. Every constituent batch response has its own receipt.
@@ -651,7 +651,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
             // app stops before validation. Multi-request legacy continuation
             // retains its raw receipts but cannot import a constituent batch
             // as a whole plan.
-            if(stage&&raw.length<=600_000)run('INSERT OR REPLACE INTO creative_rejected VALUES (?,?,?)',job,raw,now());
+            if((stage||!continued&&!target&&!sourcesMode&&scene===null)&&raw.length<=600_000)run('INSERT OR REPLACE INTO creative_rejected VALUES (?,?,?)',job,raw,now());
           });
           return answer;
         };
