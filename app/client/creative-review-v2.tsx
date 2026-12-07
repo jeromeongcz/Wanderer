@@ -43,6 +43,7 @@ export function ReviewV2({report,draft,go,repair,repairDisabled,repairToolbar,ap
     </li>;
   })}</ul>;
   const blockingList=errors?list(by('Blocking'),'blocking'):null;
+  const secondary=levels.slice(1).map(([severity,tone,Icon,label])=>{const items=by(severity);return {severity,tone,Icon,label,items,content:items.length?list(items,tone):null};});
   const unmatched=[...(proposals??[])].filter(([id])=>!matched.has(id));
   const unmatchedChecks=[...(shotChecks??[])].filter(([id])=>!checkedShots.has(id));
   const stats=[
@@ -70,8 +71,8 @@ export function ReviewV2({report,draft,go,repair,repairDisabled,repairToolbar,ap
       {!!unmatched.length&&<ul className="ready-issues">{unmatched.map(([id,p])=><li className="ready-issue" key={id}><span className="ready-issue-text">{p.title}<small>Needs approval</small></span>{p.button}<div className="ready-proposal-details">{p.details}</div></li>)}</ul>}
       {!!unmatchedChecks.length&&<div className="inline">{unmatchedChecks.map(([id,check])=><span key={id}>{check}</span>)}</div>}
     </section>}
-    {levels.slice(1).map(([severity,tone,Icon,label])=>{const items=by(severity);return items.length?<details key={severity} className={'soft-details ready-more '+tone} open={!errors&&severity!=='Info'}>
-      <summary><Icon size={15}/> {label} · {items.length}</summary>{list(items,tone)}</details>:null;})}
+    {secondary.map(({severity,tone,Icon,label,items,content})=>{return items.length?<details key={severity} className={'soft-details ready-more '+tone} open={!errors&&severity!=='Info'}>
+      <summary><Icon size={15}/> {label} · {items.length}</summary>{content}</details>:null;})}
     <div className="ready-stats">{stats.map(([Icon,title,value,note])=><div key={title} className="ready-stat"><span className="asset-group-icon"><Icon size={15}/></span><div><strong>{title}</strong><p>{value}</p>{note&&<small>{note}</small>}</div></div>)}</div>
     <details className="soft-details"><summary><Link2 size={15}/> Asset dependencies · {report.assets.length}</summary><ul className="ready-assets">{report.assets.map(a=><li key={a.id+a.fingerprint}>
       <span className="chip">{a.status}</span><span className="ready-issue-text"><strong>{a.title}</strong><small>{a.category} · {a.uses.length} {a.uses.length===1?'shot':'shots'}</small></span>
