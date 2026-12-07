@@ -1,3 +1,10 @@
+## Visual Production V5.2 — stabilization and artwork quality (December 7, 2026)
+
+- Created feature/visual-production-v5.2 from verified V5.1 commit 45c4d60 (CI 47821367745). Added structured visible-subject state overrides, shared structural conflict findings, compiler V9 conservative final prompt budget evidence and optional bounded per-frame reference conditioning adjustments.
+- Added read-only saved version/adjacent state comparisons, observed saved candidates per accepted generated state, and scoped sequence retry leases. Existing projects, assets, four stages and local-first generation remain intact.
+- Added focused regressions for subject-state precedence, invalid visibility, blocking conflicts, budget evidence, conditioning limits and unrelated-library retry. Early V5.2 CI 47822716957 and 47823019199 succeeded. Final exact-head combined CI remains to be checked.
+- Roadmap and live acceptance procedure: ROADMAP-VISUAL-PRODUCTION-V5.2.md and docs/VISUAL-PRODUCTION-V5.2-ACCEPTANCE.md. No actual Mac/ComfyUI generation, empirically calibrated presets, tokenizer verification, main merge or Mac synchronization. Dedicated semantic repair proposal interface and some quality/compatibility refinements remain open.
+
 ## Visual Production V5.1 — source-review hardening (December 7, 2026)
 
 - Implemented authoritative resolved framing/focus, explicit primary conditioning identity, merged-shot validation and protected manual state directions, shared reference suitability, independent/pure-text generation options, and retry-time visual-review leases.
