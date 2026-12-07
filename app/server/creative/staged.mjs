@@ -95,6 +95,23 @@ const cuesFor=(shot,shotId)=>{
  const weights=cues.map(c=>Math.max(1,c.text.split(/\s+/).length)),sum=weights.reduce((a,b)=>a+b,0);let elapsed=0;
  return cues.map((c,i)=>{const start=elapsed;elapsed+=weights[i];return {id:id(shotId,'speech',i,c.kind),name:c.kind==='narration'?'Narration':'Dialogue '+(i+1),kind:c.kind,subjectId:c.subjectId,track:'speech',start:start*shot.seconds/sum,end:i===cues.length-1?shot.seconds:elapsed*shot.seconds/sum,speed:1,loop:false,hold:false,method:'audio',perspective:'',description:c.text,action:'',positive:'',negative:'',alpha:false,poses:[],frameHint:0,continuity:'',reuseKey:''};});
 };
+/** Verify existing authored production without calling AI or rewriting it. */
+export function assertSceneSpeech(draft,scene){
+ const shots=scene.production?.shots??[];
+ const cues=shots.flatMap(shot=>(shot.sequences??[]).filter(q=>q.method==='audio'&&(q.kind==='narration'||q.kind==='dialogue')).sort((a,b)=>a.start-b.start));
+ const narration=cues.filter(q=>q.kind==='narration').map(q=>exactSpeech(q.description)).join(' ');
+ const dialogue=cues.filter(q=>q.kind==='dialogue').map(q=>[q.subjectId,exactSpeech(q.description)]);
+ const expected=scene.dialogue.map(x=>[draft.characters.find(c=>c.name===x.speaker)?.identity.id,exactSpeech(x.line)]);
+ if(narration!==exactSpeech(scene.narration)||JSON.stringify(dialogue)!==JSON.stringify(expected))fail(scene.title+': timed narration and dialogue must match the approved script. Edit the speech cues or replan this scene.');
+}
+export function reviewExistingScene(draft,scene,p,config,namespace){
+ if(!stagedStatus(draft,p,config)?.scriptApproved||!scene?.production)fail('Approve the script and select a saved scene.');
+ if(!scene.production.shots.length||scene.production.shots.some(s=>!(s.sequences??[]).some(q=>q.fullFrame&&q.kind==='background'&&q.start===0&&q.end===s.seconds&&['static','frames'].includes(q.method))))fail('Every shot needs a complete full-frame composition before it can be confirmed.');
+ const validated=validatePlan({...draft,scenes:[scene]},{...config,duration:scene.seconds,sceneCount:0},p.kind,true,{production:true,namespace,baseline:{...draft,scenes:[scene]},requireSequences:true});
+ assertSceneSpeech(draft,validated.scenes[0]);
+ // Review is a receipt for the current authored scene, not a rewrite.
+ return {...draft,stagedPlanning:{...draft.stagedPlanning,planned:{...draft.stagedPlanning.planned,[scene.production.id]:sceneBasis(draft,scene,p,config)}}};
+}
 export function compileScene(result,draft,scene,p,config,namespace){
  const raw=decodePlan(result),shots=list(raw?.shots,24,'scene shots');
  if(!stagedStatus(draft,p,config)?.scriptApproved)fail('Approve the current narrative before compiling shots.');
@@ -144,6 +161,7 @@ export function compileScene(result,draft,scene,p,config,namespace){
  // untouched until their individual planning requests are completed.
  const validated=validatePlan({...draft,scenes:[replacement]},{...config,duration:scene.seconds,sceneCount:0},p.kind,true,{production:true,namespace,baseline:{...draft,scenes:[scene]},requireSequences:true});
  const next=guardVisual(draft,{...structuredClone(draft),scenes:draft.scenes.map(s=>s===scene?validated.scenes[0]:structuredClone(s))},true);
+ assertSceneSpeech(next,next.scenes.find(s=>s.production.id===localId));
  return {...next,stagedPlanning:{...draft.stagedPlanning,planned:{...draft.stagedPlanning.planned,[localId]:sceneBasis(next,next.scenes.find(s=>s.production.id===localId),p,config)}}};
 }
 
