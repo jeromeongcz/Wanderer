@@ -3,8 +3,8 @@ import {renderingStyles,renderingStyleByName,renderingStyleRegistryVersion} from
 import type {RenderingStyle} from './rendering-styles.ts';
 export {renderingStyles};
 export type {RenderingStyle};
-export type GenerationPreferences={checkpoint:string|null;characterConsistency:boolean;environmentConsistency:boolean;frameContinuity:boolean;approveOpeningFrameFirst:boolean;poseGuidance:'auto'|'off';referenceGeneration:'auto'|'manual';quality:'project'|'Draft'|'Cinematic'|'Premium';inspection:boolean;maxRetries:number;seedMode:'auto'|'sequence'|'manual';seed:number};
-export const generationDefaults:GenerationPreferences={checkpoint:null,characterConsistency:true,environmentConsistency:true,frameContinuity:true,approveOpeningFrameFirst:false,poseGuidance:'auto',referenceGeneration:'auto',quality:'project',inspection:true,maxRetries:1,seedMode:'auto',seed:1};
+export type GenerationPreferences={checkpoint:string|null;characterConsistency:boolean;environmentConsistency:boolean;frameContinuity:boolean;approveOpeningFrameFirst:boolean;productionMode?:'guided'|'fast';poseGuidance:'auto'|'off';referenceGeneration:'auto'|'manual';quality:'project'|'Draft'|'Cinematic'|'Premium';inspection:boolean;maxRetries:number;seedMode:'auto'|'sequence'|'manual';seed:number};
+export const generationDefaults:GenerationPreferences={checkpoint:null,characterConsistency:true,environmentConsistency:true,frameContinuity:true,approveOpeningFrameFirst:false,productionMode:'fast',poseGuidance:'auto',referenceGeneration:'auto',quality:'project',inspection:true,maxRetries:1,seedMode:'auto',seed:1};
 type VisualConfig={style?:string;visualTheme?:string;renderingStyle?:string;generation?:Partial<GenerationPreferences>};
 export function migrateVisualConfig(c:VisualConfig,approvedArtDirection?:Record<string,string>){
   const legacy=c.style??'AI decides';
