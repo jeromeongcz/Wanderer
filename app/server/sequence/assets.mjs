@@ -84,7 +84,7 @@ export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSe
           const legacyPromptFor=state=>compact(fullFrameContext,subject?.name,subject?.description,Object.entries(spec?.fields??{}).sort().map(([k,v])=>k+': '+v).join('; '),visualStyle,s.perspective,s.description,s.action,s.positive,state,s.alpha?'Isolated complete subject with clean silhouette, for a transparent layer':'',s.continuity?'Continuity: '+s.continuity:'');
           const legacyPrompt=legacyPromptFor(pose);
           const legacyNegative=compact(style['Negative prompt'],s.negative,'illegible text, inconsistent costume, distorted anatomy');
-          const stateDirection=s.fullFrame?s.stateDirections?.find(d=>d.state===visualStateDescription(pose)):null;
+          const stateDirection=s.fullFrame?s.stateDirections?.find(d=>d.state===(s.method==='static'?'Static composition':visualStateDescription(pose))):null;
           const explicitVisibility=Array.isArray(stateDirection?.visibleSubjectIds);
           const visibleSubjects=explicitVisibility?fullFrameSubjects.filter(x=>stateDirection.visibleSubjectIds.includes((x.identity??x).id)):fullFrameSubjects;
           const identityRefs=[...new Set(s.fullFrame?
@@ -112,7 +112,7 @@ export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSe
           // Preserve stored artwork fingerprints across compiler migration. Changed creative specifications still invalidate them.
           const currentFingerprint=id([s.reuseKey||s.id,s.kind,...(s.fullFrame?['full-frame']:[]),s.subjectId,s.perspective,s.alpha,s.method,format,prompt,negative,refs,i,count]);
           const earlierKeys=[...(fullCompiled?[id([s.reuseKey||s.id,s.kind,'full-frame',s.subjectId,s.perspective,s.alpha,s.method,format,compiled.positive,compiled.negative,refs,i,count])]:[]),...([compiled.negative,compiled.previousNegative].map(n=>id([s.reuseKey||s.id,s.kind,...(s.fullFrame?['full-frame']:[]),s.subjectId,s.perspective,s.alpha,s.method,format,compiled.previousPositive,n,refs,i,count])))];
-          const newOverrides=['composition','foreground','midground','background'].some(k=>stateDirection?.[k]!==undefined);
+          const newOverrides=!!(s.method==='static'&&stateDirection)||['shotDescription','composition','foreground','midground','background'].some(k=>stateDirection?.[k]!==undefined);
           const oldCompiler=fullCompiled&&!newOverrides?compileFullFrameVisual({shot,sequence:s,scene,style,visual,state:visualContext.state,stateDirection,draft,subjects:visibleSubjects.map((subject,index)=>({subject,kind:visualContext.identities[index].kind})),legacyBudget:true}):null;
           const oldCompilerKey=oldCompiler?id([s.reuseKey||s.id,s.kind,'full-frame',s.subjectId,s.perspective,s.alpha,s.method,format,oldCompiler.positive,oldCompiler.negative,refs,i,count]):null;
           const aliases=newOverrides?[]:[...(oldCompilerKey?[oldCompilerKey]:[]),...(stateDirection&&(stateDirection.preserve||explicitVisibility||stateDirection.visibleText!==undefined||['focus','placement','framing','expression','changes'].some(k=>stateDirection[k]))?[]:[...earlierKeys,legacyFingerprint,...historicalKeys])];
