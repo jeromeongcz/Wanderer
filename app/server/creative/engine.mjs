@@ -228,6 +228,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     const opts=validation(id,{workInProgress:body.draft?.schemaVersion===2});
     const validated=validatePlan(body.draft,c.config,p.kind,false,opts);
     const narrativeEdited=!!c.draft?.stagedPlanning&&scriptFingerprint(c.draft,p,c.config)!==scriptFingerprint(validated,p,c.config);
+    if(narrativeEdited&&c.staging?.scriptApproved)throw error(409,'Unlock the approved script before changing its narrative. Existing scene plans and media will be kept.');
     const draft=retainStaging(c.draft,guardVisual(c.draft,validatePlan(narrativeEdited?validated:synchronizeSpeech(c.draft,validated,error),c.config,p.kind,false,opts)));
     tx(()=>{persist(id,{...c,draft,version:c.version+1});afterPersist?.(c.version+1);});publish();return read(id);
   }
@@ -391,6 +392,12 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
       else Object.assign(target,former,{name:target.name,approved:false,locked:false});
     }
     return saveDraft(id,{version:body.version,draft});
+  }
+  function unlockScript(id,body){
+    projectBy(id);const c=read(id);requireVersion(body,c);
+    if(c.approved||!c.draft?.stagedPlanning||body.confirm!==true||get("SELECT id FROM creative_jobs WHERE state='running'"))throw error(409,'Confirm unlocking an unapproved staged script when no creative job is running.');
+    const draft={...c.draft,stagedPlanning:{...c.draft.stagedPlanning,approvedScript:null}};
+    tx(()=>persist(id,{...c,draft,version:c.version+1}));publish();return read(id);
   }
   function approveScript(id,body){
     const p=projectBy(id),c=read(id);requireVersion(body,c);
@@ -562,6 +569,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     if(c.config.mode==='Manual'&&body.reuseSaved!==true)throw error(409,'Manual mode does not call an AI provider. Edit or import a draft locally.');
     const sourcesMode=body.sources===true;
     const stage=body.stage??null;
+    if(c.staging?.scriptApproved&&!stage&&(body.target?.type==='text'||body.scene!=null))throw error(409,'Unlock the approved script before refining its narrative.');
     if(stage!==null&&!['script','script-missing','scene-shots'].includes(stage))throw error(400,'Unknown staged creative operation.');
     if(stage&&(sourcesMode||body.target||body.scene!=null||repairShotIds!==null))throw error(400,'Choose one creative operation.');
     if(stage==='script-missing'&&!missingNarrativeContext(c.draft,c.config))throw error(409,'Save a partial script with valid missing duration and scene capacity first.');
@@ -783,7 +791,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
       }
     });
   }
-  return {stats,read,catalog,verifyOpenRouterKey,signIn,saveRoutes,initialize,saveConfig,saveDraft,timingRepair,productionRepair,scopedProductionRepair,generate,approve,approveScript,confirmScenePlan,unlock,restore,recover,retry,recoverRejected,previewRejected,
+  return {stats,read,catalog,verifyOpenRouterKey,signIn,saveRoutes,initialize,saveConfig,saveDraft,timingRepair,productionRepair,scopedProductionRepair,generate,approve,approveScript,unlockScript,confirmScenePlan,unlock,restore,recover,retry,recoverRejected,previewRejected,
     clearLimit(provider){if(!providers.includes(provider))throw error(400,'Unknown provider.');run('DELETE FROM creative_limits WHERE provider=?',provider);publish();},
     mark(id){if(id)run('UPDATE creative_notices SET seen=1 WHERE id=?',id);else run('UPDATE creative_notices SET seen=1');},
     cancel(job){const s=active.get(job);if(!s)return false;s.controller.abort();return true;},
