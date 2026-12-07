@@ -1,4 +1,4 @@
-import {narrativeSchema,scenePlanningSchema,narrativePrompt,scenePlanningPrompt,compileNarrative,compileScene,stagedStatus,retainStaging,approveNarrative,inspectNestedProduction} from './staged.mjs';
+import {narrativeSchema,scenePlanningSchema,narrativePrompt,scenePlanningPrompt,compileNarrative,compileScene,stagedStatus,retainStaging,approveNarrative,inspectNestedProduction,scriptFingerprint} from './staged.mjs';
 import {repairCandidates,scopedRepair,reviewRepairResults} from './scoped-repair.mjs';
 import { proposeSafeBackgrounds } from '../../shared/scene-plan-repair.ts';
 import {proposeLocalRepairs} from '../../shared/local-plan-repair.ts';
@@ -214,7 +214,8 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     if(c.approved)throw error(409,'Unlock the approved plan before editing.');
     const opts=validation(id,{workInProgress:body.draft?.schemaVersion===2});
     const validated=validatePlan(body.draft,c.config,p.kind,false,opts);
-    const draft=retainStaging(c.draft,guardVisual(c.draft,validatePlan(synchronizeSpeech(c.draft,validated,error),c.config,p.kind,false,opts)));
+    const narrativeEdited=!!c.draft?.stagedPlanning&&scriptFingerprint(c.draft,p,c.config)!==scriptFingerprint(validated,p,c.config);
+    const draft=retainStaging(c.draft,guardVisual(c.draft,validatePlan(narrativeEdited?validated:synchronizeSpeech(c.draft,validated,error),c.config,p.kind,false,opts)));
     tx(()=>{persist(id,{...c,draft,version:c.version+1});afterPersist?.(c.version+1);});publish();return read(id);
   }
   function timingRepair(id,body){
@@ -534,7 +535,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     if(stage==='scene-shots'&&(!c.staging?.scriptApproved||!stageScene))throw error(409,'Approve the current script and select a scene before planning shots.');
     if(stage==='scene-shots'&&c.config.minActionsPerShot)throw error(400,'Staged full-frame planning does not generate redundant technical actions. Remove the minimum structured-action count in the brief or use manual action editing.');
     const visual=migrateVisualConfig(c.config,(c.previousApproved?.artDirection??(c.draft?.artDirection?.approved?c.draft.artDirection:null))?.fields);
-    if(!sourcesMode&&visual.requiresStyleConfirmation)throw error(409,'Confirm a rendering style in the production brief before regenerating this legacy project.');
+    if(!sourcesMode&&stage!=='script'&&visual.requiresStyleConfirmation)throw error(409,'Confirm a rendering style in the production brief before regenerating this legacy project.');
 
     const requireSequences=wantsSequences(c.config.details?.fields);
     if(sourcesMode&&c.config.details&&c.config.details.research!=='automatic')throw error(400,'Choose automatic source suggestions in the production brief.');
