@@ -96,6 +96,18 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
   const probes=new Map();
   const active=new Map();
   const recoveryChecks=new Map();
+  const recoveryPreviews=new Map();
+  const previewReceipt=(inputToken,draft,mode)=>{
+    const token=hash([inputToken,mode,draft]);
+    recoveryPreviews.set(token,{inputToken,mode,draft:structuredClone(draft)});
+    while(recoveryPreviews.size>40)recoveryPreviews.delete(recoveryPreviews.keys().next().value);
+    return token;
+  };
+  const reviewedDraft=(input,token,mode)=>{
+    const preview=recoveryPreviews.get(token);
+    if(!preview||preview.mode!==mode||preview.inputToken!==input.token)throw error(409,'The saved response or draft changed, or its preview expired. Preview it again before applying.');
+    return structuredClone(preview.draft);
+  };
   const notice=(job,title,detail)=>run('INSERT INTO creative_notices VALUES (?,?,?,?,?,0)',randomUUID(),job,title,detail,now());
   const projectBy=id=>{
     const p=get('SELECT * FROM projects WHERE id=?',id);
@@ -536,7 +548,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
           }
         }
       }
-      return {token:hash([token,'compiled-recovery-v2',draft]),corrections,issues:[],scenes:draft.scenes.length,shots:draft.scenes.reduce((n,s)=>n+(s.production?.shots.length??0),0),
+      return {token:previewReceipt(token,draft,'production'),corrections,issues:[],scenes:draft.scenes.length,shots:draft.scenes.reduce((n,s)=>n+(s.production?.shots.length??0),0),
         ...(body.candidate===undefined?{candidate:raw}:{})};
     }catch(e){
       if(!(e instanceof CreativeError)||e.status!==400&&e.status!==409)throw e;
@@ -545,7 +557,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
       if(!input.spec?.stage||input.spec.stage==='script')try{
         const narrative=recoverNarrativeOutline(raw,c.draft,p,c.config,id);
         const duration=narrative.scenes.reduce((n,s)=>n+s.seconds,0);
-        narrativeRecovery={token:hash([token,'narrative-recovery-v2',narrative]),scenes:narrative.scenes.length,duration,missingSeconds:c.config.duration-duration};
+        narrativeRecovery={token:previewReceipt(token,narrative,'narrative'),scenes:narrative.scenes.length,duration,missingSeconds:c.config.duration-duration};
       }catch{/* Do not offer an invalid narrative import. */}
       return {issues:e.issues??[e.message],corrections:[],...(narrativeRecovery?{narrativeRecovery}:{}),...(proposal?{proposedCandidate:proposal.candidate,proposalCorrections:proposal.corrections}:{}),...(body.candidate===undefined?{candidate:raw}:{})};
     }
@@ -554,13 +566,10 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     const input=prepareRejected(job,body);
     if(body.mode==='narrative'){
       if(body.confirm!==true||input.spec?.stage&&input.spec.stage!=='script')throw conflict();
-      const {id,p,c,raw}=input,draft=recoverNarrativeOutline(raw,c.draft,p,c.config,id);
-      if(body.token!==hash([input.token,'narrative-recovery-v2',draft]))throw conflict();
+      const {id,c}=input,draft=reviewedDraft(input,body.token,'narrative');
       tx(()=>{persist(id,{...c,draft,version:c.version+1});run("UPDATE creative_jobs SET state='completed',stage='Narrative recovered',detail=?,updated=? WHERE id=?",'Imported only the saved narrative outline. Production details were not imported; complete the missing script scenes before approval.',now(),job);notice(job,'Narrative outline recovered','Review the script and complete any missing duration. No additional AI request was used.');});publish();return read(id);
     }
-    const {id,c}=input,draft=compileRecovery(input);
-    if(body.token!==hash([input.token,'compiled-recovery-v2',draft]))
-      throw error(409,'The response or draft changed. Preview the saved result again before applying it.');
+    const {id,c}=input,draft=reviewedDraft(input,body.token,'production');
     tx(()=>{persist(id,{...c,draft,version:c.version+1});run("UPDATE creative_jobs SET state='completed',stage='Saved response recovered',detail=?,updated=? WHERE id=?",'Recovered the exact previewed draft without another provider request.',now(),job);notice(job,'Creative draft recovered','Review the recovered draft before approval.');});publish();return read(id);
   }
   async function generate(id,body,expectedFingerprint=null,repairShotIds=null){
