@@ -104,8 +104,9 @@ export function shotMotionSummary(shots:import('./creative-v2.ts').ShotSpec[]){
 }
 export function motionSummaryLabel(shots:import('./creative-v2.ts').ShotSpec[]){
   const s=shotMotionSummary(shots);
-  if(!s.fullFrame&&!s.movements)return s.actions+' actions · '+s.actionStates+' action states';
-  return [s.movements+' movement'+(s.movements===1?'':'s'),s.fullFrameStates+' visual state'+(s.fullFrameStates===1?'':'s'),...(s.actions?[s.actions+' structured action'+(s.actions===1?'':'s')]:[])].join(' · ');
+  const legacy=s.actions+' action'+(s.actions===1?'':'s')+' · '+s.actionStates+' action state'+(s.actionStates===1?'':'s');
+  if(!s.fullFrame&&!s.movements)return legacy;
+  return [s.movements+' movement'+(s.movements===1?'':'s'),s.fullFrameStates+' visual state'+(s.fullFrameStates===1?'':'s'),...(s.actions?[legacy]:[])].join(' · ');
 }
 /** A deliberately conservative English-language advisory, not a semantic
  * classifier. Never infer a mandatory action or rewrite a still composition.
