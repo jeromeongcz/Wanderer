@@ -26,16 +26,17 @@ const entriesFor=(sequences:Sequence[])=>{
  return entries;
 };
 /** Read-only conflicts, based on the actual half-open playback occurrences. */
-export function movementConflicts(sequences:Sequence[]){
+export function overlappingActionPairs(sequences:Sequence[]){
  const entries=entriesFor(sequences).sort((a,b)=>a.start-b.start),pairs=new Map<string,[Entry,Entry]>();
  for(let i=0;i<entries.length;i++)for(let j=i+1;j<entries.length&&entries[j]!.start<entries[i]!.end;j++){
    const a=entries[i]!,b=entries[j]!;
-   if(a.id===b.id||!same(a,b)||!overlap(a,b))continue;
+   if(a.id===b.id||!a.action.subjectId||a.action.subjectId!==b.action.subjectId||!overlap(a,b))continue;
    const key=JSON.stringify([a.id,b.id].sort());
    if(!pairs.has(key))pairs.set(key,[a,b]);
  }
  return [...pairs.values()];
 }
+export function movementConflicts(sequences:Sequence[]){return overlappingActionPairs(sequences).filter(([a,b])=>same(a,b)||a.action.dependencies?.conflicts?.includes(b.id)||b.action.dependencies?.conflicts?.includes(a.id));}
 const problem=(reason:string,conflicts:string[])=>({edits:[] as ScheduleEdit[],reason,conflicts});
 /**
  * Forward-only earliest feasible schedule. Only explicit previous/next edges
