@@ -34,7 +34,27 @@ export function historicalPoseVariants(snapshots){
   return variants;
 }
 
-export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSeconds,format='16:9',fps=30,approvedAssets=[],layered=false,rig=false,config=null,preservedFingerprints=new Set(),identityDependencies=new Map(),libraryRevisions=null,attachments=new Map(),historicalPoses=new Map()}={}){
+/** Retained snapshots can prove an unchanged occurrence's old position/count.
+ * Never infer an identity from a rewritten description or another sequence. */
+export function historicalStatePositions(snapshots){
+  const positions=new Map();
+  for(const draft of snapshots.slice(0,30))for(const scene of draft?.scenes??[])for(const shot of scene.production?.shots??[])for(const sequence of shot.sequences??[]){
+    if(!sequence.fullFrame||!['static','frames'].includes(sequence.method)||!scene.production.id||!shot.id||!sequence.id)continue;
+    const states=sequence.method==='static'?['']:sequence.poses??[];
+    if(states.length>24)continue;
+    const ids=states.map((_,i)=>visualStateId(sequence,i));
+    if(new Set(ids).size!==ids.length)continue;
+    for(let i=0;i<states.length;i++){
+      const state=visualStateDescription(states[i]),key=JSON.stringify([scene.production.id,shot.id,sequence.id,ids[i],sequence.method,state]);
+      const values=positions.get(key)??[];
+      if(!values.some(p=>p.index===i&&p.count===states.length))values.push({index:i,count:states.length});
+      positions.set(key,values);
+    }
+  }
+  return positions;
+}
+
+export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSeconds,format='16:9',fps=30,approvedAssets=[],layered=false,rig=false,config=null,preservedFingerprints=new Set(),identityDependencies=new Map(),libraryRevisions=null,attachments=new Map(),historicalPoses=new Map(),historicalPositions=new Map()}={}){
   const identities=new Map([...draft.characters,...draft.environments,...(draft.props??[])].map(x=>[(x.identity??x).id,x]));
   const assets=new Map(), sequences=[],combinedRequirements=[];
   const approved=new Map(approvedAssets.filter(x=>x.approved&&x.assetId&&x.fingerprint).map(x=>[x.fingerprint,x.assetId]));
@@ -111,12 +131,17 @@ export function planAssets(draft,{quality='Cinematic',budget=Infinity,measuredSe
           const fullCompiled=config&&s.fullFrame?compileFullFrameVisual({shot,sequence:s,scene,style,visual,state:visualContext.state,stateDirection,draft,subjects:visibleSubjects.map((subject,index)=>({subject,kind:visualContext.identities[index].kind}))}):null;
           const prompt=config?(fullCompiled??compiled).positive:legacyPrompt,negative=config?(fullCompiled??compiled).negative:legacyNegative;
           // Preserve stored artwork fingerprints across compiler migration. Changed creative specifications still invalidate them.
-          const currentFingerprint=id([s.reuseKey||s.id,s.kind,...(s.fullFrame?['full-frame']:[]),s.subjectId,s.perspective,s.alpha,s.method,format,prompt,negative,refs,i,count]);
+          const positionalKey=(index,total)=>id([s.reuseKey||s.id,s.kind,...(s.fullFrame?['full-frame']:[]),s.subjectId,s.perspective,s.alpha,s.method,format,prompt,negative,refs,index,total]);
+          const positionalFingerprint=positionalKey(i,count);
+          const occurrenceKey=s.fullFrame&&s.visualStateIds?.length===count?id(['visual-occurrence-v1',s.id,visualStateId(s,i),s.kind,s.subjectId,s.perspective,s.alpha,s.method,format,prompt,negative,refs]):null;
+          const currentFingerprint=occurrenceKey??positionalFingerprint;
+          const historicalOccurrenceKeys=occurrenceKey?(historicalPositions.get(JSON.stringify([sceneId,shot.id,s.id,visualStateId(s,i),s.method,visualStateDescription(pose)]))??[]).map(p=>positionalKey(p.index,p.count)):[];
           const earlierKeys=[...(fullCompiled?[id([s.reuseKey||s.id,s.kind,'full-frame',s.subjectId,s.perspective,s.alpha,s.method,format,compiled.positive,compiled.negative,refs,i,count])]:[]),...([compiled.negative,compiled.previousNegative].map(n=>id([s.reuseKey||s.id,s.kind,...(s.fullFrame?['full-frame']:[]),s.subjectId,s.perspective,s.alpha,s.method,format,compiled.previousPositive,n,refs,i,count])))];
           const newOverrides=!!(s.method==='static'&&stateDirection)||['shotDescription','composition','foreground','midground','background','lighting','atmosphere','perspective','cameraDirection','continuity'].some(k=>stateDirection?.[k]!==undefined);
           const oldCompiler=fullCompiled&&!newOverrides?compileFullFrameVisual({shot,sequence:s,scene,style,visual,state:visualContext.state,stateDirection,draft,subjects:visibleSubjects.map((subject,index)=>({subject,kind:visualContext.identities[index].kind})),legacyBudget:true}):null;
           const oldCompilerKey=oldCompiler?id([s.reuseKey||s.id,s.kind,'full-frame',s.subjectId,s.perspective,s.alpha,s.method,format,oldCompiler.positive,oldCompiler.negative,refs,i,count]):null;
-          const aliases=newOverrides?[]:[...(oldCompilerKey?[oldCompilerKey]:[]),...(stateDirection&&(stateDirection.preserve||explicitVisibility||stateDirection.visibleText!==undefined||['focus','placement','framing','expression','changes'].some(k=>stateDirection[k]))?[]:[...earlierKeys,legacyFingerprint,...historicalKeys])];
+          const compatibleOccurrenceKeys=occurrenceKey?[positionalFingerprint,...historicalOccurrenceKeys]:[];
+          const aliases=[...new Set([...compatibleOccurrenceKeys,...(newOverrides?[]:[...(oldCompilerKey?[oldCompilerKey]:[]),...(stateDirection&&(stateDirection.preserve||explicitVisibility||stateDirection.visibleText!==undefined||['focus','placement','framing','expression','changes'].some(k=>stateDirection[k]))?[]:[...earlierKeys,legacyFingerprint,...historicalKeys])])])];
           const baseFingerprint=preservedFingerprints.has(currentFingerprint)?currentFingerprint:
             (aliases.find(key=>preservedFingerprints.has(key))??(config?currentFingerprint:legacyFingerprint));
           const consistency=kind==='character'?visual.generation.characterConsistency:kind==='background'?visual.generation.environmentConsistency:true;
