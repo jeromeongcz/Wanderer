@@ -406,7 +406,9 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       const candidates=artworkCandidates(loaded,x).map(c=>({...c,...candidateVisualReview(id,x,c.id,visualReviews)}));
       return {...x,candidateCount:loaded.candidateCounts.get(x.fingerprint)??0,candidates,binding:bindings.get(x.fingerprint)??null,lifecycle:lifecycle(loaded,x,candidates,operations.get(x.fingerprint)??(failedPreparation?.items.some(p=>p.fingerprint===x.fingerprint)?'failed':null))};
     });
-    const preflight={policy:loaded.config.generation?.productionMode??'fast',capabilities:'unverified',findings:plan.assets.flatMap(a=>[
+    const currentSlots=plan.assets.length-missing;
+    const preflight={policy:loaded.config.generation?.productionMode??'fast',capabilities:'unverified',summary:{planned:plan.assets.length,currentSlots,missing,readyMissing:opening.ready.length,deferred:opening.waiting.length,referenceBlockers:referenceNeeds.length,budgetRemaining:Number.isFinite(budget)?Math.max(0,budget-currentSlots):null,measuredSamples:measured.length},findings:plan.assets.flatMap(a=>[
+      ...(missingRows.some(m=>m.fingerprint===a.fingerprint)&&a.referenceOutdated?[{fingerprint:a.fingerprint,severity:'blocking',code:'stale-reference',detail:'A relevant approved reference is outdated; review the dependency before replacing artwork.'}]:[]),
       ...(a.compiler?.requiredOmissions?.length?[{fingerprint:a.fingerprint,severity:'blocking',code:'prompt-budget',detail:'Essential prompt fields omitted: '+a.compiler.requiredOmissions.join(', ')}]:[]),
       ...(a.compiler?.textConflict?[{fingerprint:a.fingerprint,severity:'warning',code:'text-conflict',detail:'Required visible text may conflict with negative guidance.'}]:[]),
       ...(loaded.visualRejected.has(a.fingerprint)?[{fingerprint:a.fingerprint,severity:'blocking',code:'visual-rejected',detail:'Active artwork needs visual correction.'}]:[]),
