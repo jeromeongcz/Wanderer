@@ -190,3 +190,73 @@ test('review identifies required motion without full-frame progression without m
  assert.ok(review.issues.some(i=>i.severity==='Warning'&&i.text.includes('without a linked motion intention')));
  assert.deepEqual(draft,before);
 });
+
+test('motion diagnostics distinguish timing, visibility, stillness, duplicates and missing links',async()=>{
+ const {evaluateMotionAtExportRates,safeMotionLink}=await import('../app/shared/motion-coverage.ts');
+ const frame={id:'full',kind:'background',fullFrame:true,method:'frames',start:0,end:7,poses:['0s: Outside elevator','3s: Inside elevator'],visualStateIds:['first','last'],stateDirections:[{stateId:'first',visibleSubjectIds:['mateo']},{stateId:'last',visibleSubjectIds:['mateo']}]};
+ const intent={subjectId:'mateo',type:'walk',start:0,end:7,actionIds:[],sequenceIds:['full']};
+ assert.equal(evaluateMotionAtExportRates(intent,[frame]).code,'covered');
+ assert.equal(evaluateMotionAtExportRates({...intent,end:3},[frame]).code,'transition-outside-interval');
+ assert.equal(evaluateMotionAtExportRates(intent,[{...frame,method:'static'}]).code,'still-composition');
+ assert.equal(evaluateMotionAtExportRates(intent,[{...frame,poses:['0s: Same','3s: Same']}]).code,'duplicate-states');
+ assert.equal(evaluateMotionAtExportRates(intent,[{...frame,poses:['0s: First','7s: Last']}]).code,'invalid-state-timing');
+ assert.equal(evaluateMotionAtExportRates(intent,[{...frame,poses:['0s: First','0.001s: Last']}]).code,'covered'); // first occupies frame zero
+ const invisible={...frame,stateDirections:frame.stateDirections.map(d=>({...d,visibleSubjectIds:['doors']}))};
+ assert.equal(evaluateMotionAtExportRates(intent,[invisible]).code,'subject-not-visible');
+ const unlinked={...intent,sequenceIds:[]};
+ assert.equal(evaluateMotionAtExportRates(unlinked,[frame]).code,'missing-link');
+ assert.equal(safeMotionLink(unlinked,[frame]),'full');
+ assert.equal(safeMotionLink(unlinked,[frame,{...frame,id:'second'}]),null);
+ assert.equal(safeMotionLink({...intent,sequenceIds:['removed']},[frame]),null);
+});
+test('motion link proposals are selected, nonmutating and preserve all authored visual and audio data',async()=>{
+ const {proposeMotionLinkRepairs}=await import('../app/shared/local-plan-repair.ts');
+ let draft=approveNarrative(compileNarrative(raw,null,p,config,namespace),p,config,namespace);
+ const result=plan(draft,draft.scenes[0]);
+ result.shots[0].movements=[{subjectId:draft.characters[0].identity.id,type:'walk',visible:'Mateo walks then stops',start:0,end:8,importance:'required'}];
+ draft=compileScene(result,draft,draft.scenes[0],p,config,namespace);
+ const shot=draft.scenes[0].production.shots[0];shot.motionIntents[0].sequenceIds=[];shot.motionIntents[0].coverage='unresolved';
+ const before=structuredClone(draft);
+ const preview=proposeMotionLinkRepairs(draft);
+ assert.equal(preview.changes.length,1);
+ const skipped=proposeMotionLinkRepairs(draft,new Set());
+ assert.deepEqual(skipped.draft,draft);
+ const applied=proposeMotionLinkRepairs(draft,new Set([preview.changes[0].id]));
+ assert.deepEqual(applied.changes,preview.changes);
+ const next=applied.draft.scenes[0].production.shots[0];
+ assert.deepEqual(next.sequences,shot.sequences);
+ assert.equal(next.motionIntents[0].coverage,'covered');
+ assert.deepEqual(draft,before);
+ assert.equal(stagedStatus(applied.draft,p,config).scriptApproved,true);
+});
+test('scoped AI full-frame repair adds states without deleting authored states or changing speech',async()=>{
+ const {scopedRepair,repairCandidates}=await import('../app/server/creative/scoped-repair.mjs');
+ let draft=approveNarrative(compileNarrative(raw,null,p,config,namespace),p,config,namespace);
+ const input=plan(draft,draft.scenes[0]);
+ input.shots[0].movements=[{subjectId:draft.characters[0].identity.id,type:'walk',visible:'Mateo walks then stops',start:0,end:4,importance:'required'}];
+ draft=compileScene(input,draft,draft.scenes[0],p,config,namespace);
+ const shot=draft.scenes[0].production.shots[0],seq=shot.sequences.find(x=>x.fullFrame),before=structuredClone(draft);
+ assert.ok(repairCandidates(draft).some(x=>x.id===shot.id));
+ const repair=scopedRepair(draft,[shot.id]);
+ const result=repair.apply({replacements:[{sequenceId:seq.id,method:'frames',effect:'',actions:[],states:[{at:2,description:'Mateo is halfway toward the elevator',visibleSubjectIds:[draft.characters[0].identity.id],preserve:'Same clothes and office'}]}]});
+ assert.equal(result.changes.length,1,JSON.stringify(result.skipped));
+ const next=result.draft.scenes[0].production.shots[0];
+ assert.deepEqual(next.sequences.filter(x=>!x.fullFrame),shot.sequences.filter(x=>!x.fullFrame));
+ const frame=next.sequences.find(x=>x.fullFrame);
+ assert.deepEqual([frame.visualStateIds[0],frame.visualStateIds[2]],seq.visualStateIds);
+ assert.deepEqual([frame.poses[0],frame.poses[2]],seq.poses);
+ assert.deepEqual(draft,before);
+ assert.equal(repair.apply({replacements:[{sequenceId:seq.id,method:'frames',effect:'',actions:[],states:[{at:8,description:'Invalid endpoint',visibleSubjectIds:[],preserve:''}]}]}).changes.length,0);
+});
+test('scene guidance changes do not invalidate already planned scenes; expected camera approximation is informational',async()=>{
+ const {scenePlanningPrompt,sceneBasis}=await import('../app/server/creative/staged.mjs');
+ const {inspectProduction}=await import('../app/shared/creative-review.ts');
+ let draft=approveNarrative(compileNarrative(raw,null,p,config,namespace),p,config,namespace);
+ const result=plan(draft,draft.scenes[0]);result.shots[0].camera='Dolly';
+ draft=compileScene(result,draft,draft.scenes[0],p,config,namespace);
+ const scene=draft.scenes[0];
+ assert.match(scenePlanningPrompt(draft,scene,p,config),/story-critical physical movement/);
+ assert.doesNotMatch(scenePlanningPrompt(draft,scene,p,config,true),/story-critical physical movement/);
+ assert.equal(draft.stagedPlanning.planned[scene.production.id],sceneBasis(draft,scene,p,config));
+ assert.ok(inspectProduction({draft,config,kind:p.kind,concept:p.premise,library:[]}).issues.some(i=>i.severity==='Info'&&i.text.includes('Dolly')));
+});
