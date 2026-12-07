@@ -1,3 +1,10 @@
+## Visual Production V5.1 — source-review hardening (December 7, 2026)
+
+- Implemented authoritative resolved framing/focus, explicit primary conditioning identity, merged-shot validation and protected manual state directions, shared reference suitability, independent/pure-text generation options, and retry-time visual-review leases.
+- Narrowed dispatch dependency checks and introduced exact selected-reference dependency tracking with conservative approved-artwork reuse. Compiler V8 preserves semantic fragment requirements. Recovery options remain accessible after failed inspection, and optional full-frame pose guides use existing capability checks.
+- Added regressions for rejected opening retry, pure text generation, resolved composition, manual direction retention, and unused alternative-reference revisions. Initial version assertion and unintended reference prerequisite failures were corrected. CI 47820743979 succeeded before the last shared resolver/dependency slice; final combined CI remains outstanding.
+- See ROADMAP-VISUAL-PRODUCTION-V5.1.md for implementation boundaries. Live Mac/ComfyUI artwork acceptance unavailable; no main merge, local sync, artwork deletion or regeneration.
+
 ## Visual Production V5 — remaining implementation refinement (December 7, 2026)
 
 - Combined previous CI 47814757127 passed. Extended structured state overrides (lighting, atmosphere, camera direction, perspective, continuity), normalized AI-authored occurrence indices and reconciled exact same-scope identities. Added stable occurrence artwork keys and exact historical positional aliases for compatible retained artwork.
