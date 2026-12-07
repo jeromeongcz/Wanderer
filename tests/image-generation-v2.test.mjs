@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,writeFile,rm,readFile,symlink} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {compileImagePrompt,migrateVisualConfig,chooseGenerationMethod,selectShotReference,generationPreset,stableSeed,poseDurations,workload} from '../app/shared/image-generation-v2.ts';
+import {compileImagePrompt,migrateVisualConfig,chooseGenerationMethod,selectShotReference,shotReferenceConditioning,generationPreset,stableSeed,poseDurations,workload} from '../app/shared/image-generation-v2.ts';
 import {discoverRegistry,routeCheckpoint} from '../app/server/imagegen/registry.mjs';
 import {buildWorkflow,models,validateWorkflow} from '../app/server/imagegen/workflow.mjs';
 import {inspectArtwork} from '../app/server/imagegen/inspection.mjs';
@@ -170,6 +170,7 @@ test('full-frame dispatch selects the approved character rather than the sequenc
  const item=(await h.sequences.inspectGeneration(h.id,row.uses[0])).items[0];
  assert.equal(item.reference.libraryId,h.requirements.list().find(r=>r.kind==='character').library_id);
  assert.ok(item.referenceSelection.references.some(r=>r.kind==='background'&&!r.selected));
+ assert.equal(item.reference.purpose,'character-identity');assert.equal(item.reference.weight,.45);assert.equal(item.reference.startAt,.25);assert.equal(item.reference.endAt,.85);
 });
 
 test('Night Office Tower and Mateo readiness includes outdated and missing full-frame identities',async t=>{
@@ -528,4 +529,20 @@ test('saved role preference is used or explained, and automatic routing can be r
  h.imagegen.saveSettings({roleDefaults:{character:null}});
  assert.match((await inspect()).routing,/Automatic/);
  assert.equal(h.submissions.length,0);
+});
+
+test('complete-shot identity conditioning reduces whole-image influence without discarding explicit choice',()=>{
+ const char=shotReferenceConditioning({kind:'character',weight:.75,framing:'Wide shot of a worker inside a factory'});
+ const env=shotReferenceConditioning({kind:'background',weight:.75});
+ const explicit=shotReferenceConditioning({kind:'character',weight:.75,explicit:true});
+ assert.equal(char.weight,.3);assert.equal(char.startAt,.25);assert.equal(char.endAt,.85);
+ assert.equal(env.styleOnly,true);assert.equal(env.weight,.35);
+ assert.equal(explicit.weight,.75);assert.equal(explicit.startAt,0);assert.equal(explicit.endAt,1);
+ const both=shotReferenceConditioning({kind:'background',weight:.65,hasStyle:true});
+ assert.equal(both.styleOnly,false); // do not silently drop a second style reference
+ const id='c931233a-1021-4222-ac74-19d431c9a93a',reference={...char,filename:'wanderer-ref-'+id+'.png [temp]',adapter:'ip-adapter-plus_sdxl_vit-h.safetensors',clip:'CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors'};
+ const base={checkpoint:'sd_xl_base_1.0.safetensors',positive:'Wide factory view',negative:'',width:576,height:1024,seed:2,...models.sdxl.defaults};
+ const flow=buildWorkflow({...base,reference});
+ assert.equal(flow[11].inputs.weight,.3);assert.equal(flow[11].inputs.start_at,.25);assert.equal(flow[11].inputs.end_at,.85);
+ assert.throws(()=>buildWorkflow({...base,reference:{...reference,startAt:.9,endAt:.2}}),/end after/);
 });

@@ -91,6 +91,17 @@ export function selectShotReference(candidates:{id:string;name:string;kind:strin
     references:scored.map(c=>({id:c.id,name:c.name,kind:c.kind,selected:c.id===selected?.id,
       reason:!c.enabled?'Identity consistency disabled':!c.available?'No compatible approved image available':c.id===selected?.id?'Best available match for the shot framing and visible subjects':'Lower shot relevance; one identity image supported'}))};
 }
+/** A single whole-image adapter cannot isolate physical identity from composition.
+ * Restrict automatic influence, not creative intent. Explicit user choices remain
+ * available, and these conservative defaults require live artistic acceptance. */
+export function shotReferenceConditioning({kind,weight,explicit=false,hasStyle=false,framing=''}:{kind:string;weight:number;explicit?:boolean;hasStyle?:boolean;framing?:string}){
+  const purpose=kind==='background'?'environment':kind==='character'?'character-identity':kind==='object'?'object-identity':'identity';
+  const closeFocus=kind==='character'&&/\b(?:portrait|face close.up|facial close.up|headshot)\b/i.test(framing);
+  const styleOnly=kind==='background'&&!explicit&&!hasStyle;
+  const effective=explicit?weight:kind==='background'?Math.min(weight,.35):kind==='character'?Math.min(weight,closeFocus?.45:.30):Math.min(weight,.35);
+  return {purpose,weight:effective,styleOnly,startAt:explicit?0:styleOnly?0:.25,endAt:explicit||styleOnly?1:.85,
+    reason:explicit?'Explicit reference selection; whole-image influence remains.':styleOnly?'Location appearance guidance, not a geometry constraint.':'Reduced, delayed whole-image identity conditioning to give the authored composition more influence. Identity isolation is not guaranteed.'};
+}
 export function chooseGenerationMethod({previous=false,reference=false,pose=false,change='',continuity=true,mask=false}:{previous?:boolean;reference?:boolean;pose?:boolean;change?:string;continuity?:boolean;mask?:boolean}){
   if(mask)return {method:'inpainting',denoise:.45};
   if(pose)return {method:'pose-guided',denoise:1};

@@ -10,6 +10,7 @@ Supersedes overlapping unfinished V3 prompt/reference work, not Creative Studio 
 - [ ] Verify CI for this phase.
 
 ## 2 — Purpose-specific references
+- [x] Add conservative automatic whole-image conditioning caps and delayed windows for character/object references; retain explicit choices and environment style guidance. Check style capability before dispatch, and expose purpose/weight/window/reason. No claim of isolated identity or live artistic success. CI pending.
 - [ ] Separate readiness from actual conditioning suitability. Character identity, location, object, style and composition are distinct purposes.
 - [ ] Verify installed node capabilities; use supported modes/crops/masks only with evidence. One identity branch is a real constraint. Expose omissions, purpose, actual weight and limitation; never silently drop a requested reference.
 - [ ] Keep explicit selection and consistency preferences independent; do not force a portrait or hallway composition. Test both failure families.

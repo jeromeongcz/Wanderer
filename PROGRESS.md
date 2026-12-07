@@ -1,3 +1,8 @@
+## Visual Production V4 — purpose-aware reference conditioning (phase 2)
+
+- Automatic full-frame character/object conditioning uses conservative weights and a delayed bounded sampling window; environment references retain style guidance. Explicit overrides and legacy isolated asset recipes remain available. The second style reference is not silently discarded when an environment identity is selected.
+- Actual graph consumes the weight/window; inspect capability for style transfer before dispatch. Expose purpose, parameters and limitations in the existing inspector. Add graph and policy regression tests. These are uncalibrated defaults, not proof of improved output or isolated identity. Live ComfyUI/After Hours evidence remains unavailable; no generation or model downloads. CI pending.
+
 ## Visual Production V4 — baseline investigation (phase 1)
 
 - Main baseline cb30a34c. Recorded the supplied 28-second preview observations and current source-level failure mechanisms, without inventing actual generation parameters.

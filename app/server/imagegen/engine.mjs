@@ -1,5 +1,5 @@
 import {renderingStyleRegistryVersion,renderingStyleByName} from '../../shared/rendering-styles.ts';
-import {compileImagePrompt,migrateVisualConfig,generationPreset,stableSeed,chooseGenerationMethod,selectShotReference,renderingStyles} from '../../shared/image-generation-v2.ts';
+import {compileImagePrompt,migrateVisualConfig,generationPreset,stableSeed,chooseGenerationMethod,selectShotReference,shotReferenceConditioning,renderingStyles} from '../../shared/image-generation-v2.ts';
 import {routeCheckpoint} from './registry.mjs';
 import {inspectArtwork} from './inspection.mjs';
 import { createHash, randomInt, randomUUID } from 'node:crypto';
@@ -237,7 +237,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     for(const item of items){
       if(item.reference){
         if(!extras?.referenceNodes||!extras.ipadapterModel||!extras.clipVision)throw err(409,'Reference conditioning needs IP-Adapter Advanced and matching SDXL ViT-H models. No unconditioned generation was started.','missing_reference_nodes');
-        if(item.reference.styleReference&&!extras.separateStyleReference)throw err(409,'Separate style conditioning needs IPAdapterAdvanced with style transfer support. No reference was discarded.','missing_style_nodes');
+        if((item.reference.styleReference||item.reference.styleOnly)&&!extras.separateStyleReference)throw err(409,'Separate style conditioning needs IPAdapterAdvanced with style transfer support. No reference was discarded.','missing_style_nodes');
         Object.assign(item.reference,{adapter:extras.ipadapterModel,clip:extras.clipVision});
       }
       if(item.pose){
@@ -704,9 +704,10 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         // Full-frame backgrounds guide the location's look, not its camera
         // geometry. A corridor reference must not force every shot into a
         // corridor view. Explicit selections retain their requested strength.
-        const styleOnly=fullFrame&&a.role==='Background'&&!options.referenceId;
-        reference={asset:a.id,mime:a.mime,weight:styleOnly?.35:preset.referenceWeight,
-          ...(styleOnly?{styleOnly:true}:{}),libraryId:refId};
+        const selectedKind=referenceSelection?.references.find(r=>r.id===refId)?.kind??(a.role==='Background'?'background':a.role==='Object'?'object':a.role==='Character'||a.role==='Expression sheet'||a.role==='Action sheet'?'character':kind);
+        const conditioning=fullFrame?shotReferenceConditioning({kind:selectedKind,weight:preset.referenceWeight,explicit:!!options.referenceId,hasStyle:!!(options.styleReferenceId||styleRefs.length),framing:row.visualContext?.framing}):null;
+        reference={asset:a.id,mime:a.mime,weight:conditioning?.weight??preset.referenceWeight,
+          ...(conditioning?{purpose:conditioning.purpose,startAt:conditioning.startAt,endAt:conditioning.endAt,reason:conditioning.reason,...(conditioning.styleOnly?{styleOnly:true}:{})}:{}),libraryId:refId};
       }else if(referenceEnabled&&!row.visualContext){
         const r=requirements?.referenceFor(project.id,kind,row.subjectName??'');
         if(r)reference={...localAsset(project.id,r.chosen_asset_id,'reference'),weight:preset.referenceWeight,libraryId:r.library_id,version:r.versions.find(v=>v.asset_id===r.chosen_asset_id&&v.library_id===r.library_id)?.version??1};
@@ -716,6 +717,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         !!(row.subjectId&&consistencySetting&&config?.generation?.[consistencySetting]===true);
       const bypass=options.bypassConsistency===true&&rows.length===1&&Number.isSafeInteger(options.frame);
       const warnings=[];
+      if(fullFrame&&reference?.reason)warnings.push(reference.reason);
       if(fullFrame&&identityRefs.length>1)warnings.push('This ComfyUI workflow conditions one identity image per frame; other character and environment identities are included in the complete-shot prompt.');
       if(row.referenceOutdated)warnings.push('The saved identity reference is outdated. Previous artwork is preserved but no longer current.');
       if((requiresReference||row.referenceOutdated)&&!reference){
