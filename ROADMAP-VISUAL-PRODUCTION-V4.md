@@ -61,3 +61,7 @@ Supersedes overlapping unfinished V3 prompt/reference work, not Creative Studio 
 
 ### User-requested thumbnail viewer
 - Compact clickable artwork thumbnails in reference candidates/approved/history, action states, consistency comparison, contact sheet, and existing frame/gallery views. Same exact saved asset in the modal, original/prepared toggle when both exist, keyboard and phone support. No new media or backend thumbnail derivative; CSS-sized preview. Browser regressions added; CI pending.
+
+### Combined verification — December 7, 2026
+- Final hardening implementation commit `36c4f538cf3b07016bd58cd5e97d5cbb74a1474d` passed [CI run 47801157609](https://github.com/jeromeongcz/Wanderer/actions/runs/47801157609): dependency installation, typecheck, production build, unit and mocked browser suites all succeeded. This supersedes the earlier pending CI notes above.
+- A–H and the thumbnail viewer are implemented and combined automated verification passed. Live Mac workspace inspection, installed ComfyUI capability checks, actual generation calibration and the After Hours shot acceptance remain open. Do not mark artistic acceptance complete or merge to main on CI alone.
