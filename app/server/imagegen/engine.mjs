@@ -737,11 +737,12 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
           return (ids.length?ids:[null]).map(id=>{
             const entry=id?get('SELECT l.role,a.mime,a.bytes FROM library_entries l JOIN assets a ON a.id=l.asset_id WHERE l.id=? AND l.approved IS NOT NULL',id):null;
             const roles=identity.kind==='character'?['Character','Reference sheet','Expression sheet','Action sheet','Other']:identity.kind==='object'?['Object','Reference sheet','Other']:['Background','Reference sheet','Other'];
-            return {id:id??identity.kind+':'+identity.name,name:identity.name,kind:identity.kind,enabled,
+            return {id:id??identity.kind+':'+identity.name,name:identity.name,kind:identity.kind,identityId:identity.id,enabled:enabled&&(!row.guidedReview||row.conditioningIdentity?.id===identity.id),
               available:!!entry&&roles.includes(entry.role)&&['image/png','image/jpeg','image/webp'].includes(entry.mime)&&entry.bytes<=16*1024*1024&&!requirements?.staleLibrary(project.id,id)};
           });
         });
         referenceSelection=selectShotReference(candidates,row.visualContext.framing,row.visualContext.focus);
+        if(row.guidedReview)referenceSelection={...referenceSelection,limitation:'Guided production conditions the primary visible identity. Other identities remain textual guidance.',references:referenceSelection.references.map((r,i)=>candidates[i]?.identityId!==row.conditioningIdentity?.id?{...r,reason:'Not the primary conditioning identity for this state; textual guidance remains'}:r)};
         if(options.referenceId){
           const selected=candidates.find(r=>r.id===options.referenceId&&r.available&&r.enabled);
           const known=candidates.find(r=>r.id===options.referenceId);
@@ -776,7 +777,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         if(r)reference={...localAsset(project.id,r.chosen_asset_id,'reference'),weight:preset.referenceWeight,libraryId:r.library_id,version:r.versions.find(v=>v.asset_id===r.chosen_asset_id&&v.library_id===r.library_id)?.version??1};
       }
       const consistencySetting=kind==='character'?'characterConsistency':kind==='background'?'environmentConsistency':null;
-      const requiresReference=fullFrame?row.visualContext?.explicitVisibility?row.visualContext.identities.some(i=>i.kind==='character'?prefs.characterConsistency:i.kind==='background'?prefs.environmentConsistency:false):!!(row.subjectId&&(prefs.characterConsistency||prefs.environmentConsistency)):
+      const requiresReference=fullFrame?row.guidedReview?!!(row.conditioningIdentity&&row.conditioningIdentity.kind!=='object'):row.visualContext?.explicitVisibility?row.visualContext.identities.some(i=>i.kind==='character'?prefs.characterConsistency:i.kind==='background'?prefs.environmentConsistency:false):!!(row.subjectId&&(prefs.characterConsistency||prefs.environmentConsistency)):
         !!(row.subjectId&&consistencySetting&&config?.generation?.[consistencySetting]===true);
       const bypass=options.bypassConsistency===true&&rows.length===1&&Number.isSafeInteger(options.frame);
       const warnings=[];
