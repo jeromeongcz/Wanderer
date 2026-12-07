@@ -588,7 +588,13 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     if(stage&&(sourcesMode||body.target||body.scene!=null||repairShotIds!==null))throw error(400,'Choose one creative operation.');
     if(stage==='script-missing'&&!missingNarrativeContext(c.draft,c.config))throw error(409,'Save a partial script with valid missing duration and scene capacity first.');
     const batchIds=stage==='scene-shots'&&body.sceneIds!==undefined?body.sceneIds:null;
-    if(batchIds!==null&&(!Array.isArray(batchIds)||batchIds.length<1||batchIds.length>3||new Set(batchIds).size!==batchIds.length||batchIds.some(id=>typeof id!=='string'||!c.staging?.scenes.some(s=>s.id===id&&!s.planned))))throw error(400,'Choose one to three distinct missing scenes for a bounded batch.');
+    const batchMode=body.sceneBatch??'missing';
+    if(body.sceneBatch!==undefined&&(batchIds===null||!['all','missing'].includes(batchMode)))throw error(400,'Choose all scenes or missing scenes for a scene batch.');
+    if(batchIds!==null){
+      const eligible=c.staging?.scenes.filter(s=>batchMode==='all'||!s.planned).map(s=>s.id)??[];
+      if(!Array.isArray(batchIds)||batchIds.length<1||batchIds.length>24||new Set(batchIds).size!==batchIds.length||batchIds.some(id=>typeof id!=='string'||!eligible.includes(id)))throw error(400,'Choose distinct eligible scenes from the approved script, up to its 24-scene limit.');
+      if(batchMode==='all'&&(batchIds.length!==eligible.length||batchIds.some((id,i)=>id!==eligible[i])))throw error(400,'Generate all scenes in their approved script order.');
+    }
     const stageScene=stage==='scene-shots'?c.draft?.scenes.find(s=>s.production?.id===(batchIds?.[0]??body.sceneId)):null;
     if(stage==='scene-shots'&&(!c.staging?.scriptApproved||!stageScene))throw error(409,'Approve the current script and select a scene before planning shots.');
     const visual=migrateVisualConfig(c.config,(c.previousApproved?.artDirection??(c.draft?.artDirection?.approved?c.draft.artDirection:null))?.fields);
@@ -676,7 +682,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
           });
           return answer;
         };
-        // One deliberate batch can plan up to three missing scenes. Each
+        // One deliberate batch can plan all eligible scenes in the script. Each
         // completed scene is atomically persisted before the next request.
         // A failed scene retains its exact input revision for no-token recovery.
         if(batchIds&&batchIds.length>1){
