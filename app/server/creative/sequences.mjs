@@ -2,7 +2,7 @@ import {motionTypes} from '../../shared/motion-intent.ts';
 import {nativeSequenceMethods} from '../../shared/production-capabilities.ts';
 import { CreativeError,collectValidation,throwValidation } from './providers.mjs';
 import { randomUUID } from 'node:crypto';
-import { sequenceKinds, sequenceMethods,visualStateDescription,visualChangeMagnitudes,staticVisualState } from '../../shared/sequences.ts';
+import { sequenceKinds, sequenceMethods,visualStateDescription,visualChangeMagnitudes,staticVisualState,visualStateId } from '../../shared/sequences.ts';
 import { actionCategories, actionChannels, actionEventKinds } from '../../shared/actions.ts';
 import { actionDetailKeys, actionTransparency, validateActionExtension } from './actions.mjs';
 
@@ -72,13 +72,20 @@ export function validateSequences(raw,{seconds,characters=[],objects=[],environm
     if(fullFrame&&(kind!=='background'||!['static','frames'].includes(method)||bool('alpha')))bad('A complete shot illustration must be an opaque static or frame-based background sequence.');
     const sequence={id,name,kind,fullFrame,subjectId,track,start,end,speed,loop:bool('loop'),hold:bool('hold'),method,perspective:text('perspective',160),description,
       action:text('action',160),positive:text('positive',650),negative:text('negative',400),alpha:bool('alpha'),poses,frameHint,continuity:text('continuity',400),reuseKey:text('reuseKey',80)};
+    if(input.visualStateIds!==undefined){
+      const ids=input.visualStateIds;
+      if(!fullFrame||!Array.isArray(ids)||ids.length!==(method==='static'?1:poses.length)||new Set(ids).size!==ids.length||ids.some(v=>typeof v!=='string'||!/^\w[\w-]{0,79}$/.test(v)))bad('Invalid persistent visual-state IDs.');
+      sequence.visualStateIds=ids.slice();
+    }
     if(input.stateDirections!==undefined){
       if(!Array.isArray(input.stateDirections)||input.stateDirections.length>24)bad('Invalid visual-state direction list.');
-      const seen=new Set(),descriptions=new Set(method==='static'?[staticVisualState]:poses.map(visualStateDescription));
+      const seen=new Set(),descriptions=method==='static'?[staticVisualState]:poses.map(visualStateDescription);
       const directions=input.stateDirections.map(d=>{
-        if(!d||typeof d.state!=='string'||!descriptions.has(d.state)||seen.has(d.state)||!visualChangeMagnitudes.includes(d.change)||typeof d.preserve!=='string'||d.preserve.length>400||d.preserve.includes('\0'))bad('Visual-state direction must match one distinct authored state, with a valid change magnitude and preservation instruction.');
-        seen.add(d.state);
-        const result={state:d.state,change:d.change,preserve:d.preserve.trim()};
+        if(!d||typeof d.state!=='string'||!visualChangeMagnitudes.includes(d.change)||typeof d.preserve!=='string'||d.preserve.length>400||d.preserve.includes('\0'))bad('Visual-state direction must match one distinct authored state, with a valid change magnitude and preservation instruction.');
+        const matches=descriptions.flatMap((description,index)=>description===d.state&&(d.stateId===undefined||d.stateId===visualStateId(sequence,index))?[index]:[]);
+        if(matches.length!==1||seen.has(matches[0]))bad('Visual-state direction must identify exactly one authored occurrence. Distinguish repeated descriptions by state ID.');
+        seen.add(matches[0]);
+        const result={state:d.state,...(d.stateId!==undefined?{stateId:d.stateId}:{}),change:d.change,preserve:d.preserve.trim()};
         const allowed=new Set([...characters,...objects,environment].filter(Boolean));
         if(d.visibleSubjectIds!==undefined&&d.visibleSubjectIds!==null){
           if(!Array.isArray(d.visibleSubjectIds)||d.visibleSubjectIds.length>32||new Set(d.visibleSubjectIds).size!==d.visibleSubjectIds.length||d.visibleSubjectIds.some(id=>typeof id!=='string'||!allowed.has(id)))bad('Visible subjects must be distinct registered shot identity IDs.');
