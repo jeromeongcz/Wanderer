@@ -34,7 +34,7 @@ const frameVersions=(row:Frame,earlier:Candidate[]=[])=>[...new Map([...row.cand
   .sort((a,b)=>Number(b.id===row.binding?.original_id)-Number(a.id===row.binding?.original_id));
 const isApprovedVersion=(row:Frame,c:Candidate)=>row.lifecycle.approved&&candidateApproved(row.binding,c);
 const reviewLabel=(c:Candidate)=>c.visualReview?.status==='accepted'?'Visually accepted':c.visualReview?.status==='needs-correction'?(c.visualReview.override?'Issue acknowledged':'Visual correction needed'):'Visual review pending';
-const versionStatus=(row:Frame,c:Candidate)=>c.outdated?'Earlier reference':c.sourceOutdated||row.referenceOutdated?'Outdated':c.visualReview?.status==='needs-correction'?'Needs correction':isApprovedVersion(row,c)?'Approved':c.prepared?'Ready to review':'Needs preparation';
+const versionStatus=(row:Frame,c:Candidate)=>c.outdated?'Earlier reference':c.sourceOutdated||row.referenceOutdated?'Outdated':c.visualReview?.status==='needs-correction'?'Needs correction':isApprovedVersion(row,c)?c.visualReviewBasis&&!c.visualReview?'Approved · visual review pending':'Approved':c.prepared?'Ready to review':'Needs preparation';
 
 function SequencePlayer({data,format}:{data:Preview;format:string}){
   const canvas=useRef<HTMLCanvasElement>(null);
