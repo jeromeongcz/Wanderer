@@ -260,3 +260,33 @@ test('scene guidance changes do not invalidate already planned scenes; expected 
  assert.equal(draft.stagedPlanning.planned[scene.production.id],sceneBasis(draft,scene,p,config));
  assert.ok(inspectProduction({draft,config,kind:p.kind,concept:p.premise,library:[]}).issues.some(i=>i.severity==='Info'&&i.text.includes('Dolly')));
 });
+
+test('full-frame repair explains rejected fields and sends precise constraints on retry',async()=>{
+ const {scopedRepair}=await import('../app/server/creative/scoped-repair.mjs');
+ let draft=approveNarrative(compileNarrative(raw,null,p,config,namespace),p,config,namespace);
+ const input=plan(draft,draft.scenes[0]);
+ const subject=draft.characters[0].identity.id;
+ input.shots[0].movements=[{subjectId:subject,type:'walk',visible:'Mateo walks then stops',start:0,end:4,importance:'required'}];
+ draft=compileScene(input,draft,draft.scenes[0],p,config,namespace);
+ const shot=draft.scenes[0].production.shots[0],seq=shot.sequences.find(x=>x.fullFrame),before=structuredClone(draft);
+ const repair=scopedRepair(draft,[shot.id]);
+ const state={at:2,description:'Mateo is halfway toward the elevator',visibleSubjectIds:[subject],preserve:'Same clothing'};
+ const propose=(s)=>({replacements:[{sequenceId:seq.id,method:'frames',effect:'',actions:[],states:[s]}]});
+ for(const [bad,reason] of [[{...state,at:0},/Proposed state 1: Timestamp must/],[{...state,at:8},/Timestamp must/],[{...state,description:'x'.repeat(171)},/171 characters; maximum is 170/],[{...state,visibleSubjectIds:['Mateo']},/Unrecognized visible identity.*Allowed IDs/],[{...state,preserve:'x'.repeat(401)},/Continuity instruction/]]){
+   const result=repair.apply(propose(bad));
+   assert.equal(result.changes.length,0);
+   assert.match(result.skipped[0].reason,reason);
+   assert.deepEqual(result.draft,before);
+ }
+ const rejected=repair.apply(propose({...state,visibleSubjectIds:['Mateo']}));
+ const retry=scopedRepair(draft,[shot.id],rejected.skipped);
+ const context=JSON.parse(retry.prompt.split('Return the requested JSON only. ').at(-1));
+ const target=context.shots[0].sequences[0];
+ assert.ok(target.repairConstraints.allowedVisibleSubjectIds.includes(subject));
+ assert.deepEqual(target.repairConstraints.occupiedTimes,[0,4]);
+ assert.ok(target.repairConstraints.movements[0].suggestedTimes.includes(2));
+ assert.equal(target.repairConstraints.maxDescriptionLength,170);
+ assert.match(target.previousRejection,/Unrecognized visible identity/);
+ assert.equal(retry.apply(propose(state)).changes.length,1);
+ assert.deepEqual(draft,before);
+});
