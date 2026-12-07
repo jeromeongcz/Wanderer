@@ -148,7 +148,7 @@ function reconcile(old, next, ai, label){
 /** Reuse occurrence IDs only when the previous scope and visible description
  * can be matched unambiguously. AI rewrites are not implicit manual edits. */
 export function reconcileVisualOccurrences(previous,next){
-  if(!previous?.fullFrame||!next.fullFrame||previous.method!==next.method)return next;
+  if(previous===next||!previous?.fullFrame||!next.fullFrame||previous.method!==next.method)return next;
   const oldStates=previous.method==='static'?[staticVisualState]:previous.poses;
   const states=next.method==='static'?[staticVisualState]:next.poses;
   const used=new Set(oldStates.map((_,i)=>visualStateId(previous,i)));
