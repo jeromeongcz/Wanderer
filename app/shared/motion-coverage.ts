@@ -112,7 +112,7 @@ export function evaluateMotionCoverage(intent:Intent,sequences:Sequence[],fps=30
   }
   if(end>roundHalfUpMilliseconds(intent.start)&&cursor>=end)return {coverage:'covered',reason:'',sequenceIds,code:'covered'};
   const linked=sequences.filter(s=>sequenceIds.includes(s.id)&&s.fullFrame);
-  if(linked.length)return unresolved(fullFrameDiagnostic(linked[0]!,intent,fps));
+  if(linked.length){const code=fullFrameDiagnostic(linked[0]!,intent,fps);return unresolved(code==='covered'?'invalid-interval':code);}
   if((intent.sequenceIds??[]).some(id=>!sequences.some(s=>s.id===id))||intent.actionIds.some(id=>!sequences.some(s=>s.actions?.some(a=>a.id===id))))return unresolved('stale-link');
   if(intent.actionIds.length)return unresolved('unverified-action-coverage');
   const candidates=sequences.filter(s=>s.fullFrame);
@@ -150,3 +150,19 @@ export function missingMotionDirection(shot:import('./creative-v2.ts').ShotSpec[
   if(/\b(?:intentional(?:ly)? still|motionless|no (?:visible )?(?:motion|movement)|frozen pose|held still)\b/i.test(direction))return false;
   return /\b(?:walks?|walking|runs?|running|steps? (?:in|out|into|toward|back)|stepping|enters?|entering|exits?|exiting|press(?:es|ing)?|push(?:es|ing)?|pulls?|pulling|turns?|turning|opens?|opening|closes?|closing|shuts?|shutting|reaches?|reaching|grabs?|grabbing|falls?|falling|rises?|rising|retreats?|retreating|sits down|stands up)\b/i.test(direction);
 }
+
+/** A link-only proposal must be unique and temporally supported at both
+ * export rates. Do not guess stale explicit references or replace actions. */
+export function safeMotionLink(intent:Intent,sequences:Sequence[]){
+ if(intent.sequenceIds?.length||intent.actionIds.length)return null;
+ const candidates=sequences.filter(s=>s.fullFrame&&s.kind==='background'&&sequences.filter(x=>x.id===s.id).length===1&&[24,30].every(fps=>evaluateMotionCoverage({...intent,sequenceIds:[s.id]},sequences,fps).coverage==='covered'));
+ return candidates.length===1?candidates[0]!.id:null;
+}
+export function evaluateMotionAtExportRates(intent:Intent,sequences:Sequence[],inferFullFrame=false){
+ const inferred=inferFullFrame?safeMotionLink(intent,sequences):null;
+ const candidate=inferred?{...intent,sequenceIds:[inferred]}:intent;
+ const result24=evaluateMotionCoverage(candidate,sequences,24),result30=evaluateMotionCoverage(candidate,sequences,30);
+ const failure=result24.coverage==='unresolved'?{...result24,fps:24}:result30.coverage==='unresolved'?{...result30,fps:30}:null;
+ return failure?{...failure,reason:failure.reason+' ('+failure.fps+' fps)'}:{...result30,fps:30};
+}
+export const motionLinkRepairId=(sceneId:string,shotId:string,intentId:string)=>JSON.stringify(['motion-link',sceneId,shotId,intentId]);
