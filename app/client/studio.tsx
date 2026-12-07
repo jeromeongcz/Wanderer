@@ -65,11 +65,11 @@ function Dialog({title,close,children}:{title:string;close:()=>void;children:Rea
   </dialog>;
 }
 
-type RecoveryPreview={candidate?:unknown;token?:string;corrections:string[];issues:string[];scenes?:number;shots?:number};
+type RecoveryPreview={candidate?:unknown;proposedCandidate?:unknown;proposalCorrections?:string[];token?:string;corrections:string[];issues:string[];scenes?:number;shots?:number};
 function CreativeRecovery({job,close,done}:{job:Job;close:()=>void;done:()=>void}){
   const [raw,setRaw]=useState(''),[preview,setPreview]=useState<RecoveryPreview|null>(null);
   const [busy,setBusy]=useState(false),[problem,setProblem]=useState('');
-  const run=async(mode:'load'|'check'|'apply')=>{
+  const run=async(mode:'load'|'check'|'apply',candidate?:unknown)=>{
     setBusy(true);setProblem('');
     try{
       if(mode==='apply'){
@@ -77,7 +77,7 @@ function CreativeRecovery({job,close,done}:{job:Job;close:()=>void;done:()=>void
         await request('/jobs/'+job.id+'/creative-recover',{token:preview.token,...(preview.candidate===undefined?{candidate:raw}:{})});
         done();
       }else{
-        const result=await request<RecoveryPreview>('/jobs/'+job.id+'/creative-recover-preview',mode==='load'?{}:{candidate:raw});
+        const result=await request<RecoveryPreview>('/jobs/'+job.id+'/creative-recover-preview',mode==='load'?{}:{candidate:candidate??raw});
         if(result.candidate!==undefined)setRaw(JSON.stringify(result.candidate,null,2));
         setPreview(result);
       }
@@ -93,6 +93,7 @@ function CreativeRecovery({job,close,done}:{job:Job;close:()=>void;done:()=>void
       {preview?.token&&<p>{preview.scenes} scenes · {preview.shots} shots. Ready to import as a draft, not approve.</p>}
       {!!preview?.corrections.length&&<div><strong>Local timing corrections</strong><ul>{preview.corrections.map((s,i)=><li key={i}>{s}</li>)}</ul></div>}
       {!!preview?.issues.length&&<div role="alert"><strong>Fix before using this result</strong><ul>{preview.issues.map((s,i)=><li key={i}>{s}</li>)}</ul></div>}
+      {preview?.proposedCandidate!==undefined&&<div className="form message"><strong>Local recovery proposal — review required</strong><p>Nothing has been saved. These proposed changes preserve the original action rows, but inferred shot grouping and timing require your review.</p><ul>{preview.proposalCorrections?.map((line,i)=><li key={i}>{line}</li>)}</ul><button type="button" disabled={busy} onClick={()=>{const candidate=preview.proposedCandidate;setRaw(JSON.stringify(candidate,null,2));void run('check',candidate);}}>Load proposed corrections &amp; validate</button></div>}
       {raw&&<details><summary>Edit saved response (advanced)</summary>
         <label>Plan JSON<textarea value={raw} rows={9} disabled={busy} onChange={e=>{setRaw(e.target.value);setPreview(null);}}/></label>
         <button type="button" disabled={busy} onClick={()=>void run('check')}>Validate edits locally</button>
