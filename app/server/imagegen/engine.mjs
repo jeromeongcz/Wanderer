@@ -202,6 +202,25 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     if(meta?.renderingStyle&&renderingStyle&&meta.renderingStyle!==renderingStyle)return {ok:false,reason:'Reference uses a different rendering style'};
     return {ok:true,entry};
   }
+  function resolveFrameReference(projectId,context,primaryId,visual,guided=false){
+    const prefs=visual.generation,renderingStyle=visual.renderingStyle;
+    let referenceSelection=null;
+        const candidates=context.identities.flatMap(identity=>{
+          const current=requirements?.referenceFor(projectId,identity.kind,identity.name);
+          const ids=[...new Set([...(identity.referenceIds??[]),...(current?.library_id?[current.library_id]:[])])];
+          const enabled=identity.kind==='character'?prefs.characterConsistency:identity.kind==='background'?prefs.environmentConsistency:true;
+          return (ids.length?ids:[null]).map(id=>{
+            const suitability=referenceCompatibility(projectId,id,identity.kind,renderingStyle);
+            return {id:id??identity.kind+':'+identity.name,name:identity.name,kind:identity.kind,identityId:identity.id,enabled:(context.primaryConditioningId?identity.id===context.primaryConditioningId:enabled&&(!guided||primaryId===identity.id)),
+              available:suitability.ok,unavailableReason:suitability.reason};
+          });
+        });
+        referenceSelection=selectShotReference(candidates,context.framing,context.focus);
+        referenceSelection={...referenceSelection,references:referenceSelection.references.map((r,i)=>candidates[i]?.enabled&&!candidates[i]?.available?{...r,reason:candidates[i].unavailableReason??r.reason}:r)};
+        if(row.guidedReview||context.primaryConditioningId)referenceSelection={...referenceSelection,limitation:'Guided production conditions the primary visible identity. Other identities remain textual guidance.',references:referenceSelection.references.map((r,i)=>candidates[i]?.identityId!==primaryId?{...r,reason:'Not the primary conditioning identity for this state; textual guidance remains'}:r)};
+
+    return {candidates,selection:referenceSelection};
+  }
   function projectPolicy(id){
     const row=get('SELECT config,draft,approved FROM creative_plans WHERE project_id=?',id);
     const config=row?JSON.parse(row.config):null;
@@ -755,19 +774,8 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         throw err(409,'This workflow needs one identity and at most one style reference. Select the compatible references explicitly.','multiple_references');
       let referenceSelection=null;
       if(fullFrame&&row.visualContext){
-        const candidates=row.visualContext.identities.flatMap(identity=>{
-          const current=requirements?.referenceFor(project.id,identity.kind,identity.name);
-          const ids=[...new Set([...(identity.referenceIds??[]),...(current?.library_id?[current.library_id]:[])])];
-          const enabled=identity.kind==='character'?prefs.characterConsistency:identity.kind==='background'?prefs.environmentConsistency:true;
-          return (ids.length?ids:[null]).map(id=>{
-            const suitability=referenceCompatibility(project.id,id,identity.kind,visual.renderingStyle);
-            return {id:id??identity.kind+':'+identity.name,name:identity.name,kind:identity.kind,identityId:identity.id,enabled:(row.visualContext.primaryConditioningId?identity.id===row.visualContext.primaryConditioningId:enabled&&(!row.guidedReview||row.conditioningIdentity?.id===identity.id)),
-              available:suitability.ok,unavailableReason:suitability.reason};
-          });
-        });
-        referenceSelection=selectShotReference(candidates,row.visualContext.framing,row.visualContext.focus);
-        referenceSelection={...referenceSelection,references:referenceSelection.references.map((r,i)=>candidates[i]?.enabled&&!candidates[i]?.available?{...r,reason:candidates[i].unavailableReason??r.reason}:r)};
-        if(row.guidedReview||row.visualContext.primaryConditioningId)referenceSelection={...referenceSelection,limitation:'Guided production conditions the primary visible identity. Other identities remain textual guidance.',references:referenceSelection.references.map((r,i)=>candidates[i]?.identityId!==row.conditioningIdentity?.id?{...r,reason:'Not the primary conditioning identity for this state; textual guidance remains'}:r)};
+        const resolved=resolveFrameReference(project.id,row.visualContext,row.conditioningIdentity?.id,visual,row.guidedReview===true);
+        const candidates=resolved.candidates;referenceSelection=resolved.selection;
         if(options.referenceId){
           const selected=candidates.find(r=>r.id===options.referenceId&&r.available&&r.enabled);
           const known=candidates.find(r=>r.id===options.referenceId);
@@ -1049,7 +1057,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     run("UPDATE imagegen_results SET state='discarded' WHERE id=?",r.id);
     publish();return {id:r.id};
   }
-  return {generationRevision,referenceCompatibility,requirements,status,manageModel,deleteCheckpoint,saveSettings,settings,prompt,generate,generateSequences,inspectSequences,segmentFrame,batch,planBatch,recover,use,unuse,discard,removeBackground,editCutout,results,jobIds,retryJob,retryableJobs,
+  return {generationRevision,referenceCompatibility,resolveFrameReference,requirements,status,manageModel,deleteCheckpoint,saveSettings,settings,prompt,generate,generateSequences,inspectSequences,segmentFrame,batch,planBatch,recover,use,unuse,discard,removeBackground,editCutout,results,jobIds,retryJob,retryableJobs,
     cancel(id){const t=active.get(id);if(!t)return false;t.controller.abort(err(409,'Cancelled.','cancelled'));return true;},
     async close(){closing=true;await installer.close();const tasks=[...active.values()];for(const t of tasks)t.controller.abort();await Promise.allSettled(tasks.map(t=>t.promise));},
   };
