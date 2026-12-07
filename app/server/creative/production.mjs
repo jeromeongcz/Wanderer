@@ -163,7 +163,10 @@ export function reconcileVisualOccurrences(previous,next){
     while(used.has(key))key=fallbackId(next.id,'state:'+index+':'+pose+':'+(++n));
     used.add(key);return key;
   });
-  return {...next,visualStateIds:ids,...(next.stateDirections?{stateDirections:states.flatMap((_,i)=>{const direction=stateDirectionAt(next,i);return direction?[{...direction,stateId:ids[i]}]:[];})}:{})};
+  const manual=new Map(oldStates.flatMap((_,i)=>{const d=stateDirectionAt(previous,i);return d?.manualOverride?[[visualStateId(previous,i),d]]:[];}));
+  if([...manual.keys()].some(id=>!ids.includes(id)))bad('AI refinement would replace a manually directed visual state. Edit or clear that direction explicitly before regenerating.');
+  const directions=states.flatMap((_,i)=>{const direction=manual.get(ids[i])??stateDirectionAt(next,i);return direction?[{...direction,state:visualStateDescription(states[i]),stateId:ids[i]}]:[];});
+  return {...next,visualStateIds:ids,...(directions.length?{stateDirections:directions}:{})};
 }
 export function guardVisual(before,plan,ai=false){
   if(!before){before={characters:[],environments:[],props:[]};}
@@ -209,8 +212,9 @@ export function targetedRefinement(request, draft, config){
     const names=draft.characters.filter(x=>scene.characters.includes(x.name)).map(x=>({id:x.identity.id,name:x.name}));
     const props=draft.props.map(x=>({id:x.id,name:x.name}));
     return {process:'shot',schema:shotSpecSchema,prompt:intro+'Refine only this shot. Preserve ID, duration, existing asset references and script. Use key/value arrays for direction fields. '+JSON.stringify({shot,cast:names,props,objective:scene.production.objective,instruction}),
-      payload:r,apply(raw){const q=validateShot({...obj(raw,'shot result'),id:shot.id,seconds:shot.seconds,reuseIds:shot.reuseIds,dialogue:shot.dialogue},names.map(x=>x.id),props.map(x=>x.id));
-        if(shot.sequences!==undefined)q.sequences=shot.sequences;
+      payload:r,apply(raw){const environment=draft.environments.find(x=>x.name===scene.environment)?.identity?.id??'';
+        const incoming=obj(raw,'shot result');
+        const q=validateShot({...incoming,id:shot.id,seconds:shot.seconds,reuseIds:shot.reuseIds,dialogue:shot.dialogue,sequences:shot.sequences,motionIntents:shot.motionIntents},names.map(x=>x.id),props.map(x=>x.id),{environment});
         q.fields.Narration=shot.fields.Narration??'';
         return {...draft,scenes:draft.scenes.map(s=>s===scene?{...s,production:{...s.production,shots:s.production.shots.map(x=>x===shot?q:x)}}:s)};}};
   }
