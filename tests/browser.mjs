@@ -9,7 +9,7 @@ import { emptyVisual,newIdentity,newScene,newShot } from '../app/shared/creative
 import { newSequence } from '../app/shared/sequences.ts';
 
 const dir=await mkdtemp(join(tmpdir(),'wanderer-browser-'));
-let providerRequests=0;
+let providerRequests=0,failSecondSceneOnce=false;
 const fullFrame=(seconds,title)=>({...newSequence(seconds),name:title,fullFrame:true,description:`Complete full-frame illustration for ${title}.`});
 const shot=(seconds,title)=>({...newShot(seconds,title),sequences:[fullFrame(seconds,title)],motionIntents:[]});
 const scene=(title,seconds)=>{
@@ -27,6 +27,7 @@ const creativeAdapters={Codex:{catalog:async()=>[{id:'fixture-model',label:'Fixt
     }else if(schema.properties?.shots){
       const brief=JSON.parse(prompt.slice(prompt.lastIndexOf('\n')+1)),s=brief.scene;
       result={objective:s.beat,emotion:'Quiet',style:[],shots:[{title:s.title+' wide',seconds:s.seconds,fields:[{key:'Objective',value:s.beat},{key:'Framing',value:'Wide view'}],characterIds:[],objectIds:[],camera:'Static',narration:s.narration,dialogue:[],states:[{at:0,description:'Complete forest view',change:'new-composition',preserve:'Same forest',visibleSubjectIds:[brief.environment[0].id],focus:'Forest',framing:'Wide view',visibleText:''}],movements:[]}]};
+      if(failSecondSceneOnce&&s.title==='The Whisper'){failSecondSceneOnce=false;result.shots[0].seconds=s.seconds-1;}
     }else result=structuredClone(draft);
     return {result,actualModel:'fixture-model',usage:{input:210,output:300,reasoning:null}};
   }}};
@@ -68,12 +69,39 @@ try {
   await page.getByRole('button',{name:'Approve Script',exact:true}).click();
   const next=page.getByRole('button',{name:'Generate next missing scene',exact:true});
   await next.waitFor();
-  for(let i=1;i<=2;i++){
-    await next.click();
-    await page.getByRole('dialog',{name:/Generate scenes & shots/}).getByRole('button',{name:'Yes, use AI'}).click();
-    await page.getByText(new RegExp(i+' of 2 scenes planned')).waitFor();
-  }
+  // Exercise a bounded batch whose first scene is saved before a later invalid result.
+  failSecondSceneOnce=true;
+  await page.getByRole('button',{name:'Generate missing scenes (up to 3)',exact:true}).click();
+  await page.getByRole('dialog',{name:/Generate missing scenes & shots/}).getByRole('button',{name:'Yes, use AI'}).click();
+  const failed=await page.waitForFunction(async()=>{
+    const state=await (await fetch('/api/state')).json();
+    const job=state.jobs.find(j=>j.process==='scene-shots'&&j.state==='failed');
+    if(!job)return false;
+    const creative=state.creative[job.project_id];
+    return {job,creative};
+  });
+  const {job,creative}=await failed.jsonValue();
   assert.equal(providerRequests,3);
+  assert.equal(creative.staging.scriptApproved,true);
+  assert.deepEqual(creative.staging.scenes.map(x=>x.planned),[true,false]);
+  assert.equal(creative.approved,null);
+  const recovered=await page.evaluate(async id=>{
+    const post=async(path,body)=>{
+      const res=await fetch('/api/jobs/'+id+'/'+path,{method:'POST',headers:{'content-type':'application/json','x-wanderer':'1'},body:JSON.stringify(body)});
+      const data=await res.json();if(!res.ok)throw new Error(JSON.stringify(data));return data;
+    };
+    const preview=await post('creative-recover-preview',{});
+    if(!preview.issues?.length||!preview.candidate)throw new Error('Expected saved failed scene result');
+    const candidate=preview.candidate;
+    candidate.shots[0].seconds=15;
+    const corrected=await post('creative-recover-preview',{candidate});
+    if(corrected.issues.length||!corrected.token)throw new Error(JSON.stringify(corrected));
+    return post('creative-recover',{candidate,token:corrected.token});
+  },job.id);
+  assert.equal(recovered.staging.complete,true);
+  assert.deepEqual(recovered.draft.scenes[0],creative.draft.scenes[0]);
+  assert.equal(providerRequests,3,'recovery must not call the AI provider');
+  await page.getByText('2 of 2 scenes planned').waitFor();
   assert.equal(await next.isEnabled(),false);
   await review.click();
   await page.getByRole('region',{name:'Production readiness'}).getByText('30s · 2 scenes · 2 shots',{exact:true}).waitFor();
