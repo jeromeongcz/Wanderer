@@ -1,5 +1,6 @@
-import {narrativeSchema,scenePlanningSchema,narrativePrompt,scenePlanningPrompt,compileNarrative,compileScene,stagedStatus,retainStaging,approveNarrative,inspectNestedProduction,scriptFingerprint,recoverNarrativeOutline,missingNarrativeContext,missingNarrativeSchema,missingNarrativePrompt,compileMissingNarrative,reviewExistingScene,assertSceneSpeech} from './staged.mjs';
-import {proposeLegacyRecovery,missingContentIssue} from './recovery-proposals.mjs';
+import {narrativeSchema,scenePlanningSchema,narrativePrompt,scenePlanningPrompt,compileNarrative,compileScene,stagedStatus,retainStaging,approveNarrative,scriptFingerprint,recoverNarrativeOutline,missingNarrativeContext,missingNarrativeSchema,missingNarrativePrompt,compileMissingNarrative,reviewExistingScene,assertSceneSpeech} from './staged.mjs';
+import {proposeLegacyRecovery} from './recovery-proposals.mjs';
+import {validateBeforeNormalization} from './validation-rules.mjs';
 import {repairCandidates,scopedRepair,reviewRepairResults} from './scoped-repair.mjs';
 import { proposeSafeBackgrounds } from '../../shared/scene-plan-repair.ts';
 import {proposeLocalRepairs} from '../../shared/local-plan-repair.ts';
@@ -507,7 +508,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     if(spec?.stage==='script')return compileNarrative(raw,c.draft,p,c.config,id);
     if(spec?.stage==='script-missing')return compileMissingNarrative(raw,c.draft,p,c.config,id);
     if(spec?.stage==='scene-shots')return compileScene(raw,c.draft,stageScene,p,c.config,id);
-    throwValidation([...new Set([...inspectNestedProduction(raw,c.config),missingContentIssue(raw,c.config)].filter(Boolean))]);
+    validateBeforeNormalization(raw,c.config);
     const requireSequences=wantsSequences(c.config.details?.fields);
     const draft=guardVisual(c.draft,validatePlan(raw,c.config,p.kind,true,
       validation(id,{ai:true,baseline:c.draft,requireV2:requireSequences||raw.schemaVersion!==undefined,requireSequences})),true);
@@ -623,7 +624,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     const cached=get('SELECT result FROM creative_cache WHERE key=?',key);
     if(!stage&&!repair&&!sourcesMode&&cached&&body.force!==true){
       const raw=parse(cached.result);
-      if(!target&&scene===null)throwValidation([...new Set([...inspectNestedProduction(raw,c.config),missingContentIssue(raw,c.config)].filter(Boolean))]);
+      if(!target&&scene===null)validateBeforeNormalization(raw,c.config);
       const draft=retainStaging(c.draft,target?guardVisual(c.draft,target.apply(raw),true):scene===null?guardVisual(c.draft,validatePlan(raw,c.config,p.kind,true,validation(id,{requireSequences})),true):validateScene(raw,c.draft,scene,c.config,p.kind));
       tx(()=>persist(id,{...c,draft,version:c.version+1}));publish();return {cached:true};
     }
@@ -756,7 +757,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
           return;
         }
         const rawPlan=!stage&&scene===null&&!target?decodePlan(parsed):null;
-        if(rawPlan)throwValidation([...new Set([...inspectNestedProduction(rawPlan,c.config),missingContentIssue(rawPlan,c.config)].filter(Boolean))]);
+        if(rawPlan)validateBeforeNormalization(rawPlan,c.config);
         const partial=!!rawPlan&&rawPlan.schemaVersion===undefined;
         const recoveredPlanGaps=!!rawPlan&&Array.isArray(rawPlan.scenes)&&rawPlan.scenes.some(s=>
           !Number.isSafeInteger(s?.seconds)||s.seconds<1||!Array.isArray(s?.production?.shots)||s.production.shots.length===0);
