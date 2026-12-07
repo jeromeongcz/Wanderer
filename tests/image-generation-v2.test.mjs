@@ -735,3 +735,36 @@ test('failed assessment blocks final shot approval while leaving technical bindi
  h.sequences.saveVisualReview(h.id,request);
  assert.equal(h.sequences.approvalStatus(h.id).shots.find(s=>s.id===shot.id).approved,false);
 });
+
+
+test('V5 checkpoint formatting retains authored content and explicit corrections',async()=>{
+ const {formatCheckpointPrompt}=await import('../app/server/sequence/visual-spec.mjs');
+ const prompt='Current visual state: empty room with an open hatch';
+ assert.equal(formatCheckpointPrompt(prompt,{model:'sdxl',renderingStyle:'Illustrated'}).positive,prompt);
+ const anime=formatCheckpointPrompt(prompt,{model:'animagine',renderingStyle:'Anime'});
+ assert.equal(anime.positive,'masterpiece, best quality, '+prompt);
+ assert.equal(formatCheckpointPrompt(anime.positive,{model:'animagine',renderingStyle:'Anime'}).positive,anime.positive);
+ assert.equal(formatCheckpointPrompt(prompt,{model:'animagine',renderingStyle:'Anime',explicit:true}).positive,prompt);
+});
+
+test('V5 guided review rejects skipping applicable optional criteria',async()=>{
+ const {visualReviewCriteria,validateVisualReview}=await import('../app/shared/visual-review.ts');
+ const checks=Object.fromEntries(visualReviewCriteria.map(c=>[c.id,c.optional?'not-applicable':'pass']));
+ assert.equal(validateVisualReview(checks).status,'accepted');
+ assert.throws(()=>validateVisualReview(checks,['text']),/Required visible text/);
+ assert.equal(validateVisualReview({...checks,text:'pass'},['text']).status,'accepted');
+});
+
+test('V5 queued sequence stops on changed inputs and keeps completed artwork',async t=>{
+ const h=await harness(t,{modify:d=>{const q=d.scenes[0].production.shots[0],s=q.sequences.find(s=>s.kind==='background');Object.assign(s,{fullFrame:true,method:'frames',alpha:false,poses:['0s - A sealed aperture','1s - The aperture opens'],frameHint:2});q.sequences=[s];}});
+ const seq=h.draft.scenes[0].production.shots[0].sequences[0];h.hold(true);
+ const job=await h.sequences.generate(h.id,{sequenceId:seq.id,confirm:true});
+ await wait(()=>h.submissions.length===1);
+ const config=JSON.parse(h.store.get('SELECT config FROM creative_plans WHERE project_id=?',h.id).config);
+ config.generation={...config.generation,frameContinuity:!config.generation.frameContinuity};
+ h.store.run('UPDATE creative_plans SET config=? WHERE project_id=?',JSON.stringify(config),h.id);
+ h.hold(false);
+ await wait(()=>h.job(job.id).state!=='running');
+ assert.equal(h.job(job.id).state,'failed');assert.match(h.job(job.id).detail,/Production inputs changed during generation/);
+ assert.equal(h.submissions.length,1);assert.equal(h.imagegen.results().filter(r=>r.job_id===job.id).length,1);
+});
