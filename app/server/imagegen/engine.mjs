@@ -770,7 +770,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         }
       }
       const compositionOnly=fullFrame&&(options.compositionOnly===true||options.pureTextToImage===true);
-      if(options.pureTextToImage===true&&options.styleReferenceId)throw err(400,'Pure text-to-image cannot use a style reference.');
+      if(options.pureTextToImage===true&&(options.styleReferenceId||options.poseAssetId))throw err(400,'Pure text-to-image cannot use a style reference.');
       if(compositionOnly&&(rows.length!==1||!Number.isSafeInteger(options.frame)||options.bypassConsistency!==true||options.referenceId))throw err(400,'Independent composition without identity conditioning requires explicit one-frame confirmation and no identity override.');
       if(compositionOnly&&referenceSelection)referenceSelection={...referenceSelection,selectedId:null,references:referenceSelection.references.map(r=>({...r,selected:false,reason:'Explicit composition-only generation'}))};
       const refId=compositionOnly?null:options.referenceId||(referenceSelection?referenceSelection.selectedId:identityRefs[0]);
@@ -793,7 +793,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         if(r)reference={...localAsset(project.id,r.chosen_asset_id,'reference'),weight:preset.referenceWeight,libraryId:r.library_id,version:r.versions.find(v=>v.asset_id===r.chosen_asset_id&&v.library_id===r.library_id)?.version??1};
       }
       const consistencySetting=kind==='character'?'characterConsistency':kind==='background'?'environmentConsistency':null;
-      const requiresReference=fullFrame?row.guidedReview?!!(row.conditioningIdentity&&row.conditioningIdentity.kind!=='object'):row.visualContext?.explicitVisibility?row.visualContext.identities.some(i=>i.kind==='character'?prefs.characterConsistency:i.kind==='background'?prefs.environmentConsistency:false):!!(row.subjectId&&(prefs.characterConsistency||prefs.environmentConsistency)):
+      const requiresReference=fullFrame?(row.guidedReview||row.visualContext?.primaryConditioningId)?!!(row.conditioningIdentity&&(row.conditioningIdentity.kind!=='object'||row.visualContext?.primaryConditioningId)):row.visualContext?.explicitVisibility?row.visualContext.identities.some(i=>i.kind==='character'?prefs.characterConsistency:i.kind==='background'?prefs.environmentConsistency:false):!!(row.subjectId&&(prefs.characterConsistency||prefs.environmentConsistency)):
         !!(row.subjectId&&consistencySetting&&config?.generation?.[consistencySetting]===true);
       const bypass=options.bypassConsistency===true&&rows.length===1&&Number.isSafeInteger(options.frame);
       const warnings=[];
