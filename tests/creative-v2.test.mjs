@@ -358,6 +358,17 @@ test('scoped repairs can be requested again; duplicate starts and superseded pro
   assert.deepEqual((await f.state()).creative[id].draft,saved.body.draft);
   assert.equal((await f.doc(id,op,{...request,confirm:true})).status,409);
   assert.equal((await f.doc(id,op,{version,operation:'apply',jobId:started.body.id})).status,409);
+  const premature=await f.doc(id,op,{...request,confirm:true,previousJobId:started.body.id});
+  assert.equal(premature.status,409);
+  assert.equal(spend,1);
+  assert.equal((await f.doc(id,op,{version,operation:'dismiss',jobId:started.body.id})).status,409);
+  const dismissed=await f.doc(id,op,{version,operation:'dismiss',jobId:started.body.id,confirm:true});
+  assert.equal(dismissed.status,200,JSON.stringify(dismissed.body));
+  const afterDismiss=await f.doc(id,op,{version,operation:'review'});
+  assert.equal(afterDismiss.body.attempt.proposal.length,0);
+  assert.equal(afterDismiss.body.attempt.results[0].dismissed,true);
+  assert.deepEqual((await f.state()).creative[id].draft,saved.body.draft);
+  assert.equal((await f.doc(id,op,{version,operation:'apply',jobId:started.body.id,confirm:true})).status,409);
   const second=await f.doc(id,op,{...request,confirm:true,previousJobId:started.body.id});
   assert.equal(second.status,202,JSON.stringify(second.body));
   await f.wait(second.body.id,'failed');

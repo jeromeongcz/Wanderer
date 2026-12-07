@@ -336,12 +336,39 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     const p=projectBy(id),c=read(id);requireVersion(body,c);
     if(c.approved||!c.draft||!wantsSequences(c.config.details?.fields))throw error(409,'Choose an unapproved sequence draft.');
     const current=get('SELECT job_id,proposal FROM creative_repair_attempts WHERE project_id=? AND version=?',id,c.version);
+    // Re-diagnose older generic rejections from their retained response, without
+    // asking the provider or applying a new candidate. Only unchanged shots
+    // and unchanged project context are eligible for this read-only operation.
+    const diagnoseRejections=saved=>{
+      const rejected=saved?.skipped??[];
+      if(!rejected.length||!saved?.draft||saved.context!==hash([p.premise,p.format,p.kind]))return rejected;
+      const receipt=get('SELECT result FROM creative_response_receipts WHERE job_id=? AND project_id=? ORDER BY ordinal DESC LIMIT 1',current.job_id,id);
+      if(!receipt)return rejected;
+      try{
+        const raw=parse(receipt.result);
+        if(!Array.isArray(raw?.replacements))return rejected;
+        const oldShots=saved.draft.scenes.flatMap(s=>s.production?.shots??[]);
+        const newShots=c.draft.scenes.flatMap(s=>s.production?.shots??[]);
+        const eligible=repairCandidates(c.draft);
+        return rejected.map(row=>{
+          if(row.reason!=='A proposed state has invalid timing, description or visible identities.')return row;
+          const q=eligible.find(q=>q.sequences.some(s=>s.id===row.sequenceId));
+          if(!q||hash(oldShots.find(s=>s.id===q.id)??null)!==hash(newShots.find(s=>s.id===q.id)??null))return row;
+          try{
+            const evaluated=scopedRepair(c.draft,[q.id]).apply({replacements:raw.replacements.filter(r=>r?.sequenceId===row.sequenceId)});
+            const reason=evaluated.skipped.find(s=>s.sequenceId===row.sequenceId)?.reason;
+            return reason?{...row,reason}:row;
+          }catch{return row;}
+        });
+      }catch{return rejected;}
+    };
     if(body.operation==='review'){
       const saved=parse(current?.proposal);
       const candidates=repairCandidates(c.draft);
       // Older versions stored rejected model output separately. Read only the
       // saved response for the exact job bound to this project's current revision.
-      let results=saved?.results??[],recovered=saved?.recovered===true;
+      const skipped=diagnoseRejections(saved);
+      let results=(saved?.results??[]).map(r=>!r.usable?{...r,reason:skipped.find(s=>s.sequenceId===r.sequenceId)?.reason??r.reason}:r),recovered=saved?.recovered===true;
       if(current&&!saved){
         const rejected=get('SELECT r.result,j.detail FROM creative_rejected r JOIN creative_jobs j ON j.id=r.job WHERE r.job=? AND j.project_id=?',current.job_id,id);
         if(rejected){
@@ -352,7 +379,17 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
         }
       }
       return {version:c.version,candidates,route:routeFor(routes(),'shot')??null,
-        attempt:current?{jobId:current.job_id,proposal:saved?.changes??null,skipped:saved?.skipped??[],results,recovered}:null};
+        attempt:current?{jobId:current.job_id,proposal:saved?.changes??null,skipped,results,recovered}:null};
+    }
+    if(body.operation==='dismiss'){
+      if(body.confirm!==true||!current?.proposal||body.jobId!==current.job_id)throw error(409,'Review the saved proposals before dismissing them.');
+      if(get("SELECT id FROM creative_jobs WHERE state='running'"))throw error(409,'Wait for the active job to finish.');
+      const saved=parse(current.proposal);
+      const ids=new Set(saved.changes.map(s=>s.sequenceId));
+      if(!ids.size)throw error(409,'There are no pending proposals to dismiss.');
+      const results=(saved.results??[]).map(r=>ids.has(r.sequenceId)&&!r.approved?{...r,usable:false,dismissed:true,reason:'Dismissed by the user without applying.'}:r);
+      tx(()=>run('UPDATE creative_repair_attempts SET proposal=? WHERE project_id=? AND version=? AND job_id=?',stringify({...saved,changes:[],results}),id,c.version,current.job_id));
+      publish();return {dismissed:ids.size,version:c.version};
     }
     if(body.operation==='apply'){
       if(body.confirm!==true||!current?.proposal||body.jobId!==current.job_id)throw error(409,'Review the saved proposal before applying.');
@@ -389,7 +426,13 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     if(!Array.isArray(body.shotIds))throw error(400,'Select affected shots to repair.');
     if((body.previousJobId??null)!==(current?.job_id??null))throw error(409,'The latest repair attempt changed. Review the scope again before requesting another proposal.');
     if(hash(body.route??null)!==hash(routeFor(routes(),'shot')??null))throw error(409,'The configured repair provider changed. Review the route again.');
-    return generate(id,{version:c.version},null,body.shotIds);
+    const prior=parse(current?.proposal);
+    if(prior?.changes?.length)throw error(409,'Review and approve the pending proposals before requesting a replacement batch.');
+    const rejected=diagnoseRejections(prior);
+    const selected=new Set(body.shotIds);
+    const previousRejections=rejected.filter(r=>repairCandidates(c.draft).some(q=>selected.has(q.id)&&q.sequences.some(s=>s.id===r.sequenceId)));
+    if(previousRejections.length&&body.confirmRetry!==true)throw error(409,'The selected scope includes rejected proposals. Review their reasons and explicitly confirm a new AI attempt.');
+    return generate(id,{version:c.version},null,body.shotIds,previousRejections);
   }
   function restore(id,body){
     const p=projectBy(id),c=read(id);requireVersion(body,c);
@@ -583,7 +626,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     const {id,c}=input,draft=reviewedDraft(input,body.token,'production');
     tx(()=>{persist(id,{...c,draft,version:c.version+1});run("UPDATE creative_jobs SET state='completed',stage='Saved response recovered',detail=?,updated=? WHERE id=?",'Recovered the exact previewed draft without another provider request.',now(),job);notice(job,'Creative draft recovered','Review the recovered draft before approval.');});publish();return read(id);
   }
-  async function generate(id,body,expectedFingerprint=null,repairShotIds=null){
+  async function generate(id,body,expectedFingerprint=null,repairShotIds=null,priorRepairRejections=[]){
     const p=projectBy(id),c=read(id);requireVersion(body,c);
     if(c.approved)throw error(409,'Unlock the approved plan before making a new draft.');
     if(c.config.mode==='Manual'&&body.reuseSaved!==true)throw error(409,'Manual mode does not call an AI provider. Edit or import a draft locally.');
@@ -609,7 +652,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     const requireSequences=wantsSequences(c.config.details?.fields);
     if(sourcesMode&&c.config.details&&c.config.details.research!=='automatic')throw error(400,'Choose automatic source suggestions in the production brief.');
     if(sourcesMode&&(body.target||body.scene!=null))throw error(400,'Choose one creative operation.');
-    const repair=repairShotIds!==null?scopedRepair(c.draft,repairShotIds):null;
+    const repair=repairShotIds!==null?scopedRepair(c.draft,repairShotIds,priorRepairRejections):null;
     const target=repair??(body.target?targetedRefinement(body.target,c.draft??{scenes:[],characters:[],environments:[],props:[]},c.config):null);
     const scene=sourcesMode||target?null:body.scene??null;
     if(scene!==null&&(!Number.isSafeInteger(scene)||scene<0||!c.draft?.scenes[scene]))throw error(400,'Choose a scene to refine.');

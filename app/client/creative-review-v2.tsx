@@ -31,13 +31,14 @@ export function ReviewV2({report,draft,go,repair,repairDisabled,repairToolbar,ap
     const check=item.repair==='motion'&&item.shotId&&!checkedShots.has(item.shotId)?shotChecks?.get(item.shotId):undefined;
     if(check&&item.shotId)checkedShots.add(item.shotId);
     const reason=sequence?skipped?.get(sequence):undefined;
+    const missingIntention=item.id?.includes('missing-motion-intention');
     return <li key={(item.id??item.text)+':'+i} className={'ready-issue '+tone}>
       <span className="ready-issue-n" aria-hidden="true">{i+1}</span>
-      <span className="ready-issue-text">{item.text}{tone==='blocking'&&<small>{repairLabels[item.repairability??'review']}</small>}{proposal&&<small>Needs approval</small>}{reason&&!proposal&&<small>Left unchanged: {reason}</small>}</span>
+      <span className="ready-issue-text">{item.text}{tone==='blocking'&&<small>{repairLabels[item.repairability??'review']}</small>}{proposal&&<small>Proposal ready — review and approve to apply.</small>}{reason&&!proposal&&<small><strong>Rejected — draft unchanged.</strong> {reason}</small>}{missingIntention&&<small>Manual decision: add the movement and visual states, or specify an intentional still.</small>}</span>
       <div className="inline ready-issue-actions">
         {check}
-        <button type="button" onClick={()=>go(item.area,item.sceneId,item.shotId)}>Go to {places[item.area]??'brief'} <ArrowRight size={14}/></button>
-        {(tone==='blocking'||item.repair==='motion')&&item.repair&&item.shotId&&repair&&<button type="button" disabled={repairDisabled} onClick={()=>repair(item.repair!,item.shotId!)}><Wrench size={14}/> {item.repair==='motion'?'Review AI repair':'Review local repair'}</button>}
+        <button type="button" onClick={()=>go(item.area,item.sceneId,item.shotId)} >{missingIntention?'Edit movement intention':item.shotId?'Open affected shot':'Go to '+(places[item.area]??'brief')} <ArrowRight size={14}/></button>
+        {(tone==='blocking'||item.repair==='motion')&&item.repair&&item.shotId&&repair&&<button type="button" disabled={repairDisabled} onClick={()=>repair(item.repair!,item.shotId!)}><Wrench size={14}/> {item.repair==='motion'?(proposal?'Review proposal':reason?'Review rejected repair':'Review AI repair'):'Review local repair'}</button>}
         {proposal?.button}
       </div>{proposal&&<div className="ready-proposal-details">{proposal.details}</div>}
     </li>;
