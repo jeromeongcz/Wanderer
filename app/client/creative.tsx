@@ -1,4 +1,5 @@
-import {renderingStyles,migrateVisualConfig,effectiveGenerationQuality} from '../shared/image-generation-v2.ts';
+import {renderingStyleRegistry,renderingStyleByName,type RenderingStyle} from '../shared/rendering-styles.ts';
+import {migrateVisualConfig,effectiveGenerationQuality} from '../shared/image-generation-v2.ts';
 import { ReviewV2, useProductionReview } from './creative-review-v2.tsx';
 import { index, oneOf, useRemembered } from './remember.ts';
 import { wantsSequences } from '../shared/sequences.ts';
@@ -117,6 +118,9 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
   const [confirmed,setConfirmed]=useState(false);
   const [tab,setTab]=useRemembered<Tab>(project.id+'.planTab','research',oneOf(...tabs.map(t=>t[0])));
   const [refineOpen,setRefineOpen]=useState(false);
+  const [allRenderingStyles,setAllRenderingStyles]=useState(false);
+  const featuredStyles:RenderingStyle[]=['Photorealistic','Semi-realistic','Graphic Novel','Anime','Stylized 3D','Illustrated'];
+  const visibleRenderingStyles=[...new Set([...featuredStyles,...(visual.requiresStyleConfirmation?[]:[visual.renderingStyle])])];
   const [asking,setAsking]=useState<{ask:AiAsk;run:()=>void;opener?:HTMLElement|null}|null>(null);
   const stale=seenVersion<persisted.version;
   const disabled=!online||!!busy||!!active;
@@ -428,10 +432,20 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
                 if(base.includes(name)){const rest=base.filter(g=>g!==name);patch('genre',rest.length?rest:['AI decides']);}
                 else patch('genre',[...base,name].slice(-2));
               }}/></div>
-          <div className="concept-block"><div className="line"><strong>Visual theme</strong><small className="muted">The look of the artwork.</small></div>
+          <div className="concept-block"><div className="line"><strong>Visual theme</strong><small className="muted">The visual atmosphere and mood.</small></div>
             <SampleGrid label="Visual theme" items={['AI decides','Cinematic fantasy','Dark folklore','Minimalist']} art={styleArt} selected={[migrateVisualConfig(config).visualTheme||'AI decides']} onPick={name=>patch('visualTheme',name==='AI decides'?'':name)}/></div>
           <label>Visual atmosphere<input value={migrateVisualConfig(config).visualTheme} maxLength={300} onChange={e=>patch('visualTheme',e.target.value)}/></label>
-          <label>Rendering style<select value={visual.requiresStyleConfirmation?'':visual.renderingStyle} onChange={e=>patch('renderingStyle',e.target.value as typeof renderingStyles[number])}>{visual.requiresStyleConfirmation&&<option value="" disabled>Confirm rendering style</option>}{select([...renderingStyles])}</select></label>
+          <div className="concept-block rendering-style-selector">
+            <strong>Rendering Style</strong><p>Choose how your video’s artwork should look.</p>
+            {!allRenderingStyles?<SampleGrid label="Rendering Style" items={visibleRenderingStyles} art={name=>renderingStyleByName(name)!.thumbnail}
+              selected={visual.requiresStyleConfirmation?[]:[visual.renderingStyle]} onPick={name=>patch('renderingStyle',name)}/>:
+              ['Realistic and Cinematic','Illustration and Animation','Artistic and Specialized'].map(category=><div key={category}><h4>{category}</h4>
+                <SampleGrid label={category+' rendering styles'} items={renderingStyleRegistry.filter(s=>s.category===category).map(s=>s.name)}
+                  art={name=>renderingStyleByName(name)!.thumbnail} selected={visual.requiresStyleConfirmation?[]:[visual.renderingStyle]} onPick={name=>patch('renderingStyle',name)}/></div>)}
+            <button type="button" aria-expanded={allRenderingStyles} onClick={()=>setAllRenderingStyles(v=>!v)}>{allRenderingStyles?'Show fewer styles':'View all 18 rendering styles'}</button>
+            {!visual.requiresStyleConfirmation&&<p><strong>{visual.renderingStyle}</strong> · {renderingStyleByName(visual.renderingStyle)?.description}</p>}
+            <small>Original technique previews, not generated output samples. Recommended model family: {renderingStyleByName(visual.renderingStyle)?.recommendedModels.join(' or ')}. Actual results depend on the installed checkpoint.</small>
+          </div>
           {visual.requiresStyleConfirmation&&<small className="muted">Your old theme specifies atmosphere, not rendering technique. Pick a style before generating new artwork. Existing artwork is kept.</small>}
         </fieldset>
         </div>

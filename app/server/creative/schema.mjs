@@ -1,5 +1,6 @@
 import {nativeSequenceMethods} from '../../shared/production-capabilities.ts';
 import {migrateVisualConfig,renderingStyles} from '../../shared/image-generation-v2.ts';
+import {renderingStyleByName} from '../../shared/rendering-styles.ts';
 import { repairPlanLengths, repairPlanReferences } from './repair.mjs';
 import { wantsSequences } from '../../shared/sequences.ts';
 import { randomUUID } from 'node:crypto';
@@ -132,6 +133,8 @@ export function buildPrompt(project,config,plan,index,change,continuity,baseline
   const sourceInput=config.sources.filter(s=>s.verified).map(({id,title,excerpt})=>({id,title,excerpt}));
   if(fact&&!sourceInput.length)throw bad('Add and check at least one source in Research & Ideas before planning factual content.');
   const brief={
+    renderingTechnique:renderingStyleByName(migrateVisualConfig(config).renderingStyle)?.positive,
+    stylePriority:'Keep the explicitly selected rendering technique across character, environment, object and shot direction. Art direction refines the technique; genre and visual theme do not replace it.',
     project:project.title,kind:project.kind,format:project.format,idea:project.premise.slice(0,3600),
     genre:config.genre,style:migrateVisualConfig(config).renderingStyle,visualTheme:migrateVisualConfig(config).visualTheme,renderingStyle:migrateVisualConfig(config).renderingStyle,language:config.language,quality:config.quality,plannedSeconds:config.duration,...(config.sceneCount>0?{requiredSceneCount:config.sceneCount}:{}),
     ...(config.details?{productionBrief:config.details.fields}:{}),useDialogue:config.dialogue,captions:config.captions,sources:sourceInput,

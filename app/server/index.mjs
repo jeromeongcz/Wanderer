@@ -29,7 +29,7 @@ const idRoute = (base, tail = '') => new RegExp(`^/api/${base}/(${uuid})${tail}$
 const MAX = 128 * 1024 * 1024;
 const allowed = ['image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'video/webm'];
 const mainDir = fileURLToPath(new URL('../../', import.meta.url));
-const staticTypes = {'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8'};
+const staticTypes = {'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml'};
 class Fault extends Error { constructor(status, message) { super(message); this.status = status; } }
 function required(value, limit, name) {
   if (typeof value !== 'string' || !value.trim() || value.length > limit || /[\x00-\x1f]/.test(value))

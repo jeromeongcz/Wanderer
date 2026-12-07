@@ -1,6 +1,8 @@
 /** Local, deterministic generation policy. No inference, network or asset mutation. */
-export const renderingStyles=['Photorealistic','Anime','Stylized 3D','Painterly','Illustrated','Documentary'] as const;
-export type RenderingStyle=typeof renderingStyles[number];
+import {renderingStyles,renderingStyleByName,renderingStyleRegistryVersion} from './rendering-styles.ts';
+import type {RenderingStyle} from './rendering-styles.ts';
+export {renderingStyles};
+export type {RenderingStyle};
 export type GenerationPreferences={checkpoint:string|null;characterConsistency:boolean;environmentConsistency:boolean;frameContinuity:boolean;poseGuidance:'auto'|'off';referenceGeneration:'auto'|'manual';quality:'project'|'Draft'|'Cinematic'|'Premium';inspection:boolean;maxRetries:number;seedMode:'auto'|'sequence'|'manual';seed:number};
 export const generationDefaults:GenerationPreferences={checkpoint:null,characterConsistency:true,environmentConsistency:true,frameContinuity:true,poseGuidance:'auto',referenceGeneration:'auto',quality:'project',inspection:true,maxRetries:1,seedMode:'auto',seed:1};
 type VisualConfig={style?:string;visualTheme?:string;renderingStyle?:string;generation?:Partial<GenerationPreferences>};
@@ -36,7 +38,8 @@ export function compileImagePrompt({subject='',fields={},identityCues=[],environ
   const relevant=Object.entries(fields).filter(([k])=>!banned.test(k)&&!/(narrative|personality|body language|expressions?|poses?|variations?|requirements?|prompt|Art style|Illustration technique|design rules)/i.test(k)).map(([,v])=>v);
   const base=fullFrame?['complete full-frame cinematic composition',subject,pose,...relevant]:kind==='background'?['environment only','no people',environment,...relevant]:[kind==='character'?'single person':'single object',subject,pose,...relevant];
   const cap=Math.max(24,Math.min(120,budget));
-  const prefix=[tags?'masterpiece, best quality':'',style,format==='single'?'single cinematic image':''];
+  const technique=renderingStyleByName(style);
+  const prefix=[tags?'masterpiece, best quality':'',style,technique?.positive??'',format==='single'?'single cinematic image':''];
   const previousPositive=compact([...prefix,...base.map(clean),clean(perspective),clean(theme),clean(positive),'consistent lighting, detailed texture, no text'],cap);
   const guide:Record<string,string>={
     'character-reference':'full body head to toe in frame, centered single person, plain background',
@@ -44,7 +47,7 @@ export function compileImagePrompt({subject='',fields={},identityCues=[],environ
     expression:'same face and clothing, expression detail',
     face:'one face close-up, stable facial features',
     mouth:'aligned mouth detail, matching face and lighting',
-    background:fullFrame?'complete full-frame shot illustration with all specified subjects':'environment establishing layer, no people',
+    background:fullFrame?'complete full-frame shot artwork with all specified subjects':'environment establishing layer, no people',
     midground:'midground environment layer, readable depth',
     foreground:'foreground element, clear near-camera silhouette',
     object:'one complete object with readable silhouette and scale',
@@ -57,7 +60,7 @@ export function compileImagePrompt({subject='',fields={},identityCues=[],environ
   const identityGuidance=[...(explicitEthnicity?[`Character ethnicity and race: ${explicitEthnicity}. Follow this specified identity and keep it consistent.`]:[]),...identityCues];
   // Reserve space for pose and framing. One long identity paragraph cannot displace them.
   const pos=fullFrame?compact([
-    ...prefix,...identityGuidance.map(v=>limit(v,24)),'complete full-frame cinematic illustration, show all specified subjects together',
+    ...prefix,...identityGuidance.map(v=>limit(v,24)),'complete full-frame composition, show all specified subjects together',
     limit(pose,11),limit(perspective,8),limit(positive,Math.max(cap,160)),...relevant.map(v=>limit(v,7)),limit(theme,8),
     'consistent lighting, detailed texture, no text',
   ],Math.max(cap,160)):Object.hasOwn(guide,role)?compact([
@@ -65,14 +68,14 @@ export function compileImagePrompt({subject='',fields={},identityCues=[],environ
     ...relevant.map(v=>limit(v,7)),limit(positive,13),limit(theme,8),'consistent lighting, detailed texture, no text',
   ],cap):previousPositive;
 
-  const common='lowres, blurry, watermark, text, deformed anatomy';
+  const common='lowres, watermark, text, deformed anatomy'+(style==='Watercolor'||style==='Pixel Art'?'':', blurry');
   const single=format==='single'?'comic panels, storyboard grid, character sheet, expression sheet, collage, duplicate subjects, split screen, multiple views':'';
   const photo=['Photorealistic','Documentary'].includes(style)?'anime, manga, cartoon rendering':'';
-  const neg=compact([photo,single,common,negative],100);
+  const neg=compact([photo,technique?.negative,single,common,negative],100);
   // The old key remains a lookup alias for already generated V2 artwork. Prompts sent to
   // the backend always use the current negative conditioning, not the alias text.
   const previousNegative=compact([clean(negative),common,single],100);
-  return {positive:pos,negative:neg,previousPositive,previousNegative,compiler:{version:role?4:3,wordBudget:budget,conditioning:'Word budget is conservative; exact checkpoint tokenizer usage is unavailable.'}};
+  return {positive:pos,negative:neg,previousPositive,previousNegative,compiler:{version:role?5:4,styleRegistryVersion:renderingStyleRegistryVersion,styleGuidance:technique?.positive??style,negativeStyleGuidance:technique?.negative??'',wordBudget:budget,conditioning:'Word budget is conservative; exact checkpoint tokenizer usage is unavailable.'}};
 }
 export function selectShotReference(candidates:{id:string;name:string;kind:string;enabled:boolean;available:boolean}[],framing=''){
   const text=framing.toLowerCase();

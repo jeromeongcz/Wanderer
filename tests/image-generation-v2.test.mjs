@@ -18,6 +18,7 @@ import {createHeavyLock} from '../app/server/heavy-lock.mjs';
 import {createSequenceProduction} from '../app/server/sequence/production.mjs';
 import {planAssets} from '../app/server/sequence/assets.mjs';
 import {forestPlan} from '../benchmarks/sequence-v3/plan.mjs';
+import {renderingStyleRegistry,renderingStyles,renderingStyleRegistryVersion} from '../app/shared/rendering-styles.ts';
 
 function image(w=32,h=32,n=1){const rgba=Buffer.alloc(w*h*4);for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=(y*w+x)*4;rgba[i]=n*20;rgba[i+1]=y%255;rgba[i+2]=x%255;rgba[i+3]=x>w*.25&&x<w*.75&&y>h*.1&&y<h*.9?255:0;}return encodePng({width:w,height:h,rgba});}
 const wait=async(fn)=>{for(let i=0;i<200;i++){const r=fn();if(r)return r;await new Promise(r=>setTimeout(r,5));}assert.fail('Timed out');};
@@ -69,6 +70,23 @@ test('V2 status preserves legacy null keys for absent built-in checkpoints',asyn
  assert.deepEqual((await h.imagegen.status()).installed,{sdxl:null,animagine:checkpoints[0]});
  checkpoints.length=0;
  assert.deepEqual((await h.imagegen.status()).installed,{sdxl:null,animagine:null});
+});
+
+test('all 18 rendering techniques validate and compile with local previews and explicit guidance',async()=>{
+ assert.equal(renderingStyles.length,18);
+ assert.equal(new Set(renderingStyleRegistry.map(s=>s.id)).size,18);
+ for(const style of renderingStyleRegistry){
+  assert.ok((await readFile(join(process.cwd(),'public',style.thumbnail))).length>0);
+  const config=settingsInput({...configDefault,renderingStyle:style.name});
+  assert.equal(config.renderingStyle,style.name);
+  const prompt=compileImagePrompt({style:style.name,subject:'A traveler',pose:'raising a lantern',kind:'character',role:'character-reference'});
+  assert.ok(prompt.positive.includes(style.name));
+  assert.ok(prompt.positive.toLowerCase().includes(style.positive.split(',')[0].toLowerCase()));
+  assert.equal(prompt.compiler.styleRegistryVersion,renderingStyleRegistryVersion);
+ }
+ assert.doesNotMatch(compileImagePrompt({style:'Watercolor'}).negative,/\bblurry\b/);
+ assert.match(compileImagePrompt({style:'Pixel Art'}).negative,/smooth interpolation/);
+ assert.equal(migrateVisualConfig({renderingStyle:'Illustrated'}).renderingStyle,'Illustrated');
 });
 
 test('V2 preferences migrate old styles without mutating legacy inputs and validate saved choices',()=>{

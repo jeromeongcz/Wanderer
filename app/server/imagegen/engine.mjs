@@ -1,3 +1,4 @@
+import {renderingStyleRegistryVersion,renderingStyleByName} from '../../shared/rendering-styles.ts';
 import {compileImagePrompt,migrateVisualConfig,generationPreset,stableSeed,chooseGenerationMethod,selectShotReference,renderingStyles} from '../../shared/image-generation-v2.ts';
 import {routeCheckpoint} from './registry.mjs';
 import {inspectArtwork} from './inspection.mjs';
@@ -212,6 +213,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       item.model=picked.id;item.label=picked.label;item.checkpoint=picked.filename;item.verifiedCheckpoint=picked.verified;item.routing=picked.reason;
       if(item.requirementId){const r=requirements.one(item.requirementId);Object.assign(item,requirementPrompt(r,picked.id,project),{identityRevision:r.identityRevision});}
       if(item.recipeSampling){const defaults=settings().models[picked.id]??settings().models.sdxl;item.sampler=defaults.sampler;item.scheduler=defaults.scheduler;}
+      item.visualTheme=visual.visualTheme;item.requestedCheckpoint=item.modelOverride??visual.generation.checkpoint??null;
       item.renderingStyle=config?visual.renderingStyle:(item.model==='animagine'?'Anime':'Illustrated');
       item.warnings??=[];if(picked.warning&&!item.warnings.includes(picked.warning))item.warnings.push(picked.warning);item.inspectionPolicy=visual.generation.inspection?'standard':'technical-only';
       if(item.reference){
@@ -366,7 +368,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     try{await fd.writeFile(bytes);await fd.sync();}finally{await fd.close();}
     await rename(staged,file);
     const seed=(item.seed+index)>>>0,label=item.label??models[item.model]?.label??item.model;
-    const meta={referenceSelection:item.referenceSelection??null,visualContext:item.visualContext??null,identityRevision:item.identityRevision,styleRevision:item.styleRevision,effectiveSettings:item.effectiveSettings,checkpoint:item.checkpoint,renderingStyle:item.renderingStyle,method:item.method,routing:item.routing,denoise:item.denoise,reference:item.reference,source:item.source,compositionReference:item.compositionReference??null,pose:item.pose,inspectionPolicy:item.inspectionPolicy,compiler:item.compiler,inspection,version:2,model:item.model,label,kind:item.kind,quality:item.quality,seed,width:info.width,height:info.height,steps:item.steps,cfg:item.cfg,
+    const meta={visualTheme:item.visualTheme??null,requestedCheckpoint:item.requestedCheckpoint??null,actualCheckpoint:item.checkpoint,requestedRenderingStyle:item.renderingStyle,effectiveRenderingStyle:item.renderingStyle,renderingStyleRegistryVersion,stylePrompt:renderingStyleByName(item.renderingStyle)?.positive??null,negativeStylePrompt:renderingStyleByName(item.renderingStyle)?.negative??null,referenceSelection:item.referenceSelection??null,visualContext:item.visualContext??null,identityRevision:item.identityRevision,styleRevision:item.styleRevision,effectiveSettings:item.effectiveSettings,checkpoint:item.checkpoint,renderingStyle:item.renderingStyle,method:item.method,routing:item.routing,denoise:item.denoise,reference:item.reference,source:item.source,compositionReference:item.compositionReference??null,pose:item.pose,inspectionPolicy:item.inspectionPolicy,compiler:item.compiler,inspection,version:2,model:item.model,label,kind:item.kind,quality:item.quality,seed,width:info.width,height:info.height,steps:item.steps,cfg:item.cfg,
       sampler:item.sampler,scheduler:item.scheduler,positive:item.positive,negative:item.negative,seconds,promptId,comfyVersion:version,alpha:info.alpha,
       name:item.name,...(item.sequenceKey?{sequenceKey:item.sequenceKey,frameBaseKey:item.frameBaseKey,needsAlpha:item.transparent}:{}),
       ...(item.actionId?{actionId:item.actionId,actionFrame:item.actionFrame,actionRequirementId:item.actionRequirementId}:{}),

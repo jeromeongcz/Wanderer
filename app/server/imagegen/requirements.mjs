@@ -52,7 +52,9 @@ export function createRequirements({store,publish,artwork}){
     const current=revision(owner,draft);
     const version=versionsFor(owner.id).find(v=>v.asset_id===owner.chosen_asset_id&&v.library_id===owner.library_id);
     const approved=!!owner.library_id&&!!get('SELECT l.approved FROM library_entries l JOIN assets a ON a.id=l.asset_id WHERE l.id=? AND a.id=?',owner.library_id,owner.chosen_asset_id)?.approved;
-    const stale=!!owner.chosen_asset_id&&(!approved||!!version?.metadata.identityRevision&&version.metadata.identityRevision!==current);
+    const selectedStyle=JSON.parse(get('SELECT config FROM creative_plans WHERE project_id=?',row.project_id)?.config??'{}').renderingStyle;
+    const styleChanged=!!selectedStyle&&!!version?.metadata.renderingStyle&&selectedStyle!==version.metadata.renderingStyle;
+    const stale=!!owner.chosen_asset_id&&(!approved||styleChanged||!!version?.metadata.identityRevision&&version.metadata.identityRevision!==current);
     return {owner,version,current,approved,stale,key:stale?'stale:'+current:approved&&!version?.metadata.legacyIdentity?'reference:'+owner.library_id:null};
   }
   function readiness(row,draft){

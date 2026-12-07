@@ -1,10 +1,11 @@
 import {open,realpath,stat} from 'node:fs/promises';
 import {join,resolve,sep} from 'node:path';
 import {renderingStyles} from '../../shared/image-generation-v2.ts';
+import {renderingStyleByName} from '../../shared/rendering-styles.ts';
 const natural={steps:28,cfg:6,sampler:'dpmpp_2m',scheduler:'karras'};
 export const checkpointModels={
  sdxl:{label:'Stable Diffusion XL',match:/^sd_xl_base_1\.0(\.safetensors)?$/i,styles:[...renderingStyles],defaults:{...natural,steps:25},style:'natural',use:'General-purpose SDXL',license:'https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0'},
- animagine:{label:'Animagine XL',match:/^animagine-xl-3\.1(\.safetensors)?$/i,styles:['Anime'],defaults:{steps:28,cfg:5,sampler:'euler_ancestral',scheduler:'normal'},style:'tags',use:'Anime only',license:'https://huggingface.co/cagliostrolab/animagine-xl-3.1'},
+ animagine:{label:'Animagine XL',match:/^animagine-xl-3\.1(\.safetensors)?$/i,styles:['Anime','2D Cartoon'],defaults:{steps:28,cfg:5,sampler:'euler_ancestral',scheduler:'normal'},style:'tags',use:'Anime and anime-influenced 2D cartoon',license:'https://huggingface.co/cagliostrolab/animagine-xl-3.1'},
  juggernaut:{label:'Juggernaut XL',match:/^juggernaut[^/\\]*\.safetensors$/i,styles:['Photorealistic','Documentary'],defaults:natural,style:'natural',use:'Cinematic photography',license:'Check the exact installed version and publisher license'},
  realvis:{label:'RealVisXL',match:/^realvisxl[^/\\]*\.safetensors$/i,styles:['Photorealistic','Documentary'],defaults:natural,style:'natural',use:'Realistic portraits',license:'Check the exact installed version and publisher license'},
  dreamshaper:{label:'DreamShaper XL',match:/^dreamshaper[^/\\]*xl[^/\\]*\.safetensors$/i,styles:['Illustrated','Painterly','Stylized 3D'],defaults:natural,style:'natural',use:'Fantasy illustration',license:'Check the exact installed version and publisher license'},
@@ -32,7 +33,7 @@ export async function discoverRegistry(names,folders=[],customStyles={}){
 export function routeCheckpoint({registry,override,overrideScope='Asset',project,style,global}){
  const exact=value=>registry.find(r=>(r.filename===value)&&r.compatible)??registry.find(r=>r.id===value&&r.compatible);
  for(const [value,reason] of [[override,overrideScope+' override'],[project,'Project override']])if(value){const row=exact(value);if(!row)throw new Error(reason+' checkpoint is not installed or incompatible. Wanderer never downloads models automatically.');if(!row.styles.includes(style))throw new Error(reason+' checkpoint does not declare support for '+style+'. Choose a compatible checkpoint.');return {...row,reason};}
- const preferred=style==='Anime'?['animagine','sdxl']:['Photorealistic','Documentary'].includes(style)?['juggernaut','realvis','sdxl']:['dreamshaper','sdxl'];
+ const preferred=renderingStyleByName(style)?.recommendedModels.includes('animagine')?['animagine','sdxl']:['Photorealistic','Documentary'].includes(style)?['juggernaut','realvis','sdxl']:['dreamshaper','sdxl'];
  const def=exact(global);if(def&&def.styles.includes(style))return {...def,reason:'Compatible global default'};
  const warning=global?'Global checkpoint preference '+global+(def?' does not support '+style:' is not installed or verified')+'. A compatible automatic checkpoint was selected.':null;
  const fit=preferred.map(exact).find(r=>r&&r.styles.includes(style));if(fit)return {...fit,reason:'Automatic · rendering style-compatible checkpoint',warning};

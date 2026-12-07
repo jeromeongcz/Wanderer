@@ -1,3 +1,9 @@
+## Rendering style library and selector — 2026-12-07
+
+- Centralized 18 rendering techniques in a versioned registry, preserving the original six stored names. Creative Studio uses the existing SampleGrid with six featured styles and three expandable categories. Bundled original schematic thumbnails are technique previews, not verified model-output samples.
+- Connected registry guidance to creative requests, reference and full-frame image prompts, negative conditioning, model recommendations, style compatibility checks and new result metadata. Recorded style changes mark reference compatibility stale while preserving media and versions. Explicit checkpoint overrides remain validated.
+- Verified 48 focused tests, typecheck, production build, and desktop/mobile selection checks at 1440 and 390 pixels including all thumbnail decodes. Build retains the existing bundle advisory. No live model generation, provider request or project changes. Artistic output across the 18 styles is unverified.
+
 ## Shot-aware reference selection — 2026-12-07
 
 - Added derived framing/current-state/visible-identity context to full-frame planner rows. Reference selection now resolves approved references for visible subjects instead of defaulting to the first reference or primary environment. Character/environment consistency settings are independently applied; explicit user choices remain explicit.
