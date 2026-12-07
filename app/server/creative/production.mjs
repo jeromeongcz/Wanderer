@@ -1,4 +1,5 @@
 import {validateMotionIntents} from './motion-intent.mjs';
+import {visualStateDescription,visualStateId,stateDirectionAt,staticVisualState} from '../../shared/sequences.ts';
 import {identityAliases} from '../../shared/identity-reference-repair.ts';
 import { repairPlanLengths, repairShot, uniqueIds } from './repair.mjs';
 import { sequencesSchema, structuredActionSchema, validateSequences } from './sequences.mjs';
@@ -144,6 +145,26 @@ function reconcile(old, next, ai, label){
   if(next.locked&&!next.approved)bad('Approve '+label+' before locking it.');
   return {...next,revision:old.revision+(changed?1:0),approved:changed?false:next.approved,locked:changed?false:next.locked};
 }
+/** Reuse occurrence IDs only when the previous scope and visible description
+ * can be matched unambiguously. AI rewrites are not implicit manual edits. */
+export function reconcileVisualOccurrences(previous,next){
+  if(!previous?.fullFrame||!next.fullFrame||previous.method!==next.method)return next;
+  const oldStates=previous.method==='static'?[staticVisualState]:previous.poses;
+  const states=next.method==='static'?[staticVisualState]:next.poses;
+  const used=new Set(oldStates.map((_,i)=>visualStateId(previous,i)));
+  const ids=states.map((pose,index)=>{
+    const desc=visualStateDescription(pose);
+    const oldMatches=oldStates.flatMap((p,i)=>visualStateDescription(p)===desc?[i]:[]);
+    const newMatches=states.filter(p=>visualStateDescription(p)===desc);
+    if(oldMatches.length===1&&newMatches.length===1)return visualStateId(previous,oldMatches[0]);
+    const exactOld=oldStates.flatMap((p,i)=>p===pose?[i]:[]);
+    if(exactOld.length===1&&states.filter(p=>p===pose).length===1&&oldMatches.length>1&&newMatches.length>1)return visualStateId(previous,exactOld[0]);
+    let key=fallbackId(next.id,'state:'+index+':'+pose),n=0;
+    while(used.has(key))key=fallbackId(next.id,'state:'+index+':'+pose+':'+(++n));
+    used.add(key);return key;
+  });
+  return {...next,visualStateIds:ids,...(next.stateDirections?{stateDirections:states.flatMap((_,i)=>{const direction=stateDirectionAt(next,i);return direction?[{...direction,stateId:ids[i]}]:[];})}:{})};
+}
 export function guardVisual(before,plan,ai=false){
   if(!before){before={characters:[],environments:[],props:[]};}
   for(const key of ['characters','environments','props']){
@@ -160,6 +181,10 @@ export function guardVisual(before,plan,ai=false){
       if(!x.identity)return checked;
       const {name,description,...data}=checked;return {name,description,identity:data};
     });
+  }
+  if(ai){
+    const oldSequences=new Map((before.scenes??[]).flatMap(scene=>(scene.production?.shots??[]).flatMap(shot=>(shot.sequences??[]).map(sequence=>[JSON.stringify([scene.production.id,shot.id,sequence.id]),sequence]))));
+    for(const scene of plan.scenes??[])for(const shot of scene.production?.shots??[])if(shot.sequences)shot.sequences=shot.sequences.map(sequence=>reconcileVisualOccurrences(oldSequences.get(JSON.stringify([scene.production.id,shot.id,sequence.id])),sequence));
   }
   plan.artDirection=ai&&before.artDirection?.approved?before.artDirection:reconcile(before.artDirection,plan.artDirection,ai,'project style');
   return plan;
