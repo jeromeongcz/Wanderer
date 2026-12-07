@@ -93,7 +93,7 @@ export function SequencePlan({seconds,items,subjects,change,quality,refine,scene
         <label>Category<select value={s.kind} onChange={e=>patch(s.id,{kind:e.target.value as Sequence['kind'],subjectId:''})}>{sequenceKinds.map(x=><option key={x}>{x}</option>)}</select></label>
         <label>Track<input value={s.track} maxLength={60} onChange={e=>patch(s.id,{track:e.target.value})}/></label>
         <label>Subject<select value={s.subjectId} onChange={e=>patch(s.id,{subjectId:e.target.value})}><option value="">None</option>{subjects.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
-        <label>Method<select value={s.method} onChange={e=>patch(s.id,{method:e.target.value as Sequence['method'],...(e.target.value!=='frames'?{stateDirections:undefined}:{})})}>{sequenceMethods.map(x=><option key={x}>{x}</option>)}</select></label>
+        <label>Method<select value={s.method} onChange={e=>patch(s.id,{method:e.target.value as Sequence['method'],...(e.target.value!==s.method?{stateDirections:undefined}:{})})}>{sequenceMethods.map(x=><option key={x}>{x}</option>)}</select></label>
         {([['start','Start (s)',0,seconds,.05],['end','End (s)',0,seconds,.05],['speed','Playback speed',.1,8,.1],['frameHint','Suggested images',0,24,1]] as const).map(([key,label,min,max,step])=>
           <label key={key}>{label}<input type="number" min={min} max={max} step={step} value={s[key]} onChange={e=>patch(s.id,{[key]:Number(e.target.value)})}/></label>)}
         {([['description','Description',500],['action','Action',160],['perspective','Perspective',160],['positive','Visual guidance',650],['negative','Avoid',400],['continuity','Continuity',400],['reuseKey','Reuse key',80]] as const).map(([k,label,max])=>
