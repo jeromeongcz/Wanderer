@@ -721,8 +721,16 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
           });
         });
         referenceSelection=selectShotReference(candidates,row.visualContext.framing,row.visualContext.focus);
-        if(options.referenceId)referenceSelection={...referenceSelection,selectedId:options.referenceId,
-          references:referenceSelection.references.map(r=>({...r,selected:r.id===options.referenceId,reason:r.id===options.referenceId?'Explicit user selection':'Omitted in favor of explicit user selection'}))};
+        if(options.referenceId){
+          const selected=candidates.find(r=>r.id===options.referenceId&&r.available&&r.enabled);
+          const known=candidates.find(r=>r.id===options.referenceId);
+          // An explicit library selection may deliberately differ from the visible
+          // identities. Keep that choice inspectable; do not imply suitability.
+          referenceSelection={...referenceSelection,selectedId:options.referenceId,
+            references:[...referenceSelection.references.map(r=>({...r,selected:r.id===options.referenceId,
+              reason:r.id===options.referenceId?(selected?'Explicit user selection of a compatible visible identity':'Explicit override: visible identity suitability is unverified'):'Omitted in favor of explicit user selection'})),
+              ...(!known?[{id:options.referenceId,name:'External identity override',kind:'unverified',selected:true,reason:'Explicit selection is not linked to any visible registered identity'}]:[])]};
+        }
       }
       const compositionOnly=fullFrame&&options.compositionOnly===true;
       if(compositionOnly&&(rows.length!==1||!Number.isSafeInteger(options.frame)||options.bypassConsistency!==true||options.referenceId))throw err(400,'Independent composition without identity conditioning requires explicit one-frame confirmation and no identity override.');
@@ -738,7 +746,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         // Full-frame backgrounds guide the location's look, not its camera
         // geometry. A corridor reference must not force every shot into a
         // corridor view. Explicit selections retain their requested strength.
-        const selectedKind=referenceSelection?.references.find(r=>r.id===refId)?.kind??(a.role==='Background'?'background':a.role==='Object'?'object':a.role==='Character'||a.role==='Expression sheet'||a.role==='Action sheet'?'character':kind);
+        const selectedKind=referenceSelection?.references.find(r=>r.id===refId&&r.kind!=='unverified')?.kind??(a.role==='Background'?'background':a.role==='Object'?'object':a.role==='Character'||a.role==='Expression sheet'||a.role==='Action sheet'?'character':kind);
         const conditioning=fullFrame?shotReferenceConditioning({kind:selectedKind,weight:preset.referenceWeight,explicit:!!options.referenceId,hasStyle:!!(options.styleReferenceId||styleRefs.length),framing:row.visualContext?.framing}):null;
         reference={asset:a.id,mime:a.mime,weight:conditioning?.weight??preset.referenceWeight,
           ...(conditioning?{purpose:conditioning.purpose,startAt:conditioning.startAt,endAt:conditioning.endAt,reason:conditioning.reason,...(conditioning.styleOnly?{styleOnly:true}:{})}:{}),libraryId:refId};
@@ -752,6 +760,8 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       const bypass=options.bypassConsistency===true&&rows.length===1&&Number.isSafeInteger(options.frame);
       const warnings=[];
       if(fullFrame&&reference?.reason)warnings.push(reference.reason);
+      if(fullFrame&&options.referenceId&&referenceSelection?.references.some(r=>r.selected&&r.reason.startsWith('Explicit override')||r.selected&&r.kind==='unverified'))
+        warnings.push('Explicit identity override is not verified as suitable for this visible state. It may reproduce an unrelated subject, pose or background. Inspect the generated composition before approval.');
       if(compositionOnly)warnings.push('Explicit composition-only generation: no identity image conditioning; visual identity is unverified.');
       if(row.compiler?.overrides?.length)warnings.push('Current state overrides inherited directions: '+row.compiler.overrides.join(', ')+'.');
       if(fullFrame&&identityRefs.length>1)warnings.push('This ComfyUI workflow conditions one identity image per frame; other character and environment identities are included in the complete-shot prompt.');
@@ -762,6 +772,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       }
       const styleRef=options.styleReferenceId||styleRefs[0];
       if(styleRef){
+        if(requirements?.staleLibrary(project.id,styleRef))throw err(409,'This style reference is outdated. Review and approve a current style reference first.','reference_stale');
         const a=get(`SELECT a.id,a.mime,a.bytes FROM library_entries l JOIN assets a ON a.id=l.asset_id WHERE l.id=? AND l.approved IS NOT NULL`,styleRef);
         if(!a||!['image/png','image/jpeg','image/webp'].includes(a.mime)||a.bytes>16*1024*1024)throw err(409,'Select an approved local style reference.','reference_missing');
         if(reference)reference.styleReference={asset:a.id,mime:a.mime,weight:.35,libraryId:styleRef};
