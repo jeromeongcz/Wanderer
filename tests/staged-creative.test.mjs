@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {compileNarrative,approveNarrative,compileScene,stagedStatus,scriptFingerprint,narrativeSchema,scenePlanningSchema,retainStaging,inspectNestedProduction} from '../app/server/creative/staged.mjs';
+import {compileNarrative,approveNarrative,compileScene,stagedStatus,scriptFingerprint,narrativeSchema,scenePlanningSchema,retainStaging,inspectNestedProduction,recoverNarrativeOutline,missingNarrativeContext,compileMissingNarrative} from '../app/server/creative/staged.mjs';
 import {configDefault} from '../app/shared/creative.ts';
 const p={title:'Elevator',title_custom:1,premise:'A worker encounters an impossible floor',kind:'Original short story',format:'9:16'};
 const config={...configDefault,duration:187,sceneCount:2,details:{research:'automatic',fields:{'Production plan format':'Sequences'}}};
@@ -69,4 +69,26 @@ test('legacy recovery reports nested full-frame compositions and missing 157 sec
  assert.ok(issues.some(x=>x.includes('4 overlapping complete-shot compositions')));
  assert.ok(issues.some(x=>x.includes('Possible intended shot grouping')));
  assert.deepEqual(fixture,before);
+});
+
+
+test('incomplete rejected production can recover only its narrative, then append missing scenes without rewriting it',()=>{
+ const original=structuredClone(raw);
+ const legacy={...raw,scenes:raw.scenes.slice(0,1).map(s=>({...s,production:{id:'invalid',shots:[]}}))};
+ const partial=recoverNarrativeOutline(legacy,null,p,config,namespace);
+ assert.equal(partial.scenes.length,1);
+ assert.equal(partial.scenes[0].seconds,30);
+ assert.equal(partial.scenes[0].production.shots[0].title,'Awaiting shot planning');
+ assert.equal(stagedStatus(partial,p,config).scriptApproved,false);
+ assert.deepEqual(missingNarrativeContext(partial,config),{seconds:157,count:1});
+ assert.throws(()=>approveNarrative(partial,p,config,namespace));
+ const continuation={characters:[],environments:[],props:[],scenes:raw.scenes.slice(1)};
+ assert.throws(()=>compileMissingNarrative({...continuation,scenes:[{...continuation.scenes[0],seconds:156}]},partial,p,config,namespace),/exactly cover/);
+ assert.throws(()=>compileMissingNarrative({...continuation,characters:raw.characters},partial,p,config,namespace),/redefine/);
+ const complete=compileMissingNarrative(continuation,partial,p,config,namespace);
+ assert.equal(complete.scenes.reduce((n,s)=>n+s.seconds,0),187);
+ assert.deepEqual(complete.scenes[0],partial.scenes[0]);
+ assert.equal(stagedStatus(complete,p,config).scriptApproved,false);
+ assert.equal(stagedStatus(approveNarrative(complete,p,config,namespace),p,config).scriptApproved,true);
+ assert.deepEqual(raw,original);
 });
