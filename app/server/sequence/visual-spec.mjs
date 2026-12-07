@@ -20,14 +20,14 @@ export function compileFullFrameVisual({shot,sequence,scene,subjects,style,visua
  };
  add('Composition','complete full-frame cinematic composition; single finished shot, not a reference sheet',true);
  add('Current visual state',state||(!animated?sequence.action:''),true);
- add('Shot description',shot.description,true);
+ add('Shot description',override('shotDescription',shot.description),true);
  add('Shot composition',override('composition',shot.composition),true);
  add('Shot framing',hasOverride('composition')||overridesEnabled&&stateDirection?.framing?'':shot.shot,true);
  const effectiveFields={...fields,...(stateDirection?.focus?{'Visual focus':stateDirection.focus}:{}),...(stateDirection?.placement?{'Subject placement':stateDirection.placement}:{}),...(stateDirection?.framing?{Framing:stateDirection.framing,'Camera angle':''}:{}),...(Array.isArray(stateDirection?.visibleSubjectIds)?{'Visible subjects':subjects.length?subjects.map(x=>x.subject.name).join(', '):'No registered subjects visible'}:{})};
  for(const key of ['foreground','midground','background']){const label=key[0].toUpperCase()+key.slice(1);effectiveFields[label]=override(key,effectiveFields[label]);}
  for(const p of pairs(effectiveFields,['Visual focus','Framing','Camera angle','Subject placement','Foreground','Midground','Background','Visible subjects']))add(p.label,p.value,true);
  add('Perspective',overridesEnabled&&stateDirection?.framing?'':sequence.perspective,true);
- if(!legacyBudget&&animated&&(hasOverride('composition')||stateDirection?.changes)){
+ if(!legacyBudget&&(animated&&(hasOverride('composition')||stateDirection?.changes)||hasOverride('shotDescription'))){
    overrides.push('mixed complete artwork direction');
    add('State precedence','Depict the current visual state. Keep only unaffected shot details; current changes override earlier states.',true);
  }else add('Complete artwork direction',sequence.description,true);
@@ -54,10 +54,10 @@ export function compileFullFrameVisual({shot,sequence,scene,subjects,style,visua
  // Legacy free text can contain future events or operational notes. Do not
  // inherit whole-action/pose lists into every animated state. A still has no
  // future frame; its existing explicit instructions remain useful.
- if(!animated){
+ if(!animated&&!hasOverride('shotDescription')){
    for(const p of pairs(fields,['Poses','Expressions','Clothing variations','Image generation instructions']))add(p.label,p.value);
    add('Artwork instructions',sequence.positive);
- }else if(!state){
+ }else if(animated&&!state){
    // The existing validator handles malformed empty state lists; report rather
    // than invent a visual state.
    add('Artwork instructions',sequence.positive);
