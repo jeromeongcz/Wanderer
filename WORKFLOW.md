@@ -73,3 +73,9 @@ Style guidance is included in creative planning, reference prompt compilation an
 Verification: 48 focused Creative V2/image-generation tests passed; typecheck and production build passed. A focused browser check at 1440×900 and 390×844 verified six featured styles, expansion to 18, selectable cards, local thumbnail decoding and no horizontal overflow. All 18 thumbnail files and server config/style compilation values are covered by regression checks. The build retains its existing bundle advisory.
 
 Limitations: artistic output of new techniques has not been verified with live generation. Schematic thumbnails are not photorealistic model output samples. Comprehensive visual production V2 compiler/metadata and asset lifecycle work remains tracked separately; no automatic artwork regeneration or deletion was performed.
+
+## Visual Production V5 — normal production flow
+
+Approve creative intent in Creative Studio, then inspect the Visuals & Animation preflight. Check local capabilities on demand; this does not generate artwork. Resolve the required primary reference, inspect the resolved specification and effective recipe, generate the opening artwork, prepare/review/approve it, and generate dependent states in guided mode. Fast mode remains available for rapid drafts.
+
+In Scene Assets, use visual-review, correction and outdated filters separately from technical approval. Keep old versions and regenerate only the selected affected state. Compare the approved artwork through preview, scrubbing and native HyperFrames export. A successful render is not proof of the intended physical action.
