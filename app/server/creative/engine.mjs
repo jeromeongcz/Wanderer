@@ -790,6 +790,43 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     })();
     return {id:job,cached:false};
   }
+  // Raw response history is intentionally paginated and scoped to a project.
+  // Do not send full payloads with the polling state endpoint.
+  function responseHistory(id,body={}){
+    projectBy(id);
+    const offset=body.offset??0;
+    if(!Number.isSafeInteger(offset)||offset<0||offset>1000000)throw error(400,'Invalid response history offset.');
+    const rows=all(`SELECT r.id,r.job_id,r.ordinal,r.created,length(CAST(r.result AS BLOB)) AS bytes,
+      r.spec,r.fingerprint,r.prompt_hash,r.schema_hash,r.result_meta,j.process,j.state,j.route,
+      EXISTS(SELECT 1 FROM creative_rejected x WHERE x.job=j.id) AS rejected
+      FROM creative_response_receipts r JOIN creative_jobs j ON j.id=r.job_id
+      WHERE r.project_id=? ORDER BY r.created DESC,r.id DESC LIMIT 26 OFFSET ?`,id,offset);
+    return {items:rows.slice(0,25).map(x=>({...x,spec:parse(x.spec),route:parse(x.route),result_meta:parse(x.result_meta),rejected:!!x.rejected})),nextOffset:rows.length>25?offset+25:null,total:get('SELECT count(*) AS n FROM creative_response_receipts WHERE project_id=?',id).n};
+  }
+  function responseDetail(id,receipt){
+    projectBy(id);
+    const row=get('SELECT result FROM creative_response_receipts WHERE project_id=? AND id=?',id,receipt);
+    if(!row)throw error(404,'Saved response not found in this project.');
+    return {result:row.result};
+  }
+  function responseRetention(id,body={}){
+    projectBy(id);
+    const keep=body.keep;
+    if(!Number.isSafeInteger(keep)||keep<0||keep>100000)throw error(400,'Choose a valid number of completed responses to retain.');
+    if(get("SELECT id FROM creative_jobs WHERE project_id=? AND state='running'",id))throw error(409,'Wait for this project’s creative job to finish.');
+    // Failed/interrupted/cancelled results and any job with a rejected
+    // recovery candidate are not eligible for this cleanup.
+    const removable=all(`SELECT r.id,length(CAST(r.result AS BLOB)) AS bytes FROM creative_response_receipts r
+      JOIN creative_jobs j ON j.id=r.job_id WHERE r.project_id=? AND j.state='completed'
+      AND NOT EXISTS(SELECT 1 FROM creative_rejected x WHERE x.job=j.id)
+      ORDER BY r.created DESC,r.id DESC LIMIT -1 OFFSET ?`,id,keep);
+    const token=hash([id,keep,removable]);
+    const result={token,count:removable.length,bytes:removable.reduce((n,x)=>n+x.bytes,0)};
+    if(body.token===undefined)return result;
+    if(body.confirm!==true||body.token!==token)throw conflict();
+    tx(()=>{for(const row of removable)run('DELETE FROM creative_response_receipts WHERE project_id=? AND id=?',id,row.id);});
+    publish();return result;
+  }
   function recover(){
     tx(()=>{
       for(const {project_id:id} of all('SELECT DISTINCT project_id FROM creative_links'))seedSceneKeys(id,read(id));
@@ -800,7 +837,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
       }
     });
   }
-  return {stats,read,catalog,verifyOpenRouterKey,signIn,saveRoutes,initialize,saveConfig,saveDraft,timingRepair,productionRepair,scopedProductionRepair,generate,approve,approveScript,unlockScript,confirmScenePlan,unlock,restore,recover,retry,recoverRejected,previewRejected,
+  return {responseHistory,responseDetail,responseRetention,stats,read,catalog,verifyOpenRouterKey,signIn,saveRoutes,initialize,saveConfig,saveDraft,timingRepair,productionRepair,scopedProductionRepair,generate,approve,approveScript,unlockScript,confirmScenePlan,unlock,restore,recover,retry,recoverRejected,previewRejected,
     clearLimit(provider){if(!providers.includes(provider))throw error(400,'Unknown provider.');run('DELETE FROM creative_limits WHERE provider=?',provider);publish();},
     mark(id){if(id)run('UPDATE creative_notices SET seen=1 WHERE id=?',id);else run('UPDATE creative_notices SET seen=1');},
     cancel(job){const s=active.get(job);if(!s)return false;s.controller.abort();return true;},
