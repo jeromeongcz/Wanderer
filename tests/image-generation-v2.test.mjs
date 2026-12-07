@@ -121,6 +121,29 @@ test('full-frame prompts lead with shot composition before shared location conte
  assert.ok(asset.prompt.indexOf('Extreme close-up of a newspaper')<asset.prompt.indexOf('long empty corridor'));
 });
 
+test('Night Office Tower and Mateo readiness includes outdated and missing full-frame identities',async t=>{
+ const h=await harness(t,{generation:{characterConsistency:true,environmentConsistency:true},modify:d=>{
+  const old=d.characters[0].name;d.characters[0].name='Mateo Reyes';d.environments[0].name='Night Office Tower';
+  for(const scene of d.scenes){scene.characters=scene.characters.map(n=>n===old?'Mateo Reyes':n);scene.environment='Night Office Tower';
+   for(const shot of scene.production.shots){shot.sequences=shot.sequences.filter(s=>s.kind==='background');shot.sequences[0].fullFrame=true;shot.sequences[0].alpha=false;}}
+ }});
+ h.requirements.sync(h.id);
+ const environment=h.requirements.list().find(r=>r.kind==='background');
+ const job=await h.imagegen.batch(h.id,{scope:'selected',requirementIds:[environment.id],confirm:true});
+ await wait(()=>h.job(job.id).state!=='running');
+ const candidate=h.imagegen.results().find(r=>r.requirement_id===environment.id);
+ await h.requirements.approve(environment.id,{resultId:candidate.id});
+ const saved=JSON.parse(h.store.get('SELECT draft FROM creative_plans WHERE project_id=?',h.id).draft);
+ saved.environments[0].description='Changed tower architecture';
+ h.store.run('UPDATE creative_plans SET draft=? WHERE project_id=?',JSON.stringify(saved),h.id);
+ const state=h.sequences.inspect(h.id);
+ assert.equal(state.referenceReadiness.find(r=>r.name==='Mateo Reyes').stage,'missing');
+ assert.equal(state.referenceReadiness.find(r=>r.name==='Night Office Tower').stage,'outdated');
+ assert.equal(state.referenceNeeds.length,2);
+ assert.equal(state.missingReferences.length,1);
+ assert.equal(h.requirements.one(environment.id).chosen_asset_id,candidate.id);
+});
+
 test('automatic full-frame environment reference guides style without fixing camera geometry',async t=>{
  const h=await harness(t,{generation:{environmentConsistency:true}});
  const scene=h.store.get('SELECT id FROM scenes WHERE project_id=?',h.id).id,asset='environment-ref';

@@ -19,8 +19,8 @@ type Candidate={id:string;outdated?:boolean;alpha:boolean;model:string;meta?:Ima
 type Frame={fingerprint:string;baseFingerprint:string;referenceOutdated:boolean;role:string;alpha:boolean;prompt:string;negative:string;actionId?:string|null;actionFrame?:number|null;requirementId?:string|null;uses:Use[];candidateCount:number;candidates:Candidate[];binding:{asset_id:string;original_id:string}|null};
 type Shot={id:string;sceneId:string;localSceneId:string|null;sceneTitle:string;title:string;seconds:number;sequences:Sequence[]};
 type Decision={id:string;sceneId:string;approved:boolean;ready:boolean;reason?:string;fingerprint?:string};
-type ReferenceNeed={key:string;id:string|null;name:string;kind:string;stage:'review'|'missing'|'outdated';frames:string[]};
-type Sheet={selectedFps?:24|30;preparationResults?:{jobId:string;items:{fingerprint:string;candidateId:string;state:string;detail:string|null}[]}|null;failedPreparation?:{jobId:string;items:{fingerprint:string;candidateId:string;detail:string|null}[]}|null;sequences:{sequenceId:string;actionRequirements:{actionId:string;method:string;artworks:number;capabilityStatus:string;reason?:string}[]}[];voiceOptions?:{id:string;label:string}[];recoveredShots?:string[];referenceNeeds?:ReferenceNeed[];missingReferences?:ReferenceNeed[];references:ImageGenRequirement[];referenceCandidates:ImageGenResult[];shots:Shot[];assets:Frame[];summary:{unsupported:number;missing:number;estimatedSeconds:number;estimate:string;exceedsBudget:boolean};budget:number|null;
+type ReferenceNeed={key:string;id:string|null;name:string;kind:string;stage:'review'|'missing'|'outdated'|'failed'|'approved';frames:string[]};
+type Sheet={selectedFps?:24|30;preparationResults?:{jobId:string;items:{fingerprint:string;candidateId:string;state:string;detail:string|null}[]}|null;failedPreparation?:{jobId:string;items:{fingerprint:string;candidateId:string;detail:string|null}[]}|null;sequences:{sequenceId:string;actionRequirements:{actionId:string;method:string;artworks:number;capabilityStatus:string;reason?:string}[]}[];voiceOptions?:{id:string;label:string}[];recoveredShots?:string[];referenceReadiness?:ReferenceNeed[];referenceNeeds?:ReferenceNeed[];missingReferences?:ReferenceNeed[];references:ImageGenRequirement[];referenceCandidates:ImageGenResult[];shots:Shot[];assets:Frame[];summary:{unsupported:number;missing:number;estimatedSeconds:number;estimate:string;exceedsBudget:boolean};budget:number|null;
   adjustments:Record<string,{speed:number;intensity:number;start?:number;end?:number}>;audio:{id:string;title:string;shotId:string;hasAudio:boolean;kind:string;voice:string;language:string;engine:string|null;assetId:string|null;versions:{id:string|null;assetId:string;duration:number;created:number;compatible:boolean;source:string}[]}[];approvals:{visuals:boolean;compose:boolean;shots:Decision[]}};
 type Preview={seconds:number;fps?:24|30;actionWarnings?:{actionId:string;state:string;fps:number;detail:string}[];reviewVersions?:Record<string,string>|null;shots:(SequenceShot&{playStart:number;playEnd:number;title:string;cues:{start:number;end:number;text:string}[];audio:{src:string;start:number;duration:number;offset:number;gain:number}[]})[]};
 type Scope={sceneId?:string;shotId?:string;sequenceId?:string;actionId?:string;actionFrame?:number;frame?:number};
@@ -265,16 +265,18 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
   const scopeFrames=new Set(rows.map(r=>r.fingerprint));
   const refNeeds=(sheet?.referenceNeeds??[]).filter(r=>r.frames.some(key=>scopeFrames.has(key)));
   const missingReferences=(sheet?.missingReferences??[]).filter(r=>r.frames.some(key=>scopeFrames.has(key)));
-  const refLabel={'review':'Needs approval','missing':'Needs an image','outdated':'Needs an updated image'};
-  function generateMissingReferences(){
-    const count=missingReferences.length;
+  const referenceReadiness=(sheet?.referenceReadiness??[]).filter(r=>r.frames.some(key=>scopeFrames.has(key)));
+  const refLabel={'review':'Needs approval','missing':'Needs an image','outdated':'Needs an updated image',failed:'Failed: retry or replace',approved:'Approved'};
+  function generateMissingReferences(mode:'missing'|'updated'|'all'='missing'){
+    const selected=referenceReadiness.filter(r=>mode==='updated'?r.stage==='outdated':mode==='all'?['missing','outdated','failed'].includes(r.stage):r.stage==='missing');
+    const count=selected.length;
     if(busy)return;
     if(!count){setError('');setStatus('No missing references in this selection. Existing drafts and approved references were kept.');return;}
-    const run=()=>void act('Generating missing references','/production-assets',{...scope,referencesOnly:true,confirm:true});
+    const run=()=>void act('Generating missing references','/production-assets',{...scope,referencesOnly:true,referenceMode:mode,referenceIds:selected.map(r=>r.id),confirm:true});
     const references=sheet?.referenceCandidates.map(c=>c.meta.seconds).filter(n=>Number.isFinite(n)&&n>1)??[];
     const estimate=references.length?count*references.reduce((sum,n)=>sum+n,0)/references.length:null;
-    setAsking({title:'Generate missing references?',confirm:'Confirm generation',run,
-      lines:[`${scopeTitle}: ${count} missing reference ${count===1?'image':'images'}. Existing drafts and approved references are kept. No scene artwork is generated.`,
+    setAsking({title:'Generate '+mode+' references?',confirm:'Confirm generation',run,
+      lines:[`${scopeTitle}: ${count} selected reference ${count===1?'image':'images'}. Existing drafts and approved references are kept. No scene artwork is generated.`,
         localImageEstimate(count,estimate,'recent reference images'),localImageUsage,localImageWork]});
   }
   const overBudget=sheet?.budget!=null&&missing>0&&sheet.assets.length-sheet.summary.missing+missing>sheet.budget;
@@ -404,7 +406,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
           {scopedShots.some(q=>sheet.recoveredShots?.includes(q.id))&&<small>Older shot directions didn’t include image layers. Wanderer derived still artwork from the approved plan. The original plan is unchanged.</small>}{missing>0&&<small>{timeText} ({sheet.summary.estimate}).</small>}
           <div className="sequence-counts" role="group" aria-label="Artwork and reference progress">
             <span><strong>{missing}</strong> missing artwork {missing===1?'image':'images'}</span>
-            <span><strong>{missingReferences.length}</strong> missing {missingReferences.length===1?'reference':'references'}</span>
+            {(['missing','outdated','review','failed','approved'] as const).map(stage=><span key={stage}><strong>{referenceReadiness.filter(r=>r.stage===stage).length}</strong> {stage==='review'?'awaiting approval':stage} references</span>)}
             {!!rows.length&&<><span><strong>{unprepared}</strong> to prepare</span>
               <span><strong>{prepared}</strong> to review</span><span><strong>{approved}</strong> approved</span></>}
           </div>
@@ -414,9 +416,11 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
             if(refNeeds.every(r=>r.id)){setReferenceFocus(refNeeds.flatMap(r=>r.id?[r.id]:[]));setTab('References');setError('');setStatus('');}
             else void act('Finding required references','/production-assets',{...scope,reviewFirst:true});
           }}>Review required references</button>}
-          <button type="button" disabled={busy} onClick={generateMissingReferences}>
+          <button type="button" disabled={busy} onClick={()=>generateMissingReferences()}>
             Generate missing references{missingReferences.length?' ('+missingReferences.length+')':''}
           </button>
+          <button type="button" disabled={busy} onClick={()=>generateMissingReferences('updated')}>Generate updated references</button>
+          <button type="button" disabled={busy} onClick={()=>generateMissingReferences('all')}>Generate all required references</button>
           <button type="button" className="primary" aria-describedby="sequence-generation-help" disabled={busy||!missing||overBudget||!!refNeeds.length} onClick={()=>{
             const models=Object.fromEntries(rows.flatMap(a=>frameModels[a.fingerprint]?[[a.fingerprint,frameModels[a.fingerprint]]]:[]));
             const run=()=>void act('Checking references and starting artwork','/production-assets',{...scope,...(model?{model}:{}),...(Object.keys(models).length?{models}:{}),confirm:true});

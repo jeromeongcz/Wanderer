@@ -1,3 +1,9 @@
+## Reference readiness synchronization — 2026-12-07
+
+- Synced feature/visual-production-v3 with main 7f86a0e. Removed historical-image existence as the missing-reference test; backend status now follows identity revision, approved availability, candidate inspection and failure state.
+- Full-frame blockers include shot character, environment and required object dependencies. Scoped summaries and identity cards use backend status; missing, updated and all-required generation controls skip compatible pending candidates. Existing reference history is preserved.
+- Verified 31 image-generation tests, typecheck and build. Added Night Office Tower/Mateo regression: one outdated plus one missing reference yields two blockers. No live ComfyUI/provider requests or project changes. Remaining controls and verification gaps are tracked in ROADMAP-VISUAL-PRODUCTION-V3.md; this is not full feature completion.
+
 ## Shot duration normalization handoff — 2026-12-07
 
 - Fixed validateShot dropping sourceSeconds supplied by scene duration normalization. The existing repairShot conversion now receives the original shot duration and scales dependent action intervals, progression, visual states, transitions, cycles, motion and sequence pose times together.

@@ -51,12 +51,20 @@ export function createRequirements({store,publish,artwork}){
     if(!owner)return {stale:true,key:null};
     const current=revision(owner,draft);
     const version=versionsFor(owner.id).find(v=>v.asset_id===owner.chosen_asset_id&&v.library_id===owner.library_id);
-    const approved=!!owner.library_id&&!!get('SELECT approved FROM library_entries WHERE id=?',owner.library_id)?.approved;
+    const approved=!!owner.library_id&&!!get('SELECT l.approved FROM library_entries l JOIN assets a ON a.id=l.asset_id WHERE l.id=? AND a.id=?',owner.library_id,owner.chosen_asset_id)?.approved;
     const stale=!!owner.chosen_asset_id&&(!approved||!!version?.metadata.identityRevision&&version.metadata.identityRevision!==current);
     return {owner,version,current,approved,stale,key:stale?'stale:'+current:approved&&!version?.metadata.legacyIdentity?'reference:'+owner.library_id:null};
   }
+  function readiness(row,draft){
+    const status=state(row,draft),owner=status.owner??row;
+    const candidates=all("SELECT meta FROM imagegen_results WHERE requirement_id=? AND state!='discarded'",owner.id).map(x=>JSON.parse(x.meta));
+    const current=candidates.filter(x=>x.identityRevision?x.identityRevision===status.current:!status.stale);
+    const usable=current.some(x=>!x.inspection?.blocking?.length);
+    return status.approved&&!status.stale?'approved':usable?'review':status.stale?'outdated':
+      (owner.last_error||current.length)?'failed':'missing';
+  }
   const parse=(row,draft)=>row&&{...row,scenes:JSON.parse(row.scenes),required:!!row.required,edited:!!row.edited,
-    identityRevision:revision(row,draft),referenceStale:state(row,draft).stale,versions:versionsFor(row.id)};
+    referenceStatus:readiness(row,draft),identityRevision:revision(row,draft),referenceStale:state(row,draft).stale,versions:versionsFor(row.id)};
   const list=()=>{const drafts=new Map();return all('SELECT * FROM asset_requirements ORDER BY project_id,kind,created').map(row=>{
     if(!drafts.has(row.project_id))drafts.set(row.project_id,draftFor(row.project_id));
     return parse(row,drafts.get(row.project_id));

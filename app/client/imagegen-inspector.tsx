@@ -72,8 +72,8 @@ export function ReferenceWorkspace({projectId,rows,focusIds=[],results,onChange,
     const pending=variants.filter(c=>c.id!==current.chosen_asset_id&&!c.meta.inspection?.blocking?.length&&
       (c.meta.identityRevision?c.meta.identityRevision===current.identityRevision:!current.referenceStale));
     const earlier=variants.filter(c=>c.id!==current.chosen_asset_id&&!pending.some(p=>p.id===c.id));
-    const ready=!!current.chosen_asset_id&&!r.referenceStale;
-    const stage=ready?'Approved and reusable':pending.length?'Ready to review':r.referenceStale?'Outdated reference':'Needs an image';
+    const ready=current.referenceStatus==='approved';
+    const stage=({approved:'Approved and reusable',review:'Needs approval',outdated:'Outdated reference',missing:'Needs an image',failed:'Failed: retry or replace'} as const)[current.referenceStatus??'missing'];
     const candidateCard=(c:(typeof results)[number],canApprove:boolean)=><div className="reference-candidate" key={c.id}>
       <img loading="lazy" src={media(c.id)} alt={r.name+' reference candidate'} className={c.meta.alpha?'reference-alpha-preview':undefined}/>
       <small>Candidate · seed {c.meta.seed}</small>

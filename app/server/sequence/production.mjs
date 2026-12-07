@@ -267,12 +267,13 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     const references=imagegen.requirements?.list().filter(r=>r.project_id===id)??[];
     const referenceCandidates=imagegen.results().filter(r=>r.project_id===id&&r.requirement_id);
     const referenceNeeds=requiredReferences(id,loaded,plan.assets.filter(x=>!bindings.has(x.fingerprint)&&!byKey.has(x.fingerprint)),references,referenceCandidates);
+    const referenceReadiness=requiredReferences(id,loaded,plan.assets,references,referenceCandidates,false,true);
     const missingReferences=imagegen.requirements?requiredReferences(id,loaded,plan.assets,references,referenceCandidates,true):[];
     const prepRows=all('SELECT job_id,fingerprint,candidate_id,state,detail FROM sequence_job_items WHERE project_id=? ORDER BY updated DESC LIMIT 120',id);
     const prepJob=prepRows[0]?.job_id;
     const preparationResults=prepJob?{jobId:prepJob,items:prepRows.filter(x=>x.job_id===prepJob).map(x=>({fingerprint:x.fingerprint,candidateId:x.candidate_id,state:x.state,detail:x.detail}))}:null;
     const failedPreparation=preparationResults?{jobId:prepJob,items:preparationResults.items.filter(x=>x.state==='failed')}:null;
-    return {...plan,nativeCutout:process.platform==='darwin',selectedFps:fps,preparationResults,failedPreparation,missingReferences,voiceOptions:language==='English'?voiceOptions():[],recoveredShots:loaded.recovered,referenceCandidates,references,referenceNeeds,summary:{...plan.summary,missing,estimatedSeconds:missing*mean,estimate:useMs?'recent mean for this project':'planning fallback'},shots,audio,approvals,landmarks:landmarkReport,attachments:Object.fromEntries(attachments),adjustments:Object.fromEntries(adjustments),budget:Number.isFinite(budget)?budget:null,assets:plan.assets.map(x=>({...x,candidateCount:loaded.candidateCounts.get(x.fingerprint)??0,candidates:(byKey.get(x.fingerprint)??[]).map(c=>({...c,prepared:byVersion.get(x.fingerprint+':'+c.id)??null})),binding:bindings.get(x.fingerprint)??null}))};
+    return {...plan,nativeCutout:process.platform==='darwin',selectedFps:fps,preparationResults,failedPreparation,referenceReadiness,missingReferences,voiceOptions:language==='English'?voiceOptions():[],recoveredShots:loaded.recovered,referenceCandidates,references,referenceNeeds,summary:{...plan.summary,missing,estimatedSeconds:missing*mean,estimate:useMs?'recent mean for this project':'planning fallback'},shots,audio,approvals,landmarks:landmarkReport,attachments:Object.fromEntries(attachments),adjustments:Object.fromEntries(adjustments),budget:Number.isFinite(budget)?budget:null,assets:plan.assets.map(x=>({...x,candidateCount:loaded.candidateCounts.get(x.fingerprint)??0,candidates:(byKey.get(x.fingerprint)??[]).map(c=>({...c,prepared:byVersion.get(x.fingerprint+':'+c.id)??null})),binding:bindings.get(x.fingerprint)??null}))};
   }
   function candidateHistory(id,fingerprint,before,skip=[]){
     const {plan,byVersion}=load(id);
@@ -299,36 +300,39 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     return scene;
   }
   const requirementKind=role=>['character','expression','face','mouth'].includes(role)?'character':role==='object'?'object':'background';
-  function requiredReferences(id,loaded,frames,references,candidates,missingOnly=false){
+  function requiredReferences(id,loaded,frames,references,candidates,missingOnly=false,includeApproved=false){
     const prefs=migrateVisualConfig(loaded.config).generation, rows=new Map(references.map(r=>[r.key,r])), owners=new Map(references.map(r=>[r.id,r]));
-    const result=new Map(),existing=new Map();
+    const result=new Map();
     for(const frame of frames){
-      if(!frame.subjectName)continue;
-      const kind=requirementKind(frame.role),key=kind+':'+frame.subjectName.trim().toLowerCase(),row=rows.get(key);
+      const dependencies=frame.fullFrame?loaded.draft.scenes.flatMap(scene=>scene.production.shots.filter(shot=>frame.uses.some(use=>use.shotId===shot.id)).flatMap(shot=>[
+        ...(prefs.characterConsistency?loaded.draft.characters.filter(c=>shot.characterIds?.includes(c.identity?.id)).map(c=>({kind:'character',name:c.name})):[]),
+        ...(prefs.environmentConsistency?[{kind:'background',name:scene.environment}]:[]),
+        ...(loaded.draft.props??[]).filter(p=>shot.objectIds?.includes(p.id)).map(p=>({kind:'object',name:p.name}))
+      ])):[{kind:requirementKind(frame.role),name:frame.subjectName}];
+      for(const dependency of dependencies){
+      if(!dependency.name)continue;
+      const kind=dependency.kind,key=kind+':'+dependency.name.trim().toLowerCase(),row=rows.get(key);
       if(kind==='character'?!prefs.characterConsistency:kind==='background'?!prefs.environmentConsistency:!row?.required)continue;
       const owner=owners.get(row?.identity_source)??row;
-      // A single approved identity image linked directly from Creative Studio already satisfies the gate.
-      if(frame.identityRefs?.length===1){
-        const ref=frame.identityRefs[0],entry=get('SELECT l.role,a.mime,a.bytes FROM library_entries l JOIN assets a ON a.id=l.asset_id WHERE l.id=? AND l.approved IS NOT NULL',ref);
-        const roles={character:['Character','Reference sheet','Expression sheet','Action sheet','Other'],background:['Background','Reference sheet','Other'],object:['Object','Reference sheet','Other']};
-        if(entry&&roles[kind].includes(entry.role)&&['image/png','image/jpeg','image/webp'].includes(entry.mime)&&entry.bytes<=16*1024*1024&&!imagegen.requirements?.staleLibrary(id,ref))continue;
-      }
-      if(imagegen.requirements?.referenceFor(id,kind,frame.subjectName))continue;
-      // An explicit missing-only run never replaces existing work, even if a draft
-      // failed review or an approval belongs to an older identity revision.
-      if(missingOnly&&owner){
-        if(!existing.has(owner.id))existing.set(owner.id,!!(owner.chosen_asset_id||get("SELECT id FROM imagegen_results WHERE requirement_id=? AND state!='discarded' LIMIT 1",owner.id)));
-        if(existing.get(owner.id))continue;
-      }
+      const roster=kind==='character'?loaded.draft.characters:kind==='background'?loaded.draft.environments:loaded.draft.props;
+      const identity=roster?.find(x=>x.name===dependency.name),spec=identity?.identity??identity;
+      const approved=!!imagegen.requirements?.referenceFor(id,kind,dependency.name)||!!spec?.referenceIds?.some(ref=>{
+        const entry=get('SELECT l.role,a.mime,a.bytes FROM library_entries l JOIN assets a ON a.id=l.asset_id WHERE l.id=? AND l.approved IS NOT NULL',ref);
+        const roles=kind==='character'?['Character','Reference sheet','Expression sheet','Action sheet','Other']:kind==='object'?['Object','Reference sheet','Other']:['Background','Reference sheet','Other'];
+        return entry&&roles.includes(entry.role)&&['image/png','image/jpeg','image/webp'].includes(entry.mime)&&entry.bytes<=16*1024*1024&&!imagegen.requirements?.staleLibrary(id,ref);
+      });
+      if(approved&&!includeApproved)continue;
+      if(missingOnly&&owner?.referenceStatus!=='missing')continue;
       const ownerKey=owner?.key??key;
       let need=result.get(ownerKey);
       if(!need){
         const matching=owner&&candidates.some(x=>x.requirement_id===owner.id&&!x.meta.inspection?.blocking?.length
           &&(x.meta.identityRevision?x.meta.identityRevision===owner.identityRevision:!owner.referenceStale));
-        need={key:ownerKey,id:owner?.id??null,name:owner?.name??frame.subjectName,kind,stage:matching?'review':owner?.referenceStale?'outdated':'missing',frames:[]};
+        need={key:ownerKey,id:owner?.id??null,name:owner?.name??dependency.name,kind,stage:approved?'approved':owner?.referenceStatus??(matching?'review':'missing'),frames:[]};
         result.set(ownerKey,need);
       }
-      need.frames.push(frame.fingerprint);
+      if(!need.frames.includes(frame.fingerprint))need.frames.push(frame.fingerprint);
+      }
     }
     return [...result.values()];
   }
@@ -348,6 +352,8 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
   }
   async function productionAssets(id,body={}){
     const loaded=load(id);
+    if(body.referenceMode!==undefined&&!['missing','updated','all'].includes(body.referenceMode))throw err(400,'Choose missing, updated or all required references.');
+    if(body.referenceIds!==undefined&&(!Array.isArray(body.referenceIds)||body.referenceIds.length>120||body.referenceIds.some(id=>typeof id!=='string')))throw err(400,'Choose valid reference identifiers.');
     if(!imagegen.requirements)throw err(501,'Reference requirements are unavailable.');
     checkGenerationScope(loaded,body);
     const {sceneId,shotId,subjectId,sequenceId,actionId,requirementId,actionFrame,frame}=body;
@@ -359,7 +365,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     const refs=imagegen.requirements.list().filter(r=>r.project_id===id);
     const candidates=imagegen.results().filter(x=>x.project_id===id&&x.requirement_id);
     if(body.referencesOnly===true){
-      const referenceIds=requiredReferences(id,loaded,scoped,refs,candidates,true).flatMap(r=>r.id?[r.id]:[]);
+      const referenceIds=requiredReferences(id,loaded,scoped,refs,candidates).filter(r=>body.referenceMode==='updated'?r.stage==='outdated':body.referenceMode==='all'?['missing','outdated','failed'].includes(r.stage):r.stage==='missing').filter(r=>!body.referenceIds||body.referenceIds.includes(r.id)).flatMap(r=>r.id?[r.id]:[]);
       if(!referenceIds.length)return {referenceIds:[],message:'No missing references in this selection. Existing drafts and approved references were kept.'};
       const job=await imagegen.batch(id,{scope:'selected',requirementIds:referenceIds,confirm:body.confirm===true});
       return {...job,references:true,referenceIds,message:'Missing references are being generated. Existing drafts and approved references were kept.'};
