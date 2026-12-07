@@ -345,7 +345,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
       // Only the choices for frames in this project's plan are sent.
       const known=new Set(sheet?.assets.map(a=>a.fingerprint));
       const models=Object.fromEntries(Object.entries(frameModels).filter(([key])=>known.has(key)));
-      void act('Generating sequence visuals','',{...params,...(model?{model}:{}),models,replace,confirm:replace||n>3});
+      void act('Generating sequence visuals','',{...params,...(model?{model}:{}),models,replace,confirm:replace||n>3||!!params.inspectionReceipt});
     };
     const own=rows.filter(a=>frameModels[a.fingerprint]).length;
     const one=replace&&n===1;

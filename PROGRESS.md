@@ -1,3 +1,8 @@
+## Visual Production V4 — integration hardening D/E: readiness and recipe verification
+
+- Shared generation prerequisite resolver provides opening gate, required references, explicit single-frame bypass and inspection diagnostics for direct/bulk routes. Budget applies to newly required slots rather than existing versions. Installed model/node capability and single-heavy-job safeguards remain in the common image engine.
+- Inspected single-frame recipes include server-computed receipt over current plan/settings/references/bindings and exact resolved generation inputs. Reject changed receipts before dispatch; preserve inspected seed. Normal batch generation retains saved job recipes, provisional dependency resolution and actual dispatched graphs. Retry signatures now include bindings and library state conservatively. Added receipt regression; CI pending. No live provider requests or image generation.
+
 ## Visual Production V4 — integration hardening C: visual-state specification
 
 - Add optional exact-state visible identity IDs, focus, framing, placement, expression, physical changes and visible text. Strict provider schema and AI direction prompt request these; old plans with absent directions remain valid. Preserve state directions through AI shot normalization. Validate against shot membership; explicit empty visible list differs from inherited membership. State compiler and reference readiness consume the selected visible identities. Manual editor supports choosing actual visible identities and exact text.

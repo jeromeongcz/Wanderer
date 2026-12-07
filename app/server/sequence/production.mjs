@@ -450,6 +450,14 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     if(count+plan.assets.filter(x=>!lifecycle(loaded,x).needsGeneration).length>budget)
       throw err(409,'This generation would exceed the saved image budget. Use a smaller scope or increase the budget in Creative Studio.');
   }
+  function generationPrerequisites(id,loaded,frames,body={}){
+    const gate=openingGate(loaded,frames,body);
+    const references=imagegen.requirements?.list().filter(r=>r.project_id===id)??[];
+    const candidates=imagegen.results().filter(r=>r.project_id===id&&r.requirement_id);
+    const needs=imagegen.requirements?requiredReferences(id,loaded,gate.ready,references,candidates):[];
+    const bypass=body.bypassConsistency===true&&frames.length===1&&Number.isSafeInteger(body.frame);
+    return {...gate,needs,bypass};
+  }
   async function productionAssets(id,body={}){
     const loaded=load(id);
     if(body.referenceMode!==undefined&&!['missing','updated','all'].includes(body.referenceMode))throw err(400,'Choose missing, updated or all required references.');
@@ -460,7 +468,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     const {sceneId,shotId,subjectId,sequenceId,actionId,requirementId,actionFrame,frame}=body;
     const selected=generationScope(loaded.plan,{sceneId,shotId,subjectId,sequenceId,actionId,requirementId,actionFrame,frame,missingOnly:body.referencesOnly!==true})
       .filter(a=>body.referencesOnly===true||lifecycle(loaded,a).needsGeneration);
-    const gate=body.referencesOnly===true?{ready:selected,waiting:[]}:openingGate(loaded,selected,body);
+    const gate=body.referencesOnly===true?{ready:selected,waiting:[]}:generationPrerequisites(id,loaded,selected,body);
     const scoped=gate.ready;
     if(!scoped.length&&gate.waiting.length)return {awaitingOpeningApproval:true,deferred:gate.waiting.length,message:'Prepare and approve the opening frame before generating its remaining states.'};
     if(!scoped.length)return {message:body.referencesOnly===true?'No missing references in this selection. Existing drafts and approved references were kept.':'No missing artwork in this selection. Prepare or review the existing candidates.'};
@@ -508,11 +516,13 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     if(redo&&!inspectOnly&&!confirm)throw err(409,'Confirm before making new versions.');
     const selectable=generationScope(plan,{sceneId,shotId,subjectId,sequenceId,actionId,requirementId,actionFrame,frame,missingOnly:!redo});
     const selected=selectable.filter(x=>inspectOnly||redo&&frame!==undefined||(redo?lifecycle(loaded,x).hasArtwork:lifecycle(loaded,x).needsGeneration));
-    const gate=openingGate(loaded,selected,body??{});
+    const gate=generationPrerequisites(id,loaded,selected,body??{});
     const rows=inspectOnly?selected:gate.ready;
+    if(!inspectOnly&&gate.needs.length&&!gate.bypass)throw err(409,'Approve a compatible current reference before generating this selection: '+gate.needs.map(r=>r.name).join(', ')+'. Review required references first.');
     if(!inspectOnly&&!rows.length&&gate.waiting.length)throw err(409,'Prepare and approve the opening frame before generating its remaining states.');
     if(redo&&!rows.length)throw err(409,'No frames with an image match this selection.');
-    if(!redo)checkGenerationBudget(loaded,rows.length);
+    const newCount=rows.filter(x=>lifecycle(loaded,x).needsGeneration).length;
+    if(!inspectOnly)checkGenerationBudget(loaded,newCount);
     const queuedKeys=new Set(rows.map(x=>x.fingerprint));
     const generationRows=rows.map(x=>{
       const chosen=x.uses.find(u=>(!sceneId||sceneId===u.sceneId)&&(!shotId||shotId===u.shotId)&&(!sequenceId||sequenceId===u.sequenceId)&&(!actionId||actionId===u.actionId)&&(!requirementId||requirementId===u.requirementId)&&(actionFrame===undefined||actionFrame===u.actionFrame)&&(frame===undefined||frame===u.frame));
@@ -535,7 +545,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
         dependency:!gated&&!chosen.actionId&&previousKey!==x.fingerprint&&queuedKeys.has(previousKey)?previousKey:null,seed:history?.seed,checkpoint:body?.checkpoint??null,sceneId:link.scene_id,
         name:action?seq.name+' · '+action.name+' · '+x.change:seq.name+' · frame '+(chosen.frame+1)};
     });
-    if(inspectOnly){const items=await imagegen.inspectSequences(project,generationRows,body??{});for(const item of items)if(gate.waiting.some(x=>x.fingerprint===item.sequenceKey))item.warnings.push('Opening-frame approval is required before generating this state.');return {items};}
+    if(inspectOnly){const items=await imagegen.inspectSequences(project,generationRows,body??{});for(const item of items){if(gate.waiting.some(x=>x.fingerprint===item.sequenceKey))item.warnings.push('Opening-frame approval is required before generating this state.');const needs=gate.needs.filter(x=>x.frames.includes(item.sequenceKey));if(needs.length)item.warnings.push((gate.bypass?'Explicit one-frame bypass of':'Approve compatible current')+' required references: '+needs.map(r=>r.name).join(', '));}return {items,readiness:{waiting:gate.waiting,missingReferences:gate.needs,bypass:gate.bypass,budgetExceeded:plan.assets.filter(x=>!lifecycle(loaded,x).needsGeneration).length+newCount>loaded.budget}};}
     const job=await imagegen.generateSequences(project,generationRows,{...body,confirm:confirm===true});
     return gate.waiting.length?{...job,deferred:gate.waiting.length,message:rows.length+' images queued; '+gate.waiting.length+' dependent states wait for opening-frame approval. Existing candidates are kept.'}:job;
   }

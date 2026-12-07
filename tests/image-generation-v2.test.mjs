@@ -676,3 +676,16 @@ test('composition-first compiler preserves independent visual beats across docum
    if(spec.text){assert.ok(first.positive.includes(spec.text));assert.doesNotMatch(first.negative,/unwanted text/);assert.ok(first.compiler.textLimitation);}
  }
 });
+
+test('inspected recipe receipt rejects changed bindings and accepts unchanged exact seed and prompt',async t=>{
+ const h=await harness(t),row=h.sequences.inspect(h.id).assets.find(a=>a.role==='character'),scope=row.uses[0];
+ const {items:[item]}=await h.sequences.inspectGeneration(h.id,scope);
+ assert.match(item.inspectionReceipt,/^[a-f0-9]{64}$/);
+ await assert.rejects(h.sequences.generate(h.id,{...scope,seed:item.seed,inspectionReceipt:item.inspectionReceipt,positive:item.positive+' Changed text'}),/inspected generation recipe changed/);
+ assert.equal(h.submissions.length,0);
+ const job=await h.sequences.generate(h.id,{...scope,seed:item.seed,inspectionReceipt:item.inspectionReceipt});
+ await wait(()=>h.job(job.id).state!=='running');assert.equal(h.job(job.id).state,'completed');
+ assert.equal(h.submissions.length,1);
+ const result=h.imagegen.results().find(r=>r.job_id===job.id);
+ assert.equal(result.meta.seed,item.seed);assert.equal(result.meta.positive,item.positive);
+});
