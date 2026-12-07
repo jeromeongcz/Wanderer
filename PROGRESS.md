@@ -1,3 +1,11 @@
+## Visual Production V5 — cross-phase implementation (December 7, 2026)
+
+- Extended full-frame state direction to stable sequence-scoped occurrence IDs, preserving repeated timed states and retaining directions through explicit row edits and trimming. Legacy state IDs are deterministic until saved by the editor; no destructive migration.
+- Added an independently inspectable effective visual specification, conservative checkpoint-specific formatting after routing, guided primary-identity reference selection, and explicit reference suitability diagnostics. Existing fast-mode reference policy remains available.
+- Added dispatch-time revision protection, guided defaults for new Create Video drafts, required applicable visual assessments, read-only local capability preflight, and project-wide image budget / estimate evidence. Reduced redundant provider planning guidance. No AI inference, live artwork generation or user project writes performed.
+- Regression coverage added for repeated state timing, occurrence identity, prompt formatting, guided dependencies, review applicability and changing production inputs during a queued sequence. CI 47813401485 and 47813532720 succeeded; CI 47813755559 typecheck/build passed but one existing cut-out test timed out (290 passed, 2 skipped). Final combined CI is outstanding.
+- Phase details and limitations: ROADMAP-VISUAL-PRODUCTION-V5.md. Mac/ComfyUI capability measurements and After Hours artistic acceptance remain blocked by unavailable local workspace. No main merge or Mac synchronization.
+
 ## Visual Production V4 — integration hardening H: combined acceptance
 
 - Hardening A–G implementation committed. Completed CI runs through D/E passed unit tests, typecheck and build but browser tests still failed (reference-confirmation wording and decorative SVG locators); Phase F corrected those causes, latest F/G/H combined verification remains pending.
