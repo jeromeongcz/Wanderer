@@ -127,12 +127,16 @@ export function compileFullFrameVisual(input){
 
 /** Format after routing the actual checkpoint. Do not guess tokenizer counts,
  * rewrite authored facts, or modify an explicit user correction. */
+/** Counts are exact characters/whitespace-delimited words, not encoder tokens. */
+export function promptBudgetEvidence(positive,negative,{checkpoint=null,explicit=false}={}){
+ return {checkpoint,tokenizer:'unverified',positiveCharacters:positive.length,negativeCharacters:negative.length,positiveWords:words(positive),negativeWords:words(negative),automaticCharacterBudget:3800,automaticWordBudget:300,explicit,overConservativeBudget:positive.length>3800||words(positive)>300};
+}
 export function formatCheckpointPrompt(positive,{model,renderingStyle,explicit=false}={}){
  const tags='masterpiece, best quality';
  if(explicit)return {positive,strategy:'Explicit user prompt; no checkpoint formatting applied'};
  if(model==='animagine'&&renderingStyle==='Anime'){
    const tagged=positive.startsWith(tags)?positive:tags+', '+positive;
-   return tagged.length<=4000?{positive:tagged,strategy:'Animagine XL quality tags and complete visual fragments'}:{positive,strategy:'Animagine XL: optional tags omitted to preserve the prompt budget'};
+   return tagged.length<=3800&&words(tagged)<=300?{positive:tagged,strategy:'Animagine XL quality tags and complete visual fragments'}:{positive,strategy:'Animagine XL: optional tags omitted to preserve the prompt budget'};
  }
  return {positive,strategy:model==='sdxl'?'SDXL descriptive visual fragments':'Descriptive fragments; custom checkpoint tokenizer and conventions are unverified'};
 }
