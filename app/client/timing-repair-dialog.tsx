@@ -10,7 +10,7 @@ export function TimingRepairDialog({preview,busy,stale,onCancel,onApply}:{previe
   return <dialog ref={ref} className="ai-confirm" aria-labelledby="timing-repair-title" onCancel={e=>{e.preventDefault();if(!busy)onCancel();}}>
     <div className="dialog-title"><h2 id="timing-repair-title">Fix All Blockers</h2></div>
     <p>{preview.repairable} of {preview.total} blockers have safe local corrections. {preview.total-preview.repairable} require other review.</p>
-    <p className="muted">Only the listed fields change. Shot lengths, pose descriptions and stored media are preserved. Corrected identity links may affect which artwork is required; affected playback and composition will need review. 0 AI requests · 0 AI tokens.</p>
+    <p className="muted">Only the listed fields change. Shot lengths, pose descriptions and stored media are preserved. Corrected identity links may affect which artwork is required; affected playback and composition will need review. A repair that cannot be verified against the current draft will be rejected without saving. 0 AI requests · 0 AI tokens.</p>
     {stale&&<p role="alert">The draft changed. Cancel and check the current blockers again.</p>}
     <label className="checkline"><input type="checkbox" checked={selected.length===preview.changes.length} disabled={busy||stale||!preview.changes.length}
       onChange={e=>setSelected(e.target.checked?preview.changes.map(c=>c.id):[])}/> Select all safe fixes</label>

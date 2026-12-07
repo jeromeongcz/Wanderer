@@ -1,3 +1,9 @@
+## Creative Studio V3 — integration hardening (phase 6)
+
+- Phase 5 run 47759145011 passed typecheck/build but failed two unit regressions: the motion fixture lacked playback speed/transition, and the new downstream test omitted the required preview scope. Supplied the missing fields without weakening the assertions.
+- Bind local repair receipts to the project context, reviewed blockers and exact offered edits. Verify the selected proposal again and confirm the draft/context inside the write transaction. Added synthetic persistence-failure rollback and stale-context tests.
+- Phase 6 CI pending. Actual After Hours project, historical compiler fingerprint reuse across timestamp changes and native visual export acceptance remain unverified. No automatic AI calls, artwork regeneration or main merge.
+
 ## Creative Studio V3 — authoritative motion coverage (phase 5)
 
 - Phase 4 CI run 47758120949 passed typecheck, build, unit and mocked browser suites.

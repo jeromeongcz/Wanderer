@@ -223,15 +223,18 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     const review=draft=>inspectProduction({draft,previous:c.previousApproved,config:c.config,kind:p.kind,concept:p.premise,library,existingSceneAssets:c.existingSceneAssets}).issues.filter(i=>i.severity==='Blocking');
     const before=review(c.draft);
     const {changes}=proposeLocalRepairs(c.draft);
-    const proposal=hash([id,c.version,c.config,c.draft,changes]);
     const matches=(issue,change)=>issue.id===change.id;
     const available=changes.filter(change=>before.some(issue=>issue.repairId===change.id));
+    // Bind the receipt to both the exact offered edits and their review context.
+    const context=project=>[project.kind,project.premise,project.format];
+    const proposal=hash([id,c.version,c.config,c.draft,context(p),before,available]);
     if(body.proposal===undefined)return {version:c.version,proposal,changes:available,total:before.length,repairable:before.filter(issue=>available.some(change=>matches(issue,change))).length,unresolved:before.filter(issue=>!available.some(change=>matches(issue,change))).map(({id,text,repairability,sceneId,shotId})=>({id,text,repairability,sceneId,shotId}))};
     if(body.proposal!==proposal)throw conflict();
     if(body.confirm!==true||!Array.isArray(body.selected)||!body.selected.length||body.selected.some(id=>typeof id!=='string'||!available.some(x=>x.id===id))||new Set(body.selected).size!==body.selected.length)
       throw error(400,'Review and confirm the selected local repairs.');
     const result=proposeLocalRepairs(c.draft,new Set(body.selected));
-    if(result.changes.length!==body.selected.length)throw conflict();
+    const reviewed=available.filter(change=>body.selected.includes(change.id));
+    if(result.changes.length!==body.selected.length||hash(result.changes)!==hash(reviewed))throw conflict();
     // Revalidate a copy without saving any incidental normalization. Existing
     // structural failures may remain in a historical draft, but never accept a
     // newly revealed or changed structural failure as a successful repair.
@@ -264,7 +267,11 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     if(after.some(i=>result.changes.some(change=>matches(i,change))))throw error(409,'A selected local blocker remains. Nothing was saved.');
     // Same synchronous versioned persistence as ordinary draft saving. No media writes
     // or provider calls; downstream fingerprints are checked on reapproval.
-    tx(()=>{requireVersion(body,read(id));persist(id,{...c,draft:result.draft,version:c.version+1});});
+    tx(()=>{
+      const latest=read(id);requireVersion(body,latest);
+      if(latest.approved||hash([latest.config,latest.draft,context(projectBy(id))])!==hash([c.config,c.draft,context(p)]))throw conflict();
+      persist(id,{...c,draft:result.draft,version:c.version+1});
+    });
     publish();
     return {...read(id),timingRepair:{before:before.length,resolved:before.length-after.length,remaining:after.length,
       changed:result.changes.reduce((n,c)=>n+c.edits.length,0),aiRequests:0,aiTokens:0}};

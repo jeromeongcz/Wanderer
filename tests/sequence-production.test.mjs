@@ -359,7 +359,7 @@ test('reviewed endpoint repair preserves prepared artwork and unrelated approval
   const prep=await f.post(scope+'/prepare',{});assert.equal(prep.status,202,JSON.stringify(prep.body));
   await until(async()=>(await job(f,prep.body.id))?.state==='completed','Prepare fixture',30000);
   assert.equal((await f.post(scope+'/approve-frames',{})).status,200);
-  const preview=await f.post(scope+'/preview',{fps:30});assert.equal(preview.status,200,JSON.stringify(preview.body));
+  const preview=await f.post(scope+'/preview',{all:true,fps:30});assert.equal(preview.status,200,JSON.stringify(preview.body));
   assert.equal((await f.post(scope+'/approve-shots',{fps:30,expectedVersions:preview.body.reviewVersions})).status,200);
   const compose=await f.post(base+'/compose/approve',{version:0,fps:30});assert.equal(compose.status,200,JSON.stringify(compose.body));
   const before=(await f.get(scope)).body;

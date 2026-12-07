@@ -18,7 +18,11 @@ Branch: feature/creative-studio-v3. No main merge without authorization.
 - Synthetic API/unit coverage added; Phase 4 CI passed typecheck, build, unit and mocked browser suites (run 47758120949).
 ## Phase 5: authoritative derived motion coverage
 - Share the actual action occurrence evaluator and recompute current motion coverage for creative review, editing, approval normalization and animation compilation. Do not treat scheduled state changes as proof of visible physical action.
-- Add regression coverage for stale flags, excluded endpoint states, short states, frame-rate differences, repeating event offsets and selective downstream approval behavior. CI pending.
+- Add regression coverage for stale flags, excluded endpoint states, short states, frame-rate differences, repeating event offsets and selective downstream approval behavior. Phase 5 run 47759145011 passed typecheck/build but failed two tests (incomplete action fixture and missing preview scope); corrected in Phase 6.
+## Phase 6: integration hardening
+- Correct Phase 5 regression fixtures to supply valid action speed/transition and explicit whole-project preview scope. Keep all original coverage and downstream assertions.
+- Bind repair receipts to project context and exact offered edits. Compare selected proposals again before persistence and recheck current draft inside the transaction.
+- Add injected SQLite write-failure regression and changed-project-context receipt regression. CI pending.
 ## Further phases (not implemented)
 - Add further independently safe structured action and derived-field repair rules. Coverage values now refresh through validation and are derived live; explicit repair does not rewrite unrelated saved derived fields. Duplicate historical identifiers require a verified dependency graph before any rename; do not guess ambiguous changes.
 - Cross-rule grouping and full rollback, downstream approval/export and historical fingerprint acceptance remain open.

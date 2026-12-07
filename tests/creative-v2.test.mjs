@@ -613,3 +613,61 @@ test('unknown and ambiguous identity references and duplicate persistent IDs rem
   const review=inspectProduction({draft:input,config:{...configDefault,details:{research:'disabled',fields:{'Production plan format':'Sequences'}}},kind:'Folklore',concept:'Premise',library:[]});
   assert.ok(review.issues.some(i=>i.severity==='Blocking'&&i.repairability==='review'&&/Duplicate shot ID/.test(i.text)));
 });
+
+test('local repair transaction rolls back draft, history and project changes on persistence failure',async t=>{
+  const {newSequence}=await import('../app/shared/sequences.ts');
+  let calls=0;
+  const f=await setup(t,async()=>{calls++;throw Error('Unexpected AI dispatch.');});
+  const id=(await f.project()).body.id;
+  const config={...configDefault,details:{research:'disabled',fields:{'Production plan format':'Sequences'}}};
+  const configured=await f.doc(id,'config',{version:0,config});
+  assert.equal(configured.status,200,JSON.stringify(configured.body));
+  const input=plan();
+  for(const shot of input.scenes.flatMap(s=>s.production.shots))shot.sequences=[{...newSequence(shot.seconds),fullFrame:true,description:'Complete shot'}];
+  const target=input.scenes[0].production.shots[0],seq=target.sequences[0];
+  Object.assign(seq,{method:'frames',frameHint:2,poses:['0s - Mira waits',target.seconds+'s - Mira turns']});
+  const saved=await f.doc(id,'draft',{version:configured.body.version,draft:input});
+  assert.equal(saved.status,200,JSON.stringify(saved.body));
+  const preview=await f.doc(id,'timing-repair',{version:saved.body.version});
+  assert.equal(preview.status,200,JSON.stringify(preview.body));assert.equal(preview.body.repairable,1);
+  const apply={version:saved.body.version,proposal:preview.body.proposal,confirm:true,selected:preview.body.changes.map(c=>c.id)};
+  const db=new DatabaseSync(join(f.workspace,'wanderer.sqlite'));
+  const snapshot=()=>({
+    plan:db.prepare('SELECT * FROM creative_plans WHERE project_id=?').get(id),
+    history:db.prepare('SELECT * FROM creative_history WHERE project_id=? ORDER BY version').all(id),
+    project:db.prepare('SELECT * FROM projects WHERE id=?').get(id)
+  });
+  try{
+    const before=snapshot();
+    db.exec("CREATE TRIGGER test_repair_history_failure BEFORE INSERT ON creative_history BEGIN SELECT RAISE(ABORT,'Injected history write failure'); END;");
+    const failed=await f.doc(id,'timing-repair',apply);
+    assert.ok(failed.status>=400,JSON.stringify(failed.body));
+    assert.deepEqual(snapshot(),before);
+    db.exec('DROP TRIGGER test_repair_history_failure');
+    // The original receipt is still valid after a genuine rollback.
+    const repaired=await f.doc(id,'timing-repair',apply);
+    assert.equal(repaired.status,200,JSON.stringify(repaired.body));
+    assert.equal(repaired.body.version,saved.body.version+1);
+    assert.equal(repaired.body.timingRepair.resolved,1);
+    assert.equal(repaired.body.approved,null);assert.equal(calls,0);
+  }finally{db.close();}
+});
+test('local repair receipt rejects changed project context even without a new draft revision',async t=>{
+  const {newSequence}=await import('../app/shared/sequences.ts');
+  const f=await setup(t,async()=>{throw Error('Unexpected AI dispatch.');});
+  const id=(await f.project()).body.id;
+  const configured=await f.doc(id,'config',{version:0,config:{...configDefault,details:{research:'disabled',fields:{'Production plan format':'Sequences'}}}});
+  const input=plan();
+  for(const shot of input.scenes.flatMap(s=>s.production.shots))shot.sequences=[{...newSequence(shot.seconds),fullFrame:true,description:'Complete shot'}];
+  const shot=input.scenes[0].production.shots[0];
+  Object.assign(shot.sequences[0],{method:'frames',frameHint:2,poses:['0s - Mira waits',shot.seconds+'s - Mira turns']});
+  const saved=await f.doc(id,'draft',{version:configured.body.version,draft:input});
+  assert.equal(saved.status,200,JSON.stringify(saved.body));
+  const preview=await f.doc(id,'timing-repair',{version:saved.body.version});
+  assert.equal(preview.body.repairable,1);
+  const db=new DatabaseSync(join(f.workspace,'wanderer.sqlite'));
+  try{db.prepare('UPDATE projects SET premise=? WHERE id=?').run('Changed premise',id);}finally{db.close();}
+  const rejected=await f.doc(id,'timing-repair',{version:saved.body.version,proposal:preview.body.proposal,confirm:true,selected:preview.body.changes.map(c=>c.id)});
+  assert.equal(rejected.status,409,JSON.stringify(rejected.body));
+  assert.deepEqual((await f.state()).creative[id].draft,saved.body.draft);
+});
