@@ -719,7 +719,10 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         if(options.referenceId)referenceSelection={...referenceSelection,selectedId:options.referenceId,
           references:referenceSelection.references.map(r=>({...r,selected:r.id===options.referenceId,reason:r.id===options.referenceId?'Explicit user selection':'Omitted in favor of explicit user selection'}))};
       }
-      const refId=options.referenceId||(referenceSelection?referenceSelection.selectedId:identityRefs[0]);
+      const compositionOnly=fullFrame&&options.compositionOnly===true;
+      if(compositionOnly&&(rows.length!==1||!Number.isSafeInteger(options.frame)||options.bypassConsistency!==true||options.referenceId))throw err(400,'Independent composition without identity conditioning requires explicit one-frame confirmation and no identity override.');
+      if(compositionOnly&&referenceSelection)referenceSelection={...referenceSelection,selectedId:null,references:referenceSelection.references.map(r=>({...r,selected:false,reason:'Explicit composition-only generation'}))};
+      const refId=compositionOnly?null:options.referenceId||(referenceSelection?referenceSelection.selectedId:identityRefs[0]);
       let reference=null;
       if(refId){
         if(requirements?.staleLibrary(project.id,refId))throw err(409,'This identity reference is outdated. Review and approve the current reference first.','reference_stale');
@@ -744,6 +747,8 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       const bypass=options.bypassConsistency===true&&rows.length===1&&Number.isSafeInteger(options.frame);
       const warnings=[];
       if(fullFrame&&reference?.reason)warnings.push(reference.reason);
+      if(compositionOnly)warnings.push('Explicit composition-only generation: no identity image conditioning; visual identity is unverified.');
+      if(row.compiler?.overrides?.length)warnings.push('Current state overrides inherited directions: '+row.compiler.overrides.join(', ')+'.');
       if(fullFrame&&identityRefs.length>1)warnings.push('This ComfyUI workflow conditions one identity image per frame; other character and environment identities are included in the complete-shot prompt.');
       if(row.referenceOutdated)warnings.push('The saved identity reference is outdated. Previous artwork is preserved but no longer current.');
       if((requiresReference||row.referenceOutdated)&&!reference){

@@ -1,3 +1,8 @@
+## Visual Production V4 — integration hardening F: prompt/reference conflict resolution
+
+- State directions can replace or explicitly omit inherited composition, foreground, midground and background. New state framing supersedes inherited camera framing; explicit physical changes supersede mixed whole-shot artwork prose. Essential identity/lighting/style and state fragments are prioritized under prompt pressure; complete omissions remain explicit. Retain exact previous compiler keys when no newly authored override invalidates them. Add one-frame composition-only option with explicit consistency bypass, never silently disable identity conditioning.
+- Correct thumbnail viewer decorative icon accessibility and reference confirmation wording for prior browser failures. Add prompt override regression. CI pending; actual ComfyUI calibration remains unavailable.
+
 ## Visual Production V4 — integration hardening D/E: readiness and recipe verification
 
 - Shared generation prerequisite resolver provides opening gate, required references, explicit single-frame bypass and inspection diagnostics for direct/bulk routes. Budget applies to newly required slots rather than existing versions. Installed model/node capability and single-heavy-job safeguards remain in the common image engine.

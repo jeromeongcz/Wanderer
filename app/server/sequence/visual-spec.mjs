@@ -10,38 +10,45 @@ const identityKeys={
 };
 /** Explicit current-state and stable shot fields are not filtered by keywords.
  * Legacy mixed-purpose instructions remain optional, not authoritative. */
-export function compileFullFrameVisual({shot,sequence,scene,subjects,style,visual,state,stateDirection,draft}){
- const fields=shot.fields??{},animated=sequence.method==='frames',fragments=[];
+export function compileFullFrameVisual({shot,sequence,scene,subjects,style,visual,state,stateDirection,draft,legacyBudget=false}){
+ const fields=shot.fields??{},animated=sequence.method==='frames',fragments=[],overrides=[];
+ const overridesEnabled=!legacyBudget;
+ const hasOverride=key=>overridesEnabled&&stateDirection?.[key]!==undefined;
+ const override=(key,original)=>{if(!hasOverride(key))return original;overrides.push(key);return stateDirection[key];};
  const add=(label,value,required=false)=>{
    const v=text(value);if(v)fragments.push({label,value:v,required});
  };
  add('Composition','complete full-frame cinematic composition; single finished shot, not a reference sheet',true);
  add('Current visual state',state||(!animated?sequence.action:''),true);
  add('Shot description',shot.description,true);
- add('Shot composition',shot.composition,true);
- add('Shot framing',shot.shot,true);
+ add('Shot composition',override('composition',shot.composition),true);
+ add('Shot framing',hasOverride('composition')||overridesEnabled&&stateDirection?.framing?'':shot.shot,true);
  const effectiveFields={...fields,...(stateDirection?.focus?{'Visual focus':stateDirection.focus}:{}),...(stateDirection?.placement?{'Subject placement':stateDirection.placement}:{}),...(stateDirection?.framing?{Framing:stateDirection.framing,'Camera angle':''}:{}),...(Array.isArray(stateDirection?.visibleSubjectIds)?{'Visible subjects':subjects.length?subjects.map(x=>x.subject.name).join(', '):'No registered subjects visible'}:{})};
+ for(const key of ['foreground','midground','background']){const label=key[0].toUpperCase()+key.slice(1);effectiveFields[label]=override(key,effectiveFields[label]);}
  for(const p of pairs(effectiveFields,['Visual focus','Framing','Camera angle','Subject placement','Foreground','Midground','Background','Visible subjects']))add(p.label,p.value,true);
- add('Perspective',sequence.perspective,true);
- add('Complete artwork direction',sequence.description,true);
+ add('Perspective',overridesEnabled&&stateDirection?.framing?'':sequence.perspective,true);
+ if(!legacyBudget&&animated&&(hasOverride('composition')||stateDirection?.changes)){
+   overrides.push('mixed complete artwork direction');
+   add('State precedence','Depict the current visual state. Keep only unaffected shot details; current changes override earlier states.',true);
+ }else add('Complete artwork direction',sequence.description,true);
  add('Visible text',stateDirection?.visibleText??fields['Visible text'],true);
  add('Current expression',stateDirection?.expression,true);
  add('Elements changing now',stateDirection?.changes,true);
  add('Preserve in this state',stateDirection?.preserve,true);
  // Camera movement describes an authored shot, not the preceding reference pose.
- add('Camera direction',shot.camera);
- for(const p of pairs(fields,['Lighting','Atmosphere']))add(p.label,p.value);
+ add('Camera direction',overridesEnabled&&stateDirection?.framing?'':shot.camera);
+ for(const p of pairs(fields,['Lighting','Atmosphere']))add(p.label,p.value,!legacyBudget);
  for(const {kind,subject} of subjects){
    const identity=subject.identity??subject;
    const value=[text(subject.name),text(subject.description),...pairs(identity.fields,identityKeys[kind]??[]).map(p=>p.label+': '+p.value)].filter(Boolean).join('; ');
-   add(kind==='background'?'Location appearance':kind==='character'?'Character identity if visible':'Object identity if visible',value);
+   add(kind==='background'?'Location appearance':kind==='character'?'Character identity if visible':'Object identity if visible',value,!legacyBudget);
  }
  add('Continuity','Preserve identity, established clothing, camera perspective, location and unaffected details; depict only the current visible state.');
  add('Shot continuity',fields.Continuity);
  add('State continuity',sequence.continuity);
  add('Project continuity',draft.continuity);
  const technique=renderingStyleByName(visual.renderingStyle);
- add('Rendering style',visual.renderingStyle+'; '+(technique?.positive??''));
+ add('Rendering style',visual.renderingStyle+'; '+(technique?.positive??''),!legacyBudget);
  for(const p of pairs(style,['Color palette','Lighting style','Shading technique','Texture preferences','Contrast','Composition preferences','Camera aesthetic','Character design rules','Environment design rules','Visual restrictions']))add(p.label,p.value);
  add('Visual theme',visual.visualTheme);
  // Legacy free text can contain future events or operational notes. Do not
@@ -57,12 +64,19 @@ export function compileFullFrameVisual({shot,sequence,scene,subjects,style,visua
  }
  add('Style guidance',style['Positive prompt']);
  const cap=3800,wordCap=300,selected=[],omissions=[],seen=new Set();let n=0,w=0;
- for(const f of fragments){
+ const unique=fragments.filter((f,i)=>fragments.findIndex(x=>x.value.toLowerCase()===f.value.toLowerCase())===i);
+ const estimated=unique.map(f=>f.label+': '+f.value).join(', ');
+ // Preserve existing order when everything fits. Under pressure reserve room
+ // for every essential category before optional prose; never cut fragments.
+ const pressure=!legacyBudget&&(estimated.length>cap||words(estimated)>wordCap);
+ const order=pressure?[...unique.filter(f=>f.required),...unique.filter(f=>!f.required)]:fragments;
+ const kept=new Set();
+ for(const f of order){
    const key=f.value.toLowerCase();
    if(seen.has(key))continue;seen.add(key);
    const value=f.label+': '+f.value,chars=value.length+(selected.length?2:0),count=words(value);
    if(n+chars>cap||w+count>wordCap){omissions.push({field:f.label,required:f.required,reason:'Complete fragment exceeds remaining prompt budget'});continue;}
-   selected.push(value);n+=chars;w+=count;
+   selected.push(value);kept.add(f);n+=chars;w+=count;
  }
  const visibleText=text(stateDirection?.visibleText??fields['Visible text']);
  const negativeParts=[technique?.negative,'comic panels, storyboard grid, character sheet, expression sheet, collage, duplicate subjects, split screen, multiple views',
@@ -76,8 +90,8 @@ export function compileFullFrameVisual({shot,sequence,scene,subjects,style,visua
    if(size+cost>cap){omissions.push({field:'Negative guidance',required:false,reason:'Complete negative fragment exceeds remaining prompt budget'});continue;}
    negative.push(value);size+=cost;
  }
- return {positive:selected.join(', '),negative:negative.join(', '),compiler:{
-   version:6,styleRegistryVersion:renderingStyleRegistryVersion,styleGuidance:technique?.positive??visual.renderingStyle,negativeStyleGuidance:technique?.negative??'',
+ return {positive:(pressure?fragments.filter(f=>kept.has(f)).map(f=>f.label+': '+f.value):selected).join(', '),negative:negative.join(', '),compiler:{
+   version:legacyBudget?6:7,overrides,styleRegistryVersion:renderingStyleRegistryVersion,styleGuidance:technique?.positive??visual.renderingStyle,negativeStyleGuidance:technique?.negative??'',
    wordBudget:wordCap,conditioning:'Complete visual fragments; actual checkpoint tokenizer usage is unknown.',omissions,
    requiredOmissions:omissions.filter(o=>o.required).map(o=>o.field),
    visibleText:visibleText||null,textConflict,textLimitation:visibleText?'Exact text is requested but its legibility is not verified by the image model. Inspect the result; no perspective-tracked overlay is implemented.':null,

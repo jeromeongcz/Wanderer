@@ -287,7 +287,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
     const references=sheet?.referenceCandidates.map(c=>c.meta.seconds).filter(n=>Number.isFinite(n)&&n>1)??[];
     const estimate=references.length?count*references.reduce((sum,n)=>sum+n,0)/references.length:null;
     setAsking({title:'Generate '+mode+' references?',confirm:'Confirm generation',run,
-      lines:[`${scopeTitle}: ${count} selected reference ${count===1?'image':'images'}. Existing drafts and approved references are kept. No scene artwork is generated.`,
+      lines:[`${scopeTitle}: ${count} ${mode==='missing'?'missing':mode==='updated'?'updated':'selected'} reference ${count===1?'image':'images'}. Existing drafts and approved references are kept. No scene artwork is generated.`,
         localImageEstimate(count,estimate,'recent reference images'),localImageUsage,localImageWork]});
   }
   const overBudget=sheet?.budget!=null&&readyMissing>0&&sheet.assets.length-sheet.summary.missing+readyMissing>sheet.budget;

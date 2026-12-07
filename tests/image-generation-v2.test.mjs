@@ -585,7 +585,7 @@ test('composition-first state prompts preserve complete state and visible text w
  assert.equal(assets.length,2);assert.match(assets[0].prompt,/The dial shows 2:15 above a closed hatch/);assert.match(assets[1].prompt,/hatch opens to reveal a bronze compass/);
  assert.doesNotMatch(assets[0].prompt,/bronze compass|Future explosion|compass vanishes|narrator|dragon|Loud thunder/);
  assert.match(assets[0].prompt,/Visible text: 2:15/);assert.doesNotMatch(assets[0].negative,/unwanted text|no text/);
- assert.equal(assets[0].compiler.version,6);assert.ok(assets[0].compiler.textLimitation);assert.equal(assets[0].visualContext.focus,'environment');
+ assert.equal(assets[0].compiler.version,7);assert.ok(assets[0].compiler.textLimitation);assert.equal(assets[0].visualContext.focus,'environment');
  const refs=[{id:'character',kind:'character',name:'Traveler',enabled:true,available:true},{id:'environment',kind:'background',name:'Cabin',enabled:true,available:true}];
  assert.equal(selectShotReference(refs,'Medium shot of Traveler','environment').selectedId,'environment');
  sequence.poses[0]='0s - '+('Long visual state with a visible detail '.repeat(120));
@@ -688,4 +688,16 @@ test('inspected recipe receipt rejects changed bindings and accepts unchanged ex
  assert.equal(h.submissions.length,1);
  const result=h.imagegen.results().find(r=>r.job_id===job.id);
  assert.equal(result.meta.seed,item.seed);assert.equal(result.meta.positive,item.positive);
+});
+
+test('state composition overrides remove explicitly superseded shot directions and protect essential identity/style under prompt pressure',async()=>{
+ const {compileFullFrameVisual}=await import('../app/server/sequence/visual-spec.mjs');
+ const shot={composition:'Closed aperture framing',shot:'Old wide framing',fields:{Foreground:'Closed aperture',Background:'Empty hall','Visible text':'3',Lighting:'Cold lamp'}};
+ const sequence={method:'frames',description:'Closed aperture before reveal',perspective:'Old camera',action:'Then reveal',positive:'Future pose',negative:'',continuity:''};
+ const style={};const visual={renderingStyle:'Illustrated',visualTheme:'Long optional direction '.repeat(300)};
+ const subjects=[{kind:'character',subject:{name:'Traveler',description:'Blue coat',identity:{fields:{Hair:'Black'}}}}];
+ const result=compileFullFrameVisual({shot,sequence,scene:{},subjects,style,visual,state:'The aperture is open',stateDirection:{composition:'View into opened aperture',foreground:'Open aperture',background:'',framing:'Close view',visibleText:'7',changes:'Aperture opens'},draft:{}});
+ assert.match(result.positive,/View into opened aperture/);assert.match(result.positive,/Open aperture/);assert.match(result.positive,/Visible text: 7/);assert.match(result.positive,/Blue coat/);assert.match(result.positive,/Illustrated/);
+ assert.doesNotMatch(result.positive,/Closed aperture|Empty hall|Old wide framing|Old camera|Visible text: 3/);
+ assert.ok(result.compiler.overrides.includes('foreground'));assert.deepEqual(result.compiler.requiredOmissions,[]);
 });

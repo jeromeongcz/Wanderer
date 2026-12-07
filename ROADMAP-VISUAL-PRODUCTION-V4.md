@@ -55,7 +55,7 @@ Supersedes overlapping unfinished V3 prompt/reference work, not Creative Studio 
 - Phase C — schema, prompt, validation and manual editors support explicit visible IDs, framing, placement, expressions, changes, focus and visible text. State-specific visible identity refs and readiness; old plans inherit membership. CI pending.
 - Phase D — shared opening/reference readiness resolver on direct and bulk generation, inspect diagnostics and consistent budget check. Capability and heavy-job gates still shared by image engine. CI pending.
 - Phase E — server-recomputed inspected single-frame receipt, binding/reference/settings revision checks, exact resolved sampling/conditioning and seed. Batch uses existing recorded immutable job recipe and dependency resolution; no forced inspector on batch. CI pending.
-- Phase F — prompt/reference conflict resolution (pending).
+- Phase F — explicit per-state composition and foreground/midground/background overrides, current-state precedence, essential-fragment budget priority, V6 fingerprint alias for unchanged recipes, and explicit one-frame composition-only option. CI pending; semantic conflicts and conditioning calibration still require live review.
 - Phase G — visual acceptance and selective regeneration (pending).
 - Phase H — full regression and real Mac acceptance (pending).
 
