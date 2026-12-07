@@ -81,6 +81,14 @@ try {
     return {job,creative};
   });
   const {job,creative}=await failed.jsonValue();
+  const receiptDb=new DatabaseSync(join(dir,'wanderer.sqlite'),{readOnly:true});
+  try{
+    const receipts=receiptDb.prepare('SELECT ordinal,result,spec,prompt_hash,schema_hash,result_meta FROM creative_response_receipts WHERE job_id=? ORDER BY ordinal').all(job.id);
+    assert.equal(receipts.length,2,'each individual batch answer is durable before validation');
+    assert.deepEqual(receipts.map(x=>JSON.parse(x.result).shots[0].seconds),[15,14]);
+    assert.ok(receipts.every(x=>x.prompt_hash.length===64&&x.schema_hash.length===64&&JSON.parse(x.result_meta).usage.input===210));
+    assert.notEqual(JSON.parse(receipts[0].spec).sceneId,JSON.parse(receipts[1].spec).sceneId);
+  }finally{receiptDb.close();}
   assert.equal(providerRequests,3);
   assert.equal(creative.staging.scriptApproved,true);
   assert.deepEqual(creative.staging.scenes.map(x=>x.planned),[true,false]);
@@ -103,6 +111,14 @@ try {
   assert.equal(providerRequests,3,'recovery must not call the AI provider');
   await page.getByText('2 of 2 scenes planned').waitFor();
   assert.equal(await next.isEnabled(),false);
+  const reuse=await page.evaluate(async projectId=>{
+    const state=await (await fetch('/api/state')).json(),creative=state.creative[projectId];
+    const res=await fetch('/api/projects/'+projectId+'/creative/generate',{method:'POST',headers:{'content-type':'application/json','x-wanderer':'1'},body:JSON.stringify({version:creative.version,stage:'scene-shots',sceneId:creative.staging.scenes[0].id,reuseSaved:true})});
+    if(!res.ok)throw new Error(await res.text());return res.json();
+  },job.project_id);
+  assert.equal(reuse.cached,true);
+  assert.equal(providerRequests,3,'compatible staged cache reuse must not dispatch another provider request');
+  await page.getByText('2 of 2 scenes planned').waitFor();
   await review.click();
   await page.getByRole('region',{name:'Production readiness'}).getByText('30s · 2 scenes · 2 shots',{exact:true}).waitFor();
   await page.getByRole('button',{name:'Approve plan',exact:true}).click();
