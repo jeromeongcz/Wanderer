@@ -10,10 +10,10 @@ export function TimingRepairDialog({preview,busy,stale,onCancel,onApply}:{previe
   useEffect(()=>{if(selectAllRef.current)selectAllRef.current.indeterminate=selected.length>0&&selected.length<preview.changes.length;},[selected.length,preview.changes.length]);
   useEffect(()=>{const el=ref.current;el?.showModal();return()=>el?.close();},[]);
   return <dialog ref={ref} className="ai-confirm timing-repair-dialog" aria-labelledby="timing-repair-title" onCancel={e=>{e.preventDefault();if(!busy)onCancel();}}>
-    <div className="dialog-title"><h2 id="timing-repair-title">{preview.scope==='motion'?'Fix All Warnings — motion':'Fix All Blockers'}</h2></div>
+    <div className="dialog-title"><h2 id="timing-repair-title">{preview.scope==='motion'?'Preview safe local motion repairs':'Fix All Blockers'}</h2></div>
     <p>{preview.repairable} of {preview.total} {preview.scope==='motion'?'motion concerns':'blockers'} have safe local corrections. {preview.total-preview.repairable} require other review.</p>
     <p className="muted">Only the listed fields change. Shot lengths, pose descriptions and stored media are preserved. Corrected identity links may affect which artwork is required; affected playback and composition will need review. A repair that cannot be verified against the current draft will be rejected without saving. 0 AI requests · 0 AI tokens.</p>
-    {stale&&<p role="alert">The draft changed. Cancel and check the current blockers again.</p>}
+    {stale&&<p role="alert">The draft changed. Cancel and check the current findings again.</p>}
     <label className="checkline"><input ref={selectAllRef} type="checkbox" checked={preview.changes.length>0&&selected.length===preview.changes.length} disabled={busy||stale||!preview.changes.length}
       onChange={e=>setSelected(e.target.checked?preview.changes.map(c=>c.id):[])}/> Select all safe fixes</label>
     <ul className="ai-confirm-list">{preview.changes.map(c=><li key={c.id}>
