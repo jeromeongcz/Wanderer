@@ -187,7 +187,19 @@ export function guardVisual(before,plan,ai=false){
   }
   if(ai){
     const oldSequences=new Map((before.scenes??[]).flatMap(scene=>(scene.production?.shots??[]).flatMap(shot=>(shot.sequences??[]).map(sequence=>[JSON.stringify([scene.production.id,shot.id,sequence.id]),sequence]))));
-    for(const scene of plan.scenes??[])for(const shot of scene.production?.shots??[])if(shot.sequences)shot.sequences=shot.sequences.map(sequence=>reconcileVisualOccurrences(oldSequences.get(JSON.stringify([scene.production.id,shot.id,sequence.id])),sequence));
+    const seen=new Set();
+    for(const scene of plan.scenes??[])for(const shot of scene.production?.shots??[])if(shot.sequences){
+      const environment=plan.environments.find(x=>x.name===scene.environment)?.identity?.id??'';
+      shot.sequences=shot.sequences.map(sequence=>{
+        const key=JSON.stringify([scene.production.id,shot.id,sequence.id]);seen.add(key);
+        const previous=oldSequences.get(key);
+        if(previous?.stateDirections?.some(d=>d.manualOverride)&&(!sequence.fullFrame||previous.method!==sequence.method))bad('AI refinement would replace a manually directed visual sequence. Clear the manual directions explicitly before regenerating.');
+        return reconcileVisualOccurrences(previous,sequence);
+      });
+      if(shot.sequences.some(s=>s.stateDirections?.some(d=>d.manualOverride)))
+        validateSequences(shot.sequences,{seconds:shot.seconds,characters:shot.characterIds,objects:shot.objectIds,environment});
+    }
+    for(const [key,previous] of oldSequences)if(!seen.has(key)&&previous.stateDirections?.some(d=>d.manualOverride))bad('AI refinement would remove a manually directed visual sequence. Clear the manual directions explicitly before regenerating.');
   }
   plan.artDirection=ai&&before.artDirection?.approved?before.artDirection:reconcile(before.artDirection,plan.artDirection,ai,'project style');
   return plan;
