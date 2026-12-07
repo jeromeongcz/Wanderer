@@ -28,6 +28,11 @@ test('complete animated states require distinct, ordered states and valid timest
   assert.match(sequenceReadiness({seconds:4,sequences:[{...seq,poses:['1s - Mara faces forward','2s - Mara turns']} ]},'Cinematic')[0].text,/start at the sequence start/);
   assert.match(sequenceReadiness({seconds:4,sequences:[{...seq,poses:['0s - Mara faces forward']} ]},'Cinematic')[0].text,/at least two distinct/);
   assert.match(sequenceReadiness({seconds:4,sequences:[{...seq,poses:['0s - A','0.001s - B','0.002s - C'],frameHint:3}]},'Cinematic',30)[0].text,/too short to appear/);
+  const repeated={...seq,poses:['0s - Closed hatch','1s - Open hatch','2s - Closed hatch'],frameHint:3};
+  assert.match(sequenceReadiness({seconds:4,sequences:[repeated]},'Cinematic')[0].text,/repeated visual-state descriptions/);
+  const draft=forestPlan(),shot=draft.scenes[0].production.shots[0];
+  shot.sequences=[{...repeated,end:shot.seconds}];
+  assert.throws(()=>planAssets(draft),/repeated visual-state descriptions/);
 });
 
 test('endpoint poses block creative review and AI recovery gives them a final hold without changing shot duration',()=>{
