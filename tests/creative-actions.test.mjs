@@ -370,3 +370,9 @@ test('generated duplicate sequences are remapped only when the shot scope resolv
   const ambiguous={id:'three',sequences:[{id:'same'},{id:'same'}],motionIntents:[{sequenceIds:['same']}]};
   assert.throws(()=>uniqueIds([{production:{shots:[ambiguous]}}]),/ambiguous motion-intent references/);
 });
+
+test('repeated events use their authored interior cycle offset and shared playback clock',()=>{
+  const input=sequence([action('pulse',{type:'event',at:.4,eventKind:'trigger'},{category:'environment',subjectId:'forest',channel:'environment',initialState:'',finalState:'',progression:[],productionMethod:'procedural',details:{targetLayer:'mist'}})],{loop:true,speed:2,start:.5,end:2,actionCycle:{duration:1,phase:.2,finalBehavior:'truncate'}});
+  input.actions=validateActionCollection(input.actions,{sequence:input,ai:true});
+  assert.deepEqual([...actionOccurrences(input)].map(x=>x.atMs),[600,1100,1600]);
+});

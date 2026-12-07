@@ -358,51 +358,7 @@ export function actionTimingStatus(sequence){
   return sequence.actions.length?'available':'enhancement-required';
 }
 
-/** Evaluates action occurrences using authored seconds, quantizing only final boundaries. */
-export function* actionOccurrences(sequence){
-  const actions=sequence.actions;
-  if(!Array.isArray(actions)||sequence.actionSchemaVersion!==actionSchemaVersion)return;
-  const sequenceStart=sequence.start,sequenceEnd=sequence.end,duration=sequenceEnd-sequenceStart,speed=sequence.speed;
-  const cycle=sequence.actionCycle;
-  if(!cycle){
-    for(const action of actions){
-      if(action.timing.type==='event'){
-        const at=actionWallMilliseconds(sequence,action.timing.at);
-        const end=roundHalfUpMilliseconds(sequenceEnd);
-        if(at<end||(at===end&&['exit','transition'].includes(action.timing.eventKind)))yield {actionId:action.id,type:'event',eventKind:action.timing.eventKind,atMs:at};
-      }else{
-        const start=actionWallMilliseconds(sequence,action.timing.start),end=actionWallMilliseconds(sequence,action.timing.end);
-        if(end>start)yield {actionId:action.id,type:'interval',startMs:start,endMs:end};
-      }
-    }
-    return;
-  }
-  const cycleMs=roundHalfUpMilliseconds(cycle.duration),phaseMs=cycle.phase*1000;
-  const sequenceStartMs=roundHalfUpMilliseconds(sequenceStart),sequenceEndMs=roundHalfUpMilliseconds(sequenceEnd);
-  for(const action of actions){
-    for(let index=0;;index++){
-      if(action.timing.type==='event'){
-        const authoredAt=roundHalfUpMilliseconds(action.timing.at);
-        // Endpoint events are the next cycle's start. Their first occurrence is cycle 1, never the initial sequence boundary.
-        const cycleBoundary=(authoredAt===cycleMs?(index+1)*cycleMs:index*cycleMs);
-        const exact=sequenceStart+(cycleBoundary-phaseMs)/1000/speed;
-        if(exact<sequenceStart-1e-9)continue;
-        const at=roundHalfUpMilliseconds(exact);
-        if(at>sequenceEndMs)break;
-        if(at===sequenceEndMs&&!['exit','transition'].includes(action.timing.eventKind))break;
-        if(at>=sequenceStartMs)yield {actionId:action.id,type:'event',eventKind:action.timing.eventKind,atMs:at,cycle:index};
-      }else{
-        const exactStart=sequenceStart+(index*cycleMs+action.timing.start*1000-phaseMs)/1000/speed;
-        const exactEnd=sequenceStart+(index*cycleMs+action.timing.end*1000-phaseMs)/1000/speed;
-        if(exactEnd<=sequenceStart+1e-9)continue;
-        const start=exactStart<=sequenceStart?sequenceStartMs:roundHalfUpMilliseconds(exactStart);
-        const end=Math.min(sequenceEndMs,roundHalfUpMilliseconds(exactEnd));
-        if(start>=sequenceEndMs)break;
-        if(end>start)yield {actionId:action.id,type:'interval',startMs:start,endMs:end,cycle:index};
-      }
-    }
-  }
-}
+export {actionOccurrences} from '../../shared/action-occurrences.ts';
 
 /** Track names are ignored; this reports the real composition requirement for overlapping actions. */
 export function analyzeActionCompatibility(sequences){

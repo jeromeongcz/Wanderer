@@ -6,6 +6,8 @@ import {newSequence} from '../app/shared/sequences.ts';
 import {compileShots} from '../app/server/sequence/assemble.mjs';
 import {planAssets} from '../app/server/sequence/assets.mjs';
 import {sequenceFramesAt} from '../app/shared/sequence-frame.ts';
+import {evaluateMotionCoverage} from '../app/shared/motion-coverage.ts';
+import {validateMotionIntents} from '../app/server/creative/motion-intent.mjs';
 
 const fullFrame=(overrides={})=>({...newSequence(4),id:'full-frame',kind:'background',fullFrame:true,
   method:'static',description:'Complete shot composition',...overrides});
@@ -99,4 +101,30 @@ test('legacy layered shots still need continuous background coverage',()=>{
   assert.equal(hasBackgroundCoverage(4,[legacy,character]),true);
   assert.equal(hasBackgroundCoverage(4,[legacy,{...legacy,start:3.5,end:4}]),true);
   assert.equal(hasBackgroundCoverage(4,[{...legacy,end:1},{...legacy,start:1.01}]),false);
+});
+
+test('motion coverage is recomputed from visible presentation states, not stale saved flags',()=>{
+  const intent={id:'turn',subjectId:'mara',type:'turn',visible:'Mara turns toward the window',evidence:'Shot direction',start:0,end:1,importance:'required',actionIds:[],sequenceIds:['full-frame'],coverage:'covered',reason:''};
+  const sequence=fullFrame({end:1,method:'frames',poses:['0s - Facing forward','1s - Facing window'],frameHint:2});
+  const draft={scenes:[{title:'Bedroom',transition:'cut',production:{id:'scene',shots:[{id:'shot',title:'Turn',seconds:1,fields:{},characterIds:['mara'],objectIds:[],camera:'Static',dialogue:[],sequences:[sequence],motionIntents:[intent]}]}}]};
+  const requirements={sequences:[{sequenceId:sequence.id,assets:['a','b']}],combinedRequirements:[]};
+  const geometry={x:0,y:0,width:100,height:100,w:100,h:100};
+  const frames=new Map([['a',{assetId:'a.png',geometry,digest:'a'}],['b',{assetId:'b.png',geometry,digest:'b'}]]);
+  const original=structuredClone(draft);
+  assert.equal(evaluateMotionCoverage(intent,[sequence],30).coverage,'unresolved');
+  assert.throws(()=>compileShots(draft,requirements,frames,{fps:30}),/Required movement is not covered/);
+  assert.deepEqual(draft,original);
+  sequence.poses[1]='0.965s - Facing window';
+  assert.equal(evaluateMotionCoverage(intent,[sequence],30).coverage,'covered');
+  assert.equal(evaluateMotionCoverage(intent,[sequence],24).coverage,'unresolved');
+  assert.throws(()=>compileShots(draft,requirements,frames,{fps:24}),/Required movement is not covered/);
+  sequence.poses[1]='0.5s - Facing window';intent.coverage='unresolved';intent.reason='Outdated cached status';
+  const refreshed=validateMotionIntents([intent],{sequences:[sequence],seconds:1,subjects:['mara']});
+  assert.equal(refreshed[0].coverage,'covered');assert.equal(intent.coverage,'unresolved');
+  for(const fps of [24,30]){
+    const [compiled]=compileShots(draft,requirements,frames,{fps});
+    assert.equal(sequenceFramesAt(compiled.layers[0],0.5,fps)[0].frame.src,'b.png');
+  }
+  assert.equal(intent.coverage,'unresolved');
+  assert.equal(evaluateMotionCoverage({...intent,sequenceIds:['missing']},[sequence],30,true).coverage,'unresolved');
 });

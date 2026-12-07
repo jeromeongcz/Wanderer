@@ -15,9 +15,12 @@ Branch: feature/creative-studio-v3. No main merge without authorization.
 ## Phase 4: exact identity aliases and duplicate ID safeguards
 - Group exact unique registered references by shot; preserve roles, roster identities, approved reference media and all authored text/timing. Unknown or ambiguous references and duplicate persistent IDs remain manual blockers.
 - Share registered alias resolution with AI normalization. Keep existing generated cross-shot sequence remapping when local links resolve, reject ambiguous same-shot linked duplicates. Never rename existing persistent IDs without verified lineage.
-- Synthetic API/unit coverage added; CI pending.
+- Synthetic API/unit coverage added; Phase 4 CI passed typecheck, build, unit and mocked browser suites (run 47758120949).
+## Phase 5: authoritative derived motion coverage
+- Share the actual action occurrence evaluator and recompute current motion coverage for creative review, editing, approval normalization and animation compilation. Do not treat scheduled state changes as proof of visible physical action.
+- Add regression coverage for stale flags, excluded endpoint states, short states, frame-rate differences, repeating event offsets and selective downstream approval behavior. CI pending.
 ## Further phases (not implemented)
-- Add further independently safe structured action and derived-field repair rules, including authoritative derived coverage refresh. Duplicate historical identifiers require a verified dependency graph before any rename; do not guess ambiguous changes.
+- Add further independently safe structured action and derived-field repair rules. Coverage values now refresh through validation and are derived live; explicit repair does not rewrite unrelated saved derived fields. Duplicate historical identifiers require a verified dependency graph before any rename; do not guess ambiguous changes.
 - Cross-rule grouping and full rollback, downstream approval/export and historical fingerprint acceptance remain open.
 - Keep creative and ambiguous changes manual or explicitly AI-assisted; ordinary review is non-mutating. Never regenerate a plan or approve it automatically.
 Review at the phase boundary per AGENTS.md.

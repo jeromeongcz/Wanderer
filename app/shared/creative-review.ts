@@ -3,6 +3,7 @@ import {poseRepairId} from './pose-timing-repair.ts';
 import {proposeLocalRepairs} from './local-plan-repair.ts';
 import {canProposeSequenceRepair,sequenceCameraCapability} from './production-capabilities.ts';
 import {sequenceReadiness} from './sequence-readiness.ts';
+import {evaluateMotionCoverage} from './motion-coverage.ts';
 import {wantsSequences} from './sequences.ts';
 import {effectiveGenerationQuality} from './image-generation-v2.ts';
 import type { CreativeConfig,Draft } from './creative.ts';
@@ -139,7 +140,8 @@ export function inspectProduction(input:Inputs){
         else add('Unverified','scenes','Production readiness: '+tag+q.title+' · '+issue.text,id,q.id,repair,issue.sequenceId);
       }
       if(wantsSequences(config.details?.fields))for(const required of q.motionIntents??[]){
-        if(required.coverage==='unresolved')add('Unverified','scenes','Animation readiness: '+tag+q.title+' · '+required.visible+' — '+required.reason,id,q.id);
+        const derived=evaluateMotionCoverage(required,q.sequences??[],30,true);
+        if(derived.coverage==='unresolved')add('Unverified','scenes','Animation readiness: '+tag+q.title+' · '+required.visible+' — '+derived.reason,id,q.id);
       }
       if(q.reuseIds.some(x=>brokenLink(x,library)))add('Unverified','scenes','Artwork readiness: '+tag+q.title+' links to an unavailable or unapproved library image.',id,q.id);
       if(!config.dialogue&&q.dialogue.length)block('dialogue-disabled','review','script',tag+'remove shot dialogue or enable dialogue in the brief.',id,q.id);

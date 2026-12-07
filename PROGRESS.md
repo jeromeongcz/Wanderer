@@ -1,3 +1,11 @@
+## Creative Studio V3 — authoritative motion coverage (phase 5)
+
+- Phase 4 CI run 47758120949 passed typecheck, build, unit and mocked browser suites.
+- Extracted the existing occurrence evaluator into shared playback code; server callers keep the existing exported interface. Corrected interior repeating-event offsets without shifting interval boundaries.
+- Creative review, motion requirements and animation compilation recompute temporal coverage from the current schedule rather than trusting persisted coverage flags. Complete frames must have real presentation intervals; native frame actions use the existing action scheduling evaluator. Preserve the creative/production boundary: unresolved movement is a readiness issue, not an automatic creative blocker.
+- Explicit plan validation refreshes derived coverage; ordinary review remains non-mutating. A linked sequence's timing does not prove semantic motion or artwork quality. No new AI dispatch or regeneration.
+- Added synthetic coverage, cycle-event and downstream approval regression tests. Phase 5 CI pending; real After Hours data, visual export acceptance and historical compiler fingerprint adoption remain unverified.
+
 ## Creative Studio V3 — identity reference reconciliation (phase 4)
 
 - Phase 3 CI run 47757201203 passed type checking, production build, unit tests and mocked browser suites.

@@ -4,6 +4,7 @@ import {poseDurations} from '../../shared/image-generation-v2.ts';
 import {assembleShots} from './playback.mjs';
 import {CreativeError} from '../creative/providers.mjs';
 import {actionOccurrences} from '../creative/actions.mjs';
+import {evaluateMotionCoverage} from '../../shared/motion-coverage.ts';
 import {actionStateLabels,scheduleActionOccurrence} from '../../shared/action-playback.ts';
 const fail=text=>{throw new CreativeError(409,text);};
 const entity=s=>['character','expression','face','mouth','object'].includes(s.kind);
@@ -29,7 +30,7 @@ export function compileShots(draft,plan,frames,{sceneId,shotId,allowAudio=false,
         fail('Add a complete shot image or background sequence covering the entire shot: '+shot.title+'.');
       const compositionIssue=fullFrameCompositionIssue(layers);
       if(ready&&compositionIssue)fail(compositionIssue);
-      const missingMotion=(shot.motionIntents??[]).find(intent=>intent.importance==='required'&&intent.coverage!=='covered');
+      const missingMotion=ready?(shot.motionIntents??[]).find(intent=>intent.importance==='required'&&evaluateMotionCoverage(intent,layers,fps,false).coverage!=='covered'):null;
       if(ready&&missingMotion)fail('Required movement is not covered by scheduled visual states or actions: '+missingMotion.visible+'.');
       const cast=layers.filter(entity).filter(s=>s.kind==='character'||s.kind==='object');
       const ids=[...new Set(cast.filter(s=>s.kind==='character').map(s=>s.subjectId))];
