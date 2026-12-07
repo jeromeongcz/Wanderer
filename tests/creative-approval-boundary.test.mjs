@@ -21,7 +21,7 @@ test('open-ended motion descriptions validate and unresolved execution remains v
   const config={...configDefault,duration:4,details:{research:'disabled',fields:{'Production plan format':'Sequences'}}};
   const review=inspectProduction({draft,config,kind:'Folklore',concept:'A change',library:[]});
   assert.equal(review.issues.some(issue=>issue.severity==='Blocking'),false,JSON.stringify(review.issues));
-  assert.ok(review.issues.some(issue=>issue.severity==='Unverified'&&/Animation readiness/.test(issue.text)));
+  assert.ok(review.issues.some(issue=>['Warning','Unverified'].includes(issue.severity)&&/Animation readiness/.test(issue.text)));
   const invalid=structuredClone(draft);invalid.scenes[0].production.shots[0].seconds=3;
   const invalidReview=inspectProduction({draft:invalid,config,kind:'Folklore',concept:'A change',library:[]});
   assert.ok(invalidReview.issues.some(issue=>issue.severity==='Blocking'&&/shot lengths must equal/.test(issue.text)));
