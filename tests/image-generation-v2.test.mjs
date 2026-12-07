@@ -210,6 +210,10 @@ test('automatic full-frame environment reference guides style without fixing cam
  assert.equal(automatic.reference.styleOnly,true);assert.equal(automatic.reference.weight,.35);
  const explicit=(await h.imagegen.inspectSequences(project,[row],{referenceId:entry.id}))[0];
  assert.equal(explicit.reference.styleOnly,undefined);
+ const calibrated=(await h.imagegen.inspectSequences(project,[row],{frame:0,referenceId:entry.id,referenceWeight:.25,referenceStart:.1,referenceEnd:.65}))[0];
+ assert.equal(calibrated.reference.weight,.25);assert.equal(calibrated.reference.startAt,.1);assert.equal(calibrated.reference.endAt,.65);
+ assert.ok(calibrated.warnings.some(w=>w.includes('Explicit conditioning adjustment')));
+ await assert.rejects(h.imagegen.inspectSequences(project,[row],{frame:0,referenceId:entry.id,referenceStart:.9,referenceEnd:.2}),/end after it starts/);
  const emptyState={...row,visualContext:{explicitVisibility:true,identities:[],focus:'environment',framing:'Empty elevator interior'}};
  const offState=(await h.imagegen.inspectSequences(project,[emptyState],{referenceId:entry.id}))[0];
  assert.equal(offState.reference.libraryId,entry.id);
