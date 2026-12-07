@@ -31,3 +31,11 @@ Style guidance is included in creative planning, reference prompt compilation an
 Verification: 48 focused Creative V2/image-generation tests passed; typecheck and production build passed. A focused browser check at 1440×900 and 390×844 verified six featured styles, expansion to 18, selectable cards, local thumbnail decoding and no horizontal overflow. All 18 thumbnail files and server config/style compilation values are covered by regression checks. The build retains its existing bundle advisory.
 
 Limitations: artistic output of new techniques has not been verified with live generation. Schematic thumbnails are not photorealistic model output samples. Comprehensive visual production V2 compiler/metadata and asset lifecycle work remains tracked separately; no automatic artwork regeneration or deletion was performed.
+
+## Visual Production V5 — resolved specifications and occurrence identity
+
+The existing sequence timeline remains authoritative for playback. Full-frame visual states use sequence-scoped persistent occurrence IDs; AI output uses ordered state indices, which the local validator resolves to IDs. Explicit manual edits preserve those IDs. Historical plans remain readable, and old approved positional artwork keys are reusable only when retained snapshots and the current recipe prove compatibility.
+
+The visual-spec resolver applies structured state overrides before compilation. A conservative model-specific formatter runs after checkpoint routing, without changing explicit user prompts. Guided mode selects a primary visible conditioning identity, records other identities as text-only, and requires accepted opening anchors and applicable exact-version assessments. Fast mode preserves legacy behavior. A persisted dispatch revision protects new queued submissions against changed inputs.
+
+Actual ComfyUI capabilities, model conditioning fidelity, exact tokenizer usage, and artistic motion require live evidence; no new animation backend is implied.
