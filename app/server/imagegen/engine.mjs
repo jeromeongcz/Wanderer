@@ -217,7 +217,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         });
         referenceSelection=selectShotReference(candidates,context.framing,context.focus);
         referenceSelection={...referenceSelection,references:referenceSelection.references.map((r,i)=>candidates[i]?.enabled&&!candidates[i]?.available?{...r,reason:candidates[i].unavailableReason??r.reason}:r)};
-        if(row.guidedReview||context.primaryConditioningId)referenceSelection={...referenceSelection,limitation:'Guided production conditions the primary visible identity. Other identities remain textual guidance.',references:referenceSelection.references.map((r,i)=>candidates[i]?.identityId!==primaryId?{...r,reason:'Not the primary conditioning identity for this state; textual guidance remains'}:r)};
+        if(guided||context.primaryConditioningId)referenceSelection={...referenceSelection,limitation:'Guided production conditions the primary visible identity. Other identities remain textual guidance.',references:referenceSelection.references.map((r,i)=>candidates[i]?.identityId!==primaryId?{...r,reason:'Not the primary conditioning identity for this state; textual guidance remains'}:r)};
 
     return {candidates,selection:referenceSelection};
   }
