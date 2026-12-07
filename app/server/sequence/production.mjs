@@ -435,7 +435,14 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       row.jobs++;
       for(const key of ['input','output','reasoning'])if(Number.isFinite(job[key])&&job[key]>=0){row[key]+=job[key];row[key+'Samples']++;}
     }
-    const resourceUsage={imageSamples:imageUsage.samples,imageSeconds:imageUsage.seconds,aiByProcess:totals};
+    const generatedStates=new Map();
+    for(const result of all(`SELECT id,meta FROM imagegen_results WHERE project_id=? AND json_extract(meta,'$.sequenceKey') IS NOT NULL AND json_extract(meta,'$.matteOf') IS NULL AND json_extract(meta,'$.model')!='local-import'`,id)){
+      const meta=JSON.parse(result.meta);const key=meta.sequenceKey;
+      if(!generatedStates.has(key))generatedStates.set(key,new Set());generatedStates.get(key).add(result.id);
+    }
+    const acceptedGeneratedStates=plan.assets.filter(frame=>loaded.visualAccepted.has(frame.fingerprint)&&generatedStates.get(frame.fingerprint)?.has(bindings.get(frame.fingerprint)?.original_id));
+    const candidatesForAccepted=acceptedGeneratedStates.reduce((n,frame)=>n+generatedStates.get(frame.fingerprint).size,0);
+    const resourceUsage={imageSamples:imageUsage.samples,imageSeconds:imageUsage.seconds,aiByProcess:totals,acceptedGeneratedStates:acceptedGeneratedStates.length,candidatesForAccepted,generatedCandidatesPerAcceptedState:acceptedGeneratedStates.length?candidatesForAccepted/acceptedGeneratedStates.length:null};
     const preflight={policy:loaded.config.generation?.productionMode??'fast',capabilities:'unverified',resourceUsage,summary:{planned:plan.assets.length,currentSlots,missing,readyMissing:opening.ready.length,deferred:opening.waiting.length,referenceBlockers:referenceNeeds.length,budgetRemaining:Number.isFinite(budget)?Math.max(0,budget-currentSlots):null,measuredSamples:measured.length},findings:plan.assets.flatMap(a=>[
       ...(a.compiler?.conflicts??[]).map(f=>({...f,fingerprint:a.fingerprint})),
       ...(missingRows.some(m=>m.fingerprint===a.fingerprint)&&a.referenceOutdated?[{fingerprint:a.fingerprint,severity:'blocking',code:'stale-reference',detail:'A relevant approved reference is outdated; review the dependency before replacing artwork.'}]:[]),
