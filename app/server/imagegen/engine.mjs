@@ -597,11 +597,25 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
   // Unlike the compilation lease, this revision must not change merely because
   // the running job saves a new candidate. It guards the authored inputs,
   // approved dependencies and visual reviews until each new dispatch.
-  const dispatchRevision=projectId=>createHash('sha256').update(JSON.stringify([signatureOf(projectId),reviewRevision(projectId)])).digest('hex');
+  const legacyDispatchRevision=projectId=>createHash('sha256').update(JSON.stringify([signatureOf(projectId),reviewRevision(projectId)])).digest('hex');
+  // Snapshot the exact selected libraries and approved continuity inputs. Keep
+  // the authored plan and model settings conservative until per-state leases exist.
+  const dispatchRevision=(projectId,items)=> {
+    if(!items)return legacyDispatchRevision(projectId);
+    const project=get('SELECT format FROM projects WHERE id=?',projectId);
+    const plan=get('SELECT config,draft,approved FROM creative_plans WHERE project_id=?',projectId);
+    const libraryIds=[...new Set(items.flatMap(i=>[i.reference?.libraryId,i.reference?.styleReference?.libraryId]).filter(Boolean))].sort();
+    const sourceIds=new Set(items.map(i=>i.source?.asset).filter(Boolean));
+    const openingKeys=new Set(items.map(i=>i.openingFingerprint).filter(Boolean));
+    const bindings=all('SELECT fingerprint,original_id,asset_id,approved FROM sequence_frames WHERE project_id=? ORDER BY fingerprint',projectId).filter(b=>sourceIds.has(b.original_id)||openingKeys.has(b.fingerprint));
+    const reviews=reviewRevision(projectId).filter(r=>sourceIds.has(r.candidate_id)||openingKeys.has(r.fingerprint));
+    const libraries=libraryIds.map(id=>[id,get('SELECT asset_id,approved FROM library_entries WHERE id=?',id)??null,requirements?.staleLibrary(projectId,id)??false]);
+    return createHash('sha256').update(JSON.stringify([project,plan,settings(),libraries,bindings,reviews])).digest('hex');
+  };
   function assertDispatchCurrent(req,item){
     if(!req.dispatchRevision||!item.sequenceKey)return;
     const projectId=projectOf(item.sceneId).project.id;
-    if(req.dispatchRevision!==dispatchRevision(projectId))throw err(409,'Production inputs changed during generation. Saved drafts are kept; inspect the remaining artwork and start a current request.','recipe_changed');
+    if(req.dispatchRevision!==dispatchRevision(projectId,req.dispatchRevisionVersion===2?req.items:undefined))throw err(409,'Production inputs changed during generation. Saved drafts are kept; inspect the remaining artwork and start a current request.','recipe_changed');
     for(const asset of [item.source?.asset,item.reference?.asset,item.reference?.styleReference?.asset,item.pose?.asset,item.source?.mask].filter(Boolean)){
       if(!get('SELECT id FROM assets WHERE id=?',asset)||get("SELECT id FROM imagegen_results WHERE id=? AND state='discarded'",asset))
         throw err(409,'A saved generation dependency is no longer available. Inspect the remaining artwork and start a current request.','recipe_changed');
@@ -639,7 +653,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         throw err(409,'The installed image recipe has changed. Start a new generation from the current plan.');
       for(const item of items)if(item.requirementId&&item.identityRevision!==requirements.one(item.requirementId).identityRevision)
         throw err(409,'The reference appearance changed. Generate a current reference instead.');
-      if(current!==signatureOf(projectOf(items[0].sceneId).project.id)||items.some(i=>i.sequenceKey)&&retry.dispatchRevision!==dispatchRevision(projectId))throw err(409,'Production inputs or visual reviews changed during retry. Try from the current plan.','recipe_changed');
+      if(current!==signatureOf(projectOf(items[0].sceneId).project.id)||items.some(i=>i.sequenceKey)&&retry.dispatchRevision!==dispatchRevision(projectId,retry.dispatchRevisionVersion===2?items:undefined))throw err(409,'Production inputs or visual reviews changed during retry. Try from the current plan.','recipe_changed');
       if(get('SELECT retry_id FROM imagegen_job_retries WHERE parent_id=?',retry.parent))throw err(409,'This job already has a retry. Open the newest job in Jobs.');
     }
     if(!retry)items.sort((a,b)=>a.checkpoint.localeCompare(b.checkpoint));
@@ -662,7 +676,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       throw err(409,who?.kind==='export'?'A video render is running. Image generation waits so the Mac is not overloaded.':'Another heavy job is running. Try again when it finishes.','busy');
     }
     const total=items.reduce((n,i)=>n+i.count*i.steps,0);
-    const request={items,signature:signatureOf(projectId),...(items.some(i=>i.sequenceKey)?{dispatchRevision:dispatchRevision(projectId)}:{})};
+    const request={items,signature:signatureOf(projectId),...(items.some(i=>i.sequenceKey)?{dispatchRevisionVersion:2,dispatchRevision:dispatchRevision(projectId,items)}:{})};
     try{
       tx(()=>{
         run('INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?,?,?)',job,sceneId,name,'running','Starting ComfyUI job',0,total,Date.now(),Date.now(),null);
@@ -682,10 +696,10 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
   async function retryJob(id){
     if(!retryableJobs().has(id))throw err(409,'This job has no retryable images or already has a newer attempt.');
     const saved=get('SELECT r.*,j.name FROM imagegen_jobs r JOIN jobs j ON j.id=r.job_id WHERE r.job_id=?',id);
-    const {items,signature,dispatchRevision:originalDispatchRevision}=JSON.parse(saved.request);
+    const {items,signature,dispatchRevision:originalDispatchRevision,dispatchRevisionVersion}=JSON.parse(saved.request);
     if(!items?.length||signature!==signatureOf(projectOf(items[0].sceneId).project.id))
       throw err(409,'The project, image settings or references changed. Start a new generation from the current plan.');
-    if(items.some(i=>i.sequenceKey)&&(!originalDispatchRevision||originalDispatchRevision!==dispatchRevision(projectOf(items[0].sceneId).project.id)))throw err(409,'The saved sequence review or production inputs changed, or the old job has no review lease. Inspect the current artwork and start a new generation.','recipe_changed');
+    if(items.some(i=>i.sequenceKey)&&(!originalDispatchRevision||originalDispatchRevision!==dispatchRevision(projectOf(items[0].sceneId).project.id,dispatchRevisionVersion===2?items:undefined)))throw err(409,'The saved sequence review or production inputs changed, or the old job has no review lease. Inspect the current artwork and start a new generation.','recipe_changed');
     const completed=new Map(all("SELECT task_index,result_id FROM imagegen_image_tasks WHERE job_id=? AND state='completed'",id).map(t=>[t.task_index,t.result_id]));
     if(saved.prompt_id&&!completed.has(saved.current_index)){
       const current=await client().job(saved.prompt_id);
@@ -696,7 +710,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         completed.set(saved.current_index,existing.id);
       }
     }
-    return startJob(items,{name:saved.name.startsWith('Retry · ')?saved.name:'Retry · '+saved.name,retry:{parent:id,signature,completed,dispatchRevision:originalDispatchRevision}});
+    return startJob(items,{name:saved.name.startsWith('Retry · ')?saved.name:'Retry · '+saved.name,retry:{parent:id,signature,completed,dispatchRevision:originalDispatchRevision,dispatchRevisionVersion}});
   }
   async function generate(sceneId,body){
     const {item}=parse(sceneId,body);
@@ -821,7 +835,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         if(!info.alpha)throw err(400,'The inpainting mask needs an alpha channel. Transparent pixels mark the correction region.');source.mask=mask.asset;
       }
       const seed=options.seed!==undefined?number(options.seed,0,2**32-1,'Seed',true):(options.replace===true&&row.seed!==undefined?randomInt(2**32):row.seed)??stableSeed(prefs.seedMode==='sequence'?project.id+row.sequenceId:row.fingerprint,prefs.seedMode==='manual'?prefs.seed:undefined);
-      return {sceneId:row.sceneId,requirementId:null,sequenceKey:row.fingerprint,frameBaseKey:row.baseFingerprint,visualStateId:row.visualStateId??null,name:row.name,model,modelOverride:override??null,fullFrame,
+      return {sceneId:row.sceneId,requirementId:null,sequenceKey:row.fingerprint,frameBaseKey:row.baseFingerprint,visualStateId:row.visualStateId??null,openingFingerprint:row.openingFingerprint??null,name:row.name,model,modelOverride:override??null,fullFrame,
         quality,kind,positive,negative,positiveExplicit:options.positive!==undefined,width,height,seed,warnings,recipeSampling:true,transparent:row.alpha,count:1,reference,source,sourceExplicit:!!options.sourceId,dependency:!source&&prefs.frameContinuity&&!options.pureTextToImage&&!options.independentComposition?row.dependency:null,change:row.change,
         pose:prefs.poseGuidance==='off'||options.pureTextToImage===true?null:row.pose??null,compiler:row.compiler,stateChange:fullFrame?(options.pureTextToImage||options.independentComposition?'new-composition':options.stateChange)??(options.sourceId||options.maskId?'unknown':row.visualContext?.stateChange??'unknown'):undefined,denoiseExplicit:options.denoise!==undefined,denoise:options.denoise===undefined?undefined:number(options.denoise,.01,1,'Denoise'),
         actionId:row.actionId??null,actionFrame:row.actionFrame??null,actionRequirementId:row.requirementId??null,identityRevision:row.identityRevision??null,styleRevision:row.styleRevision??null,referenceDependencies:row.referenceDependencies??null,
