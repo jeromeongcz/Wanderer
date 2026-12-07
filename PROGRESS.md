@@ -1,3 +1,11 @@
+## Creative Studio V3 — grouped repair and classification (phase 2)
+
+- Phase 1 CI run 47755554460 passed typecheck, production build, unit tests and mocked browser suites.
+- Extended the existing pure timing repair to normalize negligible floating-point boundary drift; grouped first/final corrections within the same pose sequence. Non-negligible overruns, duplicate states and ambiguous clocks are not guessed.
+- Added stable issue identifiers, explicit repairability categories and shared counts in Review & Approval. The confirmation lists unresolved blockers and every changed field. No additional provider path.
+- Added API regression for partial selection, confirmation, invalid/stale proposals, previous version preservation, zero provider requests, idempotent rescanning and matching current compiled artwork fingerprints across timing-only changes. These are synthetic fixtures, not the saved After Hours draft.
+- Phase 2 CI is pending. Further repair rules for structured action timing, uniquely resolvable identity/ID errors, and derived fields remain to be designed against existing validators. Actual Mac project, visual acceptance, and legacy fingerprint reuse remain unverified.
+
 ## Creative Studio V3 — local final-pose repair (phase 1)
 
 - Added a shared, non-mutating final-pose boundary repair for unambiguous full-frame sequences, checking visibility at 24 and 30 fps using the shared frame evaluator. AI shot normalization reuses it. Ambiguous overruns, loops and other blockers are deliberately left for review.

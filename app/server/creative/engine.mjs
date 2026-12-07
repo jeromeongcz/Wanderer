@@ -224,9 +224,9 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     const before=review(c.draft);
     const {changes}=proposeFinalPoseRepairs(c.draft);
     const proposal=hash([id,c.version,c.config,c.draft,changes]);
-    const matches=(issue,change)=>issue.poseTiming&&issue.sceneId===change.sceneId&&issue.shotId===change.shotId&&issue.sequenceId===change.sequenceId;
-    const available=changes.filter(change=>before.some(issue=>matches(issue,change)));
-    if(body.proposal===undefined)return {version:c.version,proposal,changes:available,total:before.length,repairable:before.filter(issue=>available.some(change=>matches(issue,change))).length};
+    const matches=(issue,change)=>issue.id===change.id;
+    const available=changes.filter(change=>before.some(issue=>issue.repairId===change.id));
+    if(body.proposal===undefined)return {version:c.version,proposal,changes:available,total:before.length,repairable:before.filter(issue=>available.some(change=>matches(issue,change))).length,unresolved:before.filter(issue=>!available.some(change=>matches(issue,change))).map(({id,text,repairability,sceneId,shotId})=>({id,text,repairability,sceneId,shotId}))};
     if(body.proposal!==proposal)throw conflict();
     if(body.confirm!==true||!Array.isArray(body.selected)||!body.selected.length||body.selected.some(id=>typeof id!=='string'||!available.some(x=>x.id===id))||new Set(body.selected).size!==body.selected.length)
       throw error(400,'Review and confirm the selected timing repairs.');
@@ -235,7 +235,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     // Validate a copy; a timing-only repair must never rewrite unrelated normalized fields.
     validatePlan(structuredClone(result.draft),c.config,p.kind,false,validation(id,{workInProgress:result.draft.schemaVersion===2}));
     const after=review(result.draft);
-    const key=i=>stringify([i.area,i.sceneId,i.shotId,i.sequenceId,i.text]);
+    const key=i=>i.id??stringify([i.area,i.sceneId,i.shotId,i.sequenceId,i.text]);
     const remaining=new Map();
     for(const i of before)remaining.set(key(i),(remaining.get(key(i))??0)+1);
     for(const i of after){
@@ -249,7 +249,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     tx(()=>{requireVersion(body,read(id));persist(id,{...c,draft:result.draft,version:c.version+1});});
     publish();
     return {...read(id),timingRepair:{before:before.length,resolved:before.length-after.length,remaining:after.length,
-      changed:result.changes.length,aiRequests:0,aiTokens:0}};
+      changed:result.changes.reduce((n,c)=>n+c.edits.length,0),aiRequests:0,aiTokens:0}};
   }
   async function productionRepair(id,body){
     projectBy(id);

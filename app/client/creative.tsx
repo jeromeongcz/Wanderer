@@ -1,7 +1,6 @@
 import {renderingStyles,migrateVisualConfig,effectiveGenerationQuality} from '../shared/image-generation-v2.ts';
 import { ReviewV2, useProductionReview } from './creative-review-v2.tsx';
 import {TimingRepairDialog,type TimingRepairPreview} from './timing-repair-dialog.tsx';
-import {proposeFinalPoseRepairs} from '../shared/pose-timing-repair.ts';
 import { index, oneOf, useRemembered } from './remember.ts';
 import { wantsSequences } from '../shared/sequences.ts';
 import type { BriefDetails } from '../shared/creative-v2.ts';
@@ -191,7 +190,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
   const resultsUnavailable=!online||stale||draftDirty||configDirty;
   const repairUnavailable=disabled||resultsUnavailable;
   const repairVisible=!locked&&!newVideo&&wantsSequences(config.details?.fields);
-  const timingCount=repairVisible&&draft&&report?.issues.some(i=>i.poseTiming)?proposeFinalPoseRepairs(draft).changes.length:0;
+  const timingCount=repairVisible?(report?.blockerCounts.local??0):0;
   async function previewTimingRepair(){
     if(repairUnavailable)return;
     setBusy('Checking local timing repairs');setError('');setFeedback('');

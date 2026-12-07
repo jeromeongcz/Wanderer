@@ -456,3 +456,61 @@ test('unusable scoped results are saved, reviewable after restart and impossible
   assert.deepEqual((await f.state()).creative[id].draft,saved.body.draft);
   assert.equal(spend,1);
 });
+
+test('bulk local repair preserves unselected blockers, revisions and artwork requirements without provider requests',async t=>{
+  const {newSequence}=await import('../app/shared/sequences.ts');
+  const {planAssets}=await import('../app/server/sequence/assets.mjs');
+  let calls=0;
+  const f=await setup(t,async()=>{calls++;throw Error('Local repair must not dispatch AI.');});
+  const id=(await f.project()).body.id;
+  const config={...configDefault,details:{research:'disabled',fields:{'Production plan format':'Sequences'}}};
+  const configured=await f.doc(id,'config',{version:0,config});
+  assert.equal(configured.status,200,JSON.stringify(configured.body));
+  const input=plan();input.logline='';
+  const shots=input.scenes.flatMap(s=>s.production.shots);
+  for(const [i,shot] of shots.entries()){
+    const sequence={...newSequence(shot.seconds),fullFrame:true,description:'Complete shot composition',method:i<2?'frames':'static'};
+    if(i<2){sequence.poses=['0s - Mira waits',(shot.seconds/2)+'s - Mira looks back',shot.seconds+'s - Mira faces forward'];sequence.frameHint=3;}
+    shot.sequences=[sequence];
+  }
+  const saved=await f.doc(id,'draft',{version:configured.body.version,draft:input});
+  assert.equal(saved.status,200,JSON.stringify(saved.body));
+  const version=saved.body.version,op='timing-repair';
+  const preview=await f.doc(id,op,{version});
+  assert.equal(preview.status,200,JSON.stringify(preview.body));
+  assert.equal(preview.body.total,3);assert.equal(preview.body.repairable,2);
+  assert.equal(preview.body.unresolved[0].repairability,'creative');
+  assert.deepEqual((await f.state()).creative[id].draft,saved.body.draft);
+  const body={version,proposal:preview.body.proposal,selected:[preview.body.changes[0].id]};
+  assert.equal((await f.doc(id,op,body)).status,400);
+  assert.equal((await f.doc(id,op,{...body,confirm:true,selected:[preview.body.changes[0].id,'unknown']})).status,400);
+  assert.equal((await f.doc(id,op,{...body,confirm:true,proposal:'stale'})).status,409);
+  assert.deepEqual((await f.state()).creative[id].draft,saved.body.draft);
+  const one=await f.doc(id,op,{...body,confirm:true});
+  assert.equal(one.status,200,JSON.stringify(one.body));
+  assert.deepEqual(one.body.timingRepair,{before:3,resolved:1,remaining:2,changed:1,aiRequests:0,aiTokens:0});
+  assert.equal(one.body.approved,null);
+  const expected=structuredClone(saved.body.draft);
+  expected.scenes[0].production.shots[0].sequences[0].poses[2]=preview.body.changes[0].after;
+  assert.deepEqual(one.body.draft,expected);
+  assert.ok(one.body.history.some(v=>v.version===version));
+  assert.equal((await f.doc(id,op,{...body,confirm:true})).status,409);
+  const second=await f.doc(id,op,{version:one.body.version});
+  assert.equal(second.body.repairable,1);
+  const applied=await f.doc(id,op,{version:one.body.version,proposal:second.body.proposal,confirm:true,selected:second.body.changes.map(x=>x.id)});
+  assert.equal(applied.status,200,JSON.stringify(applied.body));
+  assert.equal(applied.body.timingRepair.remaining,1);
+  assert.equal(applied.body.approved,null);
+  const again=await f.doc(id,op,{version:applied.body.version});
+  assert.equal(again.body.repairable,0);assert.equal(again.body.total,1);
+  // Compare valid recipes with identical visual descriptions and different timestamps.
+  const prior=structuredClone(applied.body.draft);
+  for(const shot of prior.scenes[0].production.shots)shot.sequences[0].poses[2]=(shot.seconds-.25)+'s - Mira faces forward';
+  const old=planAssets(prior,{config:saved.body.config});
+  const approvedAssets=[...old.assets.values()].map((asset,i)=>({fingerprint:asset.fingerprint,assetId:'approved-'+i,approved:1}));
+  const next=planAssets(applied.body.draft,{config:saved.body.config,approvedAssets});
+  assert.deepEqual([...next.assets.keys()],[...old.assets.keys()]);
+  assert.ok([...next.assets.values()].every(asset=>asset.assetId));
+  assert.notDeepEqual([...next.assets.values()].map(a=>a.duration),[...old.assets.values()].map(a=>a.duration));
+  assert.equal(calls,0);
+});

@@ -6,7 +6,7 @@ import {sequenceFramesAt,type Layer} from './sequence-frame.ts';
 
 const timed=/^(\s*)(\d+(?:\.\d+)?)(\s*s?\s*[-:—]\s*.+)$/;
 type PoseSequence=Pick<Sequence,'id'|'kind'|'fullFrame'|'method'|'start'|'end'|'poses'|'loop'>;
-export type PoseTimingChange={id:string;sceneId:string;shotId:string;sequenceId:string;scene:string;shot:string;sequence:string;index:number;before:string;after:string;from:number;to:number;reason:string};
+export type PoseTimingChange={id:string;sceneId:string;shotId:string;sequenceId:string;scene:string;shot:string;sequence:string;index:number;before:string;after:string;from:number;to:number;edits:PoseFieldChange[];reason:string};
 
 /** Full-frame compilation uses shot-relative durations, speed 1 and a held final frame.
  * Check the actual presentation evaluator at both supported output rates. */
@@ -27,23 +27,44 @@ function visible(poses:string[],start:number,end:number){
   });
 }
 
-/** Only repair an otherwise ordered, explicit full-frame pose list ending exactly at the
- * half-open sequence boundary. Overruns, loops, duplicates and mixed clocks remain for
- * review. The candidate is pure and changes only the final numeric prefix. */
+export type PoseFieldChange={index:number;before:string;after:string;from:number;to:number};
+const epsilon=1e-7;
+export const poseRepairId=(sceneId:string,shotId:string,sequenceId:string)=>JSON.stringify(['pose-timing',sceneId,shotId,sequenceId]);
+
+/** Repair an otherwise ordered explicit pose list. Accept only an exact excluded
+ * endpoint or negligible floating-point drift at the first/last boundary.
+ * Any actual overrun, ambiguous clock, duplicate description or loop stays for review.
+ * One proposal groups all fixes to the same pose list. */
 export function proposeFinalPoseTiming(s:PoseSequence){
   if(!s.fullFrame||s.kind!=='background'||s.method!=='frames'||s.loop||!Number.isFinite(s.start)||!Number.isFinite(s.end)||s.start<0||s.end<=s.start||s.end>600||s.poses.length<2||s.poses.length>24)return null;
   const matches=s.poses.map(p=>timed.exec(p));
   if(matches.some(m=>!m)||new Set(s.poses.map(p=>visualStateDescription(p).toLowerCase())).size!==s.poses.length)return null;
   const times=matches.map(m=>Number(m![2]));
-  const index=times.length-1,from=times[index]!,previous=times[index-1]!;
-  if(times[0]!==s.start||from!==s.end||times.slice(0,index).some((t,i)=>t<s.start||t>=s.end||(i>0&&t<=times[i-1]!)))return null;
-  const m=matches[index]!;
-  const first=Math.max(Math.ceil((s.end-.5)*1000),Math.floor(previous*1000)+1);
+  const index=times.length-1,last=times[index]!,previous=times[index-1]!;
+  if(Math.abs(times[0]!-s.start)>epsilon||last>s.end+epsilon)return null;
+  const poses=s.poses.slice(),edits:PoseFieldChange[]=[];
+  const replace=(i:number,to:number)=>{
+    const m=matches[i]!,before=s.poses[i]!,after=m[1]+String(to)+m[3];
+    if(after.length>200||!timed.test(after))return false;
+    poses[i]=after;edits.push({index:i,before,after,from:times[i]!,to});return true;
+  };
+  if(times[0]!==s.start&&!replace(0,s.start))return null;
+  const priorTimes=[s.start,...times.slice(1,index)];
+  if(priorTimes.some((t,i)=>t<s.start||t>=s.end||(i>0&&t<=priorTimes[i-1]!)))return null;
+  if(last<s.end){
+    if(!edits.length||!visible(poses,s.start,s.end))return null;
+    return {poses,...edits[0]!,edits,reason:'Normalize floating-point drift at the first pose boundary without changing authored timing.'};
+  }
+  const prev=index===1?s.start:previous;
+  const first=Math.max(Math.ceil((s.end-.5)*1000),Math.floor(prev*1000)+1);
   for(let ms=first;ms<s.end*1000&&ms<first+501;ms++){
-    const to=ms/1000,after=m[1]+String(to)+m[3];
+    const to=ms/1000,m=matches[index]!,after=m[1]+String(to)+m[3];
     if(after.length>200)continue;
-    const poses=s.poses.slice();poses[index]=after;
-    if(visible(poses,s.start,s.end))return {poses,index,before:s.poses[index]!,after,from,to};
+    const candidate=poses.slice();candidate[index]=after;
+    if(visible(candidate,s.start,s.end)){
+      const lastEdit={index,before:s.poses[index]!,after,from:last,to};
+      return {poses:candidate,...lastEdit,edits:[...edits,lastEdit],reason:'Correct the excluded final pose boundary and any negligible first-boundary drift while preserving visible frames for all states at 24 and 30 fps.'};
+    }
   }
   return null;
 }
@@ -51,7 +72,7 @@ export function proposeFinalPoseTiming(s:PoseSequence){
 export function proposeFinalPoseRepairs(source:Draft,selected?:ReadonlySet<string>){
   const draft=structuredClone(source),changes:PoseTimingChange[]=[];
   const counts=new Map<string,number>();
-  const key=(sceneId:string,shotId:string,sequenceId:string)=>JSON.stringify(['final-pose-boundary',sceneId,shotId,sequenceId]);
+  const key=poseRepairId;
   for(const scene of draft.scenes)for(const shot of scene.production?.shots??[])for(const sequence of shot.sequences??[]){
     const id=key(scene.production!.id,shot.id,sequence.id);counts.set(id,(counts.get(id)??0)+1);
   }
@@ -62,8 +83,7 @@ export function proposeFinalPoseRepairs(source:Draft,selected?:ReadonlySet<strin
     if(!fix)continue;
     sequence.poses=fix.poses;
     const {poses,...values}=fix;
-    changes.push({id,sceneId,shotId:shot.id,sequenceId:sequence.id,scene:scene.title,shot:shot.title,sequence:sequence.name,...values,
-      reason:'The final state was scheduled at the excluded sequence end. Move it earlier while preserving visible frames for all states at 24 and 30 fps.'});
+    changes.push({id,sceneId,shotId:shot.id,sequenceId:sequence.id,scene:scene.title,shot:shot.title,sequence:sequence.name,...values});
   }
   return {draft,changes};
 }

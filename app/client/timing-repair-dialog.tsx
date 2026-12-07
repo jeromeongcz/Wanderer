@@ -1,7 +1,8 @@
 import {useEffect,useRef,useState} from 'react';
 import type {PoseTimingChange} from '../shared/pose-timing-repair.ts';
+import type {Repairability} from '../shared/creative-review.ts';
 
-export type TimingRepairPreview={version:number;proposal:string;changes:PoseTimingChange[];total:number;repairable:number};
+export type TimingRepairPreview={version:number;proposal:string;changes:PoseTimingChange[];total:number;repairable:number;unresolved:{id:string;text:string;repairability:Repairability}[]};
 export function TimingRepairDialog({preview,busy,stale,onCancel,onApply}:{preview:TimingRepairPreview;busy:boolean;stale:boolean;onCancel:()=>void;onApply:(ids:string[])=>void}){
   const ref=useRef<HTMLDialogElement>(null);
   const [selected,setSelected]=useState(()=>preview.changes.map(c=>c.id));
@@ -16,9 +17,10 @@ export function TimingRepairDialog({preview,busy,stale,onCancel,onApply}:{previe
     <ul className="ai-confirm-list">{preview.changes.map(c=><li key={c.id}>
       <label className="checkline"><input type="checkbox" checked={selected.includes(c.id)} disabled={busy||stale}
         onChange={e=>setSelected(ids=>e.target.checked?[...ids,c.id]:ids.filter(id=>id!==c.id))}/>{c.scene} · {c.shot} · {c.sequence}</label>
-      <p>{c.before} → {c.after}</p><small>{c.reason}</small>
+      {c.edits.map(edit=><p key={edit.index}>Pose {edit.index+1}: {edit.before} → {edit.after}</p>)}<small>{c.reason}</small>
     </li>)}</ul>
-    {!preview.changes.length&&<p>No safe endpoint corrections are available. Review the remaining blockers individually.</p>}
+    {!!preview.unresolved.length&&<details className="soft-details"><summary>Not automatically changed ({preview.unresolved.length})</summary><ul>{preview.unresolved.map((issue,i)=><li key={issue.id+':'+i}>{issue.text} <small>{issue.repairability==='creative'?'Creative decision':issue.repairability==='dependency'?'Missing required input':'Manual review'}</small></li>)}</ul></details>}
+    {!preview.changes.length&&<p>No safe timing corrections are available. Review the remaining blockers individually.</p>}
     <div className="inline ai-confirm-actions"><button type="button" disabled={busy} autoFocus onClick={onCancel}>Cancel</button>
       <button type="button" className="primary" disabled={busy||stale||!selected.length} onClick={()=>onApply(selected)}>{busy?'Applying…':'Apply '+selected.length+' safe fixes'}</button></div>
   </dialog>;

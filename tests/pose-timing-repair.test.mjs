@@ -35,3 +35,15 @@ test('shot-relative nonzero start and authored speed remain untouched',()=>{
   const s={...seq(8,['2s - first','6s - second','8s - final']),start:2,speed:2};
   const fix=proposeFinalPoseTiming(s);assert.equal(fix.to,7.5);assert.equal(s.speed,2);assert.equal(s.poses.at(-1),'8s - final');
 });
+
+test('negligible floating-point boundary drift is repaired as one grouped proposal; real overruns are not guessed',()=>{
+  const s={...seq(8,['2.000000000000001s - first','6s - second','8.000000000000002s - final']),start:2};
+  const fixed=proposeFinalPoseTiming(s);
+  assert.deepEqual(fixed.poses,['2s - first','6s - second','7.5s - final']);
+  assert.deepEqual(fixed.edits.map(x=>x.index),[0,2]);
+  assert.equal(proposeFinalPoseTiming({...s,poses:fixed.poses}),null);
+  assert.equal(proposeFinalPoseTiming({...s,poses:['2s - first','6s - second','8.001s - final']}),null);
+  const first=proposeFinalPoseTiming({...s,poses:['2.000000000000001s - first','6s - second','7.5s - final']});
+  assert.deepEqual(first.edits.map(x=>x.index),[0]);
+  assert.deepEqual(first.poses,fixed.poses);
+});
