@@ -16,16 +16,16 @@ const frameAt=(seconds:number,fps:number)=>Math.ceil(seconds*fps-1e-8);
  * Use the same half-open frame windows as full-frame assembly. */
 export function fullFrameDepictsChange(sequence:Sequence,intent:Pick<Intent,'start'|'end'>,fps=30){
   if(!sequence.fullFrame||sequence.method!=='frames'||sequence.start>intent.start||sequence.end<intent.end||!Array.isArray(sequence.poses))return false;
-  const states=new Set(sequence.poses.map(value=>visualStateDescription(String(value)).toLowerCase()).filter(Boolean));
-  if(states.size<2||states.size!==sequence.poses.length)return false;
+  const states=sequence.poses.map(value=>visualStateDescription(String(value)).toLowerCase());
+  if(states.some(s=>!s)||new Set(states).size<2)return false;
   let durations:number[];
-  try{durations=poseDurations(sequence.poses,states.size,sequence.start,sequence.end)??sequence.poses.map(()=>(sequence.end-sequence.start)/states.size);}
+  try{durations=poseDurations(sequence.poses,states.length,sequence.start,sequence.end)??sequence.poses.map(()=>(sequence.end-sequence.start)/states.length);}
   catch{return false;}
   let at=sequence.start,changed=false;
   for(const [index,duration] of durations.entries()){
     const first=frameAt(at,fps),after=frameAt(at+duration,fps);
     if(after<=first)return false;
-    if(index>0&&first>=frameAt(intent.start,fps)&&first<frameAt(intent.end,fps))changed=true;
+    if(index>0&&states[index]!==states[index-1]&&first>=frameAt(intent.start,fps)&&first<frameAt(intent.end,fps))changed=true;
     at+=duration;
   }
   return changed;
