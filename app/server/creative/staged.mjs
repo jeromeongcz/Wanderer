@@ -1,3 +1,4 @@
+import {visualStateTimingProblem,creativeExportRates} from '../../shared/visual-state-timing.ts';
 import {creativeTextSafetyMax,creativeTextProblem} from '../../shared/creative-text.ts';
 import {createHash} from 'node:crypto';
 import {CreativeError} from './providers.mjs';
@@ -146,7 +147,8 @@ export function compileScene(result,draft,scene,p,config,namespace){
    const shotId=oldShots[index]?.title===s.title?oldShots[index].id:id(localId,'shot',index,s.title);
    const seqId=id(shotId,'complete-shot');
    const states=list(s.states,24,'visual states');
-   if(!states.length||states[0]?.at!==0||states.some((x,i)=>!x||typeof x!=='object'||!Number.isFinite(x.at)||x.at<0||x.at>=s.seconds||i&&x.at<=states[i-1].at||!visualChangeMagnitudes.includes(x.change)))fail('Shot '+s.title+': visual states must begin at zero and increase strictly inside the shot.');
+   if(!states.length||states.some(x=>!x||typeof x!=='object'||!visualChangeMagnitudes.includes(x.change)))fail('Shot '+s.title+': invalid visual-state record or change magnitude.');
+   const timingProblem=visualStateTimingProblem(states.map(x=>x.at),0,s.seconds,creativeExportRates);if(timingProblem)fail('Shot '+s.title+': visual states must begin at zero and increase strictly inside the shot. '+timingProblem);
    const descriptions=states.map(x=>compactText(x.description,fullFrameDescriptionMax,'visual state'));
    if(states.length>1&&new Set(descriptions).size<2)fail('Shot '+s.title+': use a still or visibly different states.');
    const characterIds=list(s.characterIds,12,'shot cast'),objectIds=list(s.objectIds,24,'shot objects');
