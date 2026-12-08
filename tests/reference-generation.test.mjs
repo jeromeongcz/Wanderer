@@ -28,6 +28,8 @@ test('object and environment references keep people out; required lettering is n
   const paper=compiled('Future newspaper');
   assert.doesNotMatch(paper.positive,/anatomy|no text/);
   assert.match(paper.negative,/person, people, hands/);
+  assert.doesNotMatch(paper.negative,/\bface\b/,'the page carries a photograph');
+  assert.doesNotMatch(paper.positive,/\bheld\b/);
   assert.equal(paper.visibleText,true);
   assert.match(paper.positive,/Missing Office Worker Finally Found After 20 Years\./,'the headline is whole');
   const office=compiled('Night Office Tower');

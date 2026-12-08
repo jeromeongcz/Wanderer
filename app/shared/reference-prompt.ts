@@ -11,7 +11,8 @@ export type ReferencePrompt={positive:string;negative:string;omitted:string[];vi
 const fieldOrder:Record<string,string[]>={
   character:['Ethnicity and race','Clothing','Hair','Physical appearance','Facial characteristics','Accessories','Anatomy and proportions'],
   background:['Architecture','Location description','Environmental details','Lighting','Color palette','Landscape','Atmosphere'],
-  object:['Materials','Colors','Relative scale'],
+  // Relative scale describes handling (held, on a desk), which draws hands and furniture into a reference.
+  object:['Materials','Colors'],
 };
 const framing:Record<string,string>={
   character:'one person, full body head to toe in frame, standing, neutral pose, plain studio background',
@@ -43,7 +44,10 @@ export function compileReferencePrompt({kind,name,description='',fields={},style
   // Wording about anatomy or subjects invites a person into places and objects.
   const styleText=[style,...String(technique?.positive??'').split(',')].map(s=>s.trim()).filter(s=>s&&(type==='character'||!/anatomy|face|skin|portrait|subject|character|figure|pose/i.test(s)));
   const look=[...new Set([...styleText,tidy(theme),'even lighting, detailed texture'].filter(Boolean))].join(', ');
-  const visibleText=requiresVisibleText(description+' '+Object.values(fields).join(' '));
+  const authored=description+' '+Object.values(fields).join(' ');
+  const visibleText=requiresVisibleText(authored);
+  // A page or frame that carries a photograph needs the face in it.
+  const showsPicture=type==='object'&&/\b(?:photo|photograph|portrait|picture)\b/i.test(authored);
   const tail=[framing[type],look].join(', ')+(visibleText?'':', no text');
   const head=tags?'masterpiece, best quality':'';
 
@@ -70,6 +74,6 @@ export function compileReferencePrompt({kind,name,description='',fields={},style
     ['Photorealistic','Documentary'].includes(style)?'anime, manga, cartoon rendering':'',
     technique?.negative??'',unwanted[type],'collage, comic panels, lowres, watermark',visibleText?'':'text',
     style==='Watercolor'||style==='Pixel Art'?'':'blurry',
-  ].join(',').split(',').map(s=>s.trim()).filter(s=>s&&!(visibleText&&/\b(?:text|lettering|words)\b/i.test(s)));
+  ].join(',').split(',').map(s=>s.trim()).filter(s=>s&&!(showsPicture&&s==='face')&&!(visibleText&&/\b(?:text|lettering|words)\b/i.test(s)));
   return {positive,negative:[...new Set(negative)].join(', '),omitted,visibleText,compiler:{version:referenceCompilerVersion,wordBudget}};
 }
