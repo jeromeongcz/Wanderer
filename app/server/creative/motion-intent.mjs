@@ -1,9 +1,10 @@
+import {creativeTextProblem} from '../../shared/creative-text.ts';
 import { evaluateMotionAtExportRates } from '../../shared/motion-coverage.ts';
 import { CreativeError } from './providers.mjs';
 
 const bad=label=>{throw new CreativeError(400,'Invalid motion intent '+label+'.','validation');};
 const key=value=>typeof value==='string'&&/^[\w-]{1,80}$/.test(value);
-const text=(value,max)=>typeof value==='string'&&value.trim()&&value.length<=max&&!value.includes('\0');
+const checkText=(value,label)=>{const problem=creativeTextProblem(value,label);if(problem)throw new CreativeError(400,problem,'validation');};
 
 export function validateMotionIntents(input,{sequences=[],seconds,subjects,actionRefs,aliases,ai}){
   if(input===undefined)return undefined; // Legacy drafts are not rewritten.
@@ -17,10 +18,10 @@ export function validateMotionIntents(input,{sequences=[],seconds,subjects,actio
     const subjectId=subjects.includes(raw.subjectId)?raw.subjectId:candidates.length===1?candidates[0]:null;
     const type=typeof raw.type==='string'?raw.type.trim():'';
     if(!subjectId)bad('subject');
-    if(!text(type,120))bad('type');
+    checkText(raw.type,'Movement type');
     if(!['required','optional'].includes(raw.importance))bad('importance');
-    if(!text(raw.visible,500))bad('visible description');
-    if(!text(raw.evidence,700))bad('evidence');
+    checkText(raw.visible,'Visible movement description');
+    checkText(raw.evidence,'Movement supporting evidence');
     if(!Number.isFinite(raw.start)||!Number.isFinite(raw.end)||raw.start<0||raw.end>seconds||raw.end<=raw.start)bad('timing');
     if(!Array.isArray(raw.actionIds)||raw.actionIds.length>32||raw.actionIds.some(x=>!key(x)))bad('action references');
     const rawSequenceIds=raw.sequenceIds??[];
