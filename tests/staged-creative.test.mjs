@@ -453,3 +453,15 @@ test('reviewed missing movement can retain an already closed composition as the 
  input.shots[0].states[0].description='x'.repeat(fullFrameDescriptionMax+1);
  assert.throws(()=>compileScene(input,draft,draft.scenes[0],p,config,namespace),/Invalid visual state/);
  });
+
+test('a dialogue speaker outside a one-character shot resolves to that character',()=>{
+ let draft=approveNarrative(compileNarrative(raw,null,p,config,namespace),p,config,namespace);
+ const scene=draft.scenes[0],sourcePlan=plan(draft,scene),character=draft.characters[0].identity.id;
+ const enterShot=sourcePlan.shots.find(s=>s.dialogue?.length);
+ assert.ok(enterShot,'fixture has a shot with dialogue');
+ enterShot.dialogue[0].speakerId='07369e150eafa726eb2cc2ba1c52de70';
+ const compiled=compileScene(sourcePlan,draft,scene,p,config,namespace);
+ const speech=compiled.scenes[0].production.shots.flatMap(s=>s.sequences).filter(s=>s.kind==='dialogue');
+ assert.ok(speech.length>0);
+ assert.ok(speech.every(s=>s.subjectId===character),'the lone cast member speaks');
+});
