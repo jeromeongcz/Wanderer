@@ -1751,3 +1751,6 @@ button.tool-button{border-radius:var(--radius-control)}
 .speech-timing .speech-status{padding:2px 5px;font-size:11px}
 .speech-timing td button.text-button{text-align:left;padding-inline:4px}
 }
+.timing-notice{display:grid;gap:2px;padding:10px 12px;border:1px solid color-mix(in srgb,var(--good) 50%,var(--border));border-radius:12px;background:color-mix(in srgb,var(--good) 10%,transparent);min-width:0}
+.timing-notice small{color:var(--muted)}
+.timing-notice p{margin:0;font-size:13px;overflow-wrap:anywhere}

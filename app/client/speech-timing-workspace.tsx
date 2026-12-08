@@ -30,7 +30,7 @@ export function sceneStatus(scene:Scene,planned:boolean,transferable:number):Tim
 }
 
 /** Speech & Timing: an overview of planned timing, with scene and shot inspectors. Every correction runs through the deterministic preview. */
-export function SpeechTimingWorkspace({projectId,scenes,plannedFlags,version,scriptApproved,disabled,onOpenPlanning,onKeep,onSaved}:{projectId:string;scenes:Scene[];plannedFlags:boolean[];version:number;scriptApproved:boolean;disabled:boolean;onOpenPlanning:()=>void;onKeep?:()=>void;onSaved:(message:string)=>void}){
+export function SpeechTimingWorkspace({projectId,scenes,plannedFlags,version,scriptApproved,disabled,onOpenPlanning,onKeep,onSaved,lastTiming}:{lastTiming?:LastTiming;projectId:string;scenes:Scene[];plannedFlags:boolean[];version:number;scriptApproved:boolean;disabled:boolean;onOpenPlanning:()=>void;onKeep?:()=>void;onSaved:(message:string)=>void}){
   const [filter,setFilter]=useState<'all'|'warnings'|'fits'|'unplanned'>('all');
   const [selected,setSelected]=useState(0);
   const [manual,setManual]=useState<number[]>(()=>scenes.map(x=>x.seconds));
@@ -49,6 +49,8 @@ export function SpeechTimingWorkspace({projectId,scenes,plannedFlags,version,scr
   const [shotKey,setShotKey]=useState(shotsKey);
   if(shotKey!==shotsKey){setShotKey(shotsKey);setShotManual(scene?.production?.shots.map(q=>q.seconds)??[]);}
   return <section className="speech-timing" aria-label="Speech and timing">
+    <p className="muted">Timing here is calculated on this computer. No AI is used, and every change is previewed first.</p>
+    <TimingNotice last={lastTiming}/>
     {scriptApproved&&plannedFlags.some(x=>!x)&&<RestorePlans projectId={projectId} version={version} disabled={disabled} onSaved={onSaved}/>}
     {fittedSeconds>totalSeconds&&<div className="speech-warnings" role="group" aria-label="Keep or lengthen">
       <strong>{shotWarnings} {shotWarnings===1?'shot has':'shots have'} more speech than time</strong>
@@ -113,7 +115,7 @@ export function SpeechTimingWorkspace({projectId,scenes,plannedFlags,version,scr
 }
 
 /** Review & Approval: timing status for the plan. Speech estimates are non-blocking; pending timing proposals are never applied here. */
-export function TimingReviewSummary({scenes,plannedFlags,onOpen}:{scenes:Scene[];plannedFlags:boolean[];onOpen:()=>void}){
+export function TimingReviewSummary({scenes,plannedFlags,onOpen,lastTiming}:{lastTiming?:LastTiming;scenes:Scene[];plannedFlags:boolean[];onOpen:()=>void}){
   const timing=scenes.map(scene=>sceneTiming(scene));
   const transferable=timing.reduce((n,t)=>n+t.surplus,0);
   const statuses=scenes.map((scene,i)=>sceneStatus(scene,plannedFlags[i]??false,transferable-timing[i]!.surplus));
@@ -122,6 +124,7 @@ export function TimingReviewSummary({scenes,plannedFlags,onOpen}:{scenes:Scene[]
     <strong>Speech and timing</strong>
     <small>Estimated speech warnings do not block approval. Invalid technical timing does.</small>
     <ul>{counts.map(([s,n])=><li key={s}><span className={'speech-status speech-status-'+s.replace(/ /g,'-').toLowerCase()}>{s}</span> {n} scene{n===1?'':'s'}</li>)}</ul>
+    <TimingNotice last={lastTiming}/>
     <button type="button" onClick={onOpen}>Open Speech &amp; Timing</button>
   </section>;
 }
@@ -142,4 +145,12 @@ function RestorePlans({projectId,version,disabled,onSaved}:{projectId:string;ver
     <div className="inline">{found?.available?<><button type="button" onClick={()=>setFound(null)}>Cancel</button><button type="button" className="primary" disabled={disabled||busy} onClick={()=>void call(true)}>Restore scene plans</button></>:
       <button type="button" disabled={disabled||busy} onClick={()=>void call(false)}>Check scene plans</button>}</div>
   </div>;
+}
+
+type LastTiming={title:string;detail:string;created:number}|null;
+/** The latest applied timing change, kept on the page as well as in notifications. */
+function TimingNotice({last}:{last?:LastTiming}){
+  return last?<div className="timing-notice" role="note" aria-label="Latest timing change">
+    <strong>{last.title}</strong><small>{new Date(last.created).toLocaleString()}</small><p>{last.detail}</p>
+  </div>:null;
 }

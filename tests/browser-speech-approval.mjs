@@ -70,4 +70,9 @@ test('keeping or lengthening is offered, and lengthening asks for the script aga
   assert.equal(after.config.duration,15);
   assert.equal(after.staging.scriptApproved,false);
   assert.equal(await choice.count(),0,'nothing is left over its time');
+  const note=page.getByRole('region',{name:'Speech and timing'}).getByRole('note',{name:'Latest timing change'});
+  await note.getByText(/the video is now 15s \(was 10s\)/).waitFor();
+  assert.match(await note.innerText(),/Video lengthened[\s\S]*no AI was used/);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth)<=390);
+  if(process.env.WANDERER_CHOICE_SCREENSHOT)await page.getByRole('region',{name:'Speech and timing'}).screenshot({path:process.env.WANDERER_CHOICE_SCREENSHOT+'-notice.png'});
 });
