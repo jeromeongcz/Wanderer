@@ -1,7 +1,7 @@
 import {canConfirmStill,shotMotionSummary} from '../shared/motion-coverage.ts';
 import { useMemo, type ReactNode } from 'react';
 import { AlertTriangle, ArrowRight, Ban, CircleCheck, Clapperboard, ClipboardCheck, Clock3, HardDrive, Info, Layers, Camera, MapPin, Move, Palette, Volume2, Link2, OctagonAlert, Smile, Users, Wrench } from 'lucide-react';
-import { plannedFrames } from '../shared/sequences.ts';
+import { plannedFrames,stateProgression } from '../shared/sequences.ts';
 import { inspectProduction } from '../shared/creative-review.ts';
 import type { Area,Repairability } from '../shared/creative-review.ts';
 import type { CreativeConfig,Draft } from '../shared/creative.ts';
@@ -134,8 +134,8 @@ export function ReviewV2({report,draft,go,repair,repairDisabled,repairToolbar,ap
               <span className="chip"><Camera size={13}/> {shots.length} {shots.length===1?'shot':'shots'}</span>
               <span className="chip"><Palette size={13}/> {imageCount} planned images</span>
               <span className="chip"><Move size={13}/> {summary.movements} movements · {summary.fullFrameStates} full-frame states</span>
-              <span className="chip">{animated} animated · {still} still</span>
-              <span className="chip"><Volume2 size={13}/> {audio.length} audio cues</span>
+              <span className="chip">{animated} animated · {still} still{shots.length-animated-still>0?' · '+(shots.length-animated-still)+' other/review':''}</span>
+              <span className="chip"><Volume2 size={13}/> {audio.length} audio cues · {audio.filter(c=>c.kind==='dialogue').length} dialogue · {audio.filter(c=>c.kind==='narration').length} narration</span>
             </div>
             <div className="stat-row" aria-label="Scene findings and repairs">
               {levels.map(([severity,tone,Icon,label])=><span key={severity} className={'ready-count '+tone+(count(severity)?' some':'')}><Icon size={14}/><strong>{count(severity)}</strong><small>{label}</small></span>)}
@@ -148,8 +148,12 @@ export function ReviewV2({report,draft,go,repair,repairDisabled,repairToolbar,ap
               <ol className="ready-assets">{shots.map((q,j)=>{
                 const motion=shotMotionSummary([q]);
                 const cues=(q.sequences??[]).filter(seq=>seq.method==='audio');
-                return <li key={q.id}><div className="ready-issue-text"><strong>Shot {j+1} · {q.title}</strong><small>{q.seconds}s · {q.camera} · {motion.movements} movements · {motion.fullFrameStates} full-frame states{motion.actions?' · '+motion.actions+' structured actions':''} · {cues.length} audio cues</small>
+                const visual=(q.sequences??[]).filter(seq=>seq.fullFrame&&['static','frames'].includes(seq.method));
+                const plannedImages=(q.sequences??[]).reduce((n,seq)=>n+(seq.method==='frames'&&seq.actions?.some(a=>a.productionMethod==='frames'&&a.visualStates?.length)?seq.actions.reduce((sum,a)=>sum+(a.productionMethod==='frames'?a.visualStates?.length??0:0),0):plannedFrames(seq,quality).count),0);
+                return <li key={q.id}><div className="ready-issue-text"><strong>Shot {j+1} · {q.title}</strong><small>{q.seconds}s · {q.camera} · {plannedImages} planned images · {motion.movements} movements · {motion.fullFrameStates} full-frame states{motion.actions?' · '+motion.actions+' structured actions':''} · {cues.length} audio cues</small>
                   {q.fields.Framing&&<small>Framing: {q.fields.Framing}</small>}
+                  {q.fields.Objective&&<small>Objective: {q.fields.Objective}</small>}
+                  {visual.map(seq=><details key={seq.id} className="soft-details"><summary>{seq.method==='static'?'Still artwork':'Visual progression · '+seq.poses.length+' states'}</summary>{seq.method==='static'?<p>{seq.description}</p>:<ol>{stateProgression(seq).map(state=><li key={state.stateId}>{state.at}s · {state.state}</li>)}</ol>}</details>)}
                   {(q.motionIntents??[]).map(m=><small key={m.id}>Movement: {m.visible} · {m.start}–{m.end}s · {m.importance}</small>)}
                   {cues.map(cue=><small key={cue.id}>{cue.kind}: {cue.description||cue.name} · {cue.start}–{cue.end}s</small>)}</div>
                   <button type="button" onClick={()=>go('scenes',id,q.id)}>Open shot</button></li>;
