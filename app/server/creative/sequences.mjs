@@ -1,3 +1,4 @@
+import {creativeTextSafetyMax,creativeTextProblem} from '../../shared/creative-text.ts';
 import {motionTypes} from '../../shared/motion-intent.ts';
 import {nativeSequenceMethods} from '../../shared/production-capabilities.ts';
 import { CreativeError,collectValidation,throwValidation } from './providers.mjs';
@@ -67,12 +68,12 @@ export function validateSequences(raw,{seconds,characters=[],objects=[],environm
     if(start===end||!Number.isInteger(frameHint))bad('Sequences need positive duration and a whole frame suggestion.');
     if(!Array.isArray(input.poses)||input.poses.length>24)bad('Invalid ordered pose list.');
     const fullFrame=input.fullFrame===undefined?false:bool('fullFrame');
-    const poses=input.poses.map(x=>{if(typeof x!=='string'||!x.trim()||x.length>(fullFrame?fullFramePoseLineMax:200)||x.includes('\0'))bad('Invalid sequence pose.');if(fullFrame&&visualStateDescription(x).length>fullFrameDescriptionMax)bad('Complete visual-state description exceeds '+fullFrameDescriptionMax+' characters.');return x.trim();});
-    const description=text('description',500);
+    const poses=input.poses.map(x=>{if(typeof x!=='string'||!x.trim()||x.length>(fullFrame?fullFramePoseLineMax:200)||x.includes('\0'))bad('Invalid sequence pose.');if(fullFrame){const problem=creativeTextProblem(visualStateDescription(x),'Complete visual-state description',true,fullFrameDescriptionMax);if(problem)bad(problem);}return x.trim();});
+    const description=text('description',fullFrame?fullFrameDescriptionMax:500);
     if(!editing&&(!description||(method==='frames'&&(poses.length<2||new Set(poses.map(p=>visualStateDescription(p).toLowerCase())).size<2))))bad('Describe each sequence and include at least two distinct states for multi-image playback.');
     if(fullFrame&&(kind!=='background'||!['static','frames'].includes(method)||bool('alpha')))bad('A complete shot illustration must be an opaque static or frame-based background sequence.');
     const sequence={id,name,kind,fullFrame,subjectId,track,start,end,speed,loop:bool('loop'),hold:bool('hold'),method,perspective:text('perspective',160),description,
-      action:text('action',160),positive:text('positive',650),negative:text('negative',400),alpha:bool('alpha'),poses,frameHint,continuity:text('continuity',400),reuseKey:text('reuseKey',80)};
+      action:text('action',160),positive:text('positive',650),negative:text('negative',400),alpha:bool('alpha'),poses,frameHint,continuity:text('continuity',fullFrame?creativeTextSafetyMax:400),reuseKey:text('reuseKey',80)};
     if(input.visualStateIds!==undefined){
       const ids=input.visualStateIds;
       if(!fullFrame||!Array.isArray(ids)||ids.length!==(method==='static'?1:poses.length)||new Set(ids).size!==ids.length||ids.some(v=>typeof v!=='string'||!/^\w[\w-]{0,79}$/.test(v)))bad('Invalid persistent visual-state IDs.');
@@ -85,12 +86,13 @@ export function validateSequences(raw,{seconds,characters=[],objects=[],environm
       if(!Array.isArray(input.stateDirections)||input.stateDirections.length>24)bad('Invalid visual-state direction list.');
       const seen=new Set(),descriptions=method==='static'?[staticVisualState]:poses.map(visualStateDescription);
       const directions=input.stateDirections.map(d=>{
-        if(!d||typeof d.state!=='string'||!visualChangeMagnitudes.includes(d.change)||typeof d.preserve!=='string'||d.preserve.length>400||d.preserve.includes('\0'))bad('Visual-state direction must match one distinct authored state, with a valid change magnitude and preservation instruction.');
+        if(!d||typeof d.state!=='string'||!visualChangeMagnitudes.includes(d.change)||typeof d.preserve!=='string')bad('Visual-state direction must match one distinct authored state, with a valid change magnitude and preservation instruction.');
         const occurrence=d.stateIndex??null;
         if(occurrence!==null&&(!Number.isSafeInteger(occurrence)||occurrence<0||occurrence>=descriptions.length))bad('Invalid visual-state occurrence index.');
         const matches=descriptions.flatMap((description,index)=>description===d.state&&(occurrence===null||occurrence===index)&&(d.stateId===undefined||d.stateId===visualStateId(sequence,index))?[index]:[]);
         if(matches.length!==1||seen.has(matches[0]))bad('Visual-state direction must identify exactly one authored occurrence. Distinguish repeated descriptions by state ID.');
         seen.add(matches[0]);
+        const preserveProblem=creativeTextProblem(d.preserve,'Visual-state continuity instruction',false);if(preserveProblem)bad(preserveProblem);
         const result={state:d.state,...(d.stateId!==undefined||ai||occurrence!==null?{stateId:visualStateId(sequence,matches[0])}:{}),change:d.change,preserve:d.preserve.trim()};
         const allowed=new Set([...characters,...objects,environment].filter(Boolean));
         if(!ai&&d.manualOverride===true)result.manualOverride=true;
@@ -104,13 +106,13 @@ export function validateSequences(raw,{seconds,characters=[],objects=[],environm
           const ids=new Set();result.subjectStates=d.subjectStates.map(subject=>{
             if(!subject||typeof subject.identityId!=='string'||!allowed.has(subject.identityId)||ids.has(subject.identityId)||result.visibleSubjectIds&&!result.visibleSubjectIds.includes(subject.identityId))bad('Subject state overrides require distinct visible registered identities.');
             ids.add(subject.identityId);const item={identityId:subject.identityId};
-            for(const key of ['appearance','clothing','pose','placement','expression'])if(subject[key]!==undefined&&subject[key]!==null){if(typeof subject[key]!=='string'||subject[key].length>400||subject[key].includes('\0'))bad('Invalid subject state '+key+'.');item[key]=subject[key].trim();}
+            for(const key of ['appearance','clothing','pose','placement','expression'])if(subject[key]!==undefined&&subject[key]!==null){const problem=creativeTextProblem(subject[key],'Subject state '+key,false);if(problem)bad(problem);item[key]=subject[key].trim();}
             return item;
           });
         }
         for(const key of ['shotDescription','focus','placement','framing','visibleText','expression','changes','composition','foreground','midground','background','lighting','atmosphere','perspective','cameraDirection','continuity']){
           if(d[key]===undefined||d[key]===null)continue;
-          if(typeof d[key]!=='string'||d[key].length>400||d[key].includes('\0'))bad('Invalid visual state '+key+'.');
+          const problem=creativeTextProblem(d[key],'Visual state '+key,false);if(problem)bad(problem);
           result[key]=d[key].trim();
         }
         return result;
