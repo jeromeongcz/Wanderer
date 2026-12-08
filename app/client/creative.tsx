@@ -847,8 +847,8 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
             <p>Request a proposal for this shot. Your draft will not change until you approve a usable result.</p>
             {busy&&<p role="status">Checking repair scope…</p>}
             {!!shotSkipped.length&&<ul>{shotSkipped.map(x=><li key={x.sequenceId}>{x.title}: {x.reason}</li>)}</ul>}
-            {shotPending.length>0&&<button type="button" onClick={()=>setSceneRepair({kind:'results',shotId:repairShot.id})}>Review saved proposal — no AI</button>}
-            {pending.length>0&&!shotPending.length&&<p>Approve or dismiss the existing pending proposals before requesting another AI repair.</p>}
+            {pending.some(p=>shotSequenceIds.has(p.sequenceId))&&<button type="button" onClick={()=>setSceneRepair({kind:'results',shotId:repairShot.id})}>Review saved proposal — no AI</button>}
+            {pending.length>0&&!pending.some(p=>shotSequenceIds.has(p.sequenceId))&&<p>Approve or dismiss the existing pending proposals before requesting another AI repair.</p>}
             {repairRouteLimited&&<p role="status">The configured provider is paused after a usage limit. Check AI Settings.</p>}
             {viewRepair?.candidates.some(s=>s.id===repairShot.id)?<button type="button" className="primary"
               disabled={repairUnavailable||pending.length>0||repairRouteLimited||!viewRepair.route||config.mode==='Manual'}
