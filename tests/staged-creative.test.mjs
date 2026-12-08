@@ -290,7 +290,7 @@ test('full-frame repair explains rejected fields and sends precise constraints o
  assert.equal(retry.apply(propose(state)).changes.length,1);
  const {validateShot}=await import('../app/server/creative/production.mjs');
  for(const length of [174,500]){
-   const description=state.description.padEnd(length,' detail');
+   const description=state.description.padEnd(length,'detail');
    const result=repair.apply(propose({...state,description}));
    assert.equal(result.changes.length,1,JSON.stringify(result.skipped));
    const next=result.draft.scenes[0].production.shots[0];
@@ -373,7 +373,7 @@ test('reviewed missing movement can retain an already closed composition as the 
  const draft=approveNarrative(compileNarrative(raw,null,p,config,namespace),p,config,namespace);
  const input=plan(draft,draft.scenes[0]);
  const base=input.shots[0].states[0].description;
- input.shots[0].states[0].description=base.padEnd(fullFrameDescriptionMax,' detail');
+ input.shots[0].states[0].description=base.padEnd(fullFrameDescriptionMax,'detail');
  const compiled=compileScene(input,draft,draft.scenes[0],p,config,namespace);
  assert.ok(compiled.scenes[0].production.shots[0].sequences.find(s=>s.fullFrame).poses.includes('0s: '+input.shots[0].states[0].description));
  input.shots[0].states[0].description='x'.repeat(fullFrameDescriptionMax+1);
