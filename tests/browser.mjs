@@ -32,7 +32,7 @@ const creativeAdapters={Codex:{catalog:async()=>[{id:'fixture-model',label:'Fixt
       const input=JSON.parse(prompt.slice(prompt.lastIndexOf('Return the requested JSON only. ')+'Return the requested JSON only. '.length));
       // Hold the mock job briefly so the browser sees the running-to-completed transition.
       await new Promise(resolve=>setTimeout(resolve,600));
-      result={replacements:input.shots.flatMap(q=>q.sequences.map(s=>{
+      result={replacements:input.shots.some(q=>q.title.includes('empty fixture'))?[]:input.shots.flatMap(q=>q.sequences.map(s=>{
         const subjectId=s.requiredMovements[0]?.subjectId??s.repairConstraints.allowedVisibleSubjectIds[0];
         return {sequenceId:s.id,method:'frames',effect:'',actions:[],...(s.missingMovement?{existingStateAt:0,movements:[{subjectId,type:'environment-motion',visible:'The doors close',start:0,end:10,evidence:'Doors visibly close'}]}:{}),states:[{at:5,description:s.missingMovement?'The doors close across the view':'The same forest with visibly swaying branches',visibleSubjectIds:[subjectId],preserve:'Same setting and lighting'}]};
       }))};
@@ -169,6 +169,7 @@ try {
   assert.equal(providerRequests,3,'compatible staged cache reuse must not dispatch another provider request');
   await page.getByRole('heading',{name:'Generate Scenes & Shots',exact:true}).locator('..').getByText('2 of 2 scenes planned').waitFor();
   await review.click();
+  await page.getByText('Project production estimates & totals',{exact:true}).click();
   await page.getByRole('region',{name:'Production readiness'}).getByText('30s · 2 scenes · 2 shots',{exact:true}).waitFor();
   const sceneReview=page.getByRole('region',{name:'Scene review: The Entrance',exact:true});
   await sceneReview.getByText('1 shot',{exact:true}).waitFor();
@@ -236,8 +237,9 @@ try {
   const motionPanel=page.getByRole('region',{name:'Motion planning review'});
   await motionPanel.waitFor();
   await page.getByText('No blocking issues',{exact:true}).waitFor();
-  const safe=motionPanel.getByRole('button',{name:'Preview safe local repairs (0)',exact:true});
-  assert.equal(await safe.isEnabled(),false);
+  assert.equal(await motionPanel.getByRole('button',{name:'Preview safe local repairs (0)',exact:true}).count(),0);
+  await motionPanel.getByText(/No safe automatic fixes available/).waitFor();
+  assert.equal(await page.getByRole('checkbox',{name:/Select .* for repair/}).count(),0,'selection hidden by default');
   // Nested warning and asset rows must not inherit the scene timeline grid.
   const sceneFinding=page.getByRole('region',{name:'Scene review: The Entrance',exact:true}).locator('.ready-issue.warning').first();
   await sceneFinding.waitFor();
@@ -257,9 +259,11 @@ try {
   assert.equal(phoneFinding.display,'flex');
   assert.ok(phoneFinding.actionWidth>phoneFinding.rowWidth*.7&&phoneFinding.contained&&!phoneFinding.overflow,JSON.stringify(phoneFinding));
   await page.setViewportSize({width:1440,height:900});
+  await motionPanel.getByRole('button',{name:'Batch repair mode',exact:true}).click();
+  await page.getByRole('checkbox',{name:/Select .* for repair/}).first().waitFor();
   const select=motionPanel.getByRole('button',{name:'Select all eligible',exact:true});
   await select.waitFor();await select.click();
-  await motionPanel.getByRole('button',{name:'Request AI repair proposal',exact:true}).click();
+  await motionPanel.getByRole('button',{name:'Request AI repair proposals (2)',exact:true}).click();
   await page.getByRole('dialog',{name:'Request a repair proposal?'}).getByRole('button',{name:'Yes, use AI'}).click();
   const approveTwo=page.getByRole('button',{name:'Approve all AI proposals (2)',exact:true});
   await approveTwo.waitFor({timeout:30000});
@@ -311,10 +315,37 @@ try {
   assert.equal(await page.locator('dialog[open]').count(),0,'completed proposals appear inline, not in a second popup');
   assert.equal(providerRequests,5,'one explicitly confirmed repair request');
   assert.equal((await request('/state')).creative[missingProject.id].version,missingSaved.version,'proposal requires separate approval');
-  await missingRow.getByRole('button',{name:'Review proposal',exact:true}).click();
+  await missingRow.getByRole('button',{name:'Review proposal · No AI',exact:true}).click();
   await page.getByRole('dialog',{name:'Repair results',exact:true}).waitFor();
   assert.equal(providerRequests,5,'opening saved proposals does not spend tokens');
   await page.getByRole('dialog',{name:'Repair results',exact:true}).getByRole('button',{name:'Close repair',exact:true}).click();
+  // An empty provider response is not a successful proposal. Inspect it
+  // without opening an AI confirmation or incrementing provider requests.
+  const emptyProject=await request('/projects',{title:'Empty replacement fixture',kind:'Folklore',format:'16:9',premise:draft.logline,config});
+  const emptyBase='/projects/'+emptyProject.id+'/creative/';
+  const emptyDraft=structuredClone(missingDraft);emptyDraft.title='Empty replacement fixture';
+  emptyDraft.scenes[0].production.shots[0].title='Doors shut — empty fixture';
+  const emptySaved=await request(emptyBase+'draft',{version:(await request('/state')).creative[emptyProject.id].version,draft:emptyDraft});
+  await page.goto(url+'#project='+emptyProject.id);await page.reload();
+  await page.getByRole('tab',{name:/Review & Approval/}).click();
+  const emptyRow=page.getByRole('region',{name:'Scene review: The Entrance',exact:true});
+  await emptyRow.getByRole('button',{name:'Generate missing movement with AI',exact:true}).click();
+  await page.getByRole('dialog',{name:'Generate missing movement with AI?',exact:true}).getByRole('button',{name:'Yes, use AI',exact:true}).click();
+  await emptyRow.getByText(/No proposal returned — draft unchanged/).waitFor({timeout:30000});
+  assert.equal(providerRequests,6);
+  assert.equal((await request('/state')).creative[emptyProject.id].version,emptySaved.version);
+  await emptyRow.getByRole('button',{name:'View failed response · No AI',exact:true}).click();
+  const failed=page.getByRole('dialog',{name:'Repair results',exact:true});
+  await failed.waitFor();
+  await failed.getByText(/provider returned no replacement/i).waitFor();
+  assert.equal(await page.getByRole('button',{name:'Yes, use AI',exact:true}).count(),0);
+  assert.equal(providerRequests,6,'viewing failure never calls the provider');
+  await failed.getByRole('button',{name:'Close repair',exact:true}).click();
+  await emptyRow.getByRole('button',{name:'Retry with AI',exact:true}).click();
+  const retry=page.getByRole('dialog',{name:'Retry rejected repair for this shot?',exact:true});
+  await retry.waitFor();
+  await retry.getByRole('button',{name:'Cancel',exact:true}).click();
+  assert.equal(providerRequests,6,'cancelling retry never calls the provider');
   const repairProject=await request('/projects',{title:'Mobile timing repair fixture',kind:'Folklore',format:'9:16',premise:draft.logline,config});
   const repairBase='/projects/'+repairProject.id+'/creative/';
   const repairVersion=(await request('/state')).creative[repairProject.id].version;
@@ -365,7 +396,7 @@ try {
   for(const scene of repaired.draft.scenes)assert.equal(scene.production.shots[0].sequences[0].poses[1],'14.5s - Leaves move');
   await approve.waitFor();assert.equal(await approve.isEnabled(),true);
   assert.equal(await mobile.evaluate(()=>document.documentElement.scrollWidth),390);
-  assert.equal(providerRequests,5,'local repair UI made no additional AI requests');
+  assert.equal(providerRequests,6,'local repair UI made no additional AI requests');
   console.log('Browser checks passed: legacy isolation, full-frame approval, mobile layout and reviewed partial local repairs with explicit approval.');
 }finally{
   await browser?.close();
