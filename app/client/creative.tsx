@@ -38,7 +38,7 @@ function starter(p:Project,c:CreativeConfig):Draft{
       shot:'',art:'',motion:'',transition:'Cut',audio:'',sourceIds:[],production:newScene(c.duration,wantsSequences(c.details?.fields))}]};
 }
 
-type RepairResult={sequenceId:string;index:number;title:string;method:string;effect:string;usable:boolean;approved?:boolean;dismissed?:boolean;reason:string|null;
+type RepairResult={movements?:{subjectId:string;type:string;visible:string;start:number|null;end:number|null}[];existingStateAt?:number;sequenceId:string;index:number;title:string;method:string;effect:string;usable:boolean;approved?:boolean;dismissed?:boolean;reason:string|null;
   actions:{id:string;type:string;states:{at:number|null;description:string;prompt:string}[]}[]};
 function RepairResults({results,approve}:{results:RepairResult[];approve?:(id:string)=>ReactNode}){
   return <ul className="ready-issues">{results.map(r=><li key={r.index} className="ready-issue">
@@ -49,6 +49,8 @@ function RepairResults({results,approve}:{results:RepairResult[];approve?:(id:st
     <div className="ready-proposal-details">
       <details className="soft-details" open={!r.usable}><summary>View returned result{r.method?' · '+r.method:''}</summary>
         {r.effect&&<p>{r.effect}</p>}
+        {r.movements?.map((m,i)=><p key={i}><strong>Proposed movement:</strong> {m.visible} · {m.start??'?'}–{m.end??'?'}s · {m.type} · subject {m.subjectId}</p>)}
+        {r.existingStateAt!==undefined&&<p>Original still composition retained at {r.existingStateAt}s instead of the opening time.</p>}
         {r.actions.length?<ul>{r.actions.map((a,i)=><li key={i}>{a.type||'Proposed action'}
           {!!a.states.length&&<ol>{a.states.map((state,j)=><li key={j}>{state.at!==null?`${state.at}s · `:''}{state.description}
             {state.prompt&&state.prompt!==state.description&&<details><summary>Image prompt</summary><p>{state.prompt}</p></details>}
