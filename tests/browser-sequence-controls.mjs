@@ -6,7 +6,8 @@ import {encodePng} from '../app/server/imagegen/matte.mjs';
 import {sequenceControlFixture} from './helpers/sequence-control-fixture.mjs';
 
 async function openMoreTools(panel){
-  await panel.getByRole('navigation',{name:'Workspace sections'}).waitFor({state:'attached'});
+  // By attribute: role queries skip content inside a closed disclosure, which is where Animation keeps these tabs.
+  await panel.locator('nav[aria-label="Workspace sections"]').waitFor({state:'attached'});
   const tools=panel.locator('.sequence-more-tools');
   if(await tools.count()&&!(await tools.evaluate(el=>el.open)))await tools.locator('summary').click();
 }
@@ -79,8 +80,9 @@ test('prompt inspector requires fresh successful inspection after a targeted cor
     const body=summary.locator('..');
     const inspect=body.getByRole('button',{name:'Inspect final generation request'});
     const generate=body.getByRole('button',{name:'Generate corrected candidate'});
-    await inspect.click();await generate.waitFor();
-    assert.equal(await generate.isEnabled(),true);
+    await inspect.click();
+    // The button is shown while the inspection is still running, so wait for it to become available.
+    await until(()=>generate.isEnabled(),'inspection did not enable generation',15000);
     await body.getByLabel('Checkpoint override').fill('missing-checkpoint');
     assert.equal(await generate.isEnabled(),false);
     await inspect.click();await body.getByRole('alert').filter({hasText:/not installed/}).waitFor();
@@ -280,6 +282,7 @@ test('Scene Assets keeps scope and model filters across workspaces and reviews a
     await model.selectOption('sdxl');
     await gallery.getByText('No images match these filters.').waitFor();
     await panel.getByRole('button',{name:'Animation',exact:true}).click();
+    await openMoreTools(panel);
     assert.equal(await panel.getByRole('button',{name:'Scene Assets',exact:true}).getAttribute('aria-pressed'),'true');
     assert.equal(await panel.getByLabel('Scene',{exact:true}).inputValue(),setup.sceneId);
     assert.equal(await panel.getByLabel('Shot',{exact:true}).inputValue(),setup.shot.id);
@@ -342,7 +345,9 @@ test('Scene Assets keeps scope and model filters across workspaces and reviews a
     assert.equal(mock.state.submissions,1);
     const width=await page.evaluate(()=>document.documentElement.scrollWidth);
     assert.equal(width,390);
+    // Artwork opens on Asset Requirements; the gallery keeps its filter when Scene Assets is reopened.
     await panel.getByRole('button',{name:'Artwork',exact:true}).click();
+    await panel.getByRole('button',{name:'Scene Assets',exact:true}).click();
     await gallery.getByRole('article',{name:/Approved/}).waitFor();
   }finally{await browser.close();}
 });

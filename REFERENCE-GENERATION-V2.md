@@ -1,6 +1,6 @@
 # Wanderer — Reference Generation V2
 
-Status: plan only. No phase has started.
+Status: Phase 0 complete (Gate A passed, see PROGRESS.md). Phases 1–3 approved to run without stopping between them; stop at Gate C.
 
 ## Goal
 
@@ -10,7 +10,7 @@ References keep their intended identity without forcing their composition onto s
 
 - Base `main`, branch `feature/reference-generation-v2`.
 - One phase at a time. Stop at each phase boundary for review (AGENTS.md).
-- Pull request to `main`. Never merge without explicit approval. AGENTS.md still says `develop`, which is far behind `main`; update it in Phase 0 if this choice is approved.
+- Pull request to `main`. Never merge without explicit approval.
 - ComfyUI and native HyperFrames stay. Mac mini M1, 16 GB. No new mandatory provider or paid API.
 - Never approve automatically, replace an approved reference, delete history or change live project data.
 - Database changes are additive and safe to run twice.

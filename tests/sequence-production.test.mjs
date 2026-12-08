@@ -116,8 +116,11 @@ test('approval rejects timed poses that cannot be compiled without harming anoth
   assert.equal((await f.state()).projects.length,2);
 });
 
-test('selected local dialogue voice is saved, synthesized and reflected in production status',async t=>{
-  const {runSpeech}=await import('../app/server/audio/engine.mjs');
+// Flite is an optional system library. Tests of Flite itself are skipped, with the reason, where it is not installed.
+const {runSpeech}=await import('../app/server/audio/engine.mjs');
+const fliteMissing=await runSpeech('Hi.',new AbortController().signal).then(()=>false,()=>'The Flite speech library is not installed.');
+
+test('selected local dialogue voice is saved, synthesized and reflected in production status',{skip:fliteMissing},async t=>{
   const voice='cmu_us_kal',line='Look there.';
   const signal=new AbortController().signal;
   const [expected,defaultVoice]=await Promise.all([runSpeech(line,signal,voice),runSpeech(line,signal)]);
@@ -196,6 +199,13 @@ test('script narration edits invalidate only the linked audio and keep recording
  const f=await app(t),{base,draft,approve}=await project(f);
  const ok=await approve();assert.equal(ok.status,200);
  const q=draft.scenes[0].production.shots[0],voice=q.sequences.find(s=>s.kind==='narration').id;
+ // This test is about invalidation, not a particular engine: without Flite, use an installed macOS voice.
+ if(fliteMissing){
+  const {voiceOptions}=await import('../app/server/sequence/audio.mjs');
+  const system=voiceOptions().find(v=>v.id.startsWith('mac:'));
+  if(!system)return t.skip(fliteMissing+' No macOS voice is available either.');
+  assert.equal((await f.post(base+'/sequences/voice',{sequenceId:voice,voice:system.id})).status,200);
+ }
  const prepared=await f.post(base+'/sequences/audio',{sequenceId:voice});
  await until(async()=>(await job(f,prepared.body.id))?.state!=='running');
  assert.equal((await job(f,prepared.body.id)).state,'completed');

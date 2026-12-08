@@ -361,12 +361,12 @@ try {
   repairDraft.title='Mobile timing repair fixture';
   for(const scene of repairDraft.scenes){
     const q=scene.production.shots[0];
-    Object.assign(q.sequences[0],{method:'frames',frameHint:2,poses:['0s - Forest is still',q.seconds+'s - Leaves move']});
+    Object.assign(q.sequences[0],{kind:'background',fullFrame:true,method:'frames',frameHint:2,poses:['0s - Forest is still',q.seconds+'s - Leaves move']});
   }
   const initialRepair=await request(repairBase+'draft',{version:repairVersion,draft:repairDraft});
   await mobile.goto(url+'#project='+repairProject.id);await mobile.reload();
   await mobile.getByRole('tab',{name:/Scene & Shot Planning/}).click();
-  await mobile.locator('[aria-label="Full-frame visual progression"]:visible').getByLabel('Visual state 1',{exact:true}).waitFor();
+  await mobile.locator('[aria-label="Full-frame visual progression"]:visible').getByRole('textbox',{name:/^Visual state 1/}).waitFor();
   assert.equal(await mobile.evaluate(()=>document.documentElement.scrollWidth),390);
   await mobile.getByRole('tab',{name:/Review & Approval/}).click();
   const all=mobile.getByRole('button',{name:/Fix All Blockers \(2 safe\)/});

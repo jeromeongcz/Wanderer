@@ -1,3 +1,14 @@
+## Reference Generation V2 — Phase 0, Gate A passed (2026-12-08)
+
+Branch `feature/reference-generation-v2`, baseline `main` at `b0d326e` (plan committed as `e26dab1`). Node 25.2.1.
+
+- Baseline: typecheck and build passed; unit 354 with 2 failures; browser failures in `browser.mjs`, `browser-sequence-controls.mjs` (5 of 14), `browser-workflow.mjs` (2 of 2) and `browser-production-capability.mjs` (4 of 4). The action and repair render tests passed.
+- Fixed, all test faults: Flite tests skip or use a macOS voice when the Flite library is missing; sequence-control tests wait for the current disclosure, inspection and tab behaviour; `browser.mjs` marks its fixture sequence full-frame and finds "Visual state" boxes by their current labels.
+- After fixes: unit 354 = 351 passed, 3 skipped; sequence controls 14 of 14; `browser.mjs` passed.
+- Isolated, outside this plan: 4 production-capability tests expect planning-stage blocking findings that `c12d92b` made non-blocking; 2 workflow tests exercise the archived layer format.
+- Noted, not changed: a shot with no background coverage is not blocking at planning although assembly refuses it. The default voice is Flite, so timed audio fails on this Mac until a macOS voice is chosen.
+- Fixtures: `tests/fixtures/reference-identities.json`.
+
 ## Production reliability — Creative Studio to visuals (2026-12-08)
 
 Branch `feature/production-reliability`, from `main` at `51fe14f`. Follows a code review of that path.
