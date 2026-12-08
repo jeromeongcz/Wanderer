@@ -337,3 +337,6 @@ export function createProviders({fetcher=fetch,getKey=()=>process.env.OPENROUTER
     },
   };
 }
+
+// The message names the rejected value and the options, so a bad reference is visible without reading the plan.
+export function referenceError(name,value,values,context=''){const shown=values.slice(0,12).map(String);return new CreativeError(400,`Invalid ${name}${value===undefined?'':` "${String(value).slice(0,80)}"`}${context?' in '+context:''}.${shown.length?` Allowed: ${shown.join(', ')}${values.length>12?', …':''}.`:' No registered options exist.'}`,'validation');}

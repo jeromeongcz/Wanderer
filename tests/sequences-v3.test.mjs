@@ -29,7 +29,7 @@ test('sequence plans support overlapping independent tracks and a 60-second cont
   seq[1].track='trees';seq[1].end=5.5;
   assert.throws(()=>verify(p),/Invalid sequence end/);
   seq[1].end=5;seq[1].subjectId='phantom';
-  assert.throws(()=>verify(p),/Unknown/);
+  assert.throws(()=>verify(p),/Invalid sequence subject "phantom" in sequence "tree line"\. Allowed: cedar-forest\./);
   seq[1].subjectId='cedar-forest';seq[1].id=seq[0].id;
   assert.throws(()=>verify(p),/Duplicate sequence/);
 });
