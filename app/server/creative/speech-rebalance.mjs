@@ -18,11 +18,9 @@ export function splitSeconds(olds,total){
 }
 
 /** Plan the transfers. Returns the new scene lengths and what could not be covered. */
-export function planTransfers(scenes){
-  const rows=scenes.map((scene,index)=>{
-    const speech=sceneSpeechSeconds(scene);
-    return {index,seconds:scene.seconds,speech,need:Math.max(0,speech-scene.seconds),spare:Math.max(0,scene.seconds-speech)};
-  });
+/** Move whole seconds from items with spare time to items whose speech is longer. The total never changes. */
+export function transferSeconds(items){
+  const rows=items.map((item,index)=>({index,seconds:item.seconds,speech:item.speech,need:Math.max(0,item.speech-item.seconds),spare:Math.max(0,item.seconds-Math.max(1,item.speech))}));  // every item keeps at least one second
   const seconds=rows.map(row=>row.seconds),transfers=[];
   const donors=rows.filter(row=>row.spare>0).sort((a,b)=>b.spare-a.spare||a.index-b.index).map(row=>({...row,left:row.spare}));
   for(const receiver of rows.filter(row=>row.need>0)){
@@ -38,6 +36,52 @@ export function planTransfers(scenes){
     receiver.unresolved=needed;
   }
   return {seconds,transfers,unresolved:rows.filter(row=>row.need>0&&row.unresolved>0).map(row=>({index:row.index,missing:row.unresolved})),rows};
+}
+
+export function planTransfers(scenes){
+  return transferSeconds(scenes.map(scene=>({seconds:scene.seconds,speech:sceneSpeechSeconds(scene)})));
+}
+
+/** Shot-level estimate: the shot's narration field and dialogue lines. */
+export const shotSpeechSeconds=shot=>estimateSeconds([shot.fields?.Narration??'',...(shot.dialogue??[]).map(x=>x.line)].join(' '));
+
+/**
+ * Redistribute seconds between the shots of one scene. The scene length is unchanged, so its planning receipt stays valid.
+ * Shots that receive time are listed with the shots that give it up.
+ */
+export function planShotRebalance(draft,sceneIndex,validate){
+  const scene=draft.scenes[sceneIndex];
+  const shots=scene?.production?.shots??[];
+  if(shots.length<2)return {draft,changes:[],unresolved:[],transfers:[]};
+  const plan=transferSeconds(shots.map(q=>({seconds:q.seconds,speech:shotSpeechSeconds(q)})));
+  if(!plan.transfers.length)return {draft,changes:[],unresolved:plan.unresolved.map(x=>({sceneIndex,shot:shots[x.index].title,missing:x.missing})),transfers:[]};
+  const next=structuredClone(draft);
+  next.scenes[sceneIndex].production.shots=next.scenes[sceneIndex].production.shots.map((q,i)=>allocateCueTiming(retimeShot(q,plan.seconds[i])).shot);
+  validate(structuredClone(next));
+  const changes=shots.flatMap((q,i)=>plan.seconds[i]===q.seconds?[]:[{sceneIndex,shotId:q.id,title:q.title,from:q.seconds,to:plan.seconds[i],speech:shotSpeechSeconds(q)}]);
+  return {draft:next,changes,unresolved:plan.unresolved.map(x=>({sceneIndex,shot:shots[x.index].title,missing:x.missing})),transfers:plan.transfers.map(t=>({sceneIndex,from:shots[t.from].title,to:shots[t.to].title,seconds:t.seconds}))};
+}
+
+/** Shot rebalance for every scene in the draft. */
+export function planShotRebalanceAll(draft,validate){
+  let current=draft,changes=[],unresolved=[],transfers=[];
+  draft.scenes.forEach((_,i)=>{const r=planShotRebalance(current,i,validate);current=r.draft;changes=changes.concat(r.changes);unresolved=unresolved.concat(r.unresolved);transfers=transfers.concat(r.transfers);});
+  return {draft:current,changes,unresolved,transfers};
+}
+
+/** Manual shot lengths for one scene. They must add up to the scene length, which does not change. */
+export function manualShotRetime(draft,sceneIndex,targets,validate){
+  const scene=draft.scenes[sceneIndex];
+  const shots=scene?.production?.shots??[];
+  if(!shots.length)throw new CreativeError(409,'This scene has no shots to time.','validation');
+  if(!Array.isArray(targets)||targets.length!==shots.length)throw new CreativeError(400,'Enter a length for every shot in this scene.','validation');
+  if(targets.some(v=>!Number.isSafeInteger(v)||v<1||v>600))throw new CreativeError(400,'Each shot needs a whole number of seconds from 1 to 600.','validation');
+  if(sum(targets)!==scene.seconds)throw new CreativeError(400,`Shot lengths must add up to the scene length of ${scene.seconds}s, not ${sum(targets)}s.`,'validation');
+  const next=structuredClone(draft);
+  next.scenes[sceneIndex].production.shots=next.scenes[sceneIndex].production.shots.map((q,i)=>allocateCueTiming(retimeShot(q,targets[i])).shot);
+  validate(structuredClone(next));
+  const changes=shots.flatMap((q,i)=>targets[i]===q.seconds?[]:[{sceneIndex,shotId:q.id,title:q.title,from:q.seconds,to:targets[i],speech:shotSpeechSeconds(q)}]);
+  return {draft:next,changes,unresolved:[],transfers:[]};
 }
 
 // Only timing numbers move; authored wording and cue text stay exactly as written.

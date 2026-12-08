@@ -2,17 +2,17 @@ import {useEffect,useRef,useState} from 'react';
 import {X} from 'lucide-react';
 import {request} from './api.ts';
 
-type Preview={version:number;proposal:string;changes:{index:number;title:string;from:number;to:number;speech:number}[];
+type Preview={version:number;proposal:string;changes:{index?:number;shotId?:string;title:string;from:number;to:number;speech:number}[];
   unresolved:{scene:string;missing:number}[];transfers:{from:string;to:string;seconds:number}[];requiresScriptReapproval:boolean;changed:boolean;
   renewedReceipts:{scene:string;from:number;to:number;reason:string}[];replanScenes:{title:string;reason:string}[];modelRequestsIfAuthorized:number};
 
 /** Moves spare seconds to scenes whose speech is longer than their length. The preview opens as a popup; nothing is saved until confirmed. */
-export function SpeechRebalance({projectId,version,scriptApproved,disabled,onSaved,targets,label='Rebalance scene lengths'}:{projectId:string;version:number;scriptApproved:boolean;disabled:boolean;onSaved:()=>void;targets?:number[];label?:string}){
+export function SpeechRebalance({projectId,version,scriptApproved,disabled,onSaved,params={},label='Rebalance scene lengths'}:{projectId:string;version:number;scriptApproved:boolean;disabled:boolean;onSaved:()=>void;params?:Record<string,unknown>;label?:string}){
   const [preview,setPreview]=useState<Preview|null>(null),[busy,setBusy]=useState(''),[error,setError]=useState('');
   const base=`/projects/${projectId}/creative/speech-rebalance`;
   async function check(){
     setBusy('Checking scene lengths');setError('');
-    try{setPreview(await request<Preview>(base,targets?{version,targets}:{version}));}
+    try{setPreview(await request<Preview>(base,{...params,version}));}
     catch(e){setError((e as Error).message);}
     finally{setBusy('');}
   }
@@ -24,9 +24,9 @@ export function SpeechRebalance({projectId,version,scriptApproved,disabled,onSav
       if(scriptApproved){
         // Scene lengths belong to the approved script, so the script is unlocked first and must be approved again afterwards.
         await request(`/projects/${projectId}/creative/unlock-script`,{version,confirm:true});
-        current=await request<Preview>(base,{version:version+1});
+        current=await request<Preview>(base,{...params,version:version+1});
       }
-      await request(base,{version:current.version,proposal:current.proposal,confirm:true});
+      await request(base,{...params,version:current.version,proposal:current.proposal,confirm:true});
       setPreview(null);onSaved();
     }catch(e){setError((e as Error).message);}
     finally{setBusy('');}
@@ -45,7 +45,7 @@ function RebalanceDialog({preview,busy,error,onCancel,onApply}:{preview:Preview;
     <div className="dialog-title"><h2 id="speech-rebalance-title">Rebalance scene lengths</h2><button className="icon" aria-label="Close" disabled={!!busy} onClick={onCancel}><X/></button></div>
     {!preview.changed?<p>Nothing can be moved. Every scene has room for its speech, or the spare time is too little.</p>:<>
       <p>The total video length stays the same. Speech is estimated at 145 words per minute.</p>
-      <ul className="ai-confirm-list">{preview.changes.map(c=><li key={c.index}>{c.title}: {c.from}s → {c.to}s (speech about {c.speech}s)</li>)}</ul>
+      <ul className="ai-confirm-list">{preview.changes.map((c,i)=><li key={c.shotId??c.index??i}>{c.title}: {c.from}s → {c.to}s (speech about {c.speech}s)</li>)}</ul>
       {preview.transfers.length>0&&<small>{preview.transfers.map(t=>`${t.seconds}s from ${t.from} to ${t.to}`).join('; ')}.</small>}
       {preview.renewedReceipts.length>0&&<small>Planning receipts renewed deterministically for {preview.renewedReceipts.map(r=>`${r.scene} (${r.from}s → ${r.to}s)`).join(', ')}.</small>}
       {preview.replanScenes.length>0&&<p className="ai-confirm-warn">Replanning required for {preview.replanScenes.map(r=>r.title).join(', ')}: {preview.modelRequestsIfAuthorized} model request{preview.modelRequestsIfAuthorized===1?'':'s'} if you authorize it. Their current plans are kept until replacements validate.</p>}

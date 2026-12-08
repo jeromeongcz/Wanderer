@@ -7,7 +7,7 @@ import { proposeSafeBackgrounds } from '../../shared/scene-plan-repair.ts';
 import {proposeLocalRepairs,proposeMotionLinkRepairs} from '../../shared/local-plan-repair.ts';
 import {effectiveGenerationQuality} from '../../shared/image-generation-v2.ts';
 import {synchronizeSpeech} from './speech-sync.mjs';
-import {planSpeechRebalance,manualRetime} from './speech-rebalance.mjs';
+import {planSpeechRebalance,manualRetime,planShotRebalance,planShotRebalanceAll,manualShotRetime} from './speech-rebalance.mjs';
 import {renewPlanningReceipts} from './staged.mjs';
 import {migrateVisualConfig} from '../../shared/image-generation-v2.ts';
 import {planAssets} from '../sequence/assets.mjs';
@@ -262,21 +262,32 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     if(!c.draft.scenes?.length)throw error(400,'Add scenes before rebalancing.');
     const opts=validation(id,{workInProgress:c.draft.schemaVersion===2});
     const validate=draft=>validatePlan(draft,c.config,p.kind,false,opts);
-    const result=body.targets===undefined?planSpeechRebalance(c.draft,validate):manualRetime(c.draft,body.targets,validate,c.config.duration);
+    // Scopes: scene (default), shot inside one scene, all (scenes then shots). Manual lengths replace the automatic plan.
+    const scope=body.scope??'scene';
+    let result;
+    if(body.shotTargets!==undefined)result=manualShotRetime(c.draft,body.sceneIndex,body.shotTargets,validate);
+    else if(body.targets!==undefined)result=manualRetime(c.draft,body.targets,validate,c.config.duration);
+    else if(scope==='shot'){if(!Number.isSafeInteger(body.sceneIndex))throw error(400,'Choose a scene for shot rebalancing.');result=planShotRebalance(c.draft,body.sceneIndex,validate);}
+    else if(scope==='all'){const scenes=planSpeechRebalance(c.draft,validate),shots=planShotRebalanceAll(scenes.draft,validate);result={draft:shots.draft,changes:[...scenes.changes,...shots.changes],unresolved:[...scenes.unresolved,...shots.unresolved],transfers:[...scenes.transfers,...shots.transfers]};}
+    else if(scope==='scene')result=planSpeechRebalance(c.draft,validate);
+    else throw error(400,'Choose scene, shot or all timing.');
+    const sceneLengthsChanged=result.draft.scenes.some((s,i)=>s.seconds!==c.draft.scenes[i]?.seconds);
     // Receipts for the retimed scenes are renewed deterministically; scenes that cannot be renewed need replanning.
     const renewal=renewPlanningReceipts(c.draft,result.draft,p,c.config,{sourceRevision:c.version,validation:'retimed and validated'});
     const next=renewal.stagedPlanning?{...result.draft,stagedPlanning:renewal.stagedPlanning}:result.draft;
     const proposal=hash([id,c.version,c.draft,next]);
-    const scriptApproved=!!c.staging?.scriptApproved;
+    const scriptApproved=!!c.staging?.scriptApproved&&sceneLengthsChanged;
     if(body.confirm!==true){
-      return {version:c.version,proposal,changes:result.changes,unresolved:result.unresolved.map(x=>({scene:c.draft.scenes[x.index].title,missing:x.missing})),
-        transfers:result.transfers.map(t=>({from:c.draft.scenes[t.from].title,to:c.draft.scenes[t.to].title,seconds:t.seconds})),
+      const sceneName=(i)=>c.draft.scenes[i]?.title??'Scene';
+      return {version:c.version,proposal,changes:result.changes,
+        unresolved:result.unresolved.map(x=>x.index!==undefined?{scene:sceneName(x.index),missing:x.missing}:{scene:sceneName(x.sceneIndex)+' · '+x.shot,missing:x.missing}),
+        transfers:result.transfers.map(t=>t.sceneIndex!==undefined?{from:t.from,to:t.to,seconds:t.seconds,scene:sceneName(t.sceneIndex)}:{from:sceneName(t.from),to:sceneName(t.to),seconds:t.seconds}),
         renewedReceipts:renewal.renewals.map(r=>({scene:r.title,from:r.previousSeconds,to:r.revisedSeconds,reason:r.reason})),
         replanScenes:renewal.replanScenes,modelRequestsIfAuthorized:renewal.replanScenes.length,
         requiresScriptReapproval:scriptApproved,changed:result.changes.length>0};
     }
     if(body.proposal!==proposal)throw conflict();
-    if(!result.changes.length)throw error(409,'Nothing to rebalance: every scene already has room for its speech.');
+    if(!result.changes.length)throw error(409,'Nothing to rebalance: the selected timing already fits its speech.');
     if(scriptApproved)throw error(409,'Unlock the approved script before rebalancing. Scene lengths are part of the approved script; approve it again afterwards.');
     tx(()=>{
       const latest=read(id);requireVersion(body,latest);

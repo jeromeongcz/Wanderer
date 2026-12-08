@@ -10,7 +10,7 @@ import type { BriefDetails } from '../shared/creative-v2.ts';
 import { VisualIdentity } from './creative-identity-v2.tsx';
 import { ScriptDetails, ShotEditor } from './creative-story-v2.tsx';
 import { SpeechRebalance } from './speech-rebalance.tsx';
-import { SpeechTimingWorkspace } from './speech-timing-workspace.tsx';
+import { SpeechTimingWorkspace, TimingReviewSummary } from './speech-timing-workspace.tsx';
 import { speechWarnings } from '../shared/speech-duration.ts';
 import type { RefineTarget } from './creative-story-v2.tsx';
 import { emptyVisual, newScene } from '../shared/creative-v2.ts';
@@ -809,6 +809,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
       {persisted.draft?.scenes.length?<SpeechTimingWorkspace key={seenVersion} projectId={project.id} scenes={persisted.draft.scenes} plannedFlags={staging?staging.scenes.map(x=>x.planned):persisted.draft.scenes.map(x=>!!x.production?.id)} version={seenVersion} scriptApproved={!!staging?.scriptApproved} disabled={disabled||stale||configDirty||draftDirty||busy!==''} onOpenPlanning={()=>setTab('scenes')} onSaved={()=>{setFeedback('Scene timing updated. Check each scene, then approve the script again.');refresh();}}/>:<p className="muted">Generate scenes first; the timing workspace opens once a plan has scenes.</p>}
     </div>
     <div hidden={tab!=='review'} className="form">
+      {persisted.draft?.scenes.length?<TimingReviewSummary scenes={persisted.draft.scenes} plannedFlags={staging?staging.scenes.map(x=>x.planned):persisted.draft.scenes.map(x=>!!x.production?.id)} onOpen={()=>setTab('timing')}/>:null}
       {!draft?needDraft:<>
         {(()=>{const shots=draft.scenes.flatMap((s,i)=>staging&&!staging.scenes[i]?.planned?[]:s.production?.shots??[]);const summary=shotMotionSummary(shots);const quality=effectiveGenerationQuality(config.quality,visual.generation);const images=shots.flatMap(q=>q.sequences??[]).reduce((n,s)=>n+(s.method==='frames'&&s.actions?.some(a=>a.productionMethod==='frames'&&a.visualStates?.length)?s.actions.reduce((sum,a)=>sum+(a.productionMethod==='frames'?a.visualStates?.length??0:0),0):plannedFrames(s,quality).count),0);return <section className="panel form" aria-label="Creative production summary"><h3>Creative production summary</h3><div className="stat-row"><span className="chip">{staging?plannedCount+' of '+staging.scenes.length:draft.scenes.length} {(staging?staging.scenes.length:draft.scenes.length)===1?'scene':'scenes'}{staging?' planned':''}</span><span className="chip">{shots.length} {shots.length===1?'shot':'shots'}</span><span className="chip">{shots.filter(q=>shotMotionSummary([q]).animated).length} animated compositions</span><span className="chip">{shots.filter(q=>shotMotionSummary([q]).still).length} still compositions</span><span className="chip">{summary.movements} movements</span><span className="chip">{images} planned images</span></div><p>{locked?'Creative plan approved':stagePending?'Complete script approval and all scene plans before approving.':blocked?'Resolve creative blockers before approval.':'Review the creative plan before approval.'}</p><small>Planned images and scheduled motion are not proof of generated artwork quality or playback. Verify those in Visuals &amp; Animation.</small></section>;})()}
         <section className="review-hero">

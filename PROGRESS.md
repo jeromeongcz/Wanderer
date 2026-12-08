@@ -2,22 +2,24 @@
 
 Visuals has **Regenerate All References (n)** below "Generate All Required References". It covers every required reference in the selection, approved ones included, after the usual prompt check. It only adds candidates: approvals stay until the author chooses a new picture.
 
-## Speech & Timing workspace — Phases 2–5 status (2026-12-08)
+## Speech & Timing workspace — Phases 2–5 status (2026-12-08, updated)
 
 Branch `feature/speech-timing-workspace`, not merged. No live AI requests; no live project changed.
 
 | Phase | Status | What exists |
 |---|---|---|
-| 0 Baseline | Done | Findings recorded in the Phase 0 entry below. |
-| 1 Shared analysis and protection | Done | Approved wording protection (server); shared estimate and overlap rules; planner rules; tests. |
-| 2 Deterministic tools | Partial | Shared retimer; receipt renewal with records; cue allocation within a shot; scene rebalance preview and apply. Not built: shot-level rebalance with a neighbour-shot disclosure, and the full proposal comparison with rollback tests. |
-| 3 Workspace | Partial | Speech & Timing tab between Scene & Shot Planning and Review & Approval: overview, scene status filters, scene and shot inspector, rebalance. Not built: cue inspector, Rebalance Selected Shot / All Timing buttons, Review & Approval timing section. |
-| 4 Manual editing | Partial | Manual scene lengths with live total and the same preview and apply. Not built: manual shot durations, manual cue timing, unsaved timing drafts. |
-| 5 AI replanning | Mock-only | Request builder with protected rules; local validation of returned proposals; apply of validated shot durations. Not wired: confirmation dialog, provider selection, job progress, Replan button. No model is called. |
+| 0 Baseline | Done | Findings in the Phase 0 entry. |
+| 1 Shared analysis and protection | Done | Server-side approved-wording protection; one speech analysis; overlap rules; planner rules; tests. |
+| 2 Deterministic tools | Done, with limits | Shared retimer; receipt renewal with records; cue allocation within a shot; scene, shot and all-timing rebalance; manual scene and shot lengths. Previews show renewed receipts and scenes needing replanning. Limit: shot durations are not part of the receipt basis. |
+| 3 Workspace | Done, with limits | Speech & Timing tab: overview, status filters, scene and shot tables, Rebalance Scene Timing, Selected Shot and All Timing buttons, manual lengths. Review & Approval shows a timing summary (non-blocking). Limit: no separate cue inspector yet. |
+| 4 Manual editing | Partial | Manual scene and shot lengths through the same preview and confirm. Not built: manual cue timing and unsaved timing drafts. |
+| 5 AI replanning | Mock-only | `speech-replan.mjs`: request builder with protected rules; local validation of returned proposals; apply of validated shot durations; tests with mocked output. Not wired to the UI, provider routing or jobs. No model is called. |
 
-**Tests:** full suite 407 tests, 406 passed, 0 failed, 1 skipped. Scratch build passes. Browser tests for the workspace, rebalance, warnings and the general workflow pass.
+**Fixed during this work:** a silent item could give away all its time and leave a zero-length shot; every item now keeps one second. The preview's list of unresolved items failed on shot results; fixed.
 
-**Decisions to confirm:** the scene-level retiming changes script approval (re-approval needed, as before). Receipt renewal covers scene text basis only, so shot durations rely on validation.
+**Tests:** full suite 411 tests; see the commit message for the result of the last run. Browser tests for the workspace, rebalance and general workflow pass in a scratch build.
+
+**Decisions to confirm:** scene-length changes still need script re-approval; shot-only timing changes do not. Phase 5 needs an explicit decision before any live request.
 
 ## Speech & Timing workspace — Phase 2 partial (2026-12-08)
 

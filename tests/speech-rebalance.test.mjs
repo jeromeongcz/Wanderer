@@ -19,9 +19,10 @@ test('spare time moves to the scenes that need it, and the total is kept',()=>{
 
 test('a shortfall is reported, not hidden',()=>{
   const plan=planTransfers([scene('A',3,20),scene('B',3,0)]);
-  assert.deepEqual(plan.seconds,[6,0]);
+  // B keeps one second, so only 2s can move: A needs 6s, gets 2s and is still 4s short.
+  assert.deepEqual(plan.seconds,[5,1]);
   assert.equal(plan.seconds.reduce((a,b)=>a+b,0),6);
-  assert.ok(plan.unresolved.length===1&&plan.unresolved[0].missing>0);
+  assert.deepEqual(plan.unresolved,[{index:0,missing:4}]);
 });
 
 test('no speech over length means no transfers',()=>{
