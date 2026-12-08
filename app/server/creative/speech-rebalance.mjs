@@ -1,0 +1,84 @@
+// Move whole seconds from scenes with spare time to scenes whose speech is longer than their length.
+// Deterministic: no model requests. The total video length never changes, and every change is validated before it is offered.
+import {sceneSpeechSeconds} from '../../shared/speech-duration.ts';
+import {CreativeError} from './providers.mjs';
+
+const sum=values=>values.reduce((total,value)=>total+value,0);
+const round3=value=>Math.round(value*1000)/1000;
+const clamp=(value,max)=>Math.min(max,Math.max(0,value));
+
+/** Whole-second split of a total, proportional to the old lengths (largest remainder). Each part keeps at least one second. */
+export function splitSeconds(olds,total){
+  if(total<olds.length)throw new CreativeError(409,'Each shot needs at least one second.','validation');
+  const raw=olds.map(value=>value*total/sum(olds)),parts=raw.map(Math.floor);
+  let left=total-sum(parts);
+  raw.map((value,index)=>[value-Math.floor(value),index]).sort((a,b)=>b[0]-a[0]).slice(0,left).forEach(([,index])=>parts[index]++);
+  return parts.map(part=>Math.max(1,part));
+}
+
+/** Plan the transfers. Returns the new scene lengths and what could not be covered. */
+export function planTransfers(scenes){
+  const rows=scenes.map((scene,index)=>{
+    const speech=sceneSpeechSeconds(scene);
+    return {index,seconds:scene.seconds,speech,need:Math.max(0,speech-scene.seconds),spare:Math.max(0,scene.seconds-speech)};
+  });
+  const seconds=rows.map(row=>row.seconds),transfers=[];
+  const donors=rows.filter(row=>row.spare>0).sort((a,b)=>b.spare-a.spare||a.index-b.index).map(row=>({...row,left:row.spare}));
+  for(const receiver of rows.filter(row=>row.need>0)){
+    let needed=receiver.need;
+    for(const donor of donors){
+      if(needed<=0)break;
+      const amount=Math.min(needed,donor.left);
+      if(amount<=0)continue;
+      donor.left-=amount;needed-=amount;
+      seconds[donor.index]-=amount;seconds[receiver.index]+=amount;
+      transfers.push({from:donor.index,to:receiver.index,seconds:amount});
+    }
+    receiver.unresolved=needed;
+  }
+  return {seconds,transfers,unresolved:rows.filter(row=>row.need>0&&row.unresolved>0).map(row=>({index:row.index,missing:row.unresolved})),rows};
+}
+
+// Only timing numbers move; authored wording and cue text stay exactly as written.
+function retimePose(line,factor,max){
+  const match=/^(\s*)(\d+(?:\.\d+)?)s(\s*:\s*)/.exec(line);
+  if(!match)return line;
+  return match[1]+round3(clamp(Number(match[2])*factor,max))+'s'+match[3]+line.slice(match[0].length);
+}
+export function retimeShot(shot,seconds){
+  const factor=seconds/shot.seconds;
+  const scale=value=>typeof value==='number'?round3(clamp(value*factor,seconds)):value;
+  const sequences=(shot.sequences??[]).map(sequence=>{
+    const next={...sequence};
+    if(sequence.fullFrame&&sequence.kind==='background'){next.start=0;next.end=seconds;}
+    else{if(typeof sequence.start==='number')next.start=scale(sequence.start);if(typeof sequence.end==='number')next.end=Math.min(seconds,scale(sequence.end));}
+    if(Array.isArray(sequence.poses))next.poses=sequence.poses.map(pose=>retimePose(pose,factor,seconds));
+    return next;
+  });
+  const motionIntents=(shot.motionIntents??[]).map(intent=>({...intent,start:scale(intent.start),end:Math.min(seconds,scale(intent.end))}));
+  const motions=(shot.motions??[]).map(motion=>({...motion,start:scale(motion.start),end:Math.min(seconds,scale(motion.end)),entranceSeconds:scale(motion.entranceSeconds),exitSeconds:scale(motion.exitSeconds)}));
+  return {...shot,seconds,sequences,motionIntents,motions};
+}
+
+/**
+ * The rebalanced draft and a readable list of changes. Throws if the result would not validate.
+ * `validate` is the same validation the draft save uses, so a proposal is only offered when it can be saved.
+ */
+export function planSpeechRebalance(draft,validate){
+  const plan=planTransfers(draft.scenes);
+  if(!plan.transfers.length)return {draft,changes:[],unresolved:plan.unresolved,transfers:[]};
+  const next=structuredClone(draft);
+  next.scenes.forEach((scene,index)=>{
+    const target=plan.seconds[index];
+    if(target===scene.seconds)return;
+    const shots=scene.production?.shots??[];
+    if(shots.length){
+      const parts=splitSeconds(shots.map(shot=>shot.seconds),target);
+      scene.production.shots=shots.map((shot,i)=>retimeShot(shot,parts[i]));
+    }
+    scene.seconds=target;
+  });
+  validate(structuredClone(next));
+  const changes=draft.scenes.flatMap((scene,index)=>plan.seconds[index]===scene.seconds?[]:[{index,title:scene.title,from:scene.seconds,to:plan.seconds[index],speech:plan.rows[index].speech}]);
+  return {draft:next,changes,unresolved:plan.unresolved,transfers:plan.transfers};
+}

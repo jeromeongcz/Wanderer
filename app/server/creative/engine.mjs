@@ -7,6 +7,7 @@ import { proposeSafeBackgrounds } from '../../shared/scene-plan-repair.ts';
 import {proposeLocalRepairs,proposeMotionLinkRepairs} from '../../shared/local-plan-repair.ts';
 import {effectiveGenerationQuality} from '../../shared/image-generation-v2.ts';
 import {synchronizeSpeech} from './speech-sync.mjs';
+import {planSpeechRebalance} from './speech-rebalance.mjs';
 import {migrateVisualConfig} from '../../shared/image-generation-v2.ts';
 import {planAssets} from '../sequence/assets.mjs';
 import {generateLongSequencePlan} from './continuation.mjs';
@@ -249,6 +250,35 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     if(narrativeEdited&&c.staging?.scriptApproved)throw error(409,'Unlock the approved script before changing its narrative. Existing scene plans and media will be kept.');
     const draft=retainStaging(c.draft,guardVisual(c.draft,validatePlan(narrativeEdited?validated:synchronizeSpeech(c.draft,validated,error),c.config,p.kind,false,opts)));
     tx(()=>{persist(id,{...c,draft,version:c.version+1});afterPersist?.(c.version+1);});publish();return read(id);
+  }
+  /**
+   * Preview, then apply, a rebalance of scene lengths so speech fits its scene. The total length is unchanged.
+   * Applying is refused while the script is approved: scene lengths are part of the approved script.
+   */
+  function speechRebalance(id,body){
+    const p=projectBy(id),c=read(id);requireVersion(body,c);
+    if(c.approved||!c.draft)throw error(409,'Unlock the approved plan before rebalancing scene lengths.');
+    if(!c.draft.scenes?.length)throw error(400,'Add scenes before rebalancing.');
+    const opts=validation(id,{workInProgress:c.draft.schemaVersion===2});
+    const validate=draft=>validatePlan(draft,c.config,p.kind,false,opts);
+    const result=planSpeechRebalance(c.draft,validate);
+    const proposal=hash([id,c.version,c.draft,result.draft]);
+    const scriptApproved=!!c.staging?.scriptApproved;
+    if(body.confirm!==true){
+      return {version:c.version,proposal,changes:result.changes,unresolved:result.unresolved.map(x=>({scene:c.draft.scenes[x.index].title,missing:x.missing})),
+        transfers:result.transfers.map(t=>({from:c.draft.scenes[t.from].title,to:c.draft.scenes[t.to].title,seconds:t.seconds})),
+        requiresScriptReapproval:scriptApproved,changed:result.changes.length>0};
+    }
+    if(body.proposal!==proposal)throw conflict();
+    if(!result.changes.length)throw error(409,'Nothing to rebalance: every scene already has room for its speech.');
+    if(scriptApproved)throw error(409,'Unlock the approved script before rebalancing. Scene lengths are part of the approved script; approve it again afterwards.');
+    tx(()=>{
+      const latest=read(id);requireVersion(body,latest);
+      if(latest.approved||hash([latest.config,latest.draft])!==hash([c.config,c.draft]))throw conflict();
+      persist(id,{...c,draft:retainStaging(c.draft,result.draft),version:c.version+1});
+    });
+    publish();
+    return read(id);
   }
   function timingRepair(id,body){
     const p=projectBy(id),c=read(id);requireVersion(body,c);
@@ -921,7 +951,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
       }
     });
   }
-  return {responseHistory,responseDetail,responseRetention,stats,read,catalog,verifyOpenRouterKey,signIn,saveRoutes,initialize,saveConfig,saveDraft,timingRepair,productionRepair,scopedProductionRepair,generate,approve,approveScript,unlockScript,confirmScenePlan,unlock,restore,recover,retry,recoverRejected,previewRejected,
+  return {responseHistory,responseDetail,responseRetention,stats,read,catalog,verifyOpenRouterKey,signIn,saveRoutes,initialize,saveConfig,saveDraft,timingRepair,speechRebalance,productionRepair,scopedProductionRepair,generate,approve,approveScript,unlockScript,confirmScenePlan,unlock,restore,recover,retry,recoverRejected,previewRejected,
     clearLimit(provider){if(!providers.includes(provider))throw error(400,'Unknown provider.');run('DELETE FROM creative_limits WHERE provider=?',provider);publish();},
     mark(id){if(id)run('UPDATE creative_notices SET seen=1 WHERE id=?',id);else run('UPDATE creative_notices SET seen=1');},
     cancel(job){const s=active.get(job);if(!s)return false;s.controller.abort();return true;},
