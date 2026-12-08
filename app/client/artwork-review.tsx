@@ -27,13 +27,13 @@ const checkText={missed:['bad','Missing'],partly:['neutral','Partly'],met:['good
 const order={missed:0,partly:1,met:2};
 
 /** The saved review answers, in full, with the picture beside what was asked for. */
-function ResultsDialog({title,items,onClose}:{title:string;items:ReviewItem[];onClose:()=>void}){
+function ResultsDialog({title,items,blocked,onRegenerate,onClose}:{title:string;items:ReviewItem[];blocked:boolean;onRegenerate:(key:string)=>void;onClose:()=>void}){
   const ref=useRef<HTMLDialogElement>(null);
   useEffect(()=>{const el=ref.current;el?.showModal();return()=>el?.close();},[]);
   const sorted=[...items].sort((a,b)=>Number(a.review?.verdict==='usable')-Number(b.review?.verdict==='usable'));
   return <dialog ref={ref} className="artwork-results" aria-labelledby="artwork-results-title" onCancel={e=>{e.preventDefault();onClose();}}>
     <div className="dialog-title"><h2 id="artwork-results-title">{title}</h2><button type="button" className="icon" aria-label="Close" onClick={onClose}><X/></button></div>
-    {sorted.map(item=>{
+    <div className="artwork-results-body">{sorted.map(item=>{
       const review=item.review!,followed=review.followedPrompt&&followedText[review.followedPrompt];
       return <article key={item.key} aria-label={labelOf(item)}>
         <h3>{labelOf(item)}</h3>
@@ -49,8 +49,9 @@ function ResultsDialog({title,items,onClose}:{title:string;items:ReviewItem[];on
           {item.asked.prompt&&<p><b>Prompt used:</b> {item.asked.prompt}</p>}
           {item.asked.negative&&<p className="muted">Excluded: {item.asked.negative}</p>}</details>}
         {review.verdict==='redo'&&<details><summary>Suggested prompt</summary><p>{review.prompt}</p>{review.negative&&<p className="muted">Exclude: {review.negative}</p>}</details>}
+        {review.verdict==='redo'&&<button type="button" className="regenerate-suggestion" disabled={blocked} onClick={()=>onRegenerate(item.key)}>Regenerate with suggestion</button>}
       </article>;
-    })}
+    })}</div>
   </dialog>;
 }
 
@@ -82,6 +83,11 @@ export function ArtworkReview({projectId,scene,jobs,busy,version,frameInspector}
     ...[...new Set(frames.map(f=>f.sceneId!))].map(id=>{const own=frames.filter(f=>f.sceneId===id);return [id,`Scene ${own[0]!.sceneNumber}: ${own[0]!.sceneTitle}`,own] as [string,string,ReviewItem[]];})];
   const reviewed=shown.filter(i=>i.review);
   const viewed=viewing==='all'?reviewed:reviewed.filter(i=>i.key===viewing);
+  // From the popup: close it, open that picture's prompt check and bring it into view.
+  const openRegenerate=(key:string)=>{
+    setViewing('');setRegenerate(key);
+    setTimeout(()=>document.querySelector(`[data-review="${CSS.escape(key)}"]>.regenerate-suggestion`)?.scrollIntoView({block:'start'}),50);
+  };
   const idle=!busy&&!running&&!starting&&!!data.route;
   const button=(label:string,ask:Ask,primary=false)=><button type="button" className={primary?'primary':''} disabled={!idle||!ask.count} onClick={()=>setAsking(ask)}>{label} ({ask.count})</button>;
 
@@ -108,7 +114,7 @@ export function ArtworkReview({projectId,scene,jobs,busy,version,frameInspector}
         <div className="artwork-review-grid">{visible.map(item=>{
           const review=item.review,label=item.name+(item.kind==='frame'?` · frame ${(item.frame??0)+1}`:'');
           const state=!item.resultId?['neutral','No picture yet']:!review?['neutral','Not reviewed']:review.outdated?['neutral','Review outdated']:review.verdict==='usable'?['good','Usable']:['bad','Redo'];
-          return <article key={item.key}>
+          return <article key={item.key} data-review={item.key}>
             {item.resultId&&<ArtworkThumbnail frame={{key:item.resultId,src:'/api/assets/'+item.resultId,title:label,note:state[1]!,alpha:false}}/>}
             <strong>{label}</strong><span className={'pill '+state[0]}>{state[1]}</span>
             {!!review?.reasons.length&&<ul>{review.reasons.map((r,i)=><li key={i}>{r}</li>)}</ul>}
@@ -125,7 +131,7 @@ export function ArtworkReview({projectId,scene,jobs,busy,version,frameInspector}
           </article>;
         })}</div></section>;
     })}
-    {viewing&&!!viewed.length&&<ResultsDialog title={viewing==='all'?'Review results':'Review result'} items={viewed} onClose={()=>setViewing('')}/>}
+    {viewing&&!!viewed.length&&<ResultsDialog title={viewing==='all'?'Review results':'Review result'} items={viewed} blocked={busy||running} onRegenerate={openRegenerate} onClose={()=>setViewing('')}/>}
     {asking&&data.route&&<ComputeConfirmDialog title="Send pictures for review?" confirm="Send for review" onCancel={()=>setAsking(null)} onConfirm={()=>void send(asking)}
       lines={[`${asking.count} ${asking.count===1?'picture':'pictures'}, one request each, to ${data.route.provider} · ${data.route.model}.`,
         'Shot pictures are sent with up to three of their approved references.','This uses that service’s allowance. Pictures and approvals are not changed.']}/>}

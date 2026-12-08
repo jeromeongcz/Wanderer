@@ -1787,7 +1787,13 @@ button.tool-button{border-radius:var(--radius-control)}
 .sequence-production-panel .reference-selection-card>details:not(.reference-attention-list){border:0;border-top:1px solid var(--border);border-radius:0;background:none;box-shadow:none;padding:8px 0 0;margin:0;min-width:0}
 .sequence-production-panel .reference-selection-card>details:not(.reference-attention-list)>summary{min-height:32px;padding:4px 0;font-size:12px;font-weight:600;color:var(--muted)}
 @media(max-width:600px){.sequence-production-panel .reference-selection-card{padding:14px}.selection-buttons button{max-width:none;flex-basis:100%}}
-.artwork-results{width:min(760px,calc(100vw - 24px));max-height:88vh;overflow-y:auto;overflow-x:hidden;overflow-wrap:anywhere}
+.artwork-results{width:min(760px,calc(100vw - 24px));max-height:88vh;overflow:hidden;overflow-wrap:anywhere}
+/* The title and close button stay put; only the results scroll. */
+.artwork-results[open]{display:flex;flex-direction:column}
+.artwork-results>.dialog-title{flex:none}
+.artwork-results-body{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}
+
+.artwork-results-body article:first-child{border-top:0;padding-top:4px}
 .artwork-results article{display:grid;gap:10px;min-width:0;padding:14px 0;border-top:1px solid var(--border)}
 .artwork-results :is(h3,h4,p,ul){margin:0}
 .artwork-results h3{font-size:16px}.artwork-results h4{font-size:13px}
@@ -1801,3 +1807,6 @@ button.tool-button{border-radius:var(--radius-control)}
 .artwork-results-checks li div span{color:var(--muted);font-size:13px}
 .artwork-review .artwork-review-grid .regenerate-suggestion{width:100%;justify-content:center;min-height:44px;border-color:#2563eb;background:#2563eb;color:#fff}
 .artwork-review .artwork-review-grid .regenerate-suggestion:hover:not(:disabled){border-color:#1d4ed8;background:#1d4ed8}
+.artwork-review .artwork-review-grid article>.regenerate-suggestion{scroll-margin-top:140px}
+.artwork-review .artwork-results .regenerate-suggestion{width:100%;justify-content:center;min-height:44px;border-color:#2563eb;background:#2563eb;color:#fff}
+.artwork-review .artwork-results .regenerate-suggestion:hover:not(:disabled){border-color:#1d4ed8;background:#1d4ed8}
