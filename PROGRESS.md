@@ -1,3 +1,10 @@
+## Review & Approval — UX polish
+
+- Individual warnings offer direct AI confirmation, manual editing and intentional still decisions as applicable. Read-only failed-result and saved-proposal review never dispatches AI; a separate explicit Retry with AI action includes previous rejection reasons. Empty responses remain unresolved and display no-proposal status, not success.
+- Batch selection is opt-in; scene batch entry is shown only for multiple affected shots. Global results history is read-only, with approvals at affected scenes and existing Approve All control. Zero-count scene finding badges and unavailable local-repair buttons are hidden. Remaining nonblocking concerns are clearly distinct from a clean plan; detailed production estimates and optional local capability checks are collapsed by default.
+- Full-frame repair instructions no longer conflict with legacy action-only rules. Missing-movement requests explicitly authorize the proposed intent, provide scene context and clarify timing when no existing movement is present. No automatic retry or relaxed validation.
+- Added mocked regression cases for opt-in selection, one-popup generation, empty results, no-token review, explicit retry cancellation and full-frame prompt isolation. Exact-head CI and live Mac acceptance remain pending. No live AI requests, project modifications or main merge.
+
 ## Scene-by-scene Review & Approval
 
 - Replaced placeholder scene timeline chips with scene-level shot counts, planned images, full-frame states, movement intentions, still/animated compositions, audio/narration/dialogue cues, asset dependencies and expandable shot compositions. Unplanned staged scenes do not claim completed production counts.

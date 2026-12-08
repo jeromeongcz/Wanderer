@@ -16,9 +16,10 @@ const minutes=(seconds:number)=>seconds?((Math.round(seconds/6)/10)+' min'):'0 m
 const places:Record<string,string>={scenes:'scene planning',identity:'visual identity',script:'script'};
 const repairLabels:Record<Repairability,string>={local:'Safe local fix',review:'Needs manual review',creative:'Creative decision · manual or optional AI',dependency:'Required input missing'};
 const levels=[['Blocking','blocking',OctagonAlert,'Blocking'],['Warning','warning',AlertTriangle,'Warnings'],['Unsupported','unsupported',Ban,'Unsupported'],['Unverified','warning',AlertTriangle,'Capabilities not verified'],['Info','info',Info,'Informational notices']] as const;
-export function ReviewV2({report,draft,go,repair,repairDisabled,repairToolbar,approveAll,proposals,shotChecks,skipped,confirmStill,quality,plannedSceneIds,editable,localRepair,sceneRepair,repairResults}:{
+export function ReviewV2({report,draft,go,repair,repairDisabled,repairToolbar,approveAll,proposals,shotChecks,skipped,confirmStill,viewRepair,quality,plannedSceneIds,editable,localRepair,sceneRepair,repairResults}:{
   report:Report;draft:Draft;go:(area:Area,sceneId?:string,shotId?:string)=>void;
   repair?:(kind:NonNullable<Report['issues'][number]['repair']>,shotId:string)=>void;repairDisabled?:boolean;
+  viewRepair?:(shotId:string)=>void;
   repairToolbar?:ReactNode;approveAll?:ReactNode;confirmStill?:(shotId:string)=>void;
   quality:string;plannedSceneIds?:ReadonlySet<string>;editable:boolean;
   localRepair?:(scope:'blockers'|'motion',sceneId:string)=>void;sceneRepair?:(sceneId:string)=>void;
@@ -28,6 +29,8 @@ export function ReviewV2({report,draft,go,repair,repairDisabled,repairToolbar,ap
 }){
   const by=(severity:string)=>report.issues.filter(x=>x.severity===severity);
   const errors=by('Blocking').length;
+  const warnings=by('Warning').length,unsupported=by('Unsupported').length,unverified=by('Unverified').length;
+  const needsReview=warnings+unsupported+unverified;
   const matched=new Set<string>(),checkedShots=new Set<string>();
   const list=(items:Report['issues'],tone:string)=><ul className="ready-issues">{items.map((item,i)=>{
     const sequence=tone==='blocking'||item.repair==='motion'?item.sequenceId:undefined;
@@ -38,13 +41,16 @@ export function ReviewV2({report,draft,go,repair,repairDisabled,repairToolbar,ap
     const reason=sequence?skipped?.get(sequence):undefined;
     const missingIntention=item.id?.includes('missing-motion-intention');
     const target=missingIntention?draft.scenes.flatMap(s=>s.production?.shots??[]).find(q=>q.id===item.shotId):undefined;
+    const noProposal=!!reason&&/returned no (replacement|suggestion)/i.test(reason);
+    const actionable=tone==='blocking'||item.repair==='motion';
     return <li key={(item.id??item.text)+':'+i} className={'ready-issue '+tone}>
       <span className="ready-issue-n" aria-hidden="true">{i+1}</span>
-      <span className="ready-issue-text">{item.text}{tone==='blocking'&&<small>{repairLabels[item.repairability??'review']}</small>}{proposal&&<small>Proposal ready — review and approve to apply.</small>}{reason&&!proposal&&<small><strong>Rejected — draft unchanged.</strong> {reason}</small>}{missingIntention&&<small>{item.repair==='motion'?'Propose the missing movement and visual progression with AI, or edit manually.':'Edit the intended movement manually.'} {target&&canConfirmStill(target)?'If the shot intentionally holds a still composition, confirm that decision instead.':''}</small>}</span>
+      <span className="ready-issue-text">{item.text}{tone==='blocking'&&<small>{repairLabels[item.repairability??'review']}</small>}{proposal&&<small>Proposal ready — review and approve to apply.</small>}{reason&&!proposal&&<small><strong>{noProposal?'No proposal returned':'Proposal rejected'} — draft unchanged.</strong> {reason}</small>}{missingIntention&&<small>{item.repair==='motion'?'Propose the missing movement and visual progression with AI, or edit manually.':'Edit the intended movement manually.'} {target&&canConfirmStill(target)?'If the shot intentionally holds a still composition, confirm that decision instead.':''}</small>}</span>
       <div className="inline ready-issue-actions">
         {check}
         <button type="button" onClick={()=>go(item.area,item.sceneId,item.shotId)} >{missingIntention?'Edit manually':item.shotId?'Open affected shot':'Go to '+(places[item.area]??'brief')} <ArrowRight size={14}/></button>
-        {(tone==='blocking'||item.repair==='motion')&&item.repair&&item.shotId&&repair&&<button type="button" disabled={repairDisabled} onClick={()=>repair(item.repair!,item.shotId!)}><Wrench size={14}/> {item.repair==='motion'?(proposal?'Review proposal':reason?'Review rejected repair':missingIntention?'Generate missing movement with AI':'Review AI repair'):'Review local repair'}</button>}
+        {item.repair==='motion'&&item.shotId&&viewRepair&&(proposal||reason)&&<button type="button" disabled={repairDisabled} onClick={()=>viewRepair(item.shotId!)}>{proposal?'Review proposal':'View failed response'} · No AI</button>}
+        {actionable&&item.repair&&item.shotId&&repair&&!proposal&&<button type="button" className={item.repair==='motion'?'primary':undefined} disabled={repairDisabled} onClick={()=>repair(item.repair!,item.shotId!)}><Wrench size={14}/> {item.repair==='motion'?(reason?'Retry with AI':missingIntention?'Generate missing movement with AI':'Generate repair proposal with AI'):'Preview local repair'}</button>}
         {target&&canConfirmStill(target)&&confirmStill&&<button type="button" disabled={repairDisabled} onClick={()=>confirmStill(target.id)}>Confirm intentional still</button>}
         {proposal?.button}
       </div>{proposal&&<div className="ready-proposal-details">{proposal.details}</div>}
@@ -98,11 +104,11 @@ export function ReviewV2({report,draft,go,repair,repairDisabled,repairToolbar,ap
     [HardDrive,'Known reusable image storage',`${(report.storageBytes/1024/1024).toFixed(1)} MiB`,'New image sizes are unknown until generation.'],
   ] as const;
   return <section className="panel form ready" aria-label="Production readiness">
-    <div className="shots-head"><span className="shots-head-icon" aria-hidden="true"><ClipboardCheck size={18}/></span><div><h3>Production readiness</h3><small>Checked on this computer from your draft. No AI request.</small></div></div>
-    <div className={'ready-banner '+(errors?'blocked':'clear')} role="status">
-      <span className="ready-banner-icon" aria-hidden="true">{errors?<OctagonAlert size={26}/>:<CircleCheck size={26}/>}</span>
+    <div className="shots-head"><span className="shots-head-icon" aria-hidden="true"><ClipboardCheck size={18}/></span><div><h3>Production readiness</h3><small>Creative plan checks only · No AI request. Artwork and playback are verified in production.</small></div></div>
+    <div className={'ready-banner '+(errors?'blocked':needsReview?'review-needed':'clear')} role="status">
+      <span className="ready-banner-icon" aria-hidden="true">{errors?<OctagonAlert size={26}/>:needsReview?<AlertTriangle size={26}/>:<CircleCheck size={26}/>}</span>
       <div><strong>{errors?errors+' blocking '+(errors===1?'issue':'issues'):'No blocking issues'}</strong>
-        <small>{errors?'The plan cannot be approved until every blocking issue below is fixed.':'Nothing stops you from approving this plan.'}</small></div>
+        <small>{errors?'Resolve the blocking issues before approving the creative plan.':needsReview?`${needsReview} remaining production concern${needsReview===1?'':'s'}. Review before approving; these findings do not block creative approval.`:'No outstanding validation concerns. Generated artwork and playback still need verification.'}</small></div>
     </div>
     <div className="ready-counts">{levels.map(([severity,tone,Icon,label])=>{const n=by(severity).length;return <div key={severity} className={'ready-count '+tone+(n?' some':'')}><Icon size={16}/><strong>{n}</strong><small>{label}</small></div>;})}</div>
     {(errors>0||unmatched.length>0||!!repairToolbar)&&<section className="ready-block" aria-label={errors?'Fix these first':'Motion repair controls'}>
@@ -117,13 +123,14 @@ export function ReviewV2({report,draft,go,repair,repairDisabled,repairToolbar,ap
     {secondary.map(({severity,tone,Icon,label,items,content})=>{return items.length?<details key={severity} className={'soft-details ready-more '+tone} open={!errors&&severity!=='Info'}>
       <summary><Icon size={15}/> {label} · {items.length}</summary>{content}</details>:null;})}
     <section className="form" aria-label="Scene-by-scene review">
-      <div><h3>Scene-by-scene review</h3><small>Expand each scene to inspect shot details, artwork, motion, audio, findings and proposed repairs. Shared asset requirements may appear in more than one scene.</small></div>
+      <div><h3>Scene-by-scene review</h3><small>Resolve issues in the affected scene. Expand production details only when needed. Shared artwork may appear in more than one scene.</small></div>
       <ol className="review-timeline">{sceneReviews.map(({s,i,id,planned,shots,issues,sections,pending,checks,results,assets,summary,imageCount,audio,count,local})=>{
         const pendingCount=[...(proposals??[])].filter(([key])=>shots.some(q=>q.sequences?.some(seq=>seq.id===key))).length;
-        const rejected=results.filter(([,r])=>!r.usable&&!r.dismissed).length;
+        const rejectedIds=new Set([...results.filter(([,r])=>!r.usable&&!r.dismissed).map(([key])=>key),...[...(skipped??[])].filter(([key])=>shots.some(q=>q.sequences?.some(seq=>seq.id===key))).map(([key])=>key)]);
+        const rejected=rejectedIds.size;
         const applied=results.filter(([,r])=>r.approved).length;
         const dismissed=results.filter(([,r])=>r.dismissed).length;
-        const sceneAi=issues.some(x=>x.repair==='motion')||checks.length>0;
+        const sceneAi=new Set(issues.filter(x=>x.repair==='motion'&&x.shotId).map(x=>x.shotId)).size>1;
         const animated=shots.filter(q=>shotMotionSummary([q]).animated).length;
         const still=shots.filter(q=>shotMotionSummary([q]).still).length;
         return <li key={id??i}><span className="num">{i+1}</span><section className="review-card form" aria-label={'Scene review: '+s.title}>
@@ -138,7 +145,8 @@ export function ReviewV2({report,draft,go,repair,repairDisabled,repairToolbar,ap
               <span className="chip"><Volume2 size={13}/> {audio.length} audio cues · {audio.filter(c=>c.kind==='dialogue').length} dialogue · {audio.filter(c=>c.kind==='narration').length} narration</span>
             </div>
             <div className="stat-row" aria-label="Scene findings and repairs">
-              {levels.map(([severity,tone,Icon,label])=><span key={severity} className={'ready-count '+tone+(count(severity)?' some':'')}><Icon size={14}/><strong>{count(severity)}</strong><small>{label}</small></span>)}
+              {levels.filter(([severity])=>count(severity)>0).map(([severity,tone,Icon,label])=><span key={severity} className={'ready-count '+tone+' some'}><Icon size={14}/><strong>{count(severity)}</strong><small>{label}</small></span>)}
+              {!issues.some(x=>x.severity!=='Info')&&<span className="chip"><CircleCheck size={14}/> {planned?'No issues to resolve':'Not planned yet'}</span>}
               {!!pendingCount&&<span className="chip">{pendingCount} ready to approve</span>}
               {!!rejected&&<span className="chip">{rejected} rejected</span>}
               {!!applied&&<span className="chip">{applied} applied</span>}
@@ -168,22 +176,22 @@ export function ReviewV2({report,draft,go,repair,repairDisabled,repairToolbar,ap
             {local('blockers')>0&&<button type="button" disabled={repairDisabled} onClick={()=>localRepair('blockers',id)}>Preview scene blocker fixes ({local('blockers')}) · No AI</button>}
             {local('motion')>0&&<button type="button" disabled={repairDisabled} onClick={()=>localRepair('motion',id)}>Preview scene motion fixes ({local('motion')}) · No AI</button>}
           </div>}
-          {id&&sceneRepair&&sceneAi&&<button type="button" disabled={repairDisabled} onClick={()=>sceneRepair(id)}>Review this scene's AI repair scope · No AI</button>}
+          {id&&sceneRepair&&sceneAi&&<button type="button" disabled={repairDisabled} onClick={()=>sceneRepair(id)}>Select scene shots for batch repair · No AI</button>}
           {sections.map(({severity,tone,Icon,label,items,content})=>items.length?<details key={severity} className={'soft-details ready-more '+tone} open={severity==='Blocking'||severity==='Warning'}><summary><Icon size={15}/> {label} · {items.length}</summary>{content}</details>:null)}
           {!issues.length&&planned&&<small>No scene-specific findings. Artwork and playback still require verification.</small>}
           {!!pending.length&&<ul className="ready-issues">{pending.map(([key,p])=><li key={key} className="ready-issue"><span className="ready-issue-text">{p.title}<small>Ready for approval</small></span>{p.button}<div className="ready-proposal-details">{p.details}</div></li>)}</ul>}
           {!!checks.length&&<div className="inline">{checks.map(([key,check])=><span key={key}>{check}</span>)}</div>}
-          {!!results.length&&<details className="soft-details"><summary>Scene repair results · {applied} applied · {rejected} rejected · {dismissed} dismissed · {pendingCount} pending</summary>
-            <ul className="ready-assets">{results.map(([key,r])=><li key={key}><div className="ready-issue-text"><strong>{shots.flatMap(q=>q.sequences??[]).find(seq=>seq.id===key)?.name??'Production sequence'}</strong><small>{r.approved?'Applied':r.dismissed?'Dismissed':r.usable?'Ready for approval':'Rejected · draft unchanged'}{r.reason?' — '+r.reason:''}</small></div></li>)}</ul>
+          {(results.length>0||rejected>0)&&<details className="soft-details"><summary>Scene repair results · {applied} applied · {rejected} rejected · {dismissed} dismissed · {pendingCount} pending</summary>
+            <ul className="ready-assets">{results.map(([key,r])=><li key={key}><div className="ready-issue-text"><strong>{shots.flatMap(q=>q.sequences??[]).find(seq=>seq.id===key)?.name??'Production sequence'}</strong><small>{r.approved?'Applied':r.dismissed?'Dismissed':r.usable?'Ready for approval':'Rejected · draft unchanged'}{r.reason?' — '+r.reason:''}</small></div></li>)}{[...rejectedIds].filter(key=>!results.some(([id])=>id===key)).map(key=><li key={key}><div className="ready-issue-text"><strong>{shots.find(q=>q.sequences?.some(seq=>seq.id===key))?.title??'Production sequence'}</strong><small>{skipped?.get(key)} Draft unchanged.</small></div></li>)}</ul>
           </details>}
           {editable&&<div className="inline"><button type="button" onClick={()=>go('script',id)}>Edit script</button><button type="button" onClick={()=>go('scenes',id)}>Plan scene</button></div>}
         </section></li>;
       })}</ol>
     </section>
-    <div className="ready-stats">{stats.map(([Icon,title,value,note])=><div key={title} className="ready-stat"><span className="asset-group-icon"><Icon size={15}/></span><div><strong>{title}</strong><p>{value}</p>{note&&<small>{note}</small>}</div></div>)}</div>
+    <details className="soft-details"><summary>Project production estimates &amp; totals</summary><div className="ready-stats">{stats.map(([Icon,title,value,note])=><div key={title} className="ready-stat"><span className="asset-group-icon"><Icon size={15}/></span><div><strong>{title}</strong><p>{value}</p>{note&&<small>{note}</small>}</div></div>)}</div>
     <details className="soft-details"><summary><Link2 size={15}/> Asset dependencies · {report.assets.length}</summary><ul className="ready-assets">{report.assets.map(a=><li key={a.id+a.fingerprint}>
       <span className="chip">{a.status}</span><span className="ready-issue-text"><strong>{a.title}</strong><small>{a.category} · {a.uses.length} {a.uses.length===1?'shot':'shots'}</small></span>
       <button type="button" onClick={()=>go('scenes',a.uses[0]?.sceneId)}>Review affected scene</button>
-    </li>)}</ul></details>
+    </li>)}</ul></details></details>
   </section>;
 }
