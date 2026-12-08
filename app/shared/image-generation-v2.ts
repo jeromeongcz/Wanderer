@@ -1,3 +1,4 @@
+import {visualStateTimingProblem} from './visual-state-timing.ts';
 /** Local, deterministic generation policy. No inference, network or asset mutation. */
 import {renderingStyles,renderingStyleByName,renderingStyleRegistryVersion} from './rendering-styles.ts';
 import type {RenderingStyle} from './rendering-styles.ts';
@@ -143,7 +144,6 @@ export function poseDurations(poses:string[],count:number,start:number,end:numbe
  if(!poses.some(p=>/^\s*\d+(?:\.\d+)?\s*s?\s*[-:—]/.test(p)))return null;
  if(poses.length!==count)throw new Error('Timed poses require one image per pose. Match Suggested images and quality to the timed pose count.');
  const times=poses.map(p=>{const m=/^\s*(\d+(?:\.\d+)?)\s*s?\s*[-:—]/.exec(p);if(!m)throw new Error('Give every pose a shot-relative time.');return Number(m[1]);});
- if(times.at(-1)===end)throw new Error(`The final pose starts at ${end}s, exactly when this sequence ends, so it has no screen time. Move it earlier while preserving the shot duration.`);
- if(times[0]!==start||times.some((t,i)=>t<start||t>=end||(i>0&&t<=times[i-1]!)))throw new Error('Pose times must start at the sequence start, increase and stay before its end.');
+ const problem=visualStateTimingProblem(times,start,end);if(problem)throw new Error(problem);
  return times.map((t,i)=>(times[i+1]??end)-t);
 }
