@@ -272,7 +272,7 @@ test('full-frame repair explains rejected fields and sends precise constraints o
  const repair=scopedRepair(draft,[shot.id]);
  const state={at:2,description:'Mateo is halfway toward the elevator',visibleSubjectIds:[subject],preserve:'Same clothing'};
  const propose=(s)=>({replacements:[{sequenceId:seq.id,method:'frames',effect:'',actions:[],states:[s]}]});
- for(const [bad,reason] of [[{...state,at:0},/Proposed state 1: Timestamp must/],[{...state,at:8},/Timestamp must/],[{...state,description:'x'.repeat(171)},/171 characters; maximum is 170/],[{...state,visibleSubjectIds:['Mateo']},/Unrecognized visible identity.*Allowed IDs/],[{...state,preserve:'x'.repeat(401)},/Continuity instruction/]]){
+ for(const [bad,reason] of [[{...state,at:0},/Proposed state 1: Timestamp must/],[{...state,at:8},/Timestamp must/],[{...state,description:'x'.repeat(501)},/501 characters; maximum is 500/],[{...state,visibleSubjectIds:['Mateo']},/Unrecognized visible identity.*Allowed IDs/],[{...state,preserve:'x'.repeat(401)},/Continuity instruction/]]){
    const result=repair.apply(propose(bad));
    assert.equal(result.changes.length,0);
    assert.match(result.skipped[0].reason,reason);
@@ -285,9 +285,18 @@ test('full-frame repair explains rejected fields and sends precise constraints o
  assert.ok(target.repairConstraints.allowedVisibleSubjectIds.includes(subject));
  assert.deepEqual(target.repairConstraints.occupiedTimes,[0,5]);
  assert.ok(target.repairConstraints.movements[0].suggestedTimes.includes(2));
- assert.equal(target.repairConstraints.maxDescriptionLength,170);
+ assert.equal(target.repairConstraints.maxDescriptionLength,500);
  assert.match(target.previousRejection,/Unrecognized visible identity/);
  assert.equal(retry.apply(propose(state)).changes.length,1);
+ const {validateShot}=await import('../app/server/creative/production.mjs');
+ for(const length of [174,500]){
+   const description=state.description.padEnd(length,' detail');
+   const result=repair.apply(propose({...state,description}));
+   assert.equal(result.changes.length,1,JSON.stringify(result.skipped));
+   const next=result.draft.scenes[0].production.shots[0];
+   const saved=validateShot(next,next.characterIds,next.objectIds,{environment:draft.environments[0].identity.id,editing:true});
+   assert.ok(saved.sequences.find(s=>s.id===seq.id).poses.includes('2s: '+description));
+ }
  assert.deepEqual(draft,before);
 });
 
@@ -358,3 +367,15 @@ test('reviewed missing movement can retain an already closed composition as the 
  assert.equal(repair.apply({replacements:[{...row,states:row.states.slice(1)}]}).changes.length,0);
  assert.deepEqual(draft,before);
 });
+
+ test('staged planning accepts longer complete visual-state descriptions within the shared limit',async()=>{
+ const {fullFrameDescriptionMax}=await import('../app/shared/sequences.ts');
+ const draft=approveNarrative(compileNarrative(raw,null,p,config,namespace),p,config,namespace);
+ const input=plan(draft,draft.scenes[0]);
+ const base=input.shots[0].states[0].description;
+ input.shots[0].states[0].description=base.padEnd(fullFrameDescriptionMax,' detail');
+ const compiled=compileScene(input,draft,draft.scenes[0],p,config,namespace);
+ assert.ok(compiled.scenes[0].production.shots[0].sequences.find(s=>s.fullFrame).poses.includes('0s: '+input.shots[0].states[0].description));
+ input.shots[0].states[0].description='x'.repeat(fullFrameDescriptionMax+1);
+ assert.throws(()=>compileScene(input,draft,draft.scenes[0],p,config,namespace),/Invalid visual state/);
+ });
