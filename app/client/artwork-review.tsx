@@ -176,13 +176,14 @@ export function ArtworkReview({projectId,scene,jobs,busy,version,frameInspector}
         <div className="artwork-review-grid">{visible.map(item=>{
           const review=item.review,label=item.name+(item.kind==='frame'?` · frame ${(item.frame??0)+1}`:'');
           const state=!item.resultId?['neutral','No picture yet']:!review?['neutral','Not reviewed']:review.outdated?['neutral','Review outdated']:review.verdict==='usable'?['good','Usable']:['bad','Redo'];
-          return <article key={item.key}>
+          return <article key={item.key} className={item.resultId?undefined:'is-empty'}>
             {item.resultId&&<ArtworkThumbnail frame={{key:item.resultId,src:'/api/assets/'+item.resultId,title:label,note:state[1]!,alpha:false}}/>}
-            <strong>{label}</strong><span className={'pill '+state[0]}>{state[1]}</span>
+            {!item.resultId&&<div className="artwork-review-empty">No picture yet</div>}
+            <div className="artwork-review-name"><strong>{label}</strong>{item.resultId&&<span className={'pill '+state[0]}>{state[1]}</span>}</div>
             {!!review?.reasons.length&&<ul>{review.reasons.map((r,i)=><li key={i}>{r}</li>)}</ul>}
             {review?.verdict==='redo'&&<details><summary>Suggested prompt</summary><p>{review.prompt}</p>{review.negative&&<p className="muted">Exclude: {review.negative}</p>}</details>}
+            <div className="artwork-review-actions">
             {review?.verdict==='redo'&&<button type="button" className="regenerate-suggestion" disabled={busy||running} aria-haspopup="dialog" onClick={()=>setRegenerate(item.key)}>Regenerate with suggestion</button>}
-            <div className="inline">
               {item.resultId&&<button type="button" disabled={!idle} onClick={()=>setAsking({scope:'one',key:item.key,count:1})}><AiMark/>{review?'Review again':'Review'}</button>}
               {review&&<button type="button" onClick={()=>setViewing(item.key)}>View result</button>}
             </div>
