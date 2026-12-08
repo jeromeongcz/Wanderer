@@ -143,6 +143,7 @@ export function motionSummaryLabel(shots:import('./creative-v2.ts').ShotSpec[]){
  * Inspect shot-specific direction, not narration or adjacent scene beats. */
 export function missingMotionDirection(shot:import('./creative-v2.ts').ShotSpec[]){
   const s=shotMotionSummary(shot);
+  if(shot.length===1&&shot[0]&&hasConfirmedStill(shot[0]))return false;
   if(!s.fullFrame||s.movements||s.actions)return false;
   const q=shot[0];
   if(!q||shot.length!==1||q.sequences?.some(x=>x.method==='procedural'&&['environment','lighting'].includes(x.kind)))return false;
@@ -166,3 +167,30 @@ export function evaluateMotionAtExportRates(intent:Intent,sequences:Sequence[],i
  return failure?{...failure,reason:failure.reason+' ('+failure.fps+' fps)'}:{...result30,fps:30};
 }
 export const motionLinkRepairId=(sceneId:string,shotId:string,intentId:string)=>JSON.stringify(['motion-link',sceneId,shotId,intentId]);
+
+/** A deliberate still decision applies only to the reviewed composition.
+ * Changing its direction, duration, subject or visual schedule reopens review. */
+function canonicalStillValue(v:unknown):unknown{
+  if(Array.isArray(v))return v.map(canonicalStillValue);
+  if(v&&typeof v==='object')return Object.fromEntries(Object.entries(v).filter(([,x])=>x!==undefined).sort(([a],[b])=>a.localeCompare(b)).map(([k,x])=>[k,canonicalStillValue(x)]));
+  return v;
+}
+export function stillDecisionBasis(q:import('./creative-v2.ts').ShotSpec){
+  const fields=Object.entries(q.fields??{}).sort(([a],[b])=>a.localeCompare(b));
+  return JSON.stringify(canonicalStillValue([q.title,q.seconds,fields,q.camera,q.characterIds,q.objectIds,(q.sequences??[]).filter(s=>s.method!=='audio').map(s=>[s.id,s.start,s.end,s.method,s.description,s.poses,s.visualStateIds??[],s.stateDirections??[]])]));
+}
+export function canConfirmStill(q:import('./creative-v2.ts').ShotSpec){
+  const summary=shotMotionSummary([q]);return summary.still&&!summary.movements&&!summary.actions&&!(q.motions??[]).length&&(q.sequences??[]).filter(s=>s.fullFrame).length===1&&(q.sequences??[]).every(s=>s.method==='static'||s.method==='audio');
+}
+export function hasConfirmedStill(q:import('./creative-v2.ts').ShotSpec){
+  return canConfirmStill(q)&&typeof q.intentionalStill?.reason==='string'&&!!q.intentionalStill.reason.trim()&&q.intentionalStill.basis===stillDecisionBasis(q);
+}
+export function missingMotionSequence(q:import('./creative-v2.ts').ShotSpec){
+  if(!missingMotionDirection([q]))return undefined;
+  const frames=(q.sequences??[]).filter(s=>s.fullFrame&&s.kind==='background');
+  if(frames.length!==1)return undefined;
+  const s=frames[0]!;
+  if(!['static','frames'].includes(s.method)||s.actions?.length||s.speed!==1||s.loop||s.start!==0||s.end!==q.seconds||s.stateDirections?.some(d=>d.manualOverride))return undefined;
+  if(s.method==='frames'&&(s.poses.length<2||s.poses.length>=24||s.poses.some(p=>!/^\s*\d+(?:\.\d+)?\s*s?\s*[-:—]/.test(p))))return undefined;
+  return s;
+}

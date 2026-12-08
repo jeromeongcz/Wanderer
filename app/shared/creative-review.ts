@@ -3,7 +3,7 @@ import {poseRepairId} from './pose-timing-repair.ts';
 import {proposeLocalRepairs} from './local-plan-repair.ts';
 import {canProposeSequenceRepair,sequenceCameraCapability} from './production-capabilities.ts';
 import {sequenceReadiness} from './sequence-readiness.ts';
-import {evaluateMotionAtExportRates,missingMotionDirection,shotMotionSummary,safeMotionLink,motionLinkRepairId} from './motion-coverage.ts';
+import {evaluateMotionAtExportRates,missingMotionDirection,shotMotionSummary,safeMotionLink,motionLinkRepairId,missingMotionSequence,hasConfirmedStill} from './motion-coverage.ts';
 import {wantsSequences} from './sequences.ts';
 import {effectiveGenerationQuality} from './image-generation-v2.ts';
 import type { CreativeConfig,Draft } from './creative.ts';
@@ -144,9 +144,11 @@ export function inspectProduction(input:Inputs){
             issues.push({id:finding,repairability:safe?'local':'creative',...(safe?{repairId:finding}:{}),severity:required.importance==='required'?'Warning':'Unverified',area:'scenes',text:'Animation readiness: '+tag+q.title+' · '+required.visible+' — '+unresolved.reason,sceneId:id,shotId:q.id,...(safe?{sequenceId:safe}:required.sequenceIds?.length===1?{sequenceId:required.sequenceIds[0],repair:'motion' as const}:{})});
           }
         }
+        if(hasConfirmedStill(q))add('Info','scenes','Intentional still: '+tag+q.title+' — '+q.intentionalStill!.reason,id,q.id);
         if(missingMotionDirection([q])){
           const summary=shotMotionSummary([q]);
-          issues.push({id:JSON.stringify(['missing-motion-intention',id,q.id]),repairability:'creative',severity:'Warning',area:'scenes',text:'Animation readiness: '+tag+q.title+' describes physical movement without a linked motion intention.'+(summary.animated?' Review whether the authored visual changes depict the intended movement.':' No distinct full-frame progression is planned; verify that a still shot is intentional.'),sceneId:id,shotId:q.id});
+          const target=missingMotionSequence(q);
+          issues.push({...(target?{repair:'motion' as const,sequenceId:target.id}:{}),id:JSON.stringify(['missing-motion-intention',id,q.id]),repairability:'creative',severity:'Warning',area:'scenes',text:'Animation readiness: '+tag+q.title+' describes physical movement without a linked motion intention.'+(summary.animated?' Review whether the authored visual changes depict the intended movement.':' No distinct full-frame progression is planned; verify that a still shot is intentional.'),sceneId:id,shotId:q.id});
         }
       }
       if(q.reuseIds.some(x=>brokenLink(x,library)))add('Unverified','scenes','Artwork readiness: '+tag+q.title+' links to an unavailable or unapproved library image.',id,q.id);

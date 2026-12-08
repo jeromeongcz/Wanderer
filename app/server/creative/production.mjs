@@ -1,3 +1,4 @@
+import {hasConfirmedStill} from '../../shared/motion-coverage.ts';
 import {validateMotionIntents} from './motion-intent.mjs';
 import {visualStateDescription,visualStateId,stateDirectionAt,staticVisualState} from '../../shared/sequences.ts';
 import {identityAliases} from '../../shared/identity-reference-repair.ts';
@@ -77,13 +78,15 @@ export function validateShot(raw,cast,props,options={}){
   const motionIntents=validateMotionIntents(v.motionIntents,{sequences,seconds,subjects:[...characterIds,...objectIds,options.environment].filter(Boolean),actionRefs,aliases:options.subjectAliases,ai:options.ai});
   const actionCompatibility=sequences?analyzeActionCompatibility(sequences):[];
   if(actionCompatibility.some(x=>x.status==='conflicting'))bad('Overlapping actions conflict on the same movement channel.');
-  return {...(sequences===undefined?{}:{sequences}),...(motionIntents===undefined?{}:{motionIntents}),id:ident(v.id,'shot'),title:text(v.title,100,'shot title',true),seconds,fields:asFields(v.fields,shotFields,'shot'),
+  const shot={...(sequences===undefined?{}:{sequences}),...(motionIntents===undefined?{}:{motionIntents}),id:ident(v.id,'shot'),title:text(v.title,100,'shot title',true),seconds,fields:asFields(v.fields,shotFields,'shot'),
     characterIds,objectIds,camera:pick(v.camera??'Static',cameraMoves,'camera movement'),
     dialogue:list(v.dialogue??[],12,'shot dialogue',x=>({speakerId:ids([obj(x,'dialogue').speakerId],'dialogue speaker',characterIds)[0],line:text(x.line,500,'shot dialogue',true)})),
     motions:list(v.motions??[],16,'motions',x=>motion(x,seconds,[...characterIds,...objectIds])),
     assets:list(v.assets??[],24,'required assets',x=>({kind:pick(obj(x,'asset').kind,assetKinds,'asset kind'),name:text(x.name,100,'asset name',true)})),
     // The AI is never given library IDs, so anything it writes here is invented. Only the user links library images.
     reuseIds:options.ai?[]:ids(v.reuseIds??[],'reusable asset'),style:asFields(v.style,artFields,'shot override'),actionCompatibility};
+  if(!options.ai&&v.intentionalStill&&typeof v.intentionalStill.reason==='string'&&v.intentionalStill.reason.length<=500&&typeof v.intentionalStill.basis==='string'&&hasConfirmedStill({...shot,intentionalStill:v.intentionalStill}))shot.intentionalStill={reason:v.intentionalStill.reason,basis:v.intentionalStill.basis};
+  return shot;
 }
 const distinct=(values,label)=>{if(new Set(values).size!==values.length)bad('Duplicate '+label+' IDs.');};
 export function validateProduction(raw,plan,{namespace='legacy',sceneLinks=[],baseline=null,ai=false,requireV2=false,allowTimingMismatch=false,requireSequences=false}={}){
