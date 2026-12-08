@@ -1,3 +1,9 @@
+## Scene-by-scene Review & Approval
+
+- Replaced placeholder scene timeline chips with scene-level shot counts, planned images, full-frame states, movement intentions, still/animated compositions, audio/narration/dialogue cues, asset dependencies and expandable shot compositions. Unplanned staged scenes do not claim completed production counts.
+- Scene-owned blockers, warnings, unsupported capabilities, unverified findings and information appear in their scene cards; project-wide findings and totals remain at the project level. Pending/rejected/applied/dismissed repairs are associated with the same scene, with existing individual approval controls and selected scene repair scope. Local fix previews filter the existing receipt's eligible changes to the selected scene and use the same revision-bound apply endpoint. No new automatic AI requests or repair endpoints.
+- Added browser regression for scene details and scene-scoped approval. Base PR #47 merged as `a58f83a`; its CI passed typecheck/build and 338 unit tests (2 skipped), but the inherited mobile visual-state locator failed. New branch CI and mobile acceptance remain outstanding. No actual project/media changes.
+
 ## Missing motion intention repair — V4.3 follow-up
 
 - Review & Approval now offers a scoped AI proposal for missing movement on eligible full-frame shots, manual editing, and explicit zero-token confirmation of a deliberate still. A confirmed still is bound to its reviewed composition and becomes an informational notice; relevant shot edits invalidate that decision.

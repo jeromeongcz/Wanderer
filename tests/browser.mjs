@@ -167,6 +167,14 @@ try {
   await page.getByRole('heading',{name:'Generate Scenes & Shots',exact:true}).locator('..').getByText('2 of 2 scenes planned').waitFor();
   await review.click();
   await page.getByRole('region',{name:'Production readiness'}).getByText('30s · 2 scenes · 2 shots',{exact:true}).waitFor();
+  const sceneReview=page.getByRole('region',{name:'Scene review: The Entrance',exact:true});
+  await sceneReview.getByText('1 shot',{exact:true}).waitFor();
+  await sceneReview.getByText('1 planned image',{exact:true}).waitFor();
+  await sceneReview.getByText('Shots, artwork, motion & audio · 1',{exact:true}).click();
+  await sceneReview.getByText('Shot 1 · The Entrance wide',{exact:true}).waitFor();
+  await sceneReview.getByText('Still artwork',{exact:true}).click();
+  await sceneReview.getByText('Complete forest view',{exact:true}).waitFor();
+  assert.equal(providerRequests,3,'reviewing scene production details must not dispatch AI');
   await page.getByRole('button',{name:'Approve plan',exact:true}).click();
   await page.getByText('Plan approved. Scenes are available in Visuals & Animation.').waitFor();
   assert.equal(providerRequests,3);
@@ -239,7 +247,9 @@ try {
   // Reload and approve one proposal: the remaining one must stay visible.
   await page.reload();await page.getByRole('tab',{name:/Review & Approval/}).click();
   await approveTwo.waitFor();
-  await page.getByRole('region',{name:'Production readiness'}).getByRole('button',{name:'Approve',exact:true}).first().click();
+  const issueScene=page.getByRole('region',{name:'Scene review: The Entrance',exact:true});
+  await issueScene.getByText('Warnings · 1',{exact:true}).waitFor();
+  await issueScene.getByRole('button',{name:'Approve',exact:true}).click();
   const approveOne=page.getByRole('button',{name:'Approve all AI proposals (1)',exact:true});
   await approveOne.waitFor();
   await approveOne.click();
