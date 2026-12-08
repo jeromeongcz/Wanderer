@@ -6,6 +6,9 @@ export type SequenceKind=typeof sequenceKinds[number];
 export type SequenceMethod=typeof sequenceMethods[number];
 export const visualChangeMagnitudes=['unknown','subtle','structural','new-composition'] as const;
 export const staticVisualState='Static composition';
+/** Complete composition descriptions are distinct from their stored timestamp prefix. */
+export const fullFrameDescriptionMax=500;
+export const fullFramePoseLineMax=fullFrameDescriptionMax+32;
 export type SubjectStateOverride={identityId:string;appearance?:string;clothing?:string;pose?:string;placement?:string;expression?:string};
 export type VisualStateDirection={subjectStates?:SubjectStateOverride[];state:string;stateId?:string;primaryConditioningId?:string;manualOverride?:boolean;shotDescription?:string;change:typeof visualChangeMagnitudes[number];preserve:string;visibleSubjectIds?:string[];focus?:string;placement?:string;framing?:string;visibleText?:string;expression?:string;changes?:string;composition?:string;foreground?:string;midground?:string;background?:string;lighting?:string;atmosphere?:string;perspective?:string;cameraDirection?:string;continuity?:string};
 export type Sequence={
