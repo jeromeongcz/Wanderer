@@ -76,4 +76,10 @@ test('lengthening gives every shot room, updates the video length and keeps the 
   assert.equal(after.draft.scenes[0].seconds,15);
   assert.deepEqual(after.draft.scenes[0].production.shots.map(q=>q.seconds),[9,6]);
   assert.equal(after.draft.scenes[0].narration,words(20));
+  const state=await f.state(),notice=state.notices.find(n=>n.title==='Video lengthened');
+  assert.match(notice.detail,/Longer: the video is now 15s \(was 8s\); 1 length changed\. Every shot has room for its speech\..*no AI was used/);
+  assert.equal(notice.job_id,'');assert.equal(notice.seen,0);
+  assert.equal(state.notices.filter(n=>n.title==='Video lengthened').length,1,'a preview leaves no notice');
+  await f.post('/notices/read',{id:notice.id});
+  assert.equal((await f.state()).notices.find(n=>n.id===notice.id).seen,1);
 });

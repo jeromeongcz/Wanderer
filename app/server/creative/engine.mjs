@@ -7,7 +7,7 @@ import { proposeSafeBackgrounds } from '../../shared/scene-plan-repair.ts';
 import {proposeLocalRepairs,proposeMotionLinkRepairs} from '../../shared/local-plan-repair.ts';
 import {effectiveGenerationQuality} from '../../shared/image-generation-v2.ts';
 import {synchronizeSpeech} from './speech-sync.mjs';
-import {planSpeechRebalance,planLengthen,manualRetime,planShotRebalance,planShotRebalanceAll,manualShotRetime} from './speech-rebalance.mjs';
+import {planSpeechRebalance,planLengthen,manualRetime,planShotRebalance,planShotRebalanceAll,manualShotRetime,shotSpeechSeconds} from './speech-rebalance.mjs';
 import {renewPlanningReceipts,onlyTimingChanged} from './staged.mjs';
 import {migrateVisualConfig} from '../../shared/image-generation-v2.ts';
 import {planAssets} from '../sequence/assets.mjs';
@@ -90,6 +90,10 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     );
     CREATE INDEX IF NOT EXISTS creative_response_project ON creative_response_receipts(project_id,created);
     CREATE TABLE IF NOT EXISTS creative_rejected (job TEXT PRIMARY KEY, result TEXT NOT NULL, created INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS timing_notices (
+      id TEXT PRIMARY KEY, project_id TEXT NOT NULL, title TEXT NOT NULL, detail TEXT NOT NULL,
+      created INTEGER NOT NULL, seen INTEGER NOT NULL DEFAULT 0
+    );
     CREATE TABLE IF NOT EXISTS creative_notices (
       id TEXT PRIMARY KEY, job_id TEXT NOT NULL REFERENCES creative_jobs(id),
       title TEXT NOT NULL, detail TEXT NOT NULL, created INTEGER NOT NULL, seen INTEGER NOT NULL DEFAULT 0
@@ -177,8 +181,9 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
         creativeRecoveryReview:['plan','scene-shots'].includes(j.process)&&['failed','interrupted','cancelled'].includes(j.state)&&!!j.rejected,
         resultMeta:parse(j.result_meta),
       })),
-      notices:all('SELECT * FROM creative_notices ORDER BY created DESC LIMIT 100'),
-      unread:get('SELECT count(*) AS count FROM creative_notices WHERE seen=0').count,
+      notices:all(`SELECT id,job_id,title,detail,created,seen FROM creative_notices
+        UNION ALL SELECT id,'' AS job_id,title,detail,created,seen FROM timing_notices ORDER BY created DESC LIMIT 100`),
+      unread:get('SELECT (SELECT count(*) FROM creative_notices WHERE seen=0)+(SELECT count(*) FROM timing_notices WHERE seen=0) AS count').count,
     };
   }
   async function catalog(provider,renew=false,connect=false){
@@ -272,6 +277,12 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
       if(added.length)throw error(409,'This timing change would break the plan, so nothing was changed. '+added[0]);
     };
   }
+  // Timing changes are calculations, not jobs, so each one leaves its own notice saying what changed.
+  function timingNotice(project,title,detail){
+    run('INSERT INTO timing_notices VALUES (?,?,?,?,?,0)',randomUUID(),project.id,title,
+      `${project.title}: ${detail} Calculated on this computer; no AI was used.`,now());
+    run('DELETE FROM timing_notices WHERE id NOT IN (SELECT id FROM timing_notices ORDER BY created DESC,rowid DESC LIMIT 100)');
+  }
   function speechRebalance(id,body){
     const p=projectBy(id),c=read(id);requireVersion(body,c);
     if(c.approved||!c.draft)throw error(409,'Unlock the approved plan before rebalancing scene lengths.');
@@ -314,6 +325,12 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
       const latest=read(id);requireVersion(body,latest);
       if(latest.approved||hash([latest.config,latest.draft])!==hash([c.config,c.draft]))throw conflict();
       persist(id,{...c,config,draft:next,version:c.version+1});
+      const over=next.scenes.flatMap(s=>s.production?.shots??[]).filter(q=>shotSpeechSeconds(q)>q.seconds).length;
+      const count=result.changes.length,what=count+(count===1?' length changed':' lengths changed');
+      timingNotice(p,scope==='lengthen'?'Video lengthened':'Timing updated',
+        (scope==='lengthen'?`the video is now ${config.duration}s (was ${c.config.duration}s); ${what}.`:`${what}; the video stays ${config.duration}s.`)+
+        (over?` ${over} ${over===1?'shot still has':'shots still have'} more speech than time.`:' Every shot has room for its speech.')+
+        (sceneLengthsChanged&&c.staging?' Approve the script again.':''));
     });
     publish();
     return read(id);
@@ -336,7 +353,8 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     if(restored.length!==stale.length)return {available:false,reason:'Not every scene can be restored safely; plan the remaining scenes again.'};
     if(body.confirm!==true)return {available:true,fromVersion:earlier.version,scenes:restored.map(s=>s.title)};
     timingCheck(id,p,c)(draft);
-    tx(()=>{const latest=read(id);requireVersion(body,latest);persist(id,{...c,draft,version:c.version+1});});
+    tx(()=>{const latest=read(id);requireVersion(body,latest);persist(id,{...c,draft,version:c.version+1});
+      timingNotice(p,'Scene plans restored',`${restored.length} scene ${restored.length===1?'plan is':'plans are'} current again, from saved version ${earlier.version}.`);});
     publish();
     return {available:true,restored:restored.length};
   }
@@ -1013,7 +1031,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
   }
   return {responseHistory,responseDetail,responseRetention,stats,read,catalog,verifyOpenRouterKey,signIn,saveRoutes,initialize,saveConfig,saveDraft,timingRepair,speechRebalance,restoreReceipts,productionRepair,scopedProductionRepair,generate,approve,approveScript,unlockScript,confirmScenePlan,unlock,restore,recover,retry,recoverRejected,previewRejected,
     clearLimit(provider){if(!providers.includes(provider))throw error(400,'Unknown provider.');run('DELETE FROM creative_limits WHERE provider=?',provider);publish();},
-    mark(id){if(id)run('UPDATE creative_notices SET seen=1 WHERE id=?',id);else run('UPDATE creative_notices SET seen=1');},
+    mark(id){for(const table of ['creative_notices','timing_notices'])if(id)run('UPDATE '+table+' SET seen=1 WHERE id=?',id);else run('UPDATE '+table+' SET seen=1');},
     cancel(job){const s=active.get(job);if(!s)return false;s.controller.abort();return true;},
     async close(){const jobs=[...active.values()];for(const s of jobs)s.controller.abort();await Promise.allSettled(jobs.map(s=>s.promise));},
   };
