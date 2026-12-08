@@ -884,3 +884,11 @@ On `fix/codex-plan-error-details`, AI plan validation now reconciles speaker nam
 
 - Object reference prompts now start with the object's name. Before, a description replaced it, so "Blue Bicycle Bell" was prompted as "Nico's bell" and drew a large church-style bell. A name that says portrait or photograph also stops "face" being excluded. Character and location prompts are unchanged; saved identities, approvals and artwork are unaffected.
 - Tests: 414 passed, 1 platform skip; the macOS narrator test failed in the full run and passed alone. Typecheck passed. No ComfyUI generation was run, so whether the new prompts draw better pictures is unverified.
+
+## Artwork direction: appearance, state wording, prompt order, reference influence — December 9, 2026
+
+- New scripts ask for each character's physical appearance, hair and clothing and save them as identity details. Written, approved or locked details are kept. Review shows a note for characters with none; it does not block approval.
+- A scene plan that returns only a still-shot label ("Static composition", "No change") as a state description is refused. Existing plans are unaffected: their stills already carry a full description.
+- The dispatched shot prompt now starts with what the picture shows; the wording is the same. Saved artwork is still matched on the compiled order, so nothing becomes outdated. A failed image job saved before this change must be started again rather than retried.
+- New project setting "Reference influence on shots": Standard (unchanged) or Stronger.
+- Tests: 419 passed, 1 platform skip; typecheck passed. No AI planning or ComfyUI generation was run, so whether any of this improves pictures is unverified. The new setting was not checked in a browser.
