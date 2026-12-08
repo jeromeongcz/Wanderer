@@ -104,12 +104,13 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
   const [sceneRepair,setSceneRepair]=useState<{kind:'background'|'motion'|'results';shotId:string}|null>(null);
   const [bulkRepair,setBulkRepair]=useState<'repair'|'approve'|null>(null);
   const [aiRepair,setAiRepair]=useState<{version:number;route:Routes['default'];candidates:{id:string;scene:string;title:string;sequences:{id:string;name:string;method:string}[]}[];
-    attempt:{jobId:string;results?:RepairResult[];skipped?:{sequenceId:string;title:string;reason:string}[];recovered?:boolean;proposal:{sequenceId:string;title:string;from:string;to:string;before:string;after:string;actions:{title:string;type:string;states:{at:number;description:string}[]}[]}[]|null}|null}|null>(null);
+    attempt:{jobId:string;results?:RepairResult[];skipped?:{sequenceId:string;title:string;reason:string}[];recovered?:boolean;proposal:{sequenceId:string;title:string;from:string;to:string;before:string;after:string;newIntent?:{subjectId:string;visible:string;start:number;end:number;type:string};actions:{title:string;type:string;states:{at:number;description:string}[]}[]}[]|null}|null}|null>(null);
   const [repairProjectId,setRepairProjectId]=useState<string|null>(null);
   const [appliedRepairVersion,setAppliedRepairVersion]=useState<number|null>(null);
   const repairJob=aiRepair?.attempt?jobs.find(job=>job.id===aiRepair.attempt?.jobId):undefined;
   const repairRouteLimited=!!aiRepair?.route&&limits.includes(aiRepair.route.provider);
   const [repairShots,setRepairShots]=useState<string[]>([]);
+  const [stillReview,setStillReview]=useState<{shotId:string;reason:string}|null>(null);
   const [localProduction,setLocalProduction]=useState<{label:string;state:'supported'|'unsupported'|'unverified';reason:string}[]|null>(null);
   const [seenVersion,setSeenVersion]=useState(persisted.version);
   const [baseline,setBaseline]=useState(persisted);
@@ -237,6 +238,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
     title:c.title,
     button:<button type="button" className="primary" disabled={repairUnavailable} onClick={()=>void applyAiRepair(jobId!,c.sequenceId)}>Approve</button>,
     details:<details className="soft-details"><summary>View proposed change · {c.from} → {c.to}</summary>
+      {c.newIntent&&<p><strong>New required movement:</strong> {c.newIntent.visible} · {c.newIntent.start}–{c.newIntent.end}s · {c.newIntent.type} · subject {c.newIntent.subjectId}</p>}
       {c.before!==c.after&&<p>{c.before} → {c.after}</p>}
       <ul>{c.actions.map((a,i)=><li key={i}>{a.title}{a.type?' · '+a.type:''}{a.states.length>0&&<ol>{a.states.map(s=><li key={s.at}>{s.at}s · {s.description}</li>)}</ol>}</li>)}</ul>
     </details>,
@@ -420,6 +422,15 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
       try{await scanRepair(next.version);}
       catch{setFeedback('Motion proposal applied. Use Review AI repair scope to refresh the remaining shots.');}
     }catch(e){setError(e instanceof Error?e.message:'Could not apply the motion proposal.');}
+    finally{setBusy('');refresh();}
+  }
+  async function confirmIntentionalStill(){
+    if(!stillReview||repairUnavailable||pending.length||!stillReview.reason.trim())return;
+    setBusy('Recording intentional still');setError('');
+    try{
+      const next=await request<Creative>(`/projects/${project.id}/creative/scoped-production-repair`,{operation:'confirm-still',version:seenVersion,confirm:true,shotId:stillReview.shotId,reason:stillReview.reason});
+      reset(next);setStillReview(null);setAiRepair(null);setRepairShots([]);setFeedback('Intentional still recorded. The shot remains static; no AI request was made.');
+    }catch(e){setError(e instanceof Error?e.message:'Could not record intentional still.');}
     finally{setBusy('');refresh();}
   }
   async function dismissAiProposals(){
@@ -773,7 +784,13 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
           <small>This check does not generate images or block the approval of an otherwise valid Creative Plan.</small>
           {localProduction&&<ul>{localProduction.map(c=><li key={c.label}><strong>{c.label}</strong> · {c.state}: {c.reason}</li>)}</ul>}
         </section>}
-        {report&&<ReviewV2 draft={draft} report={report} repair={repairVisible?openRepair:undefined} repairDisabled={repairUnavailable}
+        {stillReview&&<ShotRepairDialog title="Confirm intentional still" label="Review still decision" close={()=>setStillReview(null)}>
+          <p>Confirm that this shot deliberately shows a static result rather than the physical movement. This records a creative decision, not an animation repair. Existing artwork and timing remain unchanged.</p>
+          <label>Creative reason<textarea rows={3} maxLength={500} value={stillReview.reason} onChange={e=>setStillReview({...stillReview,reason:e.target.value})} placeholder="For example: cut directly to the already-closed doors."/></label>
+          {pending.length>0&&<p>Approve or dismiss the pending AI proposals first.</p>}
+          <button type="button" className="primary" disabled={repairUnavailable||!!pending.length||!stillReview.reason.trim()} onClick={()=>void confirmIntentionalStill()}>Confirm still — no AI</button>
+        </ShotRepairDialog>}
+        {report&&<ReviewV2 draft={draft} report={report} repair={repairVisible?openRepair:undefined} repairDisabled={repairUnavailable} confirmStill={repairVisible?id=>setStillReview({shotId:id,reason:''}):undefined}
           proposals={proposals} skipped={skipped} shotChecks={shotChecks}
           approveAll={<>{repairVisible&&!!blocked&&<button type="button" className="primary" disabled={repairUnavailable||!timingCount} onClick={()=>void previewTimingRepair()}><Wrench size={14}/> Fix All Blockers ({timingCount} safe)</button>}</>}
           repairToolbar={showMotionReview?<div id="scoped-motion-repair" tabIndex={-1} className="ready-repair-toolbar form" role="region" aria-label="Motion planning review">
