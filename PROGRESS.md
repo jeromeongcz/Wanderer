@@ -1,3 +1,7 @@
+## Compact selection card (2026-12-09)
+
+The Visuals selection card has one-line count chips, smaller reference rows (collapsed when more than three need attention) and buttons side by side. It is hidden on Review Artworks, which has its own buttons. Also fixes a browser test left expecting two tabs after Review Artworks.
+
 ## Review Artworks (2026-12-09)
 
 Visuals has a third tab, **Review Artworks**: AI looks at the references and shot pictures (one scene or all), answers Usable or Redo with reasons, and suggests a prompt that opens the normal prompt check. It is advice only: nothing is approved, discarded or generated. It uses the Quality review AI route (Codex or Claude Code; OpenRouter Free is refused) and asks before sending anything.
