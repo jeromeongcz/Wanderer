@@ -3,7 +3,8 @@ import {X} from 'lucide-react';
 import {request} from './api.ts';
 
 type Preview={version:number;proposal:string;changes:{index:number;title:string;from:number;to:number;speech:number}[];
-  unresolved:{scene:string;missing:number}[];transfers:{from:string;to:string;seconds:number}[];requiresScriptReapproval:boolean;changed:boolean};
+  unresolved:{scene:string;missing:number}[];transfers:{from:string;to:string;seconds:number}[];requiresScriptReapproval:boolean;changed:boolean;
+  renewedReceipts:{scene:string;from:number;to:number;reason:string}[];replanScenes:{title:string;reason:string}[];modelRequestsIfAuthorized:number};
 
 /** Moves spare seconds to scenes whose speech is longer than their length. The preview opens as a popup; nothing is saved until confirmed. */
 export function SpeechRebalance({projectId,version,scriptApproved,disabled,onSaved}:{projectId:string;version:number;scriptApproved:boolean;disabled:boolean;onSaved:()=>void}){
@@ -46,6 +47,8 @@ function RebalanceDialog({preview,busy,error,onCancel,onApply}:{preview:Preview;
       <p>The total video length stays the same. Speech is estimated at 145 words per minute.</p>
       <ul className="ai-confirm-list">{preview.changes.map(c=><li key={c.index}>{c.title}: {c.from}s → {c.to}s (speech about {c.speech}s)</li>)}</ul>
       {preview.transfers.length>0&&<small>{preview.transfers.map(t=>`${t.seconds}s from ${t.from} to ${t.to}`).join('; ')}.</small>}
+      {preview.renewedReceipts.length>0&&<small>Planning receipts renewed deterministically for {preview.renewedReceipts.map(r=>`${r.scene} (${r.from}s → ${r.to}s)`).join(', ')}.</small>}
+      {preview.replanScenes.length>0&&<p className="ai-confirm-warn">Replanning required for {preview.replanScenes.map(r=>r.title).join(', ')}: {preview.modelRequestsIfAuthorized} model request{preview.modelRequestsIfAuthorized===1?'':'s'} if you authorize it. Their current plans are kept until replacements validate.</p>}
       {preview.requiresScriptReapproval&&<p className="ai-confirm-warn">The approved script will be unlocked. Approve the script again after the change. No wording is changed.</p>}
       <p className="muted">Shot timing in changed scenes is scaled. Shot warnings may remain; review them afterwards.</p>
     </>}

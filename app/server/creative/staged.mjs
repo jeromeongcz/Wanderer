@@ -241,3 +241,34 @@ export function compileMissingNarrative(result,draft,p,config,namespace){
  if(JSON.stringify(next.scenes.slice(0,draft.scenes.length).map(storyScene))!==JSON.stringify(draft.scenes.map(storyScene)))fail('Existing narrative content would change; no continuation saved.');
  return next;
 }
+
+/**
+ * Deterministic receipt renewal after approved scene lengths change. A receipt is renewed only when it was valid before the
+ * change; a receipt that was already stale stays stale and its scene needs replanning. Nothing else is trusted: the
+ * caller must already have validated the retimed draft. Returns the new stagedPlanning and the renewal records.
+ */
+export function renewPlanningReceipts(oldDraft,newDraft,p,config,{sourceRevision,validation='passed'}={}){
+  const stage=oldDraft?.stagedPlanning;
+  if(!stage)return {stagedPlanning:null,renewals:[],replanScenes:[]};
+  const planned={...stage.planned},renewals=[...(stage.renewals??[])],replanScenes=[];
+  const contentOf=scene=>JSON.stringify({...scene,seconds:undefined});
+  newDraft.scenes.forEach((scene,index)=>{
+    const id=scene.production?.id;
+    if(!id)return;
+    const oldScene=oldDraft.scenes[index];
+    if(!oldScene||oldScene.production?.id!==id)return;
+    const validBefore=compatibleSceneBasis(stage.planned?.[id],oldDraft,oldScene,p,config);
+    if(!validBefore){replanScenes.push({sceneId:id,title:scene.title,reason:'The planning receipt was already stale before this change.'});return;}
+    const lengthChanged=scene.seconds!==oldScene.seconds;
+    const neighbourChanged=[index-1,index+1].some(i=>oldDraft.scenes[i]&&oldDraft.scenes[i].seconds!==newDraft.scenes[i]?.seconds);
+    if(!lengthChanged&&!neighbourChanged)return;
+    // A neighbour may renew only when its own words and shots are unchanged; only its context length moved.
+    if(!lengthChanged&&contentOf(scene)!==contentOf(oldScene)){replanScenes.push({sceneId:id,title:scene.title,reason:'Its neighbour changed length and its own content also changed.'});return;}
+    const nextBasis=sceneBasis(newDraft,scene,p,config);
+    renewals.push({sceneId:id,title:scene.title,previousFingerprint:sceneBasis(oldDraft,oldScene,p,config),newFingerprint:nextBasis,
+      previousSeconds:oldScene.seconds,revisedSeconds:scene.seconds,sourceRevision:sourceRevision??null,origin:'deterministic-retiming',
+      reason:lengthChanged?'Scene length changed.':'Neighbouring scene length changed.',validation});
+    planned[id]=nextBasis;
+  });
+  return {stagedPlanning:{...stage,planned,renewals:renewals.slice(-100)},renewals:renewals.slice(stage.renewals?.length??0),replanScenes};
+}

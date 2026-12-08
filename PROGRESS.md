@@ -2,6 +2,19 @@
 
 Visuals has **Regenerate All References (n)** below "Generate All Required References". It covers every required reference in the selection, approved ones included, after the usual prompt check. It only adds candidates: approvals stay until the author chooses a new picture.
 
+## Speech & Timing workspace — Phase 2 partial (2026-12-08)
+
+Stopped at the Phase 2 review gate; the Phase 2 scope is not complete.
+
+**Built**
+- `retimeDraft` (`speech-rebalance.mjs`): shared deterministic scene and shot retiming, validated before it is returned. Used by the scene rebalance.
+- `renewPlanningReceipts` (`staged.mjs`): renews a planning receipt only when it was valid before the change. Each renewal records the previous and new fingerprints, previous and revised lengths, source revision, origin `deterministic-retiming`, and validation. Stale receipts are not renewed; their scenes are listed as needing replanning. Neighbours whose own content is unchanged renew for their changed context.
+- The rebalance preview lists renewed receipts and scenes needing replanning, with the number of model requests needed if authorized. Applying is still refused while the script is approved.
+
+**Tests:** `receipt-renewal.test.mjs` (3 tests); full suite 401 tests, 398 passed, 0 failed, 3 skipped (macOS voice tests skip under load); scratch build; rebalance and warning browser tests pass.
+
+**Not built:** speech cue allocation within a shot (3.1); shot timing repair beyond the scene rebalance (3.2); the reviewable proposal comparison and rollback tests (3.6). Receipts are renewed from the scene's text basis only; shot durations are not part of that basis, so retimed shots rely on the validation step.
+
 ## Speech & Timing workspace — Phase 0 and Phase 1 (2026-12-08)
 
 Branch `feature/speech-timing-workspace` from `main` at `b3b2568`. Stopped at the Phase 1 review gate. Nothing merged; no live AI requests; no live project changed.

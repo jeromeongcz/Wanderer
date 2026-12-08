@@ -60,16 +60,11 @@ export function retimeShot(shot,seconds){
   return {...shot,seconds,sequences,motionIntents,motions};
 }
 
-/**
- * The rebalanced draft and a readable list of changes. Throws if the result would not validate.
- * `validate` is the same validation the draft save uses, so a proposal is only offered when it can be saved.
- */
-export function planSpeechRebalance(draft,validate){
-  const plan=planTransfers(draft.scenes);
-  if(!plan.transfers.length)return {draft,changes:[],unresolved:plan.unresolved,transfers:[]};
+/** Retime a draft to the given scene lengths. Shots are split proportionally; only timing numbers move. Validated before it is returned. */
+export function retimeDraft(draft,targets,validate){
   const next=structuredClone(draft);
   next.scenes.forEach((scene,index)=>{
-    const target=plan.seconds[index];
+    const target=targets[index];
     if(target===scene.seconds)return;
     const shots=scene.production?.shots??[];
     if(shots.length){
@@ -79,6 +74,17 @@ export function planSpeechRebalance(draft,validate){
     scene.seconds=target;
   });
   validate(structuredClone(next));
+  return next;
+}
+
+/**
+ * The rebalanced draft and a readable list of changes. Throws if the result would not validate.
+ * `validate` is the same validation the draft save uses, so a proposal is only offered when it can be saved.
+ */
+export function planSpeechRebalance(draft,validate){
+  const plan=planTransfers(draft.scenes);
+  if(!plan.transfers.length)return {draft,changes:[],unresolved:plan.unresolved,transfers:[]};
+  const next=retimeDraft(draft,plan.seconds,validate);
   const changes=draft.scenes.flatMap((scene,index)=>plan.seconds[index]===scene.seconds?[]:[{index,title:scene.title,from:scene.seconds,to:plan.seconds[index],speech:plan.rows[index].speech}]);
   return {draft:next,changes,unresolved:plan.unresolved,transfers:plan.transfers};
 }

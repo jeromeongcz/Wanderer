@@ -8,6 +8,7 @@ import {proposeLocalRepairs,proposeMotionLinkRepairs} from '../../shared/local-p
 import {effectiveGenerationQuality} from '../../shared/image-generation-v2.ts';
 import {synchronizeSpeech} from './speech-sync.mjs';
 import {planSpeechRebalance} from './speech-rebalance.mjs';
+import {renewPlanningReceipts} from './staged.mjs';
 import {migrateVisualConfig} from '../../shared/image-generation-v2.ts';
 import {planAssets} from '../sequence/assets.mjs';
 import {generateLongSequencePlan} from './continuation.mjs';
@@ -262,11 +263,16 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     const opts=validation(id,{workInProgress:c.draft.schemaVersion===2});
     const validate=draft=>validatePlan(draft,c.config,p.kind,false,opts);
     const result=planSpeechRebalance(c.draft,validate);
-    const proposal=hash([id,c.version,c.draft,result.draft]);
+    // Receipts for the retimed scenes are renewed deterministically; scenes that cannot be renewed need replanning.
+    const renewal=renewPlanningReceipts(c.draft,result.draft,p,c.config,{sourceRevision:c.version,validation:'retimed and validated'});
+    const next=renewal.stagedPlanning?{...result.draft,stagedPlanning:renewal.stagedPlanning}:result.draft;
+    const proposal=hash([id,c.version,c.draft,next]);
     const scriptApproved=!!c.staging?.scriptApproved;
     if(body.confirm!==true){
       return {version:c.version,proposal,changes:result.changes,unresolved:result.unresolved.map(x=>({scene:c.draft.scenes[x.index].title,missing:x.missing})),
         transfers:result.transfers.map(t=>({from:c.draft.scenes[t.from].title,to:c.draft.scenes[t.to].title,seconds:t.seconds})),
+        renewedReceipts:renewal.renewals.map(r=>({scene:r.title,from:r.previousSeconds,to:r.revisedSeconds,reason:r.reason})),
+        replanScenes:renewal.replanScenes,modelRequestsIfAuthorized:renewal.replanScenes.length,
         requiresScriptReapproval:scriptApproved,changed:result.changes.length>0};
     }
     if(body.proposal!==proposal)throw conflict();
@@ -275,7 +281,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     tx(()=>{
       const latest=read(id);requireVersion(body,latest);
       if(latest.approved||hash([latest.config,latest.draft])!==hash([c.config,c.draft]))throw conflict();
-      persist(id,{...c,draft:retainStaging(c.draft,result.draft),version:c.version+1});
+      persist(id,{...c,draft:next,version:c.version+1});
     });
     publish();
     return read(id);
