@@ -1,3 +1,4 @@
+import {visualStateFrame as frameAt} from './visual-state-timing.ts';
 import type {MotionIntent} from './motion-intent.ts';
 import type {Sequence} from './sequences.ts';
 import {visualStateDescription,stateDirectionAt} from './sequences.ts';
@@ -10,7 +11,7 @@ import {roundHalfUpMilliseconds} from './actions.ts';
 
 export const unresolvedMotionReason='Link a matching action or full-frame animated sequence with visible state changes over the required time range.';
 type Intent=Pick<MotionIntent,'subjectId'|'type'|'start'|'end'|'actionIds'|'sequenceIds'>;
-const frameAt=(seconds:number,fps:number)=>Math.ceil(seconds*fps-1e-8);
+
 
 /** A change is evidence of temporal coverage, not of semantic or artistic correctness.
  * Use the same half-open frame windows as full-frame assembly. */
