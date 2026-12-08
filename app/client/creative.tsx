@@ -113,6 +113,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
   const repairRouteLimited=!!aiRepair?.route&&limits.includes(aiRepair.route.provider);
   const [repairShots,setRepairShots]=useState<string[]>([]);
   const [batchRepairMode,setBatchRepairMode]=useState(false);
+  useEffect(()=>{setBatchRepairMode(false);setRepairShots([]);},[project.id]);
   const [stillReview,setStillReview]=useState<{shotId:string;reason:string}|null>(null);
   const [localProduction,setLocalProduction]=useState<{label:string;state:'supported'|'unsupported'|'unverified';reason:string}[]|null>(null);
   const [seenVersion,setSeenVersion]=useState(persisted.version);
@@ -389,7 +390,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
       panel?.scrollIntoView({block:'start'});
     });
     if(kind==='background')void inspectBackgrounds(inline?shotId:undefined);
-    else void inspectAiRepair(shotId);
+    else void inspectAiRepair(kind==='results'?undefined:shotId);
   }
   function restoreRepairFocus(opener:HTMLElement|null){
     window.requestAnimationFrame(()=>{
@@ -911,7 +912,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
             {shotPending.length>0?<><p>Review the proposed motion for this shot before approving.</p>
               {shotPending.map(c=><div className="ready-issue" key={c.sequenceId}><span className="ready-issue-text">{c.title}</span>{proposals.get(c.sequenceId)?.button}
                 <div className="ready-proposal-details">{proposals.get(c.sequenceId)?.details}</div></div>)}</>:
-              !shotResults.length&&<p>{busy?'Checking the saved repair…':repairJob?.stage==='No repair suggested'?'The provider returned no suggestions. Nothing changed.':'No proposal is waiting for this shot.'}</p>}
+              !shotResults.length&&<p>{busy?'Checking the saved repair…':shotSkipped.length?'No usable proposal was saved for this shot. The draft is unchanged.':repairJob?.stage==='No repair suggested'?'The provider returned no suggestions. Nothing changed.':'No proposal is waiting for this shot.'}</p>}
             {!!shotSkipped.filter(x=>!shotResultIds.has(x.sequenceId)).length&&<ul>{shotSkipped.filter(x=>!shotResultIds.has(x.sequenceId)).map(x=><li key={x.sequenceId}>{x.title}: {x.reason}</li>)}</ul>}
           </>}
         </ShotRepairDialog>}
