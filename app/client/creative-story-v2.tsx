@@ -1,3 +1,4 @@
+import {creativeTextSafetyMax} from '../shared/creative-text.ts';
 import {motionTypes} from '../shared/motion-intent.ts';
 import {evaluateMotionAtExportRates,shotMotionSummary,motionSummaryLabel,missingMotionDirection} from '../shared/motion-coverage.ts';
 import type {MotionIntent} from '../shared/motion-intent.ts';
@@ -243,9 +244,9 @@ function MotionRequirements({shot,subjects,change}:{shot:ShotSpec;subjects:{id:s
       <legend>{r.visible||'Motion requirement'}</legend>
       <div className="direction-grid">
         <label>Subject<select value={r.subjectId} onChange={e=>patch(r.id,{subjectId:e.target.value})}>{subjects.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
-        <label>Required motion type<input list={'motion-types-'+r.id} maxLength={120} value={r.type} onChange={e=>patch(r.id,{type:e.target.value})}/></label>
-        <label>Visible movement<input value={r.visible} maxLength={500} onChange={e=>patch(r.id,{visible:e.target.value})}/></label>
-        <label>Supporting direction or dialogue<input value={r.evidence} maxLength={700} onChange={e=>patch(r.id,{evidence:e.target.value})}/></label>
+        <label>Required motion type<input list={'motion-types-'+r.id} maxLength={creativeTextSafetyMax} placeholder="e.g. interact, reach, environment-motion" value={r.type} onChange={e=>patch(r.id,{type:e.target.value})}/></label>
+        <label>Visible movement<input value={r.visible} maxLength={creativeTextSafetyMax} onChange={e=>patch(r.id,{visible:e.target.value})}/></label>
+        <label>Supporting direction or dialogue<input value={r.evidence} maxLength={creativeTextSafetyMax} onChange={e=>patch(r.id,{evidence:e.target.value})}/></label>
         <label>Start (s)<input type="number" min={0} max={shot.seconds} step=".001" value={r.start} onChange={e=>patch(r.id,{start:Number(e.target.value)})}/></label>
         <label>End (s)<input type="number" min={0} max={shot.seconds} step=".001" value={r.end} onChange={e=>patch(r.id,{end:Number(e.target.value)})}/></label>
         <label><input type="checkbox" checked={r.importance==='required'} onChange={e=>patch(r.id,{importance:e.target.checked?'required':'optional'})}/> Required in the finished shot</label>
