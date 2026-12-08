@@ -314,7 +314,7 @@ test('full-frame repair explains rejected fields and sends precise constraints o
  const repair=scopedRepair(draft,[shot.id]);
  const state={at:2,description:'Mateo is halfway toward the elevator',visibleSubjectIds:[subject],preserve:'Same clothing'};
  const propose=(s)=>({replacements:[{sequenceId:seq.id,method:'frames',effect:'',actions:[],states:[s]}]});
- for(const [bad,reason] of [[{...state,at:0},/Proposed state 1: Timestamp must/],[{...state,at:8},/Timestamp must/],[{...state,description:'x'.repeat(4001)},/4001 characters; maximum is 4000/],[{...state,visibleSubjectIds:['Mateo']},/Unrecognized visible identity.*Allowed IDs/],[{...state,preserve:'x'.repeat(4001)},/Continuity instruction is 4001 characters; maximum is 4000/]]){
+ for(const [bad,reason] of [[{...state,at:0},/No new visual states were returned/],[{...state,at:8},/Timestamp must/],[{...state,description:'x'.repeat(4001)},/4001 characters; maximum is 4000/],[{...state,visibleSubjectIds:['Mateo']},/Unrecognized visible identity.*Allowed IDs/],[{...state,preserve:'x'.repeat(4001)},/Continuity instruction is 4001 characters; maximum is 4000/]]){
    const result=repair.apply(propose(bad));
    assert.equal(result.changes.length,0);
    assert.match(result.skipped[0].reason,reason);
@@ -332,6 +332,13 @@ test('full-frame repair explains rejected fields and sends precise constraints o
  assert.equal(target.repairConstraints.maxMovementTextLength,4000);
  assert.match(target.previousRejection,/Unrecognized visible identity/);
  assert.equal(retry.apply(propose(state)).changes.length,1);
+ const echo=repair.apply({replacements:[{...propose(state).replacements[0],states:[{...state,at:0,description:'Alternative opening supplied by provider'},state]}]});
+ assert.equal(echo.changes.length,1,JSON.stringify(echo.skipped));
+ assert.match(echo.changes[0].notes[0],/alternative returned opening/);
+ assert.equal(echo.results[0].approvedStates[0].description,'Mateo walks');
+ assert.deepEqual(echo.draft.scenes[0].production.shots[0].sequences.find(s=>s.id===seq.id).visualStateIds[0],seq.visualStateIds[0]);
+ assert.equal(repair.apply({replacements:[{...propose(state).replacements[0],states:[state,state]}]}).changes.length,0);
+ assert.equal(repair.apply({replacements:[{...propose(state).replacements[0],states:[state,{...state,at:5,description:'Different existing final state'}]}]}).changes.length,0);
  const {validateShot}=await import('../app/server/creative/production.mjs');
  for(const length of [174,500,1000,4000]){
    const description=state.description.padEnd(length,'detail');
@@ -363,6 +370,12 @@ test('missing movement repair creates a linked intention and retains authored st
  }
  const result=repair.apply({replacements:[row]});
  assert.equal(result.changes.length,1,JSON.stringify(result.skipped));
+ const repeatedOpening=repair.apply({replacements:[{...row,states:[{at:0,description:seq.description,visibleSubjectIds:[subject],preserve:''},...row.states]}]});
+ assert.equal(repeatedOpening.changes.length,1,JSON.stringify(repeatedOpening.skipped));
+ assert.match(repeatedOpening.results[0].notes[0],/Reused authored state at 0s/);
+ assert.equal(repeatedOpening.results[0].approvedStates.length,3);
+ const closeTimes=repair.apply({replacements:[{...row,states:[{...row.states[0],at:3.001},{...row.states[1],at:3.002}]}]});
+ assert.equal(closeTimes.changes.length,0);assert.match(closeTimes.skipped[0].reason,/no presentation frame/);
  const next=result.draft.scenes[0].production.shots[3];
  assert.equal(next.motionIntents.length,1);assert.equal(result.changes[0].newIntent.id,next.motionIntents[0].id);
  assert.equal(evaluateMotionAtExportRates(next.motionIntents[0],next.sequences).coverage,'covered');
