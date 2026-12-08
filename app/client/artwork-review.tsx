@@ -1,4 +1,5 @@
-import {useEffect,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
+import {X} from 'lucide-react';
 import type {ReactNode} from 'react';
 import {request} from './api.ts';
 import {ComputeConfirmDialog} from './ai-confirm.tsx';
@@ -8,8 +9,9 @@ import {Progress} from './progress.tsx';
 import type {Job} from '../shared/model.ts';
 
 type Route={provider:string;model:string;reasoning:string};
-type Review={verdict:'usable'|'redo';reasons:string[];prompt:string;negative:string;outdated:boolean};
-export type ReviewItem={key:string;kind:'reference'|'frame';name:string;resultId:string|null;requirementId?:string;sceneId?:string;sceneTitle?:string;sceneNumber?:number;frame?:number;use?:Record<string,unknown>;review:Review|null};
+type Check={asked:string;status:'met'|'partly'|'missed';seen:string};
+type Review={verdict:'usable'|'redo';reasons:string[];prompt:string;negative:string;outdated:boolean;followedPrompt?:'yes'|'partly'|'no';summary?:string;checks?:Check[]};
+export type ReviewItem={key:string;kind:'reference'|'frame';name:string;resultId:string|null;requirementId?:string;sceneId?:string;sceneTitle?:string;sceneNumber?:number;frame?:number;use?:Record<string,unknown>;asked?:{direction:string;prompt:string;negative:string};review:Review|null};
 type Ask={scope:'all'|'scene'|'references'|'one';sceneId?:string;key?:string;count:number};
 
 const waiting=(i:ReviewItem)=>!!i.resultId&&(!i.review||i.review.outdated);
@@ -19,11 +21,44 @@ function tally(items:ReviewItem[]){
   return `${of('usable')} usable, ${of('redo')} redo, ${items.filter(waiting).length} not reviewed${missing?`, ${missing} without a picture`:''}`;
 }
 
+const labelOf=(item:ReviewItem)=>(item.sceneNumber?`Scene ${item.sceneNumber} · `:'')+item.name+(item.kind==='frame'?` · frame ${(item.frame??0)+1}`:'');
+const followedText={yes:['good','Followed the prompt'],partly:['neutral','Partly followed the prompt'],no:['bad','Did not follow the prompt']} as const;
+const checkText={missed:['bad','Missing'],partly:['neutral','Partly'],met:['good','Done']} as const;
+const order={missed:0,partly:1,met:2};
+
+/** The saved review answers, in full, with the picture beside what was asked for. */
+function ResultsDialog({title,items,onClose}:{title:string;items:ReviewItem[];onClose:()=>void}){
+  const ref=useRef<HTMLDialogElement>(null);
+  useEffect(()=>{const el=ref.current;el?.showModal();return()=>el?.close();},[]);
+  const sorted=[...items].sort((a,b)=>Number(a.review?.verdict==='usable')-Number(b.review?.verdict==='usable'));
+  return <dialog ref={ref} className="artwork-results" aria-labelledby="artwork-results-title" onCancel={e=>{e.preventDefault();onClose();}}>
+    <div className="dialog-title"><h2 id="artwork-results-title">{title}</h2><button type="button" className="icon" aria-label="Close" onClick={onClose}><X/></button></div>
+    {sorted.map(item=>{
+      const review=item.review!,followed=review.followedPrompt&&followedText[review.followedPrompt];
+      return <article key={item.key} aria-label={labelOf(item)}>
+        <h3>{labelOf(item)}</h3>
+        <p className="artwork-results-pills"><span className={'pill '+(review.verdict==='usable'?'good':'bad')}>{review.verdict==='usable'?'Usable':'Redo'}</span>
+          {followed&&<span className={'pill '+followed[0]}>{followed[1]}</span>}{review.outdated&&<span className="pill neutral">Review outdated</span>}</p>
+        <img src={'/api/assets/'+item.resultId} alt={labelOf(item)} loading="lazy"/>
+        {review.summary?<p>{review.summary}</p>:<p className="muted">This review was made before detailed results. Use Review again for the point-by-point comparison.</p>}
+        {!!review.checks?.length&&<><h4>Asked for and what the picture shows</h4><ul className="artwork-results-checks">{[...review.checks].sort((a,b)=>order[a.status]-order[b.status]).map((c,i)=>
+          <li key={i}><span className={'pill '+checkText[c.status][0]}>{checkText[c.status][1]}</span><div><strong>{c.asked}</strong>{c.seen&&<span>{c.seen}</span>}</div></li>)}</ul></>}
+        {!!review.reasons.length&&<><h4>Main problems</h4><ul>{review.reasons.map((r,i)=><li key={i}>{r}</li>)}</ul></>}
+        {(item.asked?.direction||item.asked?.prompt)&&<details><summary>What was asked</summary>
+          {item.asked.direction&&<p><b>Direction:</b> {item.asked.direction}</p>}
+          {item.asked.prompt&&<p><b>Prompt used:</b> {item.asked.prompt}</p>}
+          {item.asked.negative&&<p className="muted">Excluded: {item.asked.negative}</p>}</details>}
+        {review.verdict==='redo'&&<details><summary>Suggested prompt</summary><p>{review.prompt}</p>{review.negative&&<p className="muted">Exclude: {review.negative}</p>}</details>}
+      </article>;
+    })}
+  </dialog>;
+}
+
 /** AI advice on generated pictures. Approval and generation stay with the user. */
 export function ArtworkReview({projectId,scene,jobs,busy,version,frameInspector}:{projectId:string;scene:string;jobs:Job[];busy:boolean;version:unknown;frameInspector:(item:ReviewItem,suggestion:{positive:string;negative?:string})=>ReactNode}){
   const [data,setData]=useState<{route:Route|null;items:ReviewItem[]}|null>(null);
   const [error,setError]=useState(''),[asking,setAsking]=useState<Ask|null>(null),[starting,setStarting]=useState(false);
-  const [onlyRedo,setOnlyRedo]=useState(false),[regenerate,setRegenerate]=useState('');
+  const [onlyRedo,setOnlyRedo]=useState(false),[regenerate,setRegenerate]=useState(''),[viewing,setViewing]=useState('');
   const job=jobs.filter(j=>j.project_id===projectId&&j.process==='review').sort((a,b)=>b.created-a.created)[0];
   const running=job?.state==='running';
   useEffect(()=>{
@@ -45,6 +80,8 @@ export function ArtworkReview({projectId,scene,jobs,busy,version,frameInspector}
   const shown=[...references,...frames];
   const groups:[string,string,ReviewItem[]][]=[...(references.length?[['references','References',references] as [string,string,ReviewItem[]]]:[]),
     ...[...new Set(frames.map(f=>f.sceneId!))].map(id=>{const own=frames.filter(f=>f.sceneId===id);return [id,`Scene ${own[0]!.sceneNumber}: ${own[0]!.sceneTitle}`,own] as [string,string,ReviewItem[]];})];
+  const reviewed=shown.filter(i=>i.review);
+  const viewed=viewing==='all'?reviewed:reviewed.filter(i=>i.key===viewing);
   const idle=!busy&&!running&&!starting&&!!data.route;
   const button=(label:string,ask:Ask,primary=false)=><button type="button" className={primary?'primary':''} disabled={!idle||!ask.count} onClick={()=>setAsking(ask)}>{label} ({ask.count})</button>;
 
@@ -56,6 +93,7 @@ export function ArtworkReview({projectId,scene,jobs,busy,version,frameInspector}
     <div className="inline">
       {scene?button('Review this scene',{scope:'scene',sceneId:scene,count:frames.filter(waiting).length},true)
         :button('Review all artworks',{scope:'all',count:shown.filter(waiting).length},true)}
+      <button type="button" disabled={!reviewed.length} onClick={()=>setViewing('all')}>View results ({reviewed.length})</button>
       {!scene&&button('Review references',{scope:'references',count:references.filter(waiting).length})}
       <label className="checkline"><input type="checkbox" checked={onlyRedo} onChange={e=>setOnlyRedo(e.target.checked)}/>Show only Redo</label>
     </div>
@@ -75,9 +113,10 @@ export function ArtworkReview({projectId,scene,jobs,busy,version,frameInspector}
             <strong>{label}</strong><span className={'pill '+state[0]}>{state[1]}</span>
             {!!review?.reasons.length&&<ul>{review.reasons.map((r,i)=><li key={i}>{r}</li>)}</ul>}
             {review?.verdict==='redo'&&<details><summary>Suggested prompt</summary><p>{review.prompt}</p>{review.negative&&<p className="muted">Exclude: {review.negative}</p>}</details>}
+            {review?.verdict==='redo'&&<button type="button" className="regenerate-suggestion" disabled={busy||running} aria-expanded={regenerate===item.key} onClick={()=>setRegenerate(regenerate===item.key?'':item.key)}>Regenerate with suggestion</button>}
             <div className="inline">
               {item.resultId&&<button type="button" disabled={!idle} onClick={()=>setAsking({scope:'one',key:item.key,count:1})}>{review?'Review again':'Review'}</button>}
-              {review?.verdict==='redo'&&<button type="button" disabled={busy||running} aria-expanded={regenerate===item.key} onClick={()=>setRegenerate(regenerate===item.key?'':item.key)}>Regenerate with suggestion</button>}
+              {review&&<button type="button" onClick={()=>setViewing(item.key)}>View result</button>}
             </div>
             {regenerate===item.key&&review&&item.kind==='frame'&&frameInspector(item,{positive:review.prompt,...(review.negative?{negative:review.negative}:{})})}
             {regenerate===item.key&&review&&item.kind==='reference'&&<ReferenceInspectDialog projectId={projectId} requirementIds={[item.requirementId!]}
@@ -86,6 +125,7 @@ export function ArtworkReview({projectId,scene,jobs,busy,version,frameInspector}
           </article>;
         })}</div></section>;
     })}
+    {viewing&&!!viewed.length&&<ResultsDialog title={viewing==='all'?'Review results':'Review result'} items={viewed} onClose={()=>setViewing('')}/>}
     {asking&&data.route&&<ComputeConfirmDialog title="Send pictures for review?" confirm="Send for review" onCancel={()=>setAsking(null)} onConfirm={()=>void send(asking)}
       lines={[`${asking.count} ${asking.count===1?'picture':'pictures'}, one request each, to ${data.route.provider} · ${data.route.model}.`,
         'Shot pictures are sent with up to three of their approved references.','This uses that service’s allowance. Pictures and approvals are not changed.']}/>}
