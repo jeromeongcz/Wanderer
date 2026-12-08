@@ -1745,7 +1745,9 @@ button.tool-button{border-radius:var(--radius-control)}
 /* One column that may shrink, so wide tables never push the workspace past a phone screen. */
 .speech-timing,.speech-timing-shots,.speech-timing-manual{grid-template-columns:minmax(0,1fr);min-width:0}
 @media(max-width:620px){
-.speech-timing th,.speech-timing td{padding:6px 3px;font-size:12px;overflow-wrap:anywhere}
+.speech-timing th,.speech-timing td{padding:6px 3px;font-size:12px}
+.speech-timing th{font-size:11px;overflow-wrap:normal}
+.speech-timing td:first-child{overflow-wrap:anywhere}
 .speech-timing .speech-status{padding:2px 5px;font-size:11px}
 .speech-timing td button.text-button{text-align:left;padding-inline:4px}
 }
