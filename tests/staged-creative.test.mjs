@@ -314,7 +314,7 @@ test('full-frame repair explains rejected fields and sends precise constraints o
  const repair=scopedRepair(draft,[shot.id]);
  const state={at:2,description:'Mateo is halfway toward the elevator',visibleSubjectIds:[subject],preserve:'Same clothing'};
  const propose=(s)=>({replacements:[{sequenceId:seq.id,method:'frames',effect:'',actions:[],states:[s]}]});
- for(const [bad,reason] of [[{...state,at:0},/Proposed state 1: Timestamp must/],[{...state,at:8},/Timestamp must/],[{...state,description:'x'.repeat(501)},/501 characters; maximum is 500/],[{...state,visibleSubjectIds:['Mateo']},/Unrecognized visible identity.*Allowed IDs/],[{...state,preserve:'x'.repeat(401)},/Continuity instruction/]]){
+ for(const [bad,reason] of [[{...state,at:0},/Proposed state 1: Timestamp must/],[{...state,at:8},/Timestamp must/],[{...state,description:'x'.repeat(4001)},/4001 characters; maximum is 4000/],[{...state,visibleSubjectIds:['Mateo']},/Unrecognized visible identity.*Allowed IDs/],[{...state,preserve:'x'.repeat(4001)},/Continuity instruction is 4001 characters; maximum is 4000/]]){
    const result=repair.apply(propose(bad));
    assert.equal(result.changes.length,0);
    assert.match(result.skipped[0].reason,reason);
@@ -327,13 +327,15 @@ test('full-frame repair explains rejected fields and sends precise constraints o
  assert.ok(target.repairConstraints.allowedVisibleSubjectIds.includes(subject));
  assert.deepEqual(target.repairConstraints.occupiedTimes,[0,5]);
  assert.ok(target.repairConstraints.movements[0].suggestedTimes.includes(2));
- assert.equal(target.repairConstraints.maxDescriptionLength,500);
+ assert.equal(target.repairConstraints.maxDescriptionLength,4000);
+ assert.equal(target.repairConstraints.maxPreserveLength,4000);
+ assert.equal(target.repairConstraints.maxMovementTextLength,4000);
  assert.match(target.previousRejection,/Unrecognized visible identity/);
  assert.equal(retry.apply(propose(state)).changes.length,1);
  const {validateShot}=await import('../app/server/creative/production.mjs');
- for(const length of [174,500]){
+ for(const length of [174,500,1000,4000]){
    const description=state.description.padEnd(length,'detail');
-   const result=repair.apply(propose({...state,description}));
+   const result=repair.apply(propose({...state,description,preserve:'Same clothing and continuity'.padEnd(length,'detail')}));
    assert.equal(result.changes.length,1,JSON.stringify(result.skipped));
    const next=result.draft.scenes[0].production.shots[0];
    const saved=validateShot(next,next.characterIds,next.objectIds,{environment:draft.environments[0].identity.id,editing:true});
@@ -367,6 +369,23 @@ test('missing movement repair creates a linked intention and retains authored st
  assert.equal(next.sequences.find(s=>s.id===seq.id).visualStateIds[0],seq.visualStateIds[0]);
  assert.deepEqual(next.sequences.filter(s=>!s.fullFrame),shot.sequences.filter(s=>!s.fullFrame));
  assert.equal(scriptFingerprint(result.draft,p,config),scriptFingerprint(draft,p,config));
+ const {validateShot}=await import('../app/server/creative/production.mjs');
+ const longer={...movement,type:'Repeated button press and hand withdrawal'.padEnd(150,'detail'),visible:movement.visible.padEnd(800,'detail'),evidence:movement.evidence.padEnd(900,'detail')};
+ const longResult=repair.apply({replacements:[{...row,movements:[longer]}]});
+ assert.equal(longResult.changes.length,1,JSON.stringify(longResult.skipped));
+ const longShot=longResult.draft.scenes[0].production.shots[3];
+ const saved=validateShot(longShot,longShot.characterIds,longShot.objectIds,{environment:subject,editing:true});
+ for(const key of ['type','visible','evidence'])assert.equal(saved.motionIntents[0][key],longer[key]);
+ assert.match(repair.prompt,/a short category such as interact/);
+ for(const [key,label] of [['type','Movement type'],['visible','Visible movement description'],['evidence','Movement supporting evidence']]){
+  const over={...longer,[key]:'x'.repeat(4001)};
+  const rejected=repair.apply({replacements:[{...row,movements:[over]}]});
+  assert.equal(rejected.changes.length,0);
+  assert.ok(rejected.skipped[0].reason.includes(label+' is 4001 characters; maximum is 4000'),rejected.skipped[0].reason);
+  assert.deepEqual(rejected.draft,before);
+  const badShot={...longShot,motionIntents:[{...longShot.motionIntents[0],[key]:over[key]}]};
+  assert.throws(()=>validateShot(badShot,badShot.characterIds,badShot.objectIds,{environment:subject,editing:true}),new RegExp(label+' is 4001 characters'));
+ }
  assert.deepEqual(draft,before);
 });
 test('intentional still is an explicit composition-bound decision, not a warning override',async()=>{
