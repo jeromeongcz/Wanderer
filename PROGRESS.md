@@ -1,3 +1,7 @@
+## Review popup header and regenerate (2026-12-09)
+
+The review results popup keeps its title and close button in place while the results scroll. Each Redo entry has Regenerate with suggestion, which closes the popup and opens the usual prompt check.
+
 ## Review results popup (2026-12-09)
 
 Review Artworks has **View results** (scene or all) and **View result** per picture. New reviews say whether the picture followed the prompt and compare each requirement with what is visible; earlier reviews show their reasons only until reviewed again. Regenerate with suggestion sits under the suggested prompt, in blue. The detailed answer has been tested with a fake AI only.
