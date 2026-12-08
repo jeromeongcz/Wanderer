@@ -1,4 +1,5 @@
 import {creativeTextSafetyMax} from '../shared/creative-text.ts';
+import { AiMark } from './ai-confirm.tsx';
 import {motionTypes} from '../shared/motion-intent.ts';
 import {evaluateMotionAtExportRates,shotMotionSummary,motionSummaryLabel,missingMotionDirection} from '../shared/motion-coverage.ts';
 import type {MotionIntent} from '../shared/motion-intent.ts';
@@ -91,7 +92,7 @@ export function ScriptDetails({draft,change,disabled,dialogueOn,sequenceMode=fal
           setSelection(data&&end>start?{sceneId:data.id,start,end,text:s.narration.slice(start,end)}:null);
         }}/></label>
         {data&&refine&&selection?.sceneId===data.id&&<div className="inline"><label>Selected-text instruction<input maxLength={500} value={instruction} onChange={e=>setInstruction(e.target.value)}/></label>
-          <button type="button" onClick={()=>refine({type:'text',sceneId:data.id,start:selection.start,end:selection.end,instruction})}>Refine selected narration with AI</button></div>}
+          <button type="button" onClick={()=>refine({type:'text',sceneId:data.id,start:selection.start,end:selection.end,instruction})}><AiMark/>Refine selected narration with AI</button></div>}
         {s.dialogue.map((line,j)=><div className="inline" key={j}>
           <label>Speaker<select value={line.speaker} onChange={e=>edit(i,{dialogue:s.dialogue.map((x,k)=>k===j?{...x,speaker:e.target.value}:x)})}>{s.characters.map(c=><option key={c}>{c}</option>)}</select></label>
           <label>Dialogue line<input maxLength={500} value={line.line} onChange={e=>edit(i,{dialogue:s.dialogue.map((x,k)=>k===j?{...x,line:e.target.value}:x)})}/></label>
@@ -222,7 +223,7 @@ export function ShotEditor({quality,scene,draft,library,change,disabled,refine,d
           <ReusePicker library={library} value={q.reuseIds} change={reuseIds=>edit(q.id,{reuseIds})}/>
         </details>
         {refine&&<details className="soft-details"><summary><Sparkles size={15}/> Refine this shot</summary><label>Shot refinement instruction<input maxLength={500} value={instruction} onChange={e=>setInstruction(e.target.value)}/></label>
-          <button type="button" onClick={()=>refine({type:'shot',sceneId:p.id,shotId:q.id,instruction})}>Refine shot with AI</button></details>}
+          <button type="button" onClick={()=>refine({type:'shot',sceneId:p.id,shotId:q.id,instruction})}><AiMark/>Refine shot with AI</button></details>}
         </details>
       </li>;
     })}</ol>

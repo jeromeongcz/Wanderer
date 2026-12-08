@@ -67,6 +67,17 @@ test('the point-by-point result is saved with what was asked, and older reviews 
   assert.equal(older.verdict,'redo');assert.equal(older.summary,undefined);
 });
 
+test('an older saved version can be reviewed on its own and is listed with the others',async t=>{
+  const h=await harness(t,{answer:n=>n===1?redo:usable});
+  h.world.assets[0].candidates=[{id:'one'},{id:'two'}];
+  await h.finished(h.start({scope:'one',key:'frame:f1',resultId:'two'}).id);
+  assert.equal(h.sent[0].images[0].path.endsWith('two'),true);
+  assert.deepEqual(h.review.reviews(h.project).reviews.map(r=>[r.key,r.resultId,r.review.verdict,r.review.outdated]),[['frame:f1','two','redo',false]]);
+  assert.equal(h.verdicts()['frame:f1'],null,'the newest version is still unreviewed');
+  assert.throws(()=>h.start({scope:'one',key:'frame:f1',resultId:'gone'}),/no longer here/);
+  assert.equal(h.sent.length,1);
+});
+
 test('unreadable answers are not saved, and three in a row stop the run',async t=>{
   assert.equal(readReview('{"verdict":"maybe","reasons":[]}'),null);
   assert.equal(readReview({...redo,suggestedPrompt:''}),null);

@@ -1,4 +1,5 @@
 import {canConfirmStill,shotMotionSummary} from '../shared/motion-coverage.ts';
+import { AiMark } from './ai-confirm.tsx';
 import { useMemo, type ReactNode } from 'react';
 import { AlertTriangle, ArrowRight, Ban, CircleCheck, Clapperboard, ClipboardCheck, Clock3, HardDrive, Info, Layers, Camera, MapPin, Move, Palette, Volume2, Link2, OctagonAlert, Smile, Users, Wrench } from 'lucide-react';
 import { plannedFrames,stateProgression } from '../shared/sequences.ts';
@@ -50,7 +51,7 @@ export function ReviewV2({report,draft,go,repair,repairDisabled,repairToolbar,ap
         {check}
         <button type="button" onClick={()=>go(item.area,item.sceneId,item.shotId)} >{missingIntention?'Edit manually':item.shotId?'Open affected shot':'Go to '+(places[item.area]??'brief')} <ArrowRight size={14}/></button>
         {item.repair==='motion'&&item.shotId&&viewRepair&&(proposal||reason)&&<button type="button" disabled={repairDisabled} onClick={()=>viewRepair(item.shotId!)}>{proposal?'Review proposal':'View failed response'} · No AI</button>}
-        {actionable&&item.repair&&item.shotId&&repair&&!proposal&&<button type="button" className={item.repair==='motion'?'primary':undefined} disabled={repairDisabled} onClick={()=>repair(item.repair!,item.shotId!)}><Wrench size={14}/> {item.repair==='motion'?(reason?'Retry with AI':missingIntention?'Generate missing movement with AI':'Generate repair proposal with AI'):'Preview local repair'}</button>}
+        {actionable&&item.repair&&item.shotId&&repair&&!proposal&&<button type="button" className={item.repair==='motion'?'primary':undefined} disabled={repairDisabled} onClick={()=>repair(item.repair!,item.shotId!)}>{item.repair==='motion'?<AiMark/>:<Wrench size={14}/>} {item.repair==='motion'?(reason?'Retry with AI':missingIntention?'Generate missing movement with AI':'Generate repair proposal with AI'):'Preview local repair'}</button>}
         {target&&canConfirmStill(target)&&confirmStill&&<button type="button" disabled={repairDisabled} onClick={()=>confirmStill(target.id)}>Confirm intentional still</button>}
         {proposal?.button}
       </div>{proposal&&<div className="ready-proposal-details">{proposal.details}</div>}

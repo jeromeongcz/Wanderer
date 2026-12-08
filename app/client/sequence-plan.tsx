@@ -1,6 +1,6 @@
 import {creativeTextSafetyMax} from '../shared/creative-text.ts';
 import {motionTypes} from '../shared/motion-intent.ts';
-import { ComputeConfirmDialog } from './ai-confirm.tsx';
+import { AiMark, ComputeConfirmDialog } from './ai-confirm.tsx';
 import {canProposeSequenceRepair} from '../shared/production-capabilities.ts';
 import { Images, Layers, Wrench } from 'lucide-react';
 import {useState,type ReactNode} from 'react';
@@ -139,7 +139,7 @@ export function SequencePlan({seconds,items,subjects,change,quality,refine,scene
         })})}>Add visual state</button>
         <small>Depends on: {[...a.dependencies.requires,...a.dependencies.previous].join(', ')||'none'} · concurrent: {a.dependencies.concurrent.join(', ')||'none'}</small>
         <button type="button" disabled={i===0} onClick={()=>patch(s.id,{actions:s.actions!.map((item,j)=>j===i-1?a:j===i?s.actions![i-1]!:item)})}>Move action earlier</button>
-        <button type="button" onClick={()=>patch(s.id,{actions:s.actions!.filter((_,j)=>j!==i)})}>Remove action</button>{refine&&<button type="button" onClick={()=>refine({type:'action',sceneId,shotId,sequenceId:s.id,actionId:a.id,instruction:actionInstruction})}>Refine this action with AI</button>}</fieldset>:null)}</details>}
+        <button type="button" onClick={()=>patch(s.id,{actions:s.actions!.filter((_,j)=>j!==i)})}>Remove action</button>{refine&&<button type="button" onClick={()=>refine({type:'action',sceneId,shotId,sequenceId:s.id,actionId:a.id,instruction:actionInstruction})}><AiMark/>Refine this action with AI</button>}</fieldset>:null)}</details>}
       {actionStatus==='unsupported-version'&&<p role="status">These actions use an unsupported schema version and are preserved without interpretation.</p>}
       <button type="button" disabled={actionStatus==='unsupported-version'} onClick={()=>{const action=actionFor(s);patch(s.id,{actionSchemaVersion:1,actions:[...(s.actions??[]),action],...(s.loop?{actionCycle:s.actionCycle??{duration:Math.min(1,s.end-s.start),phase:0,finalBehavior:'truncate' as const}}:{})});chooseAction(s.id,action.id);}}>Add structured action</button>
         {([['loop','Loop'],['hold','Hold last state'],['alpha','Transparent artwork']] as const).map(([k,label])=><label key={k}><input type="checkbox" checked={s[k]} onChange={e=>{
