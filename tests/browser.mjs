@@ -343,12 +343,12 @@ try {
   assert.equal(providerRequests,6);
   assert.equal((await request('/state')).creative[emptyProject.id].version,emptySaved.version);
   await emptyRow.getByRole('button',{name:'View failed response · No AI',exact:true}).click();
-  const failed=page.getByRole('dialog',{name:'Repair results',exact:true});
-  await failed.waitFor();
-  await failed.getByText(/provider returned no replacement/i).waitFor();
+  const failedRepairDialog=page.getByRole('dialog',{name:'Repair results',exact:true});
+  await failedRepairDialog.waitFor();
+  await failedRepairDialog.getByText(/provider returned no replacement/i).waitFor();
   assert.equal(await page.getByRole('button',{name:'Yes, use AI',exact:true}).count(),0);
   assert.equal(providerRequests,6,'viewing failure never calls the provider');
-  await failed.getByRole('button',{name:'Close repair',exact:true}).click();
+  await failedRepairDialog.getByRole('button',{name:'Close repair',exact:true}).click();
   await emptyRow.getByRole('button',{name:'Retry with AI',exact:true}).click();
   const retry=page.getByRole('dialog',{name:'Retry rejected repair for this shot?',exact:true});
   await retry.waitFor();
