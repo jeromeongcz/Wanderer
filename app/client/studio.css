@@ -1763,3 +1763,26 @@ button.tool-button{border-radius:var(--radius-control)}
 .artwork-review-grid img{width:100%;height:170px;object-fit:contain}
 .artwork-review-grid .pill{justify-self:start}
 .artwork-review-grid ul{margin:0;padding-left:18px}
+/* Compact selection card: small count chips, one-line reference rows, buttons side by side. */
+.sequence-production-panel .reference-selection-card{gap:10px;padding:12px}
+.reference-selection-card .sequence-scope-copy{gap:6px}
+.reference-selection-card :is(h3,p){margin:0}
+.reference-selection-scope{font-size:11px;letter-spacing:.08em;color:var(--muted)}
+.reference-selection-card h3{font-size:16px}
+.reference-selection-card .reference-attention{display:list-item;padding:4px 0;border:0;cursor:pointer}
+.reference-selection-card .reference-attention svg{display:inline;vertical-align:-3px;margin:0 6px 0 2px}
+.reference-selection-card .sequence-reference-blockers{grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));gap:4px 12px;margin:4px 0 0}
+.reference-selection-card .reference-review-link{min-height:44px;padding:2px 8px;border-color:var(--border);border-radius:8px}
+.reference-selection-card .reference-review-identity{gap:0}
+.reference-selection-card .reference-review-identity strong{font-size:13px}
+.reference-selection-counts{display:flex;flex-wrap:wrap;gap:6px;padding:0;border:0}
+.reference-selection-counts>div{display:block;padding:2px 9px;border:1px solid var(--border);border-radius:999px}
+.reference-selection-counts strong{display:inline;font-size:13px}
+.reference-selection-counts span{font-size:12px}
+.reference-selection-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
+.reference-selection-actions>small{grid-column:1/-1}
+.reference-selection-actions .reference-generation-options{display:contents}
+.sequence-production-panel .reference-selection-actions button{width:100%;min-width:0;margin:0;font-size:12px;line-height:1.25;padding:6px 8px}
+.sequence-production-panel .reference-selection-actions button.primary{grid-column:1/-1}
+.reference-selection-card small{letter-spacing:0;font-weight:500;font-size:12px}
+.sequence-production-panel .reference-selection-card details:not(.reference-attention-list)>summary{min-height:36px;padding-block:6px;font-size:13px}

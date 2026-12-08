@@ -182,7 +182,7 @@ test('required references send the user directly to review without losing shot s
     await openMoreTools(panel);
     const tabs=panel.getByRole('navigation',{name:'Workspace sections'});
     const generateTab=tabs.getByRole('button',{name:'Asset Requirements',exact:true});
-    assert.equal(await tabs.getByRole('button').count(),2);
+    assert.equal(await tabs.getByRole('button').count(),3);
     assert.equal(await panel.getByText('Artwork and version tools',{exact:true}).count(),0);
     for(const name of ['Generate Artwork','Prepare Assets','Review Artwork'])assert.equal(await tabs.getByRole('button',{name,exact:true}).count(),0);
     assert.equal(await panel.getByRole('button',{name:'Artwork generation',exact:true}).count(),0);
