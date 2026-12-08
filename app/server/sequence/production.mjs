@@ -382,10 +382,17 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     }
     return states;
   }
+  // Reconcile missing plan-derived rows locally before computing any reference
+  // gate or image fingerprint. The additive pass never edits or removes a saved reference.
+  function loadWithReferences(id,options={}){
+    const loaded=load(id,options);
+    const reconciled=imagegen.requirements?.sync(id,{addOnly:true,notify:false});
+    return reconciled?.added?load(id,options):loaded;
+  }
   function inspect(id,{fps}={}){
     fps??=outputRate(id);
     if(![24,30].includes(fps))throw err(400,'Choose an output frame rate of 24 or 30 fps.');
-    const loaded=load(id,{fps});
+    const loaded=loadWithReferences(id,{fps});
     const {plan,shots,byKey,bindings,budget,byVersion,adjustments,attachments,landmarks}=loaded;
     const characters=shots.flatMap(q=>q.sequences.filter(s=>s.kind==='character'));
     const landmarkReport=Object.fromEntries(characters.flatMap(s=>{
@@ -410,7 +417,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     const openingWaiting=openingGate(loaded,plan.assets).waiting;
     const referenceNeeds=requiredReferences(id,loaded,opening.ready,references,referenceCandidates,false,false,true);
     const referenceReadiness=requiredReferences(id,loaded,plan.assets,references,referenceCandidates,false,true);
-    const missingReferences=imagegen.requirements?requiredReferences(id,loaded,plan.assets,references,referenceCandidates,true):[];
+    const missingReferences=referenceReadiness.filter(r=>r.stage==='missing');
     const visualReviews=new Map(all('SELECT fingerprint,candidate_id,basis,review FROM sequence_visual_reviews WHERE project_id=?',id).map(r=>[r.fingerprint+':'+r.candidate_id+':'+r.basis,r.review]));
     const prepRows=all('SELECT job_id,fingerprint,candidate_id,state,detail FROM sequence_job_items WHERE project_id=? ORDER BY updated DESC LIMIT 120',id);
     const prepJob=prepRows[0]?.job_id;
@@ -482,15 +489,21 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     const prefs=migrateVisualConfig(loaded.config).generation, rows=new Map(references.map(r=>[r.key,r])), owners=new Map(references.map(r=>[r.id,r]));
     const result=new Map();
     for(const frame of frames){
-      const dependencies=conditioningOnly&&frame.fullFrame&&(frame.guidedReview||frame.visualContext?.primaryConditioningId)?(frame.conditioningIdentity?[frame.conditioningIdentity]:[]):frame.fullFrame&&frame.visualContext?.explicitVisibility?frame.visualContext.identities:frame.fullFrame?loaded.draft.scenes.flatMap(scene=>scene.production.shots.filter(shot=>frame.uses.some(use=>use.shotId===shot.id)).flatMap(shot=>[
+      const primaryRequired=frame.fullFrame&&frame.visualContext?.primaryConditioningId;
+      const conditioningGate=conditioningOnly&&frame.fullFrame&&(frame.guidedReview||primaryRequired);
+      const dependencies=conditioningGate?(frame.conditioningIdentity?[frame.conditioningIdentity]:[]):frame.fullFrame&&frame.visualContext?.explicitVisibility?frame.visualContext.identities:frame.fullFrame?loaded.draft.scenes.flatMap(scene=>scene.production.shots.filter(shot=>frame.uses.some(use=>use.shotId===shot.id)).flatMap(shot=>[
         ...(prefs.characterConsistency?loaded.draft.characters.filter(c=>shot.characterIds?.includes(c.identity?.id)).map(c=>({kind:'character',name:c.name})):[]),
         ...(prefs.environmentConsistency?[{kind:'background',name:scene.environment}]:[]),
         ...(loaded.draft.props??[]).filter(p=>shot.objectIds?.includes(p.id)).map(p=>({kind:'object',name:p.name}))
       ])):[{kind:requirementKind(frame.role),name:frame.subjectName}];
-      for(const dependency of dependencies){
+      // Broad generation/readiness scope includes every normal dependency plus
+      // the same explicit conditioning identity that can block the narrow gate.
+      const scopedDependencies=[...dependencies,...(!conditioningGate&&primaryRequired&&frame.conditioningIdentity?[frame.conditioningIdentity]:[])];
+      for(const dependency of scopedDependencies){
       if(!dependency.name)continue;
       const kind=dependency.kind,key=kind+':'+dependency.name.trim().toLowerCase(),row=rows.get(key);
-      if(!(conditioningOnly&&!!frame.visualContext?.primaryConditioningId&&frame.visualContext.primaryConditioningId===dependency.id)&&(kind==='character'?!prefs.characterConsistency:kind==='background'?!prefs.environmentConsistency:!row?.required))continue;
+      const explicitlyRequired=!!primaryRequired&&frame.visualContext.primaryConditioningId===dependency.id;
+      if(!explicitlyRequired&&(kind==='character'?!prefs.characterConsistency:kind==='background'?!prefs.environmentConsistency:!row?.required))continue;
       const owner=owners.get(row?.identity_source)??row;
       const roster=kind==='character'?loaded.draft.characters:kind==='background'?loaded.draft.environments:loaded.draft.props;
       const identity=roster?.find(x=>x.name===dependency.name),spec=identity?.identity??identity;
@@ -537,7 +550,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     return {...gate,needs,bypass};
   }
   async function productionAssets(id,body={}){
-    const loaded=load(id);
+    const loaded=loadWithReferences(id);
     if(body.referenceMode!==undefined&&!['missing','updated','all'].includes(body.referenceMode))throw err(400,'Choose missing, updated or all required references.');
     if(body.referenceIds!==undefined&&(!Array.isArray(body.referenceIds)||body.referenceIds.length>120||body.referenceIds.some(id=>typeof id!=='string')))throw err(400,'Choose valid reference identifiers.');
     if(body.referenceKeys!==undefined&&(!Array.isArray(body.referenceKeys)||body.referenceKeys.length>120||body.referenceKeys.some(key=>typeof key!=='string'||key.length>240)))throw err(400,'Choose valid reference keys.');
@@ -551,11 +564,13 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     if(!scoped.length&&gate.waiting.length)return {awaitingOpeningApproval:true,deferred:gate.waiting.length,message:'Prepare and approve the opening frame before generating its remaining states.'};
     if(!scoped.length)return {message:body.referencesOnly===true?'No missing references in this selection. Existing drafts and approved references were kept.':'No missing artwork in this selection. Prepare or review the existing candidates.'};
     if(body.reviewFirst!==true&&body.referencesOnly!==true)checkGenerationBudget(loaded,scoped.length);
-    imagegen.requirements.sync(id);
     const refs=imagegen.requirements.list().filter(r=>r.project_id===id);
     const candidates=imagegen.results().filter(x=>x.project_id===id&&x.requirement_id);
     if(body.referencesOnly===true){
-      const referenceIds=requiredReferences(id,loaded,scoped,refs,candidates).filter(r=>body.referenceMode==='updated'?r.stage==='outdated':body.referenceMode==='all'?['missing','outdated','failed'].includes(r.stage):r.stage==='missing').filter(r=>(!body.referenceIds||body.referenceIds.includes(r.id))&&(!body.referenceKeys||body.referenceKeys.includes(r.key))).flatMap(r=>r.id?[r.id]:[]);
+      const selectedReferences=requiredReferences(id,loaded,scoped,refs,candidates).filter(r=>body.referenceMode==='updated'?r.stage==='outdated':body.referenceMode==='all'?['missing','outdated','failed'].includes(r.stage):r.stage==='missing').filter(r=>(!body.referenceIds||body.referenceIds.includes(r.id))&&(!body.referenceKeys||body.referenceKeys.includes(r.key)));
+      const unresolved=selectedReferences.filter(r=>!r.id);
+      if(unresolved.length)throw err(409,'Reference requirements could not be reconciled for '+unresolved.map(r=>r.name).join(', ')+'. Review these identities in the approved creative plan. No generation was started.');
+      const referenceIds=selectedReferences.map(r=>r.id);
       if(!referenceIds.length)return {referenceIds:[],message:'No missing references in this selection. Existing drafts and approved references were kept.'};
       const job=await imagegen.batch(id,{scope:'selected',requirementIds:referenceIds,confirm:body.confirm===true});
       return {...job,references:true,referenceIds,message:'Missing references are being generated. Existing drafts and approved references were kept.'};
@@ -574,8 +589,8 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     return generate(id,body);
   }
   async function generate(id,body,inspectOnly=false){
+    const loaded=loadWithReferences(id);
     const revision=imagegen.generationRevision?.(id);
-    const loaded=load(id);
     const {project,plan,shots,byKey,bindings}=loaded;
     const {sceneId,shotId,subjectId,sequenceId,actionId,requirementId,actionFrame,frame,confirm}=body??{};
     checkGenerationScope(loaded,body??{});
