@@ -60,7 +60,7 @@ function ScopedImageInspector({base,scope,assets,references,busy,onGenerate}:Ins
   {error&&<p role="alert" className="error">{error}</p>}
  </details>;
 }
-export function ReferenceWorkspace({projectId,rows,focusIds=[],results,onChange,busy,onWorkChange}:{projectId:string;rows:ImageGenRequirement[];focusIds?:string[];results:{id:string;requirement_id?:string|null;meta:{seed:number;positive?:string;negative?:string;label:string;flags:string[];alpha?:boolean;matteMethod?:string;identityRevision?:string;inspection?:{blocking?:string[]}}}[];onChange:()=>Promise<void>;busy:boolean;onWorkChange?:(label:string)=>void}){
+export function ReferenceWorkspace({projectId,rows,focusIds=[],results,onChange,busy,onWorkChange}:{projectId:string;rows:ImageGenRequirement[];focusIds?:string[];results:{id:string;requirement_id?:string|null;meta:{seed:number;positive?:string;negative?:string;model?:string;quality?:string;width?:number;height?:number;steps?:number;cfg?:number;sampler?:string;scheduler?:string;label:string;flags:string[];alpha?:boolean;matteMethod?:string;identityRevision?:string;inspection?:{blocking?:string[]}}}[];onChange:()=>Promise<void>;busy:boolean;onWorkChange?:(label:string)=>void}){
  const [work,setWork]=useState(''),[error,setError]=useState('');
  const barLabel=/^(Approving|Restoring approved)/.test(work)?work:'';
  useEffect(()=>{onWorkChange?.(barLabel);},[barLabel,onWorkChange]);
@@ -88,7 +88,7 @@ export function ReferenceWorkspace({projectId,rows,focusIds=[],results,onChange,
     const candidateCard=(c:(typeof results)[number],canApprove:boolean)=><div className="reference-candidate" key={c.id}>
       <ArtworkThumbnail className={c.meta.alpha?'checker':''} frame={{key:c.id,src:media(c.id),title:r.name+' reference candidate',note:'Saved reference candidate',alpha:!!c.meta.alpha}}/>
       <small>Candidate · seed {c.meta.seed}</small>
-      {!owner&&c.meta.positive&&<button type="button" disabled={busy||!!work} onClick={()=>setAsking({id:r.id,corrections:{[r.id]:{seed:c.meta.seed,positive:c.meta.positive,negative:c.meta.negative}}})}>Reuse seed and prompt</button>}
+      {!owner&&c.meta.positive&&<button type="button" disabled={busy||!!work} onClick={()=>{const {seed,positive,negative,model,quality,width,height,steps,cfg,sampler,scheduler}=c.meta;setAsking({id:r.id,corrections:{[r.id]:{seed,positive,negative,model,quality,width,height,steps,cfg,sampler,scheduler}}});}}>Reuse settings</button>}
       {c.meta.flags?.map((flag,i)=><small key={i}>{flag}</small>)}
       <div className="inline">
         {canApprove&&!owner&&<button className="primary" type="button" disabled={busy||!!work} onClick={()=>void act('Approving reference','/asset-list/'+r.id+'/approve',{resultId:c.id})}>Approve this reference</button>}

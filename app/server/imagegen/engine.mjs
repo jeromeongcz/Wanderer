@@ -418,6 +418,20 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         item[key]=own[key];item[key+'Explicit']=true;
       }
       if(own.seed!==undefined){item.seed=number(own.seed,0,2**32-1,'Seed',true);item.seedFixed=true;}
+      // Settings recorded on an earlier candidate. A model that is no longer installed is refused, never swapped.
+      if(own.model!==undefined){
+        if(!modelIds.includes(own.model))throw err(400,'That model is not available.');
+        item.model=item.modelOverride=own.model;
+      }
+      for(const key of ['width','height'])if(own[key]!==undefined){
+        item[key]=number(own[key],512,1536,'Picture size',true);
+        if(item[key]%8)throw err(400,'Picture size must be a multiple of 8.');
+      }
+      if(own.quality!==undefined&&qualities.includes(own.quality))item.quality=own.quality;
+      if(['steps','cfg','sampler','scheduler'].some(key=>own[key]!==undefined)){
+        Object.assign(item,checkSampling({steps:own.steps??item.steps,cfg:own.cfg??item.cfg,sampler:own.sampler??item.sampler,scheduler:own.scheduler??item.scheduler},models[item.model]?.label??item.model));
+        item.recipeSampling=false;
+      }
     }
   }
   /** What a batch would generate: items grouped by model (so each ~7 GB checkpoint loads once), the image count and a measured time estimate. */

@@ -166,3 +166,20 @@ test('a result recorded shortly after ComfyUI reports success is still saved',as
   assert.equal(mock.state.submissions,1);
   assert.equal((await f.state()).imagegen.results.length,1);
 });
+
+test('reusing a candidate repeats its model, size and sampling even after defaults change',async t=>{
+  const {f,mock,base,r,selection,id}=await setup(t);
+  await finished(f,await generateReferences(f,id,selection));
+  const [{meta}]=(await f.state()).imagegen.results;
+  const {seed,positive,negative,model,quality,width,height,sampler,scheduler}=meta;
+  const reused={seed,positive,negative,model,quality,width,height,sampler,scheduler,steps:meta.steps+3,cfg:meta.cfg+1};
+  const inspected=await f.post(base+'plan',{...selection,overrides:{[r.id]:reused}});
+  assert.equal(inspected.status,200,JSON.stringify(inspected.body));
+  const [item]=inspected.body.items;
+  for(const [key,value] of Object.entries(reused))assert.equal(item[key],value,key);
+  await finished(f,await f.post(base+'batch',{inspectionId:inspected.body.inspectionId}));
+  const sampled=Object.values([...mock.state.jobs.values()][1].workflow).find(n=>n.inputs?.seed!==undefined).inputs;
+  assert.deepEqual([sampled.seed,sampled.steps,sampled.cfg,sampled.sampler_name,sampled.scheduler],[seed,reused.steps,reused.cfg,sampler,scheduler]);
+  for(const bad of [{model:'other'},{width:511},{width:1001},{steps:100000},{sampler:'nope'}])
+    assert.equal((await f.post(base+'plan',{...selection,overrides:{[r.id]:bad}})).status,400,JSON.stringify(bad));
+});

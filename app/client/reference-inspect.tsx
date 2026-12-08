@@ -5,7 +5,7 @@ import {localImageEstimate,localImageUsage,localImageWork} from './ai-confirm.ts
 import {Progress} from './progress.tsx';
 import type {BatchPlan} from '../shared/model.ts';
 
-export type PromptCorrections=Record<string,{positive?:string;negative?:string;seed?:number}>;
+export type PromptCorrections=Record<string,{positive?:string;negative?:string;seed?:number;model?:string;quality?:string;width?:number;height?:number;steps?:number;cfg?:number;sampler?:string;scheduler?:string}>;
 
 /** Shows exactly what will be sent to ComfyUI. The server generates only the recipe shown here. */
 export function ReferenceInspectDialog({projectId,requirementIds,corrections,onCancel,onGenerate}:{projectId:string;requirementIds:string[];corrections?:PromptCorrections;onCancel:()=>void;onGenerate:(inspectionId:string)=>void}){
@@ -37,6 +37,7 @@ export function ReferenceInspectDialog({projectId,requirementIds,corrections,onC
         <label>Negative prompt<textarea rows={3} maxLength={4000} value={edits[item.requirementId]?.negative??item.negative} onChange={e=>edit(item.requirementId,'negative',e.target.value)}/></label>
         <label>Seed<input type="number" min={0} max={4294967295} value={String(edits[item.requirementId]?.seed??item.seed)} onChange={e=>edit(item.requirementId,'seed',e.target.value===''?'':Number(e.target.value))}/></label>
       </fieldset>)}
+      {Object.values(corrections??{}).some(c=>c.steps!==undefined)&&<p className="muted">Model, size and sampling settings are reused from the chosen candidate.</p>}
       <p className="muted">Corrections apply to this generation only and leave the saved identity and its approval unchanged.</p>
     </>}
     {plan&&!current&&!work&&<p role="status">Changed since inspection. Update the inspection before generating.</p>}
