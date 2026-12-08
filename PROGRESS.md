@@ -2,6 +2,16 @@
 
 Visuals has **Regenerate All References (n)** below "Generate All Required References". It covers every required reference in the selection, approved ones included, after the usual prompt check. It only adds candidates: approvals stay until the author chooses a new picture.
 
+## Speech & Timing — code review fixes (2026-12-08)
+
+Ten findings fixed before merge:
+- Shot-only changes no longer unlock the approved script; messages match what changed.
+- Timing changes are checked against the full approval rules and may not add a new problem.
+- Shot splits never exceed the scene; a scene keeps a second for each shot; actions and action cycles are retimed.
+- Rebalancing scenes and shots together keeps every plan current; unchanged shots keep their authored pauses.
+- The unused AI replan code, table, endpoints and tests are removed (Phase 5 is not shipped; entries below describe the earlier state).
+- The planner no longer asks for notes its response format does not have.
+
 ## Speech & Timing — review before merge (2026-12-08)
 
 - Fixed: the wording guard refused adding a silent shot and blocked plans with no approved script. It now protects only an approved script and compares spoken words in order.

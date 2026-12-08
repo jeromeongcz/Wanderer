@@ -30,7 +30,7 @@ export function sceneStatus(scene:Scene,planned:boolean,transferable:number):Tim
 }
 
 /** Speech & Timing: an overview of planned timing, with scene and shot inspectors. Every correction runs through the deterministic preview. */
-export function SpeechTimingWorkspace({projectId,scenes,plannedFlags,version,scriptApproved,disabled,onOpenPlanning,onSaved}:{projectId:string;scenes:Scene[];plannedFlags:boolean[];version:number;scriptApproved:boolean;disabled:boolean;onOpenPlanning:()=>void;onSaved:()=>void}){
+export function SpeechTimingWorkspace({projectId,scenes,plannedFlags,version,scriptApproved,disabled,onOpenPlanning,onSaved}:{projectId:string;scenes:Scene[];plannedFlags:boolean[];version:number;scriptApproved:boolean;disabled:boolean;onOpenPlanning:()=>void;onSaved:(message:string)=>void}){
   const [filter,setFilter]=useState<'all'|'warnings'|'fits'|'unplanned'>('all');
   const [selected,setSelected]=useState(0);
   const [manual,setManual]=useState<number[]>(()=>scenes.map(x=>x.seconds));
@@ -84,19 +84,19 @@ export function SpeechTimingWorkspace({projectId,scenes,plannedFlags,version,scr
       <small>Enter a length for each scene. The total stays {totalSeconds}s and the change is previewed before it is saved.</small>
       <div className="speech-timing-grid">{scenes.map((s,i)=><label key={i}>{s.title}<input type="number" min={1} max={600} value={manual[i]??s.seconds} onChange={e=>setManual(manual.map((v,j)=>j===i?Number(e.target.value):v))}/></label>)}</div>
       <small className={manual.reduce((a,b)=>a+b,0)===totalSeconds?'muted':'warn-text'}>Entered total {manual.reduce((a,b)=>a+b,0)}s of {totalSeconds}s</small>
-      <SpeechRebalance projectId={projectId} version={version} scriptApproved={scriptApproved} disabled={disabled||manual.reduce((a,b)=>a+b,0)!==totalSeconds} onSaved={onSaved} params={{targets:manual}} label="Preview manual scene lengths"/>
+      <SpeechRebalance projectId={projectId} version={version} disabled={disabled||manual.reduce((a,b)=>a+b,0)!==totalSeconds} onSaved={onSaved} params={{targets:manual}} label="Preview manual scene lengths"/>
     </div>
     <div className="speech-timing-actions">
-      <SpeechRebalance projectId={projectId} version={version} scriptApproved={scriptApproved} disabled={disabled} onSaved={onSaved} params={{scope:'scene'}} label="Rebalance Scene Timing"/>
-      <SpeechRebalance projectId={projectId} version={version} scriptApproved={scriptApproved} disabled={disabled||!scene?.production?.shots?.length} onSaved={onSaved} params={{scope:'shot',sceneIndex:selected}} label="Rebalance Shots in Scene"/>
-      <SpeechRebalance projectId={projectId} version={version} scriptApproved={scriptApproved} disabled={disabled} onSaved={onSaved} params={{scope:'all'}} label="Rebalance All Timing"/>
+      <SpeechRebalance projectId={projectId} version={version} disabled={disabled} onSaved={onSaved} params={{scope:'scene'}} label="Rebalance Scene Timing"/>
+      <SpeechRebalance projectId={projectId} version={version} disabled={disabled||!scene?.production?.shots?.length} onSaved={onSaved} params={{scope:'shot',sceneIndex:selected}} label="Rebalance Shots in Scene"/>
+      <SpeechRebalance projectId={projectId} version={version} disabled={disabled} onSaved={onSaved} params={{scope:'all'}} label="Rebalance All Timing"/>
     </div>
     {scene?.production?.shots?.length?<div className="speech-timing-manual">
       <strong>Manual shot lengths: {scene.title}</strong>
       <small>The shots must add up to {scene.seconds}s. The scene length does not change.</small>
       <div className="speech-timing-grid">{scene.production.shots.map((q,j)=><label key={q.id}>{q.title}<input type="number" min={1} max={600} value={shotManual[j]??q.seconds} onChange={e=>setShotManual(shotManual.map((v,k)=>k===j?Number(e.target.value):v))}/></label>)}</div>
       <small className={shotManual.reduce((a,b)=>a+b,0)===scene.seconds?'muted':'warn-text'}>Entered total {shotManual.reduce((a,b)=>a+b,0)}s of {scene.seconds}s</small>
-      <SpeechRebalance projectId={projectId} version={version} scriptApproved={scriptApproved} disabled={disabled||shotManual.reduce((a,b)=>a+b,0)!==scene.seconds} onSaved={onSaved} params={{shotTargets:shotManual,sceneIndex:selected}} label="Preview manual shot lengths"/>
+      <SpeechRebalance projectId={projectId} version={version} disabled={disabled||shotManual.reduce((a,b)=>a+b,0)!==scene.seconds} onSaved={onSaved} params={{shotTargets:shotManual,sceneIndex:selected}} label="Preview manual shot lengths"/>
     </div>:null}
     <p className="muted">Estimates use 145 words per minute and are not proof of generated audio length. Speech warnings never block approval.</p>
   </section>;
@@ -117,11 +117,11 @@ export function TimingReviewSummary({scenes,plannedFlags,onOpen}:{scenes:Scene[]
 }
 
 /** Offered when scenes count as unplanned: restores plans whose only change was timing, after showing which ones. */
-function RestorePlans({projectId,version,disabled,onSaved}:{projectId:string;version:number;disabled:boolean;onSaved:()=>void}){
+function RestorePlans({projectId,version,disabled,onSaved}:{projectId:string;version:number;disabled:boolean;onSaved:(message:string)=>void}){
   const [found,setFound]=useState<{available:boolean;reason?:string;fromVersion?:number;scenes?:string[]}|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
   async function call(confirm:boolean){
     setBusy(true);setError('');
-    try{const r=await request<NonNullable<typeof found>>(`/projects/${projectId}/creative/restore-receipts`,{version,confirm});if(confirm){setFound(null);onSaved();}else setFound(r);}
+    try{const r=await request<NonNullable<typeof found>>(`/projects/${projectId}/creative/restore-receipts`,{version,confirm});if(confirm){setFound(null);onSaved('Scene plans restored. Nothing else changed.');}else setFound(r);}
     catch(e){setError((e as Error).message);}finally{setBusy(false);}
   }
   return <div className="speech-warnings">

@@ -14,13 +14,16 @@ export function splitSeconds(olds,total){
   const raw=olds.map(value=>value*total/sum(olds)),parts=raw.map(Math.floor);
   let left=total-sum(parts);
   raw.map((value,index)=>[value-Math.floor(value),index]).sort((a,b)=>b[0]-a[0]).slice(0,left).forEach(([,index])=>parts[index]++);
-  return parts.map(part=>Math.max(1,part));
+  // A part rounded up to one second must take that second from another, or the shots outgrow the scene.
+  const whole=parts.map(part=>Math.max(1,part));
+  while(sum(whole)>total)whole[whole.indexOf(Math.max(...whole))]--;
+  return whole;
 }
 
 /** Plan the transfers. Returns the new scene lengths and what could not be covered. */
 /** Move whole seconds from items with spare time to items whose speech is longer. The total never changes. */
 export function transferSeconds(items){
-  const rows=items.map((item,index)=>({index,seconds:item.seconds,speech:item.speech,need:Math.max(0,item.speech-item.seconds),spare:Math.max(0,item.seconds-Math.max(1,item.speech))}));  // every item keeps at least one second
+  const rows=items.map((item,index)=>({index,seconds:item.seconds,speech:item.speech,need:Math.max(0,item.speech-item.seconds),spare:Math.max(0,item.seconds-Math.max(item.min??1,item.speech))}));  // every item keeps its minimum, at least one second
   const seconds=rows.map(row=>row.seconds),transfers=[];
   const donors=rows.filter(row=>row.spare>0).sort((a,b)=>b.spare-a.spare||a.index-b.index).map(row=>({...row,left:row.spare}));
   for(const receiver of rows.filter(row=>row.need>0)){
@@ -39,7 +42,7 @@ export function transferSeconds(items){
 }
 
 export function planTransfers(scenes){
-  return transferSeconds(scenes.map(scene=>({seconds:scene.seconds,speech:sceneSpeechSeconds(scene)})));
+  return transferSeconds(scenes.map(scene=>({seconds:scene.seconds,speech:sceneSpeechSeconds(scene),min:scene.production?.shots?.length||1})));
 }
 
 /** Shot-level estimate: the shot's narration field and dialogue lines. */
@@ -56,7 +59,7 @@ export function planShotRebalance(draft,sceneIndex,validate){
   const plan=transferSeconds(shots.map(q=>({seconds:q.seconds,speech:shotSpeechSeconds(q)})));
   if(!plan.transfers.length)return {draft,changes:[],unresolved:plan.unresolved.map(x=>({sceneIndex,shot:shots[x.index].title,missing:x.missing})),transfers:[]};
   const next=structuredClone(draft);
-  next.scenes[sceneIndex].production.shots=next.scenes[sceneIndex].production.shots.map((q,i)=>allocateCueTiming(retimeShot(q,plan.seconds[i])).shot);
+  next.scenes[sceneIndex].production.shots=next.scenes[sceneIndex].production.shots.map((q,i)=>resize(q,plan.seconds[i]));
   validate(structuredClone(next));
   const changes=shots.flatMap((q,i)=>plan.seconds[i]===q.seconds?[]:[{sceneIndex,shotId:q.id,title:q.title,from:q.seconds,to:plan.seconds[i],speech:shotSpeechSeconds(q)}]);
   return {draft:next,changes,unresolved:plan.unresolved.map(x=>({sceneIndex,shot:shots[x.index].title,missing:x.missing})),transfers:plan.transfers.map(t=>({sceneIndex,from:shots[t.from].title,to:shots[t.to].title,seconds:t.seconds}))};
@@ -78,7 +81,7 @@ export function manualShotRetime(draft,sceneIndex,targets,validate){
   if(targets.some(v=>!Number.isSafeInteger(v)||v<1||v>600))throw new CreativeError(400,'Each shot needs a whole number of seconds from 1 to 600.','validation');
   if(sum(targets)!==scene.seconds)throw new CreativeError(400,`Shot lengths must add up to the scene length of ${scene.seconds}s, not ${sum(targets)}s.`,'validation');
   const next=structuredClone(draft);
-  next.scenes[sceneIndex].production.shots=next.scenes[sceneIndex].production.shots.map((q,i)=>allocateCueTiming(retimeShot(q,targets[i])).shot);
+  next.scenes[sceneIndex].production.shots=next.scenes[sceneIndex].production.shots.map((q,i)=>resize(q,targets[i]));
   validate(structuredClone(next));
   const changes=shots.flatMap((q,i)=>targets[i]===q.seconds?[]:[{sceneIndex,shotId:q.id,title:q.title,from:q.seconds,to:targets[i],speech:shotSpeechSeconds(q)}]);
   return {draft:next,changes,unresolved:[],transfers:[]};
@@ -90,6 +93,23 @@ function retimePose(line,factor,max){
   if(!match)return line;
   return match[1]+round3(clamp(Number(match[2])*factor,max))+'s'+match[3]+line.slice(match[0].length);
 }
+const times=(value,factor)=>typeof value==='number'?round3(value*factor):value;
+// Action times are relative to their sequence or action, so they scale by the same factor as the shot.
+function retimeAction(action,factor){
+  const at=row=>({...row,at:times(row.at,factor)}),timing=action.timing;
+  return {...action,
+    ...(timing?{timing:timing.type==='interval'?{...timing,start:times(timing.start,factor),end:times(timing.end,factor)}:at(timing)}:{}),
+    ...(Array.isArray(action.progression)?{progression:action.progression.map(at)}:{}),
+    ...(Array.isArray(action.visualStates)?{visualStates:action.visualStates.map(at)}:{}),
+    ...(action.transition?{transition:{...action.transition,duration:times(action.transition.duration,factor)}}:{})};
+}
+// An unchanged shot stays exactly as authored. Cues are laid out again only when scaling left one too short.
+function resize(shot,seconds){
+  if(seconds===shot.seconds)return shot;
+  const next=retimeShot(shot,seconds);
+  const short=(next.sequences??[]).some(x=>x.method==='audio'&&(x.kind==='narration'||x.kind==='dialogue')&&x.end-x.start+.001<estimateSeconds(String(x.description??'')));
+  return short?allocateCueTiming(next).shot:next;
+}
 export function retimeShot(shot,seconds){
   const factor=seconds/shot.seconds;
   const scale=value=>typeof value==='number'?round3(clamp(value*factor,seconds)):value;
@@ -98,6 +118,8 @@ export function retimeShot(shot,seconds){
     if(sequence.fullFrame&&sequence.kind==='background'){next.start=0;next.end=seconds;}
     else{if(typeof sequence.start==='number')next.start=scale(sequence.start);if(typeof sequence.end==='number')next.end=Math.min(seconds,scale(sequence.end));}
     if(Array.isArray(sequence.poses))next.poses=sequence.poses.map(pose=>retimePose(pose,factor,seconds));
+    if(Array.isArray(sequence.actions))next.actions=sequence.actions.map(action=>retimeAction(action,factor));
+    if(sequence.actionCycle)next.actionCycle={...sequence.actionCycle,duration:times(sequence.actionCycle.duration,factor),phase:times(sequence.actionCycle.phase,factor)};
     return next;
   });
   const motionIntents=(shot.motionIntents??[]).map(intent=>({...intent,start:scale(intent.start),end:Math.min(seconds,scale(intent.end))}));
@@ -114,7 +136,7 @@ export function retimeDraft(draft,targets,validate){
     const shots=scene.production?.shots??[];
     if(shots.length){
       const parts=splitSeconds(shots.map(shot=>shot.seconds),target);
-      scene.production.shots=shots.map((shot,i)=>allocateCueTiming(retimeShot(shot,parts[i])).shot);
+      scene.production.shots=shots.map((shot,i)=>resize(shot,parts[i]));
     }
     scene.seconds=target;
   });
