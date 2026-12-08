@@ -1,7 +1,7 @@
 import {creativeTextSafetyMax,creativeTextProblem} from '../../shared/creative-text.ts';
 import {motionTypes} from '../../shared/motion-intent.ts';
 import {nativeSequenceMethods} from '../../shared/production-capabilities.ts';
-import { CreativeError,collectValidation,throwValidation } from './providers.mjs';
+import { CreativeError,collectValidation,throwValidation,referenceError } from './providers.mjs';
 import { randomUUID } from 'node:crypto';
 import { sequenceKinds, sequenceMethods,visualStateDescription,visualChangeMagnitudes,staticVisualState,visualStateId,fullFrameDescriptionMax,fullFramePoseLineMax } from '../../shared/sequences.ts';
 import { actionCategories, actionChannels, actionEventKinds } from '../../shared/actions.ts';
@@ -63,7 +63,7 @@ export function validateSequences(raw,{seconds,characters=[],objects=[],environm
     const audio=['narration','dialogue','music','ambience','sound'].includes(kind);
     if(!editing&&method!=='unsupported'&&audio!==(method==='audio'))bad('Audio and visual sequence methods are not interchangeable.');
     const members=['character','expression','face','mouth','dialogue'].includes(kind)?characters:kind==='object'?objects:['background','midground','foreground','environment'].includes(kind)?[environment]:[];
-    if((subjectId&&!members.includes(subjectId))||(!editing&&!subjectId&&['character','expression','face','mouth','dialogue','object'].includes(kind)))bad('Unknown or missing sequence subject: '+name+'.');
+    if((subjectId&&!members.includes(subjectId))||(!editing&&!subjectId&&['character','expression','face','mouth','dialogue','object'].includes(kind)))throw referenceError('sequence subject',subjectId||undefined,members,`sequence "${name}"`);
     const start=number('start',0,seconds),end=number('end',start,seconds),speed=number('speed',.1,8),frameHint=number('frameHint',0,24);
     if(start===end||!Number.isInteger(frameHint))bad('Sequences need positive duration and a whole frame suggestion.');
     if(!Array.isArray(input.poses)||input.poses.length>24)bad('Invalid ordered pose list.');
