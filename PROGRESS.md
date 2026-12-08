@@ -1,3 +1,7 @@
+## AI review toggle and regenerate popup (2026-12-09)
+
+The AI review on scene assets is a toggle, closed until opened. Regenerate with suggestion opens the shot prompt check in a popup (Scene Assets and Review Artworks); it closes once generation is confirmed and stays open if the confirmation is cancelled.
+
 ## AI review in Scene Assets, and one AI mark (2026-12-09)
 
 Each current scene asset version shows its AI review with View result, Re-review (confirmation first) and Regenerate with suggestion. The manual checklist is now "Your approval check"; approval rules are unchanged. Every button that sends to an AI provider shows a transparent sparkle (see UI-UX.md). Tested with a fake AI.
