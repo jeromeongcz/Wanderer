@@ -211,10 +211,12 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
   const repairUnavailable=disabled||resultsUnavailable||waitingForRepair;
   const repairVisible=!locked&&!newVideo&&(!staging||staging.scenes.some(x=>x.planned))&&wantsSequences(config.details?.fields);
   const timingCount=repairVisible?(report?.blockerCounts.local??0):0;
-  async function previewTimingRepair(scope:'blockers'|'motion'='blockers'){
+  async function previewTimingRepair(scope:'blockers'|'motion'='blockers',sceneId?:string){
     if(repairUnavailable)return;
     setBusy('Checking local repairs');setError('');setFeedback('');
-    try{setTimingPreview(await request<TimingRepairPreview>(`/projects/${project.id}/creative/timing-repair`,{version:seenVersion,scope}));}
+    try{const preview=await request<TimingRepairPreview>(`/projects/${project.id}/creative/timing-repair`,{version:seenVersion,scope});
+      if(sceneId){const changes=preview.changes.filter(x=>x.sceneId===sceneId);const ids=new Set(report?.issues.filter(x=>x.sceneId===sceneId).flatMap(x=>[x.id,x.repairId]).filter(Boolean));const unresolved=preview.unresolved.filter(x=>ids.has(x.id));setTimingPreview({...preview,changes,unresolved,total:changes.length+unresolved.length,repairable:changes.length});}
+      else setTimingPreview(preview);}
     catch(e){setError(e instanceof Error?e.message:'Could not check local repairs.');}
     finally{setBusy('');}
   }
@@ -308,6 +310,22 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
     if(epoch!==repairReadEpoch.current||next.version!==version)return;
     setRepairProjectId(project.id);setAiRepair(next);
     setRepairShots(ids=>(shotId?[shotId]:ids).filter(id=>next.candidates.some(shot=>shot.id===id)));
+  }
+  async function reviewSceneAiRepair(sceneId:string){
+    if(repairUnavailable||pending.length)return;
+    const scene=draft?.scenes.find(s=>s.production?.id===sceneId);
+    if(!scene)return;
+    const ids=new Set(scene.production?.shots.map(q=>q.id)??[]);
+    setBusy('Checking scene repair scope');setError('');
+    try{
+      const epoch=++repairReadEpoch.current;
+      const next=await request<NonNullable<typeof aiRepair>>(`/projects/${project.id}/creative/scoped-production-repair`,{operation:'review',version:seenVersion});
+      if(epoch!==repairReadEpoch.current||next.version!==seenVersion)return;
+      setRepairProjectId(project.id);setAiRepair(next);
+      setRepairShots(next.candidates.filter(q=>ids.has(q.id)).slice(0,9).map(q=>q.id));
+      window.requestAnimationFrame(()=>{const panel=window.document.getElementById('scoped-motion-repair');panel?.focus({preventScroll:true});panel?.scrollIntoView({block:'start'});});
+    }catch(e){setError(e instanceof Error?e.message:'Could not check scene repair scope.');}
+    finally{setBusy('');}
   }
   function openRepair(kind:'background'|'motion'|'results',shotId:string,opener?:HTMLElement){
     if(kind==='results'?resultsUnavailable:repairUnavailable)return;
@@ -792,7 +810,10 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
           {pending.length>0&&<p>Approve or dismiss the pending AI proposals first.</p>}
           <button type="button" className="primary" disabled={repairUnavailable||!!pending.length||!stillReview.reason.trim()} onClick={()=>void confirmIntentionalStill()}>Confirm still — no AI</button>
         </ShotRepairDialog>}
-        {report&&<ReviewV2 draft={draft} report={report} repair={repairVisible?openRepair:undefined} repairDisabled={repairUnavailable} confirmStill={repairVisible?id=>setStillReview({shotId:id,reason:''}):undefined}
+        {report&&<ReviewV2 draft={draft} report={report} repair={repairVisible?openRepair:undefined} repairDisabled={repairUnavailable} quality={effectiveGenerationQuality(config.quality,visual.generation)} plannedSceneIds={staging?new Set(staging.scenes.filter(x=>x.planned).map(x=>x.id)):undefined} editable={!locked}
+          localRepair={repairVisible?(scope,sceneId)=>void previewTimingRepair(scope,sceneId):undefined}
+          sceneRepair={repairVisible&&!pending.length?sceneId=>void reviewSceneAiRepair(sceneId):undefined}
+          repairResults={new Map(allResults.map(r=>[r.sequenceId,r]))} confirmStill={repairVisible?id=>setStillReview({shotId:id,reason:''}):undefined}
           proposals={proposals} skipped={skipped} shotChecks={shotChecks}
           approveAll={<>{repairVisible&&!!blocked&&<button type="button" className="primary" disabled={repairUnavailable||!timingCount} onClick={()=>void previewTimingRepair()}><Wrench size={14}/> Fix All Blockers ({timingCount} safe)</button>}</>}
           repairToolbar={showMotionReview?<div id="scoped-motion-repair" tabIndex={-1} className="ready-repair-toolbar form" role="region" aria-label="Motion planning review">
@@ -826,18 +847,6 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
             </div>
           </div>:undefined}
           go={(area,id,shotId)=>{setTab(area);if(id){const i=draft.scenes.findIndex(s=>s.production?.id===id);if(i>=0)setSelected(i);}showShot(shotId);}}/>}
-        <ol className="review-timeline">{draft.scenes.map((s,i)=><li key={i}>
-          <span className="num">{i+1}</span>
-          <div className="review-card">
-            <div className="card-head"><strong>{s.title}</strong><span className="chip"><Clock3 size={12}/> {s.seconds}s</span><span className="chip"><MapPin size={12}/> {s.environment}</span></div>
-            {s.beat&&<p className="muted">{s.beat}</p>}
-            {s.narration&&<blockquote>{s.narration}</blockquote>}
-            <div className="direction-chips">{([['Shot',s.shot,Camera],['Art',s.art,Palette],['Motion',s.motion,Move],['Audio',s.audio,Volume2]] as const).filter(([,v])=>v).map(([k,v,Icon])=>
-              <span key={k} title={v}><Icon size={12}/> <b>{k}</b> {v}</span>)}</div>
-            {!locked&&<div className="inline"><button type="button" onClick={()=>setTab('script')}>Edit script</button>
-              <button type="button" onClick={()=>{setSelected(i);setTab('scenes');}}>Plan scene</button></div>}
-          </div>
-        </li>)}</ol>
         {fact&&!locked&&<section className="approve-banner">
           <label className="checkline"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> I checked these factual claims against the cited sources.</label>
         </section>}
