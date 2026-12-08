@@ -1,7 +1,7 @@
 /** Prompts for identity references. Local and deterministic. Shot artwork has its own compiler. */
 import {renderingStyleByName} from './rendering-styles.ts';
 
-export const referenceCompilerVersion='reference-1';
+export const referenceCompilerVersion='reference-2';
 /** ComfyUI encodes long prompts in chunks, so this keeps prompts focused rather than meeting a hard limit. */
 const wordBudget=120;
 
@@ -47,7 +47,7 @@ export function compileReferencePrompt({kind,name,description='',fields={},style
   const authored=description+' '+Object.values(fields).join(' ');
   const visibleText=requiresVisibleText(authored);
   // A page or frame that carries a photograph needs the face in it.
-  const showsPicture=type==='object'&&/\b(?:photo|photograph|portrait|picture)\b/i.test(authored);
+  const showsPicture=type==='object'&&/\b(?:photo|photograph|portrait|picture)\b/i.test(name+' '+authored);
   const tail=[framing[type],look].join(', ')+(visibleText?'':', no text');
   const head=tags?'masterpiece, best quality':'';
 
@@ -58,6 +58,9 @@ export function compileReferencePrompt({kind,name,description='',fields={},style
   const parts=type!=='character'?[summary,...detail]:described?detail:[...detail,summary];
   let left=wordBudget-words(tail)-words(head);
   const kept:string[]=[],omitted:string[]=[],seen=new Set<string>();
+  // An object's name says what it is ("Blue Bicycle Bell"); a description often says only whose it is.
+  const title=type==='object'?tidy(name):'';
+  if(title){seen.add(title.toLowerCase());kept.push(title);left-=words(title);}
   for(const {label,value} of parts){
     for(const clause of clauses(value)){
       if(instruction.test(clause)||absent.test(clause)||overTime.test(clause))continue;

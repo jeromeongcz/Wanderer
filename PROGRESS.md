@@ -879,3 +879,8 @@ On `fix/codex-plan-error-details`, AI plan validation now reconciles speaker nam
 - AI repair now adds a complete still only when a generated shot has no visual sequences. Authored visual sequences are retained without an invented full-frame background. Updated the invalid-provider fixture to exercise an unknown environment, which remains a blocking error even though timing drift can be repaired. Prompt checks cover the current static and frame-sequence instructions.
 - Focused tests passed (18/18). Full `npm test` passed (233 passed, 2 platform-dependent skips); `npm run typecheck` and `npm run build` passed. The build retains the existing large JavaScript chunk advisory. The Chromium browser workflow and all 13 sequence-control checks passed. No live provider, ComfyUI or render job was run.
 - Phase 2 retirement remains incomplete as recorded above. Live visual consistency and artistic quality remain unverified; this integration does not mark the V6 roadmap complete.
+
+## Object reference prompts keep the object's name — December 9, 2026
+
+- Object reference prompts now start with the object's name. Before, a description replaced it, so "Blue Bicycle Bell" was prompted as "Nico's bell" and drew a large church-style bell. A name that says portrait or photograph also stops "face" being excluded. Character and location prompts are unchanged; saved identities, approvals and artwork are unaffected.
+- Tests: 414 passed, 1 platform skip; the macOS narrator test failed in the full run and passed alone. Typecheck passed. No ComfyUI generation was run, so whether the new prompts draw better pictures is unverified.
