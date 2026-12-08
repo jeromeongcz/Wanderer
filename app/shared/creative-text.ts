@@ -5,7 +5,7 @@ export function creativeTextProblem(value:unknown,label:string,required=true,max
  if(typeof value!=='string')return label+' must be text.';
  if(value.includes('\0'))return label+' contains a null character.';
  if(required&&!value.trim())return label+' is required.';
- const length=value.trim().length;
+ const length=value.length;
  if(length>max)return label+' is '+length+' characters; maximum is '+max+' (technical safety limit).';
  return null;
 }
