@@ -9,6 +9,8 @@ import {effectiveGenerationQuality} from '../../shared/image-generation-v2.ts';
 import {synchronizeSpeech} from './speech-sync.mjs';
 import {planSpeechRebalance,manualRetime,planShotRebalance,planShotRebalanceAll,manualShotRetime} from './speech-rebalance.mjs';
 import {renewPlanningReceipts} from './staged.mjs';
+import {replanPreview,runReplan,applyReplanProposal} from './speech-replan-run.mjs';
+import {buildReplanRequest} from './speech-replan.mjs';
 import {migrateVisualConfig} from '../../shared/image-generation-v2.ts';
 import {planAssets} from '../sequence/assets.mjs';
 import {generateLongSequencePlan} from './continuation.mjs';
@@ -39,6 +41,9 @@ export function routeFor(routes,process){return routes.overrides[process]??route
 
 export function createCreative({store,publish,adapters=createProviders(),seriesContext=()=>null,backupRepair}){
   const {get,all,run,tx}=store;
+  store.exec(`CREATE TABLE IF NOT EXISTS creative_replan_attempts (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), version INTEGER NOT NULL,
+    status TEXT NOT NULL, detail TEXT, proposal TEXT, issues TEXT, route TEXT, usage TEXT, created INTEGER NOT NULL)`);
   store.exec(`
     CREATE TABLE IF NOT EXISTS creative_plans (
       project_id TEXT PRIMARY KEY REFERENCES projects(id),
@@ -293,6 +298,52 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
       const latest=read(id);requireVersion(body,latest);
       if(latest.approved||hash([latest.config,latest.draft])!==hash([c.config,c.draft]))throw conflict();
       persist(id,{...c,draft:next,version:c.version+1});
+    });
+    publish();
+    return read(id);
+  }
+  /**
+   * Targeted speech and timing replanning for the chosen scenes (default: all). Without confirmation it only describes the
+   * request. With confirmation it makes one bounded request, validates the answer and records the attempt. Nothing is saved.
+   */
+  async function speechReplan(id,body){
+    const p=projectBy(id),c=read(id);requireVersion(body,c);
+    if(c.approved||!c.draft?.scenes?.length)throw error(409,'Unlock the approved plan and plan its scenes before replanning timing.');
+    if(c.config.mode==='Manual')throw error(409,'Manual mode does not call an AI provider. Adjust timing in Speech & Timing instead.');
+    const route=routeFor(routes(),'shot')??null;
+    if(!route)throw error(409,'Choose a repair provider route in Settings first.');
+    const all=c.draft.scenes.map((_,i)=>i);
+    const sceneIndexes=body.sceneIndexes===undefined?all:body.sceneIndexes;
+    if(!Array.isArray(sceneIndexes)||!sceneIndexes.length||sceneIndexes.some(i=>!Number.isSafeInteger(i)||!c.draft.scenes[i]))throw error(400,'Choose scenes to replan.');
+    const preview=replanPreview(c.draft,sceneIndexes,route);
+    if(body.confirm!==true)return {version:c.version,preview,routeHash:hash(route),sceneIndexes};
+    if(body.routeHash!==hash(route))throw conflict();
+    if(body.confirmRun!==true)throw error(400,'Confirm the replanning request before it is sent.');
+    const result=await runReplan({adapter:adapters[route.provider],route,draft:c.draft,sceneIndexes,signal:undefined});
+    const attemptId=randomUUID();
+    run('INSERT INTO creative_replan_attempts VALUES (?,?,?,?,?,?,?,?,?,?)',attemptId,id,c.version,result.status,result.detail,
+      result.proposal?stringify(result.proposal):null,stringify(result.issues),stringify({provider:route.provider,model:route.model,reasoning:route.reasoning,actualModel:result.actualModel}),
+      result.usage?stringify(result.usage):null,now());
+    publish();
+    return {version:c.version,attemptId,status:result.status,detail:result.detail,issues:result.issues,proposal:result.proposal,preview,actualModel:result.actualModel,usage:result.usage};
+  }
+  /** Apply a reviewed proposal. Only shot durations change, so the scene length and script approval are unaffected. */
+  function speechReplanApply(id,body){
+    const p=projectBy(id),c=read(id);requireVersion(body,c);
+    if(c.approved)throw error(409,'Unlock the approved plan before applying timing.');
+    const attempt=get('SELECT * FROM creative_replan_attempts WHERE id=? AND project_id=?',body.attemptId,id);
+    if(!attempt)throw error(404,'Replanning attempt not found.');
+    if(attempt.status!=='ready'||!attempt.proposal)throw error(409,'Only a valid proposal can be applied.');
+    if(attempt.version!==c.version)throw conflict();
+    if(body.confirm!==true)throw error(400,'Confirm the proposal before it is applied.');
+    const proposal=parse(attempt.proposal);
+    const opts=validation(id,{workInProgress:c.draft.schemaVersion===2});
+    const next=applyReplanProposal(c.draft,proposal,draft=>validatePlan(draft,c.config,p.kind,false,opts));
+    tx(()=>{
+      const latest=read(id);requireVersion(body,latest);
+      if(latest.approved||hash([latest.config,latest.draft])!==hash([c.config,c.draft]))throw conflict();
+      persist(id,{...c,draft:retainStaging(c.draft,next),version:c.version+1});
+      run("UPDATE creative_replan_attempts SET status='applied' WHERE id=?",attempt.id);
     });
     publish();
     return read(id);
@@ -968,7 +1019,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
       }
     });
   }
-  return {responseHistory,responseDetail,responseRetention,stats,read,catalog,verifyOpenRouterKey,signIn,saveRoutes,initialize,saveConfig,saveDraft,timingRepair,speechRebalance,productionRepair,scopedProductionRepair,generate,approve,approveScript,unlockScript,confirmScenePlan,unlock,restore,recover,retry,recoverRejected,previewRejected,
+  return {responseHistory,responseDetail,responseRetention,stats,read,catalog,verifyOpenRouterKey,signIn,saveRoutes,initialize,saveConfig,saveDraft,timingRepair,speechRebalance,speechReplan,speechReplanApply,productionRepair,scopedProductionRepair,generate,approve,approveScript,unlockScript,confirmScenePlan,unlock,restore,recover,retry,recoverRejected,previewRejected,
     clearLimit(provider){if(!providers.includes(provider))throw error(400,'Unknown provider.');run('DELETE FROM creative_limits WHERE provider=?',provider);publish();},
     mark(id){if(id)run('UPDATE creative_notices SET seen=1 WHERE id=?',id);else run('UPDATE creative_notices SET seen=1');},
     cancel(job){const s=active.get(job);if(!s)return false;s.controller.abort();return true;},

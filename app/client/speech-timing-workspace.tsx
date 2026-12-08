@@ -2,6 +2,7 @@ import {useState} from 'react';
 import {sceneTiming,estimateSeconds,speechOverlaps} from '../shared/speech-timing.ts';
 import type {CueRow} from '../shared/speech-timing.ts';
 import {SpeechRebalance} from './speech-rebalance.tsx';
+import {SpeechReplanButton} from './speech-replan-panel.tsx';
 
 type Scene={title:string;seconds:number;narration:string;dialogue:{speaker:string;line:string}[];production?:{id:string;shots:Shot[]}};
 type Shot={id:string;title:string;seconds:number;fields:Record<string,string>;dialogue:{speakerId:string;line:string}[];sequences?:{id:string;kind:string;method:string;start:number;end:number;subjectId?:string;description?:string}[]};
@@ -85,6 +86,7 @@ export function SpeechTimingWorkspace({projectId,scenes,plannedFlags,version,scr
       <SpeechRebalance projectId={projectId} version={version} scriptApproved={scriptApproved} disabled={disabled||manual.reduce((a,b)=>a+b,0)!==totalSeconds} onSaved={onSaved} params={{targets:manual}} label="Preview manual scene lengths"/>
     </div>
     <div className="speech-timing-actions">
+      <SpeechReplanButton projectId={projectId} version={version} sceneIndexes={[selected]} disabled={disabled||!scene?.production?.shots?.length} onSaved={onSaved}/>
       <SpeechRebalance projectId={projectId} version={version} scriptApproved={scriptApproved} disabled={disabled} onSaved={onSaved} params={{scope:'scene'}} label="Rebalance Scene Timing"/>
       <SpeechRebalance projectId={projectId} version={version} scriptApproved={scriptApproved} disabled={disabled||!scene?.production?.shots?.length} onSaved={onSaved} params={{scope:'shot',sceneIndex:selected}} label="Rebalance Selected Shot"/>
       <SpeechRebalance projectId={projectId} version={version} scriptApproved={scriptApproved} disabled={disabled} onSaved={onSaved} params={{scope:'all'}} label="Rebalance All Timing"/>
