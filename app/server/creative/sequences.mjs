@@ -2,7 +2,7 @@ import {motionTypes} from '../../shared/motion-intent.ts';
 import {nativeSequenceMethods} from '../../shared/production-capabilities.ts';
 import { CreativeError,collectValidation,throwValidation } from './providers.mjs';
 import { randomUUID } from 'node:crypto';
-import { sequenceKinds, sequenceMethods,visualStateDescription,visualChangeMagnitudes,staticVisualState,visualStateId } from '../../shared/sequences.ts';
+import { sequenceKinds, sequenceMethods,visualStateDescription,visualChangeMagnitudes,staticVisualState,visualStateId,fullFrameDescriptionMax,fullFramePoseLineMax } from '../../shared/sequences.ts';
 import { actionCategories, actionChannels, actionEventKinds } from '../../shared/actions.ts';
 import { actionDetailKeys, actionTransparency, validateActionExtension } from './actions.mjs';
 
@@ -66,10 +66,10 @@ export function validateSequences(raw,{seconds,characters=[],objects=[],environm
     const start=number('start',0,seconds),end=number('end',start,seconds),speed=number('speed',.1,8),frameHint=number('frameHint',0,24);
     if(start===end||!Number.isInteger(frameHint))bad('Sequences need positive duration and a whole frame suggestion.');
     if(!Array.isArray(input.poses)||input.poses.length>24)bad('Invalid ordered pose list.');
-    const poses=input.poses.map(x=>{if(typeof x!=='string'||!x.trim()||x.length>200||x.includes('\0'))bad('Invalid sequence pose.');return x.trim();});
+    const fullFrame=input.fullFrame===undefined?false:bool('fullFrame');
+    const poses=input.poses.map(x=>{if(typeof x!=='string'||!x.trim()||x.length>(fullFrame?fullFramePoseLineMax:200)||x.includes('\0'))bad('Invalid sequence pose.');if(fullFrame&&visualStateDescription(x).length>fullFrameDescriptionMax)bad('Complete visual-state description exceeds '+fullFrameDescriptionMax+' characters.');return x.trim();});
     const description=text('description',500);
     if(!editing&&(!description||(method==='frames'&&(poses.length<2||new Set(poses.map(p=>visualStateDescription(p).toLowerCase())).size<2))))bad('Describe each sequence and include at least two distinct states for multi-image playback.');
-    const fullFrame=input.fullFrame===undefined?false:bool('fullFrame');
     if(fullFrame&&(kind!=='background'||!['static','frames'].includes(method)||bool('alpha')))bad('A complete shot illustration must be an opaque static or frame-based background sequence.');
     const sequence={id,name,kind,fullFrame,subjectId,track,start,end,speed,loop:bool('loop'),hold:bool('hold'),method,perspective:text('perspective',160),description,
       action:text('action',160),positive:text('positive',650),negative:text('negative',400),alpha:bool('alpha'),poses,frameHint,continuity:text('continuity',400),reuseKey:text('reuseKey',80)};
