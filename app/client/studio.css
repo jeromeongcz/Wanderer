@@ -1827,3 +1827,8 @@ button .ai-spark{flex:none;margin-right:6px;vertical-align:-2px}
 /* As wide as the other toggles on the card. */
 .sequence-production-panel .ai-assessment,.sequence-production-panel .ai-assessment>details{width:100%;justify-self:stretch;align-self:stretch}
 .sequence-production-panel :is(.scene-asset-actions,.frame-version-copy)>details{width:100%;justify-self:stretch;align-self:stretch;box-sizing:border-box}
+@media(max-width:600px){.sequence-production-panel .artwork-review>.inline>button{width:100%;justify-content:center;margin:0}}
+.sequence-production-panel .artwork-review>.inline>.regenerate-suggestion{border-color:#2563eb;background:#2563eb;color:#fff}
+.sequence-production-panel .artwork-review>.inline>.regenerate-suggestion:disabled{opacity:.5}
+.regenerate-dialog fieldset{margin:0 0 10px;min-width:0}
+.regenerate-dialog .artwork-results-body>button.primary{width:100%;min-height:44px}

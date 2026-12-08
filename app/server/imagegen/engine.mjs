@@ -960,12 +960,13 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         warnings.push('Explicit conditioning adjustment for this candidate. No calibrated preset or artistic success is implied.');
       }
       const [width,height]=dimensions(quality,project.format,kind);
-      const positive=options.positive??row.prompt,negative=options.negative??row.negative;
+      const own=options.corrections?.[row.fingerprint];
+      const positive=own?.positive??options.positive??row.prompt,negative=own?.negative??options.negative??row.negative;
       if(row.compiler?.omissions?.length)warnings.push('Prompt compiler omitted: '+row.compiler.omissions.map(o=>o.field).join(', ')+'. Review the effective text.');
       if(row.compiler?.mixedLegacyInstructionsOmitted)warnings.push('Whole-action and mixed legacy artwork directions are excluded from animated states. Review the current state and explicit composition fields.');
       if(row.compiler?.textLimitation)warnings.push(row.compiler.textLimitation);
       if(row.compiler?.textConflict)warnings.push('Visible text and authored negative guidance may conflict. Review the negative prompt.');
-      if(row.compiler?.requiredOmissions?.length&&options.positive===undefined){
+      if(row.compiler?.requiredOmissions?.length&&options.positive===undefined&&!own){
         if(!inspectOnly)throw err(409,'Essential visual instructions exceed the prompt budget. Inspect and explicitly correct the positive prompt before generation.','prompt_budget');
         warnings.push('Essential visual instructions exceed the prompt budget; generation requires an explicit corrected positive prompt.');
       }
@@ -980,7 +981,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       const seedFixed=options.seed!==undefined||prefs.seedMode==='manual';
       const seed=options.seed!==undefined?number(options.seed,0,2**32-1,'Seed',true):prefs.seedMode==='manual'?prefs.seed:unusedSeed(stableSeed(prefs.seedMode==='sequence'?project.id+row.sequenceId:row.fingerprint),spent.get('s:'+row.fingerprint));
       return {sceneId:row.sceneId,requirementId:null,sequenceKey:row.fingerprint,frameBaseKey:row.baseFingerprint,visualStateId:row.visualStateId??null,openingFingerprint:row.openingFingerprint??null,name:row.name,model,modelOverride:override??null,fullFrame,
-        quality,kind,positive,negative,positiveExplicit:options.positive!==undefined,width,height,seed,seedFixed,warnings,recipeSampling:true,transparent:false,count:1,reference,source,sourceExplicit:!!options.sourceId,dependency:!source&&prefs.frameContinuity&&!options.pureTextToImage&&!options.independentComposition?row.dependency:null,change:row.change,
+        quality,kind,positive,negative,positiveExplicit:own!==undefined||options.positive!==undefined,width,height,seed,seedFixed,warnings,recipeSampling:true,transparent:false,count:1,reference,source,sourceExplicit:!!options.sourceId,dependency:!source&&prefs.frameContinuity&&!options.pureTextToImage&&!options.independentComposition?row.dependency:null,change:row.change,
         pose:prefs.poseGuidance==='off'||options.pureTextToImage===true?null:row.pose??null,compiler:row.compiler,stateChange:fullFrame?(options.pureTextToImage||options.independentComposition?'new-composition':options.stateChange)??(options.sourceId||options.maskId?'unknown':row.visualContext?.stateChange??'unknown'):undefined,denoiseExplicit:options.denoise!==undefined,denoise:options.denoise===undefined?undefined:number(options.denoise,.01,1,'Denoise'),
         actionId:row.actionId??null,actionFrame:row.actionFrame??null,actionRequirementId:row.requirementId??null,identityRevision:row.identityRevision??null,styleRevision:row.styleRevision??null,referenceDependencies:row.referenceDependencies??null,
         compositionReference:source?{asset:source.asset,mime:source.mime,kind:options.sourceId?'selected source':row.actionId?'accepted action frame':'accepted sequence frame'}:null,
