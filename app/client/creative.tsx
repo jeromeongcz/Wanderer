@@ -329,11 +329,12 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
   }
   function openRepair(kind:'background'|'motion'|'results',shotId:string,opener?:HTMLElement){
     if(kind==='results'?resultsUnavailable:repairUnavailable)return;
-    const inline=tab==='scenes';
+    const inline=tab==='scenes'||tab==='review';
     if(inline){
       sceneRepairOpener.current=opener??(window.document.activeElement instanceof HTMLElement?window.document.activeElement:null);
       setFeedback('');
-      setSceneRepair({kind,shotId});
+      const hasSavedProposal=kind==='motion'&&pending.some(p=>draft?.scenes.some(s=>s.production?.shots.some(q=>q.id===shotId&&q.sequences?.some(seq=>seq.id===p.sequenceId))));
+      setSceneRepair({kind:hasSavedProposal?'results':kind,shotId});
     }else window.requestAnimationFrame(()=>{
       const panel=window.document.getElementById(kind==='background'?'safe-background-repair':'scoped-motion-repair');
       panel?.focus({preventScroll:true});
@@ -424,7 +425,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
     setSceneRepair(null);
     const rejected=rejectedShots.find(q=>q.id===shotId);
     confirmAi(route,rejected?'Retry rejected repair for this shot?':'Request a repair proposal for this shot?',[title,...(rejected?rejected.sequences.flatMap(s=>skipped.has(s.id)?[skipped.get(s.id)!]:[]):[])],
-      rejected?'Retry with AI':'Request proposal',()=>void startAiRepair(route,jobId??null,[shotId],!!rejected),
+      rejected?'Retry with AI':'Request proposal',()=>void startAiRepair(route,jobId??null,[shotId],!!rejected,opener),
       rejected?'The previous rejection reasons will be included. A new AI request may still fail.':undefined,opener);
   }
   function finishAiConfirm(confirmed:boolean){
@@ -463,7 +464,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
     }catch(e){setError(e instanceof Error?e.message:'Could not dismiss proposals.');}
     finally{setBusy('');refresh();}
   }
-  async function startAiRepair(route:Routes['default'],previousJobId:string|null,shotIds=repairShots,confirmRetry=false){
+  async function startAiRepair(route:Routes['default'],previousJobId:string|null,shotIds=repairShots,confirmRetry=false,shotOpener?:HTMLElement|null){
     if(repairUnavailable||pending.length)return;
     setBusy('Starting scoped repair');setError('');
     try{
@@ -471,7 +472,8 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
       ++repairReadEpoch.current;
       if(started.id)setRequestedRepair({projectId:project.id,version:seenVersion,id:started.id});
       setAiRepair(null);setRepairShots([]);setFeedback('Repair requested. Saved proposals will appear automatically when the job finishes.');
-      setSceneRepair(current=>current?.kind==='motion'?{...current,kind:'results'}:current);
+      if(shotOpener!==undefined&&shotIds.length===1){sceneRepairOpener.current=shotOpener;setSceneRepair({kind:'results',shotId:shotIds[0]!});}
+      else setSceneRepair(current=>current?.kind==='motion'?{...current,kind:'results'}:current);
     }catch(e){setError(e instanceof Error?e.message:'Could not start repair.');}
     finally{setBusy('');refresh();}
   }
@@ -690,35 +692,6 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
           </>}
           {!hasMotionBlocks&&!bulkBackground?.changes.length&&!busy&&bulkRepair==='repair'&&<p>No safe automatic repairs were found. Other issues need manual review.</p>}
         </ShotRepairDialog>}
-        {tab==='scenes'&&sceneRepair&&repairShot&&<ShotRepairDialog title={repairShot.title} label={sceneRepair.kind==='results'?'Repair results':'Shot repair'} close={closeSceneRepair}>
-          {error&&<p className="error" role="alert">{error}</p>}
-          {feedback&&<p className="status-message" role="status">{feedback}</p>}
-          {(draftDirty||configDirty||stale)&&<p role="status">Save or reload your changes before continuing with this repair.</p>}
-          {sceneRepair.kind==='background'?<>
-            {scopedBackground?.changes.length?<><p>{scopedBackground.changes[0]?.description} · {scopedBackground.changes[0]?.seconds}s. No AI request.</p>
-              <button type="button" className="primary" disabled={repairUnavailable} onClick={()=>{
-                const {version,proposal,shotId}=scopedBackground;
-                void send('production-repair','Applying the background repair',{version,proposal,shotId},true,closeSceneRepair);
-              }}>Approve visual coverage repair</button></>:<p>{busy?'Checking the saved visual coverage…':'No visual coverage repair is needed for this shot.'}</p>}
-          </>:sceneRepair.kind==='motion'?<>
-            <p>Request a proposal for this shot. Your draft will not change until you approve a usable result.</p>
-            {busy&&<p role="status">Checking repair scope…</p>}
-            {repairRouteLimited&&<p role="status">The configured provider is paused after a usage limit. Check AI Settings.</p>}
-            {viewRepair?.candidates.some(s=>s.id===repairShot.id)?<button type="button" className="primary"
-              disabled={repairUnavailable||pending.length>0||repairRouteLimited||!viewRepair.route||config.mode==='Manual'}
-              onClick={()=>confirmShotRepair(repairShot.id,repairShot.title)}>{rejectedShots.some(q=>q.id===repairShot.id)?'Retry rejected proposal with AI':'Request AI repair proposal'}</button>:
-              !busy&&viewRepair&&<p>No repair request is available for this shot.</p>}
-          </>:<>
-            {repairJob?.state==='running'&&<p role="status">Repair is running. Results will appear here when ready.</p>}
-            {shotResults.length>0&&<><p>{viewRepair?.attempt?.recovered?'Recovered from a saved response. No AI request.':'Only usable results can be approved. Your draft is unchanged until you approve.'}</p>
-              <RepairResults results={shotResults} approve={id=>proposals.get(id)?.button}/></>}
-            {shotPending.length>0?<><p>Review the proposed motion for this shot before approving.</p>
-              {shotPending.map(c=><div className="ready-issue" key={c.sequenceId}><span className="ready-issue-text">{c.title}</span>{proposals.get(c.sequenceId)?.button}
-                <div className="ready-proposal-details">{proposals.get(c.sequenceId)?.details}</div></div>)}</>:
-              !shotResults.length&&<p>{busy?'Checking the saved repair…':repairJob?.stage==='No repair suggested'?'The provider returned no suggestions. Nothing changed.':'No proposal is waiting for this shot.'}</p>}
-            {!!shotSkipped.filter(x=>!shotResultIds.has(x.sequenceId)).length&&<ul>{shotSkipped.filter(x=>!shotResultIds.has(x.sequenceId)).map(x=><li key={x.sequenceId}>{x.title}: {x.reason}</li>)}</ul>}
-          </>}
-        </ShotRepairDialog>}
         <div className="planning-level-heading"><span className="planning-level-index">1</span><div><strong>Scenes</strong><small>Choose a scene to plan its shots</small></div><span className="planning-level-count">{draft.scenes.length} scenes</span></div>
         <div className="scene-picker" role="tablist" aria-label="Scenes">{draft.scenes.map((s,i)=>
           <button type="button" key={s.production?.id??i} id={`scene-plan-tab-${i}`} role="tab" aria-selected={i===selected} aria-controls="scene-plan-panel" tabIndex={i===selected?0:-1}
@@ -860,6 +833,38 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
         <ol>{persisted.history.map(v=><li key={v.version}><span>Version {v.version} · {new Date(v.created).toLocaleString()}{v.approved?' · approved snapshot':''}</span> <button type="button" disabled={disabled||stale||draftDirty||configDirty||v.version===seenVersion}
           onClick={()=>void send('restore','Restoring saved draft',{version:seenVersion,restoreVersion:v.version})}>Restore version {v.version}</button></li>)}</ol></details>}
     </section>}
+        {(tab==='scenes'||tab==='review')&&sceneRepair&&repairShot&&<ShotRepairDialog title={repairShot.title} label={sceneRepair.kind==='results'?'Repair results':'Shot repair'} close={closeSceneRepair}>
+          {error&&<p className="error" role="alert">{error}</p>}
+          {feedback&&<p className="status-message" role="status">{feedback}</p>}
+          {(draftDirty||configDirty||stale)&&<p role="status">Save or reload your changes before continuing with this repair.</p>}
+          {sceneRepair.kind==='background'?<>
+            {scopedBackground?.changes.length?<><p>{scopedBackground.changes[0]?.description} · {scopedBackground.changes[0]?.seconds}s. No AI request.</p>
+              <button type="button" className="primary" disabled={repairUnavailable} onClick={()=>{
+                const {version,proposal,shotId}=scopedBackground;
+                void send('production-repair','Applying the background repair',{version,proposal,shotId},true,closeSceneRepair);
+              }}>Approve visual coverage repair</button></>:<p>{busy?'Checking the saved visual coverage…':'No visual coverage repair is needed for this shot.'}</p>}
+          </>:sceneRepair.kind==='motion'?<>
+            <p>Request a proposal for this shot. Your draft will not change until you approve a usable result.</p>
+            {busy&&<p role="status">Checking repair scope…</p>}
+            {!!shotSkipped.length&&<ul>{shotSkipped.map(x=><li key={x.sequenceId}>{x.title}: {x.reason}</li>)}</ul>}
+            {shotPending.length>0&&<button type="button" onClick={()=>setSceneRepair({kind:'results',shotId:repairShot.id})}>Review saved proposal — no AI</button>}
+            {pending.length>0&&!shotPending.length&&<p>Approve or dismiss the existing pending proposals before requesting another AI repair.</p>}
+            {repairRouteLimited&&<p role="status">The configured provider is paused after a usage limit. Check AI Settings.</p>}
+            {viewRepair?.candidates.some(s=>s.id===repairShot.id)?<button type="button" className="primary"
+              disabled={repairUnavailable||pending.length>0||repairRouteLimited||!viewRepair.route||config.mode==='Manual'}
+              onClick={()=>confirmShotRepair(repairShot.id,repairShot.title)}>{rejectedShots.some(q=>q.id===repairShot.id)?'Retry rejected proposal with AI':'Request AI repair proposal'}</button>:
+              !busy&&viewRepair&&<p>No repair request is available for this shot.</p>}
+          </>:<>
+            {(waitingForRepair||repairJob?.state==='running')&&<p role="status">Repair is running. Results will appear here when ready.</p>}
+            {shotResults.length>0&&<><p>{viewRepair?.attempt?.recovered?'Recovered from a saved response. No AI request.':'Only usable results can be approved. Your draft is unchanged until you approve.'}</p>
+              <RepairResults results={shotResults} approve={id=>proposals.get(id)?.button}/></>}
+            {shotPending.length>0?<><p>Review the proposed motion for this shot before approving.</p>
+              {shotPending.map(c=><div className="ready-issue" key={c.sequenceId}><span className="ready-issue-text">{c.title}</span>{proposals.get(c.sequenceId)?.button}
+                <div className="ready-proposal-details">{proposals.get(c.sequenceId)?.details}</div></div>)}</>:
+              !shotResults.length&&<p>{busy?'Checking the saved repair…':repairJob?.stage==='No repair suggested'?'The provider returned no suggestions. Nothing changed.':'No proposal is waiting for this shot.'}</p>}
+            {!!shotSkipped.filter(x=>!shotResultIds.has(x.sequenceId)).length&&<ul>{shotSkipped.filter(x=>!shotResultIds.has(x.sequenceId)).map(x=><li key={x.sequenceId}>{x.title}: {x.reason}</li>)}</ul>}
+          </>}
+        </ShotRepairDialog>}
     {timingPreview&&<TimingRepairDialog key={timingPreview.proposal} preview={timingPreview} busy={!!busy} stale={stale||draftDirty||configDirty||timingPreview.version!==seenVersion} onCancel={()=>setTimingPreview(null)} onApply={ids=>void applyTimingRepair(ids)}/>}
     {asking&&<AiConfirmDialog ask={asking.ask} onCancel={()=>finishAiConfirm(false)} onConfirm={()=>finishAiConfirm(true)}/>}
     <div className={'plan-bar'+workProps(barWork).className} style={workProps(barWork).style} role="region" aria-label="Creative plan actions"
