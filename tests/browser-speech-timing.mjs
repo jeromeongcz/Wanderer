@@ -30,6 +30,13 @@ test('the Speech & Timing workspace lists scene timing and inspects shots',async
     await workspace.getByRole('button',{name:'Long'}).click();
     assert.match(await workspace.innerText(),/Long: shots/);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth)<=width,'no sideways scrolling');
+    const cut=await workspace.evaluate(el=>[el,...el.querySelectorAll('*')].filter(x=>x.getBoundingClientRect().right>window.innerWidth+1).map(x=>x.tagName+'.'+x.className).slice(0,5));
+    assert.deepEqual(cut,[],'nothing is cut off at the right edge');
+    // Every action keeps a readable label, on phones too.
+    for(const name of ['Preview manual scene lengths','Rebalance Scene Timing','Rebalance Shots in Scene','Rebalance All Timing','Preview manual shot lengths']){
+      const size=await workspace.getByRole('button',{name}).evaluate(el=>parseFloat(getComputedStyle(el).fontSize));
+      assert.ok(size>=12,name+' has a visible label');
+    }
     if(process.env.WANDERER_TIMING_SCREENSHOT)await workspace.screenshot({path:`${process.env.WANDERER_TIMING_SCREENSHOT}-${width}.png`});
     assert.deepEqual(errors,[]);
     await page.close();
