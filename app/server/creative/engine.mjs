@@ -1,3 +1,4 @@
+import {canConfirmStill,stillDecisionBasis,missingMotionDirection} from '../../shared/motion-coverage.ts';
 import {narrativeSchema,scenePlanningSchema,narrativePrompt,scenePlanningPrompt,compileNarrative,compileScene,stagedStatus,retainStaging,approveNarrative,scriptFingerprint,recoverNarrativeOutline,missingNarrativeContext,missingNarrativeSchema,missingNarrativePrompt,compileMissingNarrative,reviewExistingScene,assertSceneSpeech} from './staged.mjs';
 import {proposeLegacyRecovery} from './recovery-proposals.mjs';
 import {validateBeforeNormalization} from './validation-rules.mjs';
@@ -381,6 +382,20 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
       return {version:c.version,candidates,route:routeFor(routes(),'shot')??null,
         attempt:current?{jobId:current.job_id,proposal:saved?.changes??null,skipped,results,recovered}:null};
     }
+    if(body.operation==='confirm-still'){
+      if(body.confirm!==true||typeof body.reason!=='string'||!body.reason.trim()||body.reason.length>500)throw error(400,'Confirm the intended still composition and provide its creative reason.');
+      if(get("SELECT id FROM creative_jobs WHERE state IN ('queued','running')"))throw error(409,'Wait for the active job to finish.');
+      if(parse(current?.proposal)?.changes?.length)throw error(409,'Review or dismiss pending proposals first.');
+      const draft=structuredClone(c.draft);
+      const shots=draft.scenes.flatMap(s=>s.production?.shots??[]).filter(q=>q.id===body.shotId);
+      if(shots.length!==1||!missingMotionDirection(shots)||!canConfirmStill(shots[0]))throw error(409,'The affected shot is not eligible for an intentional still decision. Review its current composition.');
+      shots[0].intentionalStill={reason:body.reason.trim(),basis:stillDecisionBasis(shots[0])};
+      if(!backupRepair)throw error(503,'The plan could not be backed up; no changes applied.');
+      await backupRepair();
+      const latestAttempt=get('SELECT job_id,proposal FROM creative_repair_attempts WHERE project_id=? AND version=?',id,c.version);
+      if(latestAttempt?.job_id!==current?.job_id||latestAttempt?.proposal!==current?.proposal||get("SELECT id FROM creative_jobs WHERE state IN ('queued','running')"))throw conflict();
+      return saveDraft(id,{version:c.version,draft});
+    }
     if(body.operation==='dismiss'){
       if(body.confirm!==true||!current?.proposal||body.jobId!==current.job_id)throw error(409,'Review the saved proposals before dismissing them.');
       if(get("SELECT id FROM creative_jobs WHERE state='running'"))throw error(409,'Wait for the active job to finish.');
@@ -400,11 +415,21 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
       const remaining=candidate.changes.filter(change=>!selected.has(change.sequenceId));
       const replacements=new Map(candidate.draft.scenes.flatMap(s=>(s.production?.shots??[]).flatMap(q=>(q.sequences??[]).filter(x=>selected.has(x.id)).map(x=>[x.id,x]))));
       const draft=structuredClone(c.draft);
+      const newMovements=new Map(applied.filter(change=>change.newIntent).map(change=>[change.sequenceId,change.newIntent]));
+      // Pull new intents only from the validated candidate, never the client.
+      const candidateIntents=new Map(candidate.draft.scenes.flatMap(s=>(s.production?.shots??[]).flatMap(q=>(q.motionIntents??[]).map(m=>[m.id,{shotId:q.id,m}]))));
       let count=0;
       for(const scene of draft.scenes)for(const shot of scene.production?.shots??[]){
         if(shot.sequences)shot.sequences=shot.sequences.map(seq=>{
           const replacement=replacements.get(seq.id);
           if(!replacement)return seq;
+          const added=newMovements.get(seq.id);
+          if(added){
+            const validated=candidateIntents.get(added.id);
+            if(!validated||validated.shotId!==shot.id||!validated.m.sequenceIds?.includes(seq.id)||shot.motionIntents?.some(m=>m.id===added.id))throw conflict();
+            shot.motionIntents=[...(shot.motionIntents??[]),validated.m];
+            delete shot.intentionalStill;
+          }
           count++;
           return replacement;
         });
