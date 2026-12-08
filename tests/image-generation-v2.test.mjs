@@ -601,7 +601,7 @@ test('composition-first state prompts preserve complete state and visible text w
  assert.equal(assets.length,2);assert.match(assets[0].prompt,/The dial shows 2:15 above a closed hatch/);assert.match(assets[1].prompt,/hatch opens to reveal a bronze compass/);
  assert.doesNotMatch(assets[0].prompt,/bronze compass|Future explosion|compass vanishes|narrator|dragon|Loud thunder/);
  assert.match(assets[0].prompt,/Visible text: 2:15/);assert.doesNotMatch(assets[0].negative,/unwanted text|no text/);
- assert.equal(assets[0].compiler.version,9);assert.ok(assets[0].compiler.textLimitation);assert.equal(assets[0].visualContext.focus,'environment');
+ assert.equal(assets[0].compiler.version,10);assert.ok(assets[0].compiler.textLimitation);assert.equal(assets[0].visualContext.focus,'environment');
  const refs=[{id:'character',kind:'character',name:'Traveler',enabled:true,available:true},{id:'environment',kind:'background',name:'Cabin',enabled:true,available:true}];
  assert.equal(selectShotReference(refs,'Medium shot of Traveler','environment').selectedId,'environment');
  sequence.poses[0]='0s - '+('Long visual state with a visible detail '.repeat(120));
@@ -846,4 +846,40 @@ test('V5.2 scoped retry survives unrelated approved library addition',async t=>{
  const entry=await h.artwork.promote(asset,{title:'Unrelated object',role:'Object',license:'Fixture',tags:[],parent:null});h.artwork.approve(entry.id);
  const retry=await h.imagegen.retryJob(first.id);await wait(()=>h.job(retry.id).state!=='running');
  assert.equal(h.job(retry.id).state,'completed',h.job(retry.id).detail);
+});
+
+test('project conditioning is opt-in, validated and keeps existing automatic defaults',()=>{
+ const defaults=settingsInput(configDefault);
+ assert.equal(defaults.generation.referenceConditioning,null);
+ assert.equal(defaults.generation.checkpoint,null);
+ const input={kind:'character',weight:.75,framing:'Wide shot'};
+ const automatic=shotReferenceConditioning(input);
+ assert.deepEqual(shotReferenceConditioning({...input,override:null}),automatic);
+ assert.equal(automatic.weight,.30);assert.equal(automatic.startAt,.25);assert.equal(automatic.endAt,.85);
+ const override={weight:.55,startAt:.1,endAt:.9};
+ const saved=settingsInput({...configDefault,generation:{checkpoint:'sdxl',referenceConditioning:override}});
+ assert.equal(saved.generation.checkpoint,'sdxl');
+ assert.deepEqual(saved.generation.referenceConditioning,override);
+ const actual=shotReferenceConditioning({...input,override:saved.generation.referenceConditioning});
+ for(const k of Object.keys(override))assert.equal(actual[k],override[k]);
+ for(const invalid of [{weight:2,startAt:.1,endAt:.9},{weight:.5,startAt:.9,endAt:.1},{weight:.5,startAt:-1,endAt:.9}])
+   assert.throws(()=>settingsInput({...configDefault,generation:{referenceConditioning:invalid}}),/Reference conditioning/);
+});
+test('complete-shot prompt puts subject and action first, retains authored visual facts and reports character counts',async t=>{
+ const {compileFullFrameVisual,formatCheckpointPrompt,promptBudgetEvidence}=await import('../app/server/sequence/visual-spec.mjs');
+ const state='Mara raises a brass key';
+ const input={shot:{fields:{Framing:'Medium close-up',Lighting:'Amber lamp'},camera:'Static'},sequence:{method:'static',description:state,continuity:'Same blue coat',negative:''},scene:{},subjects:[{kind:'character',subject:{name:'Mara',description:'Young woman',identity:{id:'mara',fields:{Hair:'Black hair',Clothing:'Blue coat'}}}}],style:{'Color palette':'Muted blue'},visual:{renderingStyle:'Illustrated',visualTheme:'Quiet suspense'},state:'',stateDirection:{visibleSubjectIds:['mara']},draft:{}};
+ const before=compileFullFrameVisual({...input,previousBudget:true}),after=compileFullFrameVisual(input);
+ assert.match(after.positive,/^Visible subjects: Mara, Current visual state: Mara raises a brass key/);
+ // For this ASCII fixture the complete subject/action prefix is at most 75 UTF-8 bytes
+ // (a conservative upper bound on byte-level BPE content tokens, not a tokenizer measurement).
+ const end=after.positive.indexOf(state)+state.length;
+ assert.ok(Buffer.byteLength(after.positive.slice(0,end))<=75);
+ for(const fact of [state,'Medium close-up','Amber lamp','Same blue coat','Black hair','Blue coat','Muted blue','Quiet suspense','Illustrated'])assert.ok(after.positive.includes(fact),fact);
+ assert.equal(after.negative,before.negative);
+ assert.ok(after.positive.length<before.positive.length);
+ assert.equal(after.compiler.requiredOmissions.length,0);
+ assert.equal(promptBudgetEvidence(after.positive,after.negative).tokenizer,'unverified');
+ assert.ok(formatCheckpointPrompt(after.positive,{model:'animagine',renderingStyle:'Anime',prioritizeSubject:true}).positive.startsWith('Visible subjects: Mara'));
+ t.diagnostic('Positive prompt characters: '+before.positive.length+' → '+after.positive.length+' (synthetic fixture; exact tokenizer unverified)');
 });

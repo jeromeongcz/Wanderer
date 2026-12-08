@@ -292,7 +292,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       item.visualTheme=visual.visualTheme;item.requestedCheckpoint=item.modelOverride??visual.generation.checkpoint??null;
       item.renderingStyle=config?visual.renderingStyle:(item.model==='animagine'?'Anime':'Illustrated');
       if(item.fullFrame&&item.compiler?.resolvedSpecification){
-        const formatted=formatCheckpointPrompt(item.positive,{model:picked.id,renderingStyle:item.renderingStyle,explicit:item.positiveExplicit===true});
+        const formatted=formatCheckpointPrompt(item.positive,{model:picked.id,renderingStyle:item.renderingStyle,explicit:item.positiveExplicit===true,prioritizeSubject:item.fullFrame===true});
         item.positive=formatted.positive;item.compiler={...item.compiler,checkpointStrategy:formatted.strategy,budgetEvidence:promptBudgetEvidence(item.positive,item.negative,{checkpoint:item.checkpoint,explicit:item.positiveExplicit===true})};
       }
       item.warnings??=[];if(item.compiler?.budgetEvidence?.overConservativeBudget)item.warnings.push('Explicit prompt exceeds the conservative automatic budget; exact encoder token counts are unverified.');if(picked.warning&&!item.warnings.includes(picked.warning))item.warnings.push(picked.warning);item.inspectionPolicy=visual.generation.inspection?'standard':'technical-only';
@@ -912,7 +912,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         // geometry. A corridor reference must not force every shot into a
         // corridor view. Explicit selections retain their requested strength.
         const selectedKind=referenceSelection?.references.find(r=>r.id===refId&&r.kind!=='unverified')?.kind??(a.role==='Background'?'background':a.role==='Object'?'object':a.role==='Character'||a.role==='Expression sheet'||a.role==='Action sheet'?'character':kind);
-        const conditioning=fullFrame?shotReferenceConditioning({kind:selectedKind,weight:preset.referenceWeight,explicit:!!options.referenceId,hasStyle:!!(options.styleReferenceId||styleRefs.length),framing:row.visualContext?.framing}):null;
+        const conditioning=fullFrame?shotReferenceConditioning({kind:selectedKind,weight:preset.referenceWeight,explicit:!!options.referenceId,hasStyle:!!(options.styleReferenceId||styleRefs.length),framing:row.visualContext?.framing,override:prefs.referenceConditioning}):null;
         reference={asset:a.id,mime:a.mime,weight:conditioning?.weight??preset.referenceWeight,
           ...(conditioning?{purpose:conditioning.purpose,startAt:conditioning.startAt,endAt:conditioning.endAt,reason:conditioning.reason,...(conditioning.styleOnly?{styleOnly:true}:{})}:{}),libraryId:refId};
       }else if(referenceEnabled&&!row.visualContext){

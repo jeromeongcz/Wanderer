@@ -1,3 +1,15 @@
+## Generated artwork improvements (2026-12-09) — implementation candidate, review gate open
+
+Branch `feature/generated-artwork-improvements`, base main `1f2d85b`. Items 1–4 only; rejected-picture reasons unchanged.
+
+- Staged narrative and continuation schemas request age, hair, clothing and physical appearance. Canonical identity fields are filled without replacing authored nonempty fields or approved/locked identities. Staged production review blocks missing appearance. Existing incomplete drafts remain editable.
+- Staged shot compilation and confirmation reject empty/known placeholder visual descriptions; draft saving rejects newly introduced placeholders while allowing existing incomplete states to be repaired individually. The internal still lookup key `Static composition` remains valid. This is a deterministic completeness check, not semantic action recognition.
+- Full-frame compiler V10 puts visible subjects, current state and framing first, keeps style last, compacts repeated boilerplate, and retains V9 fingerprint aliases for saved artwork. Explicit corrections remain unchanged. A synthetic still fixture evaluated with the repository's Illustrated style reduced positive text from 668 to 596 characters (10.8%), no required omissions; the subject/action prefix is 67 ASCII bytes. Exact CLIP tokenizer and live image quality are unverified. ComfyUI can encode long prompts in chunks; 77 tokens is not a verified hard truncation point.
+- Project conditioning override is optional (weight/start/end); null preserves the existing per-kind and quality-dependent policy. Existing project checkpoint selection and per-frame overrides remain. No change to denoise or model installation.
+- Added focused staged planning and image-generation tests. The connector-only environment cannot clone the repository (DNS unavailable) and has Node 22 rather than required Node 24; full targeted suite/typecheck not yet executed here. Existing GitHub CI can run after the branch is pushed. Do not mark the phase complete until tests/typecheck pass. No live project, AI planning, image generation, approvals or saved artwork were changed.
+
+Proposed next gate after technical verification and explicit authorization: three representative shots from a disposable copy of Tomorrow's Photograph, one ComfyUI job at a time, fixed checkpoint/seed/size where possible, compare existing vs new prompt and then separately evaluate reference strength. No automatic model download or simultaneous video render. No live test yet.
+
 ## Regenerate all references (2026-12-08)
 
 Visuals has **Regenerate All References (n)** below "Generate All Required References". It covers every required reference in the selection, approved ones included, after the usual prompt check. It only adds candidates: approvals stay until the author chooses a new picture.
