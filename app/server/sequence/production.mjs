@@ -412,7 +412,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     const measured=[...byKey.values()].flatMap(x=>x.slice(0,1)).map(x=>x.seconds).filter(n=>Number.isFinite(n)&&n>1);
     const useMs=measured.length>=3,mean=useMs?measured.reduce((a,b)=>a+b,0)/measured.length:180;
     const references=imagegen.requirements?.list().filter(r=>r.project_id===id)??[];
-    const referenceCandidates=imagegen.results().filter(r=>r.project_id===id&&r.requirement_id);
+    const referenceCandidates=imagegen.referenceResults(id);
     const opening=openingGate(loaded,missingRows);
     const openingWaiting=openingGate(loaded,plan.assets).waiting;
     const referenceNeeds=requiredReferences(id,loaded,opening.ready,references,referenceCandidates,false,false,true);
@@ -544,7 +544,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
   function generationPrerequisites(id,loaded,frames,body={}){
     const gate=openingGate(loaded,frames,body);
     const references=imagegen.requirements?.list().filter(r=>r.project_id===id)??[];
-    const candidates=imagegen.results().filter(r=>r.project_id===id&&r.requirement_id);
+    const candidates=imagegen.referenceResults(id);
     const needs=imagegen.requirements?requiredReferences(id,loaded,gate.ready,references,candidates,false,false,true):[];
     const bypass=body.bypassConsistency===true&&frames.length===1&&Number.isSafeInteger(body.frame);
     return {...gate,needs,bypass};
@@ -565,7 +565,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     if(!scoped.length)return {message:body.referencesOnly===true?'No missing references in this selection. Existing drafts and approved references were kept.':'No missing artwork in this selection. Prepare or review the existing candidates.'};
     if(body.reviewFirst!==true&&body.referencesOnly!==true)checkGenerationBudget(loaded,scoped.length);
     const refs=imagegen.requirements.list().filter(r=>r.project_id===id);
-    const candidates=imagegen.results().filter(x=>x.project_id===id&&x.requirement_id);
+    const candidates=imagegen.referenceResults(id);
     if(body.referencesOnly===true){
       const selectedReferences=requiredReferences(id,loaded,scoped,refs,candidates).filter(r=>body.referenceMode==='updated'?r.stage==='outdated':body.referenceMode==='all'?['missing','outdated','failed'].includes(r.stage):r.stage==='missing').filter(r=>(!body.referenceIds||body.referenceIds.includes(r.id))&&(!body.referenceKeys||body.referenceKeys.includes(r.key)));
       const unresolved=selectedReferences.filter(r=>!r.id);
@@ -708,7 +708,8 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
         rememberJob(job,id,'prepare',scope);for(const {asset,candidate} of items)run('INSERT INTO sequence_job_items VALUES (?,?,?,?,?,?,?)',job,id,asset.fingerprint,candidate.id,'pending',null,Date.now());});
     }catch(e){lock.release(job);throw e;}
     const controller=new AbortController();
-    const heartbeat=refine?setInterval(()=>lock.beat(job),10_000).unref():null;
+    // Segmentation and cutout work can outlast the lock's 60 s staleness window.
+    const heartbeat=setInterval(()=>lock.beat(job),10_000);heartbeat.unref();
     const task={controller,promise:null};
     active.set(job,task);publish();
     task.promise=(async()=>{
@@ -741,7 +742,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
         });
       }catch(e){
         run('UPDATE jobs SET state=?,stage=?,detail=?,updated=? WHERE id=?',controller.signal.aborted?'cancelled':'failed',controller.signal.aborted?'Cancelled':'Preparation stopped','Completed frame versions were preserved.',Date.now(),job);
-      }finally{if(heartbeat)clearInterval(heartbeat);lock.release(job);active.delete(job);publish();exporter?.kick?.();}
+      }finally{clearInterval(heartbeat);lock.release(job);active.delete(job);publish();exporter?.kick?.();}
     })();
     return {id:job};
   }
@@ -858,6 +859,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     catch(e){lock.release(job);throw e;}
     const controller=new AbortController(),signal=controller.signal;
     const task={controller,promise:null};active.set(job,task);publish();
+    const heartbeat=setInterval(()=>lock.beat(job),10_000);heartbeat.unref();
     task.promise=(async()=>{
       const failures=[];let done=0,saved=0;
       try{
@@ -896,7 +898,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
         });
       }catch(e){
         run('UPDATE jobs SET state=?,stage=?,detail=?,updated=? WHERE id=?',signal.aborted?'cancelled':'failed',signal.aborted?'Cancelled':'Audio stopped','Completed audio was preserved.',Date.now(),job);
-      }finally{lock.release(job);active.delete(job);publish();exporter?.kick?.();}
+      }finally{clearInterval(heartbeat);lock.release(job);active.delete(job);publish();exporter?.kick?.();}
     })();
     return {id:job};
   }

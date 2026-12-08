@@ -3,6 +3,7 @@ import {migrateVisualConfig,effectiveGenerationQuality} from '../shared/image-ge
 import { ReviewV2, useProductionReview } from './creative-review-v2.tsx';
 import {TimingRepairDialog,type TimingRepairPreview} from './timing-repair-dialog.tsx';
 import { index, oneOf, useRemembered } from './remember.ts';
+import { planStash } from './plan-stash.ts';
 import { motionSummaryLabel,shotMotionSummary } from '../shared/motion-coverage.ts';
 import { wantsSequences,plannedFrames } from '../shared/sequences.ts';
 import type { BriefDetails } from '../shared/creative-v2.ts';
@@ -81,9 +82,10 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
   online:boolean;dirtyNotes:boolean;refresh:()=>void;openAI:()=>void;titleField?:ReactNode;notes?:ReactNode;setFormat?:(format:Project['format'])=>void;setKind?:(kind:Project['kind'])=>void;onContinue?:()=>void;onApproved?:()=>void;work?:Work;library?:LibraryEntry[];requirements?:ImageGenRequirement[];images?:ImageGenResult[];
 }){
   const persisted=document??empty;
-  const savedConfig=useState<CreativeConfig>(persisted.config);
+  const [restored,setRestored]=useState(()=>newVideo?null:planStash.read<CreativeConfig,Draft>(project.id,persisted.version));
+  const savedConfig=useState<CreativeConfig>(restored?.config??persisted.config);
   const [config,setConfig]=newVideo?.config??savedConfig;
-  const [editor,setEditor]=useState<{draft:Draft|null;undo:Draft[];redo:Draft[]}>({draft:persisted.draft,undo:[],redo:[]});
+  const [editor,setEditor]=useState<{draft:Draft|null;undo:Draft[];redo:Draft[]}>({draft:restored?restored.draft:persisted.draft,undo:[],redo:[]});
   const {draft}=editor;
   const setDraft=(next:Draft|null)=>setEditor(x=>({draft:next,undo:x.draft?[...x.undo.slice(-29),x.draft]:[],redo:[]}));
   function historyMove(direction:'undo'|'redo'){
@@ -117,13 +119,14 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
   useEffect(()=>{setBatchRepairMode(false);setRepairShots([]);},[project.id]);
   const [stillReview,setStillReview]=useState<{shotId:string;reason:string}|null>(null);
   const [localProduction,setLocalProduction]=useState<{label:string;state:'supported'|'unsupported'|'unverified';reason:string}[]|null>(null);
-  const [seenVersion,setSeenVersion]=useState(persisted.version);
-  const [baseline,setBaseline]=useState(persisted);
+  const [seenVersion,setSeenVersion]=useState(restored?.version??persisted.version);
+  // Restored edits keep the version they started from, so a plan saved since then is reported instead of overwritten.
+  const [baseline,setBaseline]=useState(()=>restored?{...persisted,version:restored.version,config:restored.baseConfig,draft:restored.baseDraft}:persisted);
   const [busy,setBusy]=useState('');
   const [error,setError]=useState('');
   const [feedback,setFeedback]=useState('');
   const [selected,setSelected]=useRemembered(project.id+'.planScene',0,index);
-  const [editJson,setEditJson]=useState<string|null>(null);
+  const [editJson,setEditJson]=useState<string|null>(restored?.editJson??null);
   const [change,setChange]=useState('');
   const [confirmed,setConfirmed]=useState(false);
   const [tab,setTab]=useRemembered<Tab>(project.id+'.planTab','research',oneOf(...tabs.map(t=>t[0])));
@@ -137,6 +140,11 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
   const locked=!!persisted.approved;
   const configDirty=!newVideo&&JSON.stringify(config)!==JSON.stringify(baseline.config);
   const draftDirty=JSON.stringify(draft)!==JSON.stringify(baseline.draft)||editJson!==null;
+  useEffect(()=>{
+    if(newVideo)return;
+    if(configDirty||draftDirty)planStash.write(project.id,{version:seenVersion,baseConfig:baseline.config,baseDraft:baseline.draft,config,draft,editJson});
+    else planStash.drop(project.id);
+  },[!!newVideo,project.id,configDirty,draftDirty,seenVersion,baseline,config,draft,editJson]);
   const fact=factualKinds.has(project.kind);
   const route=routes.overrides.plan??routes.default;
   const refinement=routes.overrides.scene??routes.default;
@@ -174,6 +182,8 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
     setConfirmed(false);
   }
   function reset(data:Creative){
+    // Also covers a save that finishes after the user has left the planner.
+    planStash.drop(project.id);setRestored(null);
     setBaseline(data);setConfig(data.config);setEditor({draft:data.draft,undo:[],redo:[]});setSeenVersion(data.version);setEditJson(null);setConfirmed(false);
     setSelected(i=>Math.min(i,Math.max(0,(data.draft?.scenes.length??1)-1)));
   }
@@ -558,11 +568,13 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
         <li key={label} className={done?'done':''}><span aria-hidden="true">{done?<Check size={13}/>:i+1}</span>{label}</li>)}</ol>
     </header>
     <div className="plan-tabs" role="tablist" aria-label="Creative Studio sections">{tabs.map(([id,label,Icon],i)=>
-      <button key={id} role="tab" aria-selected={tab===id} aria-pressed={tab===id} onClick={()=>setTab(id)}><span className="plan-tab-icon"><Icon size={16}/></span><span className="plan-tab-text"><small>{id==='script'&&staging?(scriptLocked?'Approved':persisted.draft?'Review script':'Not started'):id==='scenes'&&staging?`${plannedCount}/${staging.scenes.length} planned`:(id==='research'?persisted.version>0:id==='script'?!!persisted.draft?.logline:id==='scenes'?!!persisted.draft?.scenes.length:id==='identity'?!!persisted.draft?.artDirection?.approved:locked)?'Ready':'Workspace '+(i+1)}</small>{label}</span></button>)}</div>
+      <button key={id} role="tab" aria-selected={tab===id} aria-pressed={tab===id} onClick={()=>setTab(id)}><span className="plan-tab-icon"><Icon size={16}/></span><span className="plan-tab-text"><small>{id==='script'&&staging?(scriptLocked?'Approved':persisted.draft?'Review script':'Not started'):id==='scenes'&&staging?`${plannedCount}/${staging.scenes.length} planned`:(id==='research'?persisted.version>0:id==='script'?!!persisted.draft?.logline:id==='scenes'?!!persisted.draft?.scenes.length:id==='identity'?!!persisted.draft?.artDirection?.approved:locked)?'Ready':'Step '+(i+1)}</small>{label}</span></button>)}</div>
     {active&&<JobProgress job={active}/>}
     {busy&&<Progress label={busy}/>}
     {feedback&&<p role="status">{feedback}</p>}
     {error&&<p className="error" role="alert">{error}</p>}
+    {restored&&!stale&&!locked&&(configDirty||draftDirty)&&<div className="message" role="status"><span>Your unsaved edits were restored. Save them, or discard them.</span>
+      <button type="button" onClick={()=>reset(persisted)}>Discard edits</button></div>}
     {stale&&(configDirty||draftDirty)&&<div className="message"><span>The saved draft changed. Reload it before editing.</span>
       <button onClick={()=>reset(persisted)}>Load saved version</button></div>}
     <form id="brief-form" className="form" hidden={tab!=='research'} onSubmit={e=>{e.preventDefault();void send('config','Saving creative brief',{version:seenVersion,config});}}>
@@ -743,7 +755,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
           </>}
           {!hasMotionBlocks&&!bulkBackground?.changes.length&&!busy&&bulkRepair==='repair'&&<p>No safe automatic repairs were found. Other issues need manual review.</p>}
         </ShotRepairDialog>}
-        <div className="planning-level-heading"><span className="planning-level-index">1</span><div><strong>Scenes</strong><small>Choose a scene to plan its shots</small></div><span className="planning-level-count">{draft.scenes.length} scenes</span></div>
+        <div className="planning-level-heading"><span className="planning-level-index">1</span><div><strong>Scenes</strong><small>Choose a scene to plan its shots</small></div><span className="planning-level-count">{draft.scenes.length} {draft.scenes.length===1?'scene':'scenes'}</span></div>
         <div className="scene-picker" role="tablist" aria-label="Scenes">{draft.scenes.map((s,i)=>
           <button type="button" key={s.production?.id??i} id={`scene-plan-tab-${i}`} role="tab" aria-selected={i===selected} aria-controls="scene-plan-panel" tabIndex={i===selected?0:-1}
             className={sceneBlocks.some(x=>x.sceneId===s.production?.id)?'has-block':undefined} onClick={()=>{setSelected(i);setChange('');}} onKeyDown={e=>{
@@ -792,7 +804,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
     }}/>:needDraft}</div>
     <div hidden={tab!=='review'} className="form">
       {!draft?needDraft:<>
-        {(()=>{const shots=draft.scenes.flatMap((s,i)=>staging&&!staging.scenes[i]?.planned?[]:s.production?.shots??[]);const summary=shotMotionSummary(shots);const quality=effectiveGenerationQuality(config.quality,visual.generation);const images=shots.flatMap(q=>q.sequences??[]).reduce((n,s)=>n+(s.method==='frames'&&s.actions?.some(a=>a.productionMethod==='frames'&&a.visualStates?.length)?s.actions.reduce((sum,a)=>sum+(a.productionMethod==='frames'?a.visualStates?.length??0:0),0):plannedFrames(s,quality).count),0);return <section className="panel form" aria-label="Creative production summary"><h3>Creative production summary</h3><div className="stat-row"><span className="chip">{staging?plannedCount+' of '+staging.scenes.length:draft.scenes.length} scenes{staging?' planned':''}</span><span className="chip">{shots.length} shots</span><span className="chip">{shots.filter(q=>shotMotionSummary([q]).animated).length} animated compositions</span><span className="chip">{shots.filter(q=>shotMotionSummary([q]).still).length} still compositions</span><span className="chip">{summary.movements} movements</span><span className="chip">{images} planned images</span></div><p>{locked?'Creative plan approved':stagePending?'Complete script approval and all scene plans before approving.':blocked?'Resolve creative blockers before approval.':'Review the creative plan before approval.'}</p><small>Planned images and scheduled motion are not proof of generated artwork quality or playback. Verify those in Visuals &amp; Animation.</small></section>;})()}
+        {(()=>{const shots=draft.scenes.flatMap((s,i)=>staging&&!staging.scenes[i]?.planned?[]:s.production?.shots??[]);const summary=shotMotionSummary(shots);const quality=effectiveGenerationQuality(config.quality,visual.generation);const images=shots.flatMap(q=>q.sequences??[]).reduce((n,s)=>n+(s.method==='frames'&&s.actions?.some(a=>a.productionMethod==='frames'&&a.visualStates?.length)?s.actions.reduce((sum,a)=>sum+(a.productionMethod==='frames'?a.visualStates?.length??0:0),0):plannedFrames(s,quality).count),0);return <section className="panel form" aria-label="Creative production summary"><h3>Creative production summary</h3><div className="stat-row"><span className="chip">{staging?plannedCount+' of '+staging.scenes.length:draft.scenes.length} {(staging?staging.scenes.length:draft.scenes.length)===1?'scene':'scenes'}{staging?' planned':''}</span><span className="chip">{shots.length} {shots.length===1?'shot':'shots'}</span><span className="chip">{shots.filter(q=>shotMotionSummary([q]).animated).length} animated compositions</span><span className="chip">{shots.filter(q=>shotMotionSummary([q]).still).length} still compositions</span><span className="chip">{summary.movements} movements</span><span className="chip">{images} planned images</span></div><p>{locked?'Creative plan approved':stagePending?'Complete script approval and all scene plans before approving.':blocked?'Resolve creative blockers before approval.':'Review the creative plan before approval.'}</p><small>Planned images and scheduled motion are not proof of generated artwork quality or playback. Verify those in Visuals &amp; Animation.</small></section>;})()}
         <section className="review-hero">
           <span className={'review-status'+(locked?' ok':'')}>{locked?<><Check size={14}/> Approved</>:<><ClipboardCheck size={14}/> Ready for your review</>}</span>
           <h3>{draft.title}</h3>

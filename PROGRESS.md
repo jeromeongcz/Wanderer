@@ -1,3 +1,18 @@
+## Production reliability — Creative Studio to visuals (2026-12-08)
+
+Branch `feature/production-reliability`, from `main` at `51fe14f`. Follows a code review of that path.
+
+- New reference candidates, automatic retries and requests after discarded or failed attempts take an unused seed. A job's own Retry keeps its saved seed.
+- Reference candidates are read per project, so other projects can no longer push them out of the newest-300 list.
+- Unsaved Creative Studio edits are kept per project in the browser, restored on return or reload, and can be discarded. A plan saved meanwhile is reported, not overwritten.
+- Sampling-step updates are coalesced (750 ms) and the app state omits bulky image provenance. Stage changes still publish at once.
+- Artwork and audio preparation refresh the heavy-job lock; cancelling model-assisted segmentation also cancels its ComfyUI job.
+- IMAGE-GENERATION.md now matches the current reference controls.
+- Not changed: densely packed source lines, which need a separate formatting-only change.
+- Verification: typecheck passed. Draft restore and discard checked in the running app. Not run against a real ComfyUI.
+
+UI consistency pass (same branch): shared radius, control height, text size, tab, disclosure and switch styles for Creative Studio and Visuals (see UI-UX.md). Fixed browser-default fieldset borders, nested panels narrowing at each level, run-together "Production model" text, a checkbox stacked above its label, and "1 scenes" wording. Screens checked at 1280px and 390px with no horizontal overflow; light theme spot-checked.
+
 ## Review & Approval — UX polish
 
 - Individual warnings offer direct AI confirmation, manual editing and intentional still decisions as applicable. Read-only failed-result and saved-proposal review never dispatches AI; a separate explicit Retry with AI action includes previous rejection reasons. Empty responses remain unresolved and display no-proposal status, not success.

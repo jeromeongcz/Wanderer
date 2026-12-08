@@ -37,7 +37,7 @@ Wanderer can generate artwork on your own computer through a ComfyUI server you 
 
 ## Where it is
 - **Settings → Image Generation:** ComfyUI address (this computer only), connection test, installed models, default quality, default model per kind (backgrounds and objects use SDXL, characters use Animagine), sampling defaults.
-- **Visuals & Animation → Generate Visuals → Local AI image:** model, kind, quality, image count (1 to 4), seed, positive and negative prompt, advanced sampling. *Prepare prompt from plan* builds the prompt locally from the scene, environment, cast and visual style.
+- **Visuals & Animation:** *References* creates and approves identity references; the artwork views generate, prepare and approve shot artwork. Prompts are built locally from the approved plan. A frame's *Prompt inspector and targeted correction* can change its prompt, seed and conditioning.
 
 ## How a generation works
 1. Wanderer checks ComfyUI (`/system_stats`, `/object_info/CheckpointLoaderSimple`) and that the chosen model is installed.
@@ -71,9 +71,10 @@ Asset requirements per scene, generating asset groups or "all missing assets", m
 `tests/imagegen.test.mjs` runs against a mock ComfyUI (HTTP plus a minimal WebSocket server): loopback validation, PNG validation, workflow validation, prompt styles, the heavy-job lock, status, progress, draft saving and metadata, both models, targeted cancel, duplicate prevention, restart reattach, unreachable server, invalid images and refusal cases. Live checks against the installed ComfyUI are recorded in PROGRESS.md.
 
 ## Milestone 2: asset list and batches
-- **Assets needed** (Generate Visuals tab) lists one background per environment and one character per cast member in the plan; you can add, edit, mark optional, or remove assets. Sync from plan keeps your edits.
+- The **reference list** has one background per environment and one character per cast member in the plan, plus registered objects. In the app you can refresh it, generate and approve references, restore an earlier version and share one identity between entries. Adding, renaming, removing or marking entries optional is available through the local API only.
 - Generate missing, this scene, or one asset. Images are grouped by model so each checkpoint loads once. Batches over 3 images show the count, estimated time and a confirmation; no tokens are used.
 - A failed image is shown on its asset and retried individually; the rest of the batch continues. Cancel keeps finished images.
+- **Seeds:** another candidate, an automatic retry, or a new request after a discarded or failed attempt takes an unused seed, so it is not a repeat. *Retry* on a job keeps that job's saved recipe and seed.
 - Approving a character image saves it to the library and links it to every scene using that character. Backgrounds are approved without replacing a scene picture.
 
 ## Installing and deleting model files

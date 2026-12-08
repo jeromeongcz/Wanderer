@@ -125,7 +125,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     const artIds=artwork.jobIds(), soundIds=sound.jobIds(), genIds=imagegen.jobIds(), genRetries=imagegen.retryableJobs(), exp=exporter.stats();
     return ({
     ...creativeState,
-    motion:motion.list(),sound:sound.list(),exports:exp.items,timelines:timeline.list(),publish:publishKits.list(),gates:gates.list(),imagegen:{settings:imagegen.settings(),results:imagegen.results(),requirements:requirements.list()},series:series.listAll(),
+    motion:motion.list(),sound:sound.list(),exports:exp.items,timelines:timeline.list(),publish:publishKits.list(),gates:gates.list(),imagegen:{settings:imagegen.settings(),results:imagegen.stateResults(),requirements:requirements.list()},series:series.listAll(),
     library:artwork.list(),artLayers:artwork.layers(),
     projects: all('SELECT * FROM projects ORDER BY updated DESC'),
     scenes: timeline.allScenes(),

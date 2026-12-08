@@ -21,6 +21,7 @@ button:disabled{opacity:.6;cursor:not-allowed}
 input,textarea,select{max-width:100%;min-height:39px;background:var(--bg);border:1px solid var(--border);border-radius:8px;color:var(--fg);padding:8px 10px}
 input[type="checkbox"]{min-height:0;accent-color:var(--accent)}
 input[type="color"]{padding:3px;min-width:44px}
+fieldset{margin:0;padding:0;border:0;min-width:0}legend{padding:0;font-weight:700}fieldset>legend+*{margin-top:8px}
 textarea{resize:vertical}
 h1,h2,h3,p,ul{margin:0}h1{font-size:clamp(22px,3vw,32px);line-height:1.13;letter-spacing:-.026em}
 h2{font-size:clamp(16px,1.65vw,21px);line-height:1.22;letter-spacing:-.017em}
@@ -468,7 +469,8 @@ details{color:var(--muted);font-size:12px}summary{cursor:pointer;padding:3px 0;c
 .creative-planner>.form:last-of-type{margin-bottom:clamp(14px,2.2vw,22px)}
 .creative-planner .provider-card{border-radius:14px;background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 14%,transparent),transparent 70%)}
 @media(max-width:720px){.plan-tabs{grid-template-columns:repeat(2,minmax(0,1fr))}.plan-meta{display:none}}
-.creative-planner .form,.creative-planner form.form{max-width:none;width:calc(100% - 2*clamp(14px,2.2vw,22px))}
+.creative-planner .form,.creative-planner form.form{max-width:none}
+.creative-planner>.form,.creative-planner>form.form{width:calc(100% - 2*clamp(14px,2.2vw,22px))}
 .plan-title{min-width:0}
 .plan-title .eyebrow{margin-bottom:2px}
 .plan-progress{list-style:none;margin:0 0 0 auto;padding:0;display:grid;grid-template-columns:repeat(2,auto);gap:6px 18px;font-size:13px;color:var(--muted)}
@@ -1638,4 +1640,61 @@ dialog.big-image{max-width:calc(100vw - 20px);max-height:calc(100dvh - 20px);ove
   .ready .ready-issue-actions button{min-height:40px}
   .ready .ready-banner{align-items:flex-start;padding:12px}
   .ready .ready-banner-icon{width:36px;height:36px}
+}
+
+/* ───────── Creative Studio and Visuals: one control system ─────────
+   :where() keeps these as defaults, so a component's own class rule still wins. */
+:root{--radius-control:10px;--radius-card:12px;--radius-section:14px;--control-h:38px;--control-h-small:32px}
+
+/* Text size no longer depends on how deeply a control is nested. */
+:where(.creative-planner,.sequence-production-panel,.queue) button{font-size:13px}
+:where(.creative-planner,.sequence-production-panel) :where(input,select,textarea){font-size:13px;border-radius:var(--radius-control);min-height:var(--control-h)}
+.text-button{min-height:var(--control-h-small);padding:0 6px}
+button.tool-button{border-radius:var(--radius-control)}
+
+/* Sections */
+:is(.creative-planner,.sequence-production-panel) :is(.brief-card,.vi-group,.scene-detail,.review-hero,.scene-assets-gallery,.sequence-scope-card,.seq-frames,details.brief-adv){border-radius:var(--radius-section)}
+:is(.creative-planner,.sequence-production-panel) :is(details.vi-card,details.brief-group,.shot-summary){border-radius:var(--radius-card)}
+:is(.creative-planner,.sequence-production-panel) :is(.vi-group,.scene-detail,.review-hero,.scene-assets-gallery,.sequence-scope-card){padding:16px}
+.brief-readonly{display:grid;gap:4px;font-size:13px}
+
+/* Disclosures: one boxed row with the same chevron everywhere. */
+:where(.creative-planner,.sequence-production-panel) details:is(:not([class]),.soft-details,.form){border:1px solid var(--border);border-radius:var(--radius-card);padding:10px 12px;min-width:0}
+:where(.creative-planner,.sequence-production-panel) details:is(:not([class]),.soft-details,.form)>summary{display:flex;align-items:center;gap:8px;min-height:22px;padding:0;list-style:none;font-weight:650;font-size:13px;cursor:pointer}
+:where(.creative-planner,.sequence-production-panel) details:is(:not([class]),.soft-details,.form)>summary::-webkit-details-marker{display:none}
+:where(.creative-planner,.sequence-production-panel) details:is(:not([class]),.soft-details,.form)>summary::after{content:"";flex:none;margin-left:auto;width:7px;height:7px;border:solid var(--muted);border-width:0 2px 2px 0;transform:rotate(45deg)}
+:where(.creative-planner,.sequence-production-panel) details:is(:not([class]),.soft-details,.form)[open]>summary{margin-bottom:10px}
+:where(.creative-planner,.sequence-production-panel) details:is(:not([class]),.soft-details,.form)[open]>summary::after{transform:rotate(225deg)}
+
+/* Checkboxes: box and label on one line, one size. */
+:is(.creative-planner,.sequence-production-panel,[role=dialog]) input[type=checkbox]{width:16px;height:16px;min-height:0;flex:none;margin:0}
+:is(.creative-planner,.sequence-production-panel,[role=dialog]) label:not(.pick-chip,.chip-toggle,.content-type-option):has(>input[type=checkbox]){display:flex;flex-direction:row;align-items:center;justify-content:flex-start;gap:8px;min-height:var(--control-h-small)}
+
+/* Settings that are on or off read as switches (still real checkboxes). */
+.chip-toggles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:8px}
+.form .chip-toggle,.brief-card .chip-toggle,.chip-toggle{display:flex;flex-direction:row-reverse;align-items:center;justify-content:space-between;gap:10px;min-height:var(--control-h);padding:6px 10px;border-radius:var(--radius-control)}
+:is(.creative-planner,.sequence-production-panel,[role=dialog]) .chip-toggle input[type=checkbox]{appearance:none;width:34px;height:20px;border:0;border-radius:999px;padding:0;cursor:pointer;background:radial-gradient(circle 8px at 10px 50%,#fff 7px,#0000 8px) var(--progress)}
+:is(.creative-planner,.sequence-production-panel,[role=dialog]) .chip-toggle input[type=checkbox]:checked{background:radial-gradient(circle 8px at 24px 50%,#fff 7px,#0000 8px) var(--accent)}
+:is(.creative-planner,.sequence-production-panel,[role=dialog]) .chip-toggle input[type=checkbox]:disabled{opacity:.6;cursor:not-allowed}
+
+/* Workspace tabs: Visuals uses the same tray and selected pill as Creative Studio. */
+.seq-tabs{border-radius:var(--radius-section);background:color-mix(in srgb,var(--bg) 70%,transparent)}
+.seq-tabs .seq-views{gap:6px;padding:5px}
+.seq-tabs .seq-views button{border:1px solid transparent;border-radius:var(--radius-control)}
+.seq-tabs .seq-views button[aria-pressed=true]{border-color:color-mix(in srgb,var(--accent) 60%,transparent);background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 55%,var(--control)),color-mix(in srgb,var(--accent) 28%,var(--control)));box-shadow:none}
+.seq-tabs .seq-views button[aria-pressed=true] small{color:inherit;opacity:.85}
+.seq-tabs .sequence-sections{padding:8px}
+.seq-tabs .sequence-more-tools>summary{display:flex;align-items:center;gap:8px;list-style:none}
+.seq-tabs .sequence-more-tools>summary::-webkit-details-marker{display:none}
+.seq-tabs .sequence-more-tools>summary::after{content:"";flex:none;margin-left:auto;width:7px;height:7px;border:solid var(--muted);border-width:0 2px 2px 0;transform:rotate(45deg)}
+.seq-tabs .sequence-more-tools[open]>summary::after{transform:rotate(225deg)}
+
+/* Section tabs and filters: small pills. */
+:is(.sequence-production-panel,.creative-planner) :is(.sequence-sections,.segments) button{min-height:var(--control-h-small);padding:4px 12px;border-radius:999px}
+:is(.sequence-production-panel,.creative-planner) :is(.sequence-sections,.segments) button[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 24%,var(--control))}
+
+.queue>.text-button{justify-content:flex-start;justify-self:start;margin-left:-6px}
+@media(max-width:720px){
+  .plan-tabs button:last-child:nth-child(odd){grid-column:1/-1}
+  :is(.sequence-production-panel,.creative-planner) :is(.sequence-sections,.segments) button{min-height:var(--control-h)}
 }

@@ -40,3 +40,16 @@ Limitations: artistic output of new techniques has not been verified with live g
 Keep the existing four stages and responsive workspaces. Creative Studio edits visual-state occurrences individually, including timed repeated appearances, without losing their identifiers. Per-state overrides cover composition, visibility, framing, lighting, atmosphere, camera direction, perspective and continuity. The preflight panel exposes scoped problems, local capability checks, resource records and image budget. Inspect artwork requirements through the affected frame rather than a nonexistent image.
 
 Scene Assets distinguishes technical approval, visual acceptance, correction and outdated status. Filters wrap on narrow screens, and all thumbnails continue to open the exact saved artwork. Existing job progress and notifications remain in place. Actual mobile regression results must be recorded before sign-off.
+
+## Control system — Creative Studio and Visuals (2026-12-08)
+
+Both stages use the same defaults, at the end of app/client/studio.css:
+
+- Radius: controls 10px, cards 12px, sections 14px. Control height 38px; small 32px (pill filters, text buttons).
+- Buttons, inputs and selects use 13px text however deeply they are nested.
+- Workspace tabs (Creative Studio tabs and the four Visuals workspaces): one tray with a filled selected tab. Section tabs and status filters: small pills.
+- Disclosures: boxed row with a chevron on the right.
+- On/off settings: switches, which remain real checkboxes. Other checkboxes sit on one line with their label.
+- Fieldsets have no browser border or padding unless a component adds one. Only the planner's direct children are inset.
+
+New controls should rely on these defaults rather than add their own sizes.
