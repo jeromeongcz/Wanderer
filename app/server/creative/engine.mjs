@@ -43,7 +43,9 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
   const {get,all,run,tx}=store;
   store.exec(`CREATE TABLE IF NOT EXISTS creative_replan_attempts (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), version INTEGER NOT NULL,
-    status TEXT NOT NULL, detail TEXT, proposal TEXT, issues TEXT, route TEXT, usage TEXT, created INTEGER NOT NULL)`);
+    status TEXT NOT NULL, stage TEXT, detail TEXT, proposal TEXT, issues TEXT, route TEXT, usage TEXT, created INTEGER NOT NULL)`);
+  // A request that was running when the server stopped cannot be finished; it is marked interrupted, never retried.
+  store.exec("UPDATE creative_replan_attempts SET status='interrupted',stage='Interrupted',detail='The server stopped before the proposal was saved. Start a new request if you still need it.' WHERE status='running'");
   store.exec(`
     CREATE TABLE IF NOT EXISTS creative_plans (
       project_id TEXT PRIMARY KEY REFERENCES projects(id),
@@ -306,7 +308,18 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
    * Targeted speech and timing replanning for the chosen scenes (default: all). Without confirmation it only describes the
    * request. With confirmation it makes one bounded request, validates the answer and records the attempt. Nothing is saved.
    */
+  const replanRuns=new Map();
+  const replanStatus=(id,attemptId)=>{const a=get('SELECT * FROM creative_replan_attempts WHERE id=? AND project_id=?',attemptId,id);if(!a)throw error(404,'Replanning attempt not found.');
+    return {attemptId,status:a.status,stage:a.stage,detail:a.detail,issues:parse(a.issues,[]),proposal:parse(a.proposal),actualModel:parse(a.route,{})?.actualModel??null,usage:parse(a.usage),version:a.version};};
+  /**
+   * Targeted speech and timing replanning. Without confirmation it only describes the request. With confirmation it starts one
+   * bounded request in the background and returns at once. The client polls with the attempt id, or cancels it. Nothing is saved.
+   */
   async function speechReplan(id,body){
+    if(typeof body.attemptId==='string'){
+      if(body.cancel===true){const controller=replanRuns.get(body.attemptId);if(controller){controller.abort();replanRuns.delete(body.attemptId);run("UPDATE creative_replan_attempts SET status='cancelled',stage='Cancelled',detail='Cancelled before a proposal was saved.' WHERE id=? AND project_id=? AND status='running'",body.attemptId,id);publish();}}
+      return replanStatus(id,body.attemptId);
+    }
     const p=projectBy(id),c=read(id);requireVersion(body,c);
     if(c.approved||!c.draft?.scenes?.length)throw error(409,'Unlock the approved plan and plan its scenes before replanning timing.');
     if(c.config.mode==='Manual')throw error(409,'Manual mode does not call an AI provider. Adjust timing in Speech & Timing instead.');
@@ -319,13 +332,24 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     if(body.confirm!==true)return {version:c.version,preview,routeHash:hash(route),sceneIndexes};
     if(body.routeHash!==hash(route))throw conflict();
     if(body.confirmRun!==true)throw error(400,'Confirm the replanning request before it is sent.');
-    const result=await runReplan({adapter:adapters[route.provider],route,draft:c.draft,sceneIndexes,signal:undefined});
-    const attemptId=randomUUID();
-    run('INSERT INTO creative_replan_attempts VALUES (?,?,?,?,?,?,?,?,?,?)',attemptId,id,c.version,result.status,result.detail,
-      result.proposal?stringify(result.proposal):null,stringify(result.issues),stringify({provider:route.provider,model:route.model,reasoning:route.reasoning,actualModel:result.actualModel}),
-      result.usage?stringify(result.usage):null,now());
-    publish();
-    return {version:c.version,attemptId,status:result.status,detail:result.detail,issues:result.issues,proposal:result.proposal,preview,actualModel:result.actualModel,usage:result.usage};
+    const attemptId=randomUUID(),controller=new AbortController();
+    run("INSERT INTO creative_replan_attempts (id,project_id,version,status,stage,detail,proposal,issues,route,usage,created) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+      attemptId,id,c.version,'running','Preparing request','Sending one request to the provider.',null,null,stringify({provider:route.provider,model:route.model,reasoning:route.reasoning}),null,now());
+    replanRuns.set(attemptId,controller);publish();
+    const stage=(text)=>{run('UPDATE creative_replan_attempts SET stage=? WHERE id=?',text,attemptId);publish();};
+    (async()=>{
+      try{
+        stage('Waiting for '+route.provider);
+        const result=await runReplan({adapter:adapters[route.provider],route,draft:c.draft,sceneIndexes,signal:controller.signal});
+        if(controller.signal.aborted)return;
+        stage('Ready for review');
+        run("UPDATE creative_replan_attempts SET status=?,stage=?,detail=?,proposal=?,issues=?,route=?,usage=? WHERE id=?",result.status,result.status==='ready'?'Ready for review':'Not applied',result.detail,
+          result.proposal?stringify(result.proposal):null,stringify(result.issues),stringify({provider:route.provider,model:route.model,reasoning:route.reasoning,actualModel:result.actualModel}),result.usage?stringify(result.usage):null,attemptId);
+      }catch(error){
+        if(!controller.signal.aborted)run("UPDATE creative_replan_attempts SET status='failed',stage='Failed',detail=? WHERE id=?",error?.message??'The replanning request failed.',attemptId);
+      }finally{replanRuns.delete(attemptId);publish();}
+    })();
+    return {version:c.version,attemptId,status:'running',stage:'Preparing request',preview,sceneIndexes};
   }
   /** Apply a reviewed proposal. Only shot durations change, so the scene length and script approval are unaffected. */
   function speechReplanApply(id,body){

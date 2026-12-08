@@ -10,11 +10,15 @@ import {configDefault} from '../app/server/creative/schema.mjs';
 const words=n=>Array.from({length:n},(_,i)=>'w'+i).join(' ');
 const shot=(id,seconds,narration='')=>({id,title:'Shot '+id,seconds,characterIds:['char_mara'],objectIds:[],fields:{Narration:narration},dialogue:[],sequences:[],motions:[],motionIntents:[]});
 
-async function setup(t,answers){
+async function finish(post,base,version,attemptId){
+  for(let i=0;i<200;i++){const r=await post(base+'/creative/speech-replan',{version,attemptId});if(r.body.status!=='running')return r;await new Promise(x=>setTimeout(x,20));}
+  throw new Error('the attempt did not finish');
+}
+async function setup(t,answers,hold=false){
   const dir=await mkdtemp(join(tmpdir(),'wanderer-replan-'));
   const calls=[];
   const catalog=[{id:'gpt-test',reasoning:['medium']}];
-  const adapter={catalog:async()=>catalog,generate:async(route,input,schema,budget,signal)=>{calls.push({route,input});const next=answers.shift();return {result:typeof next==='string'?next:JSON.stringify(next),actualModel:'mock-model',usage:{input:10,output:5}};}};
+  const adapter={catalog:async()=>catalog,generate:async(route,input,schema,budget,signal)=>{calls.push({route,input});if(hold)return new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(new Error('aborted'))));const next=answers.shift();return {result:typeof next==='string'?next:JSON.stringify(next),actualModel:'mock-model',usage:{input:10,output:5}};}};
   const server=await start({port:0,dir,creativeAdapters:{Codex:adapter,'Claude Code':adapter,'OpenRouter Free':adapter},imagegenClient:{pollMs:30}});
   t.after(async()=>{await server.close();await rm(dir,{recursive:true,force:true});});
   const api=`http://127.0.0.1:${server.port}/api`;
@@ -27,7 +31,7 @@ async function setup(t,answers){
     scenes:[{title:'Scene',seconds:8,beat:'B',narration:'',dialogue:[],characters:['Mara'],environment:'Station',shot:'Wide',art:'Dim',motion:'Still',transition:'Cut',audio:'Radio',sourceIds:[],
       production:{id:'s1',shots:[shot('a',2,words(20)),shot('b',6)]}}]};
   assert.equal((await post(base+'/creative/draft',{version:1,draft})).status,200);
-  return {post,get,base,id,calls};
+  return {post,get,base,id,calls,finish:(v,a)=>finish(post,base,v,a)};
 }
 
 test('the preview describes one bounded request and sends nothing',async t=>{
@@ -42,12 +46,15 @@ test('the preview describes one bounded request and sends nothing',async t=>{
 });
 
 test('a confirmed run validates the answer; a valid proposal applies only when confirmed',async t=>{
-  const {post,get,base,id,calls}=await setup(t,[{scenes:[{sceneId:'s1',shots:[{shotId:'a',seconds:5},{shotId:'b',seconds:3}]}]}]);
+  const {post,get,base,id,calls,finish:done}=await setup(t,[{scenes:[{sceneId:'s1',shots:[{shotId:'a',seconds:5},{shotId:'b',seconds:3}]}]}]);
   const version=(await get()).creative[id].version;
   const preview=await post(base+'/creative/speech-replan',{version});
-  const run=await post(base+'/creative/speech-replan',{version,confirm:true,routeHash:preview.body.routeHash,confirmRun:true});
-  assert.equal(run.status,200,JSON.stringify(run.body));
+  const started=await post(base+'/creative/speech-replan',{version,confirm:true,routeHash:preview.body.routeHash,confirmRun:true});
+  assert.equal(started.status,200,JSON.stringify(started.body));
+  assert.equal(started.body.status,'running','the request runs in the background');
+  const run=await done(version,started.body.attemptId);
   assert.equal(run.body.status,'ready');
+  assert.equal(run.body.stage,'Ready for review');
   assert.equal(calls.length,1,'exactly one request');
   assert.match(calls[0].input,/Do not change any wording/);
   assert.equal((await get()).creative[id].draft.scenes[0].production.shots[0].seconds,2,'nothing saved yet');
@@ -63,10 +70,11 @@ test('a confirmed run validates the answer; a valid proposal applies only when c
 });
 
 test('a proposal that fails local validation is recorded and cannot be applied',async t=>{
-  const {post,get,base,id}=await setup(t,[{scenes:[{sceneId:'s1',shots:[{shotId:'a',seconds:9},{shotId:'b',seconds:3}]}]}]);
+  const {post,get,base,id,finish:done}=await setup(t,[{scenes:[{sceneId:'s1',shots:[{shotId:'a',seconds:9},{shotId:'b',seconds:3}]}]}]);
   const version=(await get()).creative[id].version;
   const preview=await post(base+'/creative/speech-replan',{version});
-  const run=await post(base+'/creative/speech-replan',{version,confirm:true,routeHash:preview.body.routeHash,confirmRun:true});
+  const started=await post(base+'/creative/speech-replan',{version,confirm:true,routeHash:preview.body.routeHash,confirmRun:true});
+  const run=await done(version,started.body.attemptId);
   assert.equal(run.body.status,'rejected');
   assert.match(run.body.issues.join(' '),/add up to 12s/);
   const applied=await post(base+'/creative/speech-replan-apply',{version,attemptId:run.body.attemptId,confirm:true});
@@ -79,4 +87,18 @@ test('a run needs the current route and an explicit confirmation',async t=>{
   assert.equal((await post(base+'/creative/speech-replan',{version,confirm:true,routeHash:'wrong',confirmRun:true})).status,409);
   const preview=await post(base+'/creative/speech-replan',{version});
   assert.equal((await post(base+'/creative/speech-replan',{version,confirm:true,routeHash:preview.body.routeHash})).status,400);
+});
+
+test('a running request can be cancelled, and a cancelled attempt cannot be applied',async t=>{
+  const {post,get,base,id,calls}=await setup(t,[],true);
+  const version=(await get()).creative[id].version;
+  const preview=await post(base+'/creative/speech-replan',{version});
+  const started=await post(base+'/creative/speech-replan',{version,confirm:true,routeHash:preview.body.routeHash,confirmRun:true});
+  assert.equal(started.body.status,'running');
+  await new Promise(x=>setTimeout(x,30));
+  assert.equal(calls.length,1,'one request was sent');
+  const cancelled=await post(base+'/creative/speech-replan',{version,attemptId:started.body.attemptId,cancel:true});
+  assert.equal(cancelled.body.status,'cancelled');
+  const applied=await post(base+'/creative/speech-replan-apply',{version,attemptId:started.body.attemptId,confirm:true});
+  assert.equal(applied.status,409);
 });
