@@ -1716,3 +1716,5 @@ button.tool-button{border-radius:var(--radius-control)}
   .plan-tabs button:last-child:nth-child(odd){grid-column:1/-1}
   :is(.sequence-production-panel,.creative-planner) :is(.sequence-sections,.segments) button{min-height:var(--control-h)}
 }
+.speech-warnings{margin:8px 0;padding:10px 12px;border:1px solid color-mix(in srgb,var(--warn) 55%,var(--border));border-radius:12px;background:color-mix(in srgb,var(--warn) 10%,transparent);display:grid;gap:4px}
+.speech-warnings ul{margin:4px 0 0;padding-left:18px;display:grid;gap:3px;font-size:13px}

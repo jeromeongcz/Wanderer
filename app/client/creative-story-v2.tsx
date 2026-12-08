@@ -3,6 +3,7 @@ import {motionTypes} from '../shared/motion-intent.ts';
 import {evaluateMotionAtExportRates,shotMotionSummary,motionSummaryLabel,missingMotionDirection} from '../shared/motion-coverage.ts';
 import type {MotionIntent} from '../shared/motion-intent.ts';
 import { cutSequences, plannedFrames } from '../shared/sequences.ts';
+import { sceneSpeechSeconds, speechWarnings } from '../shared/speech-duration.ts';
 import { SequencePlan } from './sequence-plan.tsx';
 import { useEffect, useRef, useState } from 'react';
 import { useRemembered } from './remember.ts';
@@ -62,6 +63,11 @@ export function ScriptDetails({draft,change,disabled,dialogueOn,sequenceMode=fal
   return <fieldset disabled={disabled} className="form">
     <legend>Script structure and scene editing</legend>
     <small>{wordCount(counts)} words · about {speakingSeconds(counts)}s spoken (145 words/minute)</small>
+    {(()=>{const warnings=speechWarnings(draft.scenes);return warnings.length?<div className="speech-warnings" role="status" aria-live="polite">
+      <strong>Speech duration warnings</strong>
+      <small>These are estimates at 145 words per minute. Shorten the speech yourself or continue; approval is not blocked.</small>
+      <ul>{warnings.map(w=><li key={w.index}>{w.title} — {w.speech}s estimated speech / {w.seconds}s scene — exceeds by {w.excess}s.</li>)}</ul>
+    </div>:null;})()}
     <details className="soft-details"><summary>Story progression</summary><Fields keys={scriptFields} value={draft.script??{}} onChange={script=>change({...draft,script})}/></details>
     <div className="inline"><button type="button" disabled={draft.scenes.length>=24||!draft.environments.length} onClick={()=>change({...draft,scenes:[...draft.scenes,
       {title:'New scene',seconds:3,beat:'',narration:'',dialogue:[],characters:[],environment:draft.environments[0]!.name,shot:'',art:'',motion:'',transition:'Cut',audio:'',sourceIds:[],production:newScene(3,sequenceMode)}]})}>Add script scene</button></div>
@@ -71,6 +77,7 @@ export function ScriptDetails({draft,change,disabled,dialogueOn,sequenceMode=fal
       const move=(from:number)=>change({...draft,scenes:reorder(draft.scenes,from,i)});
       return <li key={data?.id??i} className="script-card" {...drag(i,move,dragging,disabled)}>
         <div className="line"><strong>{i+1}. {s.title}</strong><small>{planned&&!draft.stagedPlanning?`${data!.shots.length} shots · ${planned} · `:''}{wordCount(s.narration)} narration words</small></div>
+        {(()=>{const speech=sceneSpeechSeconds(s);return speech>s.seconds?<small className="warn-text" role="note">About {speech}s of speech in {s.seconds}s (estimate)</small>:null;})()}
         <div className="inline"><Rank index={i} count={draft.scenes.length} move={j=>change({...draft,scenes:reorder(draft.scenes,i,j)})}/>
           <button type="button" disabled={draft.scenes.length>=24} onClick={()=>change({...draft,scenes:[...draft.scenes.slice(0,i+1),cloneScene(s,sequenceMode),...draft.scenes.slice(i+1)]})}>Duplicate script scene</button>
           <button type="button" disabled={draft.scenes.length===1} onClick={()=>setConfirm(i)}>Remove script scene</button>

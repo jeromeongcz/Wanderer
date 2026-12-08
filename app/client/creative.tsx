@@ -9,6 +9,8 @@ import { wantsSequences,plannedFrames } from '../shared/sequences.ts';
 import type { BriefDetails } from '../shared/creative-v2.ts';
 import { VisualIdentity } from './creative-identity-v2.tsx';
 import { ScriptDetails, ShotEditor } from './creative-story-v2.tsx';
+import { SpeechRebalance } from './speech-rebalance.tsx';
+import { speechWarnings } from '../shared/speech-duration.ts';
 import type { RefineTarget } from './creative-story-v2.tsx';
 import { emptyVisual, newScene } from '../shared/creative-v2.ts';
 import { EnhancedBrief } from './creative-brief-v2.tsx';
@@ -959,6 +961,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
         <button type="button" className="plan-bar-save" disabled={saveDraftOff} onClick={doSaveDraft}><Check size={15}/> Save Scene Draft</button>
       </>}
       {tab==='identity'&&draft&&!locked&&<button type="button" className="plan-bar-save" disabled={saveDraftOff} onClick={doSaveDraft}>Save Visual Identity</button>}
+      {tab==='script'&&draft&&!locked&&!!persisted.draft&&speechWarnings(persisted.draft.scenes).length>0&&<SpeechRebalance projectId={project.id} version={seenVersion} scriptApproved={!!persisted.staging?.scriptApproved} disabled={disabled||stale||configDirty||draftDirty||busy!==''} onSaved={()=>{setFeedback('Scene lengths rebalanced. Check the script, then approve it again.');refresh();}}/>}
       {tab==='review'&&draft&&(locked
         ?<button type="button" className="plan-bar-save" disabled={disabled||stale} onClick={()=>void send('unlock','Unlocking draft',{version:seenVersion})}>Unlock draft for editing</button>
         :<button type="button" className="primary approve-button plan-bar-approve" disabled={disabled||stale||configDirty||draftDirty||!persisted.draft||!!blocked||stagePending||(fact&&!confirmed)}
