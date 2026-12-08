@@ -235,6 +235,25 @@ try {
   await page.getByText('No blocking issues',{exact:true}).waitFor();
   const safe=motionPanel.getByRole('button',{name:'Preview safe local repairs (0)',exact:true});
   assert.equal(await safe.isEnabled(),false);
+  // Nested warning and asset rows must not inherit the scene timeline grid.
+  const sceneFinding=page.getByRole('region',{name:'Scene review: The Entrance',exact:true}).locator('.ready-issue.warning').first();
+  await sceneFinding.waitFor();
+  const checkWarningLayout=()=>sceneFinding.evaluate(row=>{
+    const actions=row.querySelector('.ready-issue-actions'),text=row.querySelector('.ready-issue-text');
+    const bounds=row.getBoundingClientRect(),area=actions.getBoundingClientRect(),message=text.getBoundingClientRect();
+    const buttons=[...actions.querySelectorAll('button')].map(b=>{const r=b.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,width:r.width};});
+    return {display:getComputedStyle(row).display,connector:getComputedStyle(row,'::before').content,rowWidth:bounds.width,actionWidth:area.width,messageBottom:message.bottom,actionTop:area.top,buttons,contained:buttons.every(b=>b.left>=bounds.left-1&&b.right<=bounds.right+1),overflow:row.scrollWidth>row.clientWidth+1};
+  });
+  const desktopFinding=await checkWarningLayout();
+  assert.equal(desktopFinding.display,'flex');
+  assert.equal(desktopFinding.connector,'none');
+  assert.ok(desktopFinding.actionWidth>desktopFinding.rowWidth*.8&&desktopFinding.actionTop>=desktopFinding.messageBottom-1,JSON.stringify(desktopFinding));
+  assert.ok(desktopFinding.buttons.length>=2&&desktopFinding.buttons.every(b=>Math.abs(b.top-desktopFinding.buttons[0].top)<2),JSON.stringify(desktopFinding));
+  await page.setViewportSize({width:390,height:844});
+  const phoneFinding=await checkWarningLayout();
+  assert.equal(phoneFinding.display,'flex');
+  assert.ok(phoneFinding.actionWidth>phoneFinding.rowWidth*.7&&phoneFinding.contained&&!phoneFinding.overflow,JSON.stringify(phoneFinding));
+  await page.setViewportSize({width:1440,height:900});
   const select=motionPanel.getByRole('button',{name:'Select all eligible',exact:true});
   await select.waitFor();await select.click();
   await motionPanel.getByRole('button',{name:'Request AI repair proposal',exact:true}).click();
