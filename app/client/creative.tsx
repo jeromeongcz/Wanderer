@@ -966,7 +966,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
         <button type="button" className="plan-bar-save" disabled={saveDraftOff} onClick={doSaveDraft}><Check size={15}/> Save Scene Draft</button>
       </>}
       {tab==='identity'&&draft&&!locked&&<button type="button" className="plan-bar-save" disabled={saveDraftOff} onClick={doSaveDraft}>Save Visual Identity</button>}
-      {tab==='script'&&draft&&!locked&&!!persisted.draft&&speechWarnings(persisted.draft.scenes).length>0&&<SpeechRebalance projectId={project.id} version={seenVersion} disabled={disabled||stale||configDirty||draftDirty||busy!==''} onSaved={message=>{setFeedback(message);refresh();}}/>}
+      {tab==='script'&&draft&&!locked&&!!persisted.draft&&speechWarnings(persisted.draft.scenes).length>0&&<SpeechRebalance className="plan-bar-save" projectId={project.id} version={seenVersion} disabled={disabled||stale||configDirty||draftDirty||busy!==''} onSaved={message=>{setFeedback(message);refresh();}}/>}
       {tab==='review'&&draft&&(locked
         ?<button type="button" className="plan-bar-save" disabled={disabled||stale} onClick={()=>void send('unlock','Unlocking draft',{version:seenVersion})}>Unlock draft for editing</button>
         :<button type="button" className="primary approve-button plan-bar-approve" disabled={disabled||stale||configDirty||draftDirty||!persisted.draft||!!blocked||stagePending||(fact&&!confirmed)}

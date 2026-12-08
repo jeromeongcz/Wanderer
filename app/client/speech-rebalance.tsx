@@ -7,7 +7,7 @@ type Preview={version:number;proposal:string;changes:{index?:number;shotId?:stri
   renewedReceipts:{scene:string;from:number;to:number;reason:string}[];replanScenes:{title:string;reason:string}[];modelRequestsIfAuthorized:number};
 
 /** Moves spare seconds to scenes whose speech is longer than their length. The preview opens as a popup; nothing is saved until confirmed. */
-export function SpeechRebalance({projectId,version,disabled,onSaved,params={},label='Rebalance scene lengths'}:{projectId:string;version:number;disabled:boolean;onSaved:(message:string)=>void;params?:Record<string,unknown>;label?:string}){
+export function SpeechRebalance({projectId,version,disabled,onSaved,params={},label='Rebalance scene lengths',className}:{projectId:string;version:number;disabled:boolean;onSaved:(message:string)=>void;params?:Record<string,unknown>;label?:string;className?:string}){
   const [preview,setPreview]=useState<Preview|null>(null),[busy,setBusy]=useState(''),[error,setError]=useState('');
   const base=`/projects/${projectId}/creative/speech-rebalance`;
   async function check(){
@@ -34,7 +34,7 @@ export function SpeechRebalance({projectId,version,disabled,onSaved,params={},la
     finally{setBusy('');}
   }
   return <>
-    <button type="button" className="plan-bar-save" disabled={disabled||!!busy} onClick={()=>void check()}>{label}</button>
+    <button type="button" className={className} disabled={disabled||!!busy} onClick={()=>void check()}>{label}</button>
     {error&&!preview&&<p role="alert" className="error">{error}</p>}
     {preview&&<RebalanceDialog preview={preview} busy={busy} error={error} onCancel={()=>setPreview(null)} onApply={()=>void apply()}/>}
   </>;

@@ -1734,3 +1734,20 @@ button.tool-button{border-radius:var(--radius-control)}
 .speech-status-insufficient-duration,.speech-status-technical-blocker{color:var(--bad)}
 .speech-status-not-planned{color:var(--muted)}
 .speech-timing-shots{display:grid;gap:8px;overflow-x:auto}
+.speech-timing-manual{display:grid;gap:8px}
+.speech-timing-manual>small{color:var(--muted)}
+.speech-timing-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px;align-items:end}
+.speech-timing-grid label{display:grid;gap:4px;font-size:13px;min-width:0}
+.speech-timing-grid input{width:100%;min-width:0}
+.speech-timing-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px}
+.timing-review{display:grid;gap:6px}
+.timing-review ul{margin:0;padding:0;list-style:none;display:grid;gap:4px}
+/* One column that may shrink, so wide tables never push the workspace past a phone screen. */
+.speech-timing,.speech-timing-shots,.speech-timing-manual{grid-template-columns:minmax(0,1fr);min-width:0}
+@media(max-width:620px){
+.speech-timing th,.speech-timing td{padding:6px 3px;font-size:12px}
+.speech-timing th{font-size:11px;overflow-wrap:normal}
+.speech-timing td:first-child{overflow-wrap:anywhere}
+.speech-timing .speech-status{padding:2px 5px;font-size:11px}
+.speech-timing td button.text-button{text-align:left;padding-inline:4px}
+}
