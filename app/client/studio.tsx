@@ -523,7 +523,8 @@ export function Studio() {
         {!state.notices.length&&<p className="activity-drop-empty">You’re all caught up.</p>}
         <ul className="notices">{state.notices.map(n=><li key={n.id} className={n.seen?'':'unread'}>
           <details><summary><strong>{n.title}</strong><small>{date(n.created)}</small></summary><p>{n.detail}</p></details>
-          <button className="text-button" onClick={()=>void action('Opening notification',()=>request('/notices/read',{id:n.id}),()=>{setFocusedJob(n.job_id);setJobFilter('all');setDialog('jobs');})}>View job <ChevronRight size={14}/></button>
+          {n.job_id?<button className="text-button" onClick={()=>void action('Opening notification',()=>request('/notices/read',{id:n.id}),()=>{setFocusedJob(n.job_id);setJobFilter('all');setDialog('jobs');})}>View job <ChevronRight size={14}/></button>
+            :!n.seen&&<button className="text-button" onClick={()=>void action('Marking notification read',()=>request('/notices/read',{id:n.id}))}>Mark read</button>}
         </li>)}</ul>
       </Dropdown>}
       {editTarget&&<Dialog title="Edit project" close={()=>setEditTarget(null)}>

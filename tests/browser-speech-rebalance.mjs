@@ -25,7 +25,7 @@ test('a rebalance is previewed, confirmed and saved from Script Writing',async t
     const control=page.getByRole('button',{name:'Rebalance scene lengths'});
     await control.waitFor({timeout:20000});
     await control.click();
-    const panel=page.getByRole('dialog',{name:'Rebalance scene lengths'});
+    const panel=page.getByRole('dialog',{name:'Rebalance timing'});
     await panel.waitFor();
     assert.match(await panel.innerText(),/Long: 4s → 9s/);
     assert.match(await panel.innerText(),/Quiet: 6s → 1s/);
@@ -43,7 +43,7 @@ test('a rebalance is previewed, confirmed and saved from Script Writing',async t
   await page.goto(f.url()+'/#project='+id,{waitUntil:'domcontentloaded'});
   await page.getByRole('tab',{name:/Script Writing/}).click();
   await page.getByRole('button',{name:'Rebalance scene lengths'}).click();
-  const panel=page.getByRole('dialog',{name:'Rebalance scene lengths'});
+  const panel=page.getByRole('dialog',{name:'Rebalance timing'});
   await panel.waitFor();
   await panel.getByRole('button',{name:'Apply changes'}).click();
   await panel.waitFor({state:'detached'});

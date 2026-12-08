@@ -7,7 +7,7 @@ import { proposeSafeBackgrounds } from '../../shared/scene-plan-repair.ts';
 import {proposeLocalRepairs,proposeMotionLinkRepairs} from '../../shared/local-plan-repair.ts';
 import {effectiveGenerationQuality} from '../../shared/image-generation-v2.ts';
 import {synchronizeSpeech} from './speech-sync.mjs';
-import {planSpeechRebalance,manualRetime,planShotRebalance,planShotRebalanceAll,manualShotRetime} from './speech-rebalance.mjs';
+import {planSpeechRebalance,planLengthen,manualRetime,planShotRebalance,planShotRebalanceAll,manualShotRetime,shotSpeechSeconds} from './speech-rebalance.mjs';
 import {renewPlanningReceipts,onlyTimingChanged} from './staged.mjs';
 import {migrateVisualConfig} from '../../shared/image-generation-v2.ts';
 import {planAssets} from '../sequence/assets.mjs';
@@ -90,6 +90,10 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     );
     CREATE INDEX IF NOT EXISTS creative_response_project ON creative_response_receipts(project_id,created);
     CREATE TABLE IF NOT EXISTS creative_rejected (job TEXT PRIMARY KEY, result TEXT NOT NULL, created INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS timing_notices (
+      id TEXT PRIMARY KEY, project_id TEXT NOT NULL, title TEXT NOT NULL, detail TEXT NOT NULL,
+      created INTEGER NOT NULL, seen INTEGER NOT NULL DEFAULT 0
+    );
     CREATE TABLE IF NOT EXISTS creative_notices (
       id TEXT PRIMARY KEY, job_id TEXT NOT NULL REFERENCES creative_jobs(id),
       title TEXT NOT NULL, detail TEXT NOT NULL, created INTEGER NOT NULL, seen INTEGER NOT NULL DEFAULT 0
@@ -129,7 +133,8 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     if(config)delete config.minActionsPerShot;
     const baseline=row?get('SELECT draft FROM creative_history WHERE project_id=? AND approved IS NOT NULL AND version<? ORDER BY version DESC LIMIT 1',id,row.version):null;
     const existingSceneAssets=Object.fromEntries(all('SELECT k.plan_id FROM creative_scene_keys k JOIN scenes s ON s.id=k.scene_id WHERE k.project_id=? AND s.asset_id IS NOT NULL',id).map(x=>[x.plan_id,true]));
-    return row?{staging:stagedStatus(draft,projectBy(id),config),config,draft:draft&&!draft.schemaVersion?validateProduction(draft,draft,validation(id,{sceneLinks:links(id)})):draft,approved:row.approved,version:row.version,approvedVersion:row.approved?row.version:null,previousApproved:parse(baseline?.draft),existingSceneAssets,
+    const lastTiming=row?get('SELECT title,detail,created FROM timing_notices WHERE project_id=? ORDER BY created DESC,rowid DESC LIMIT 1',id)??null:null;
+    return row?{lastTiming,staging:stagedStatus(draft,projectBy(id),config),config,draft:draft&&!draft.schemaVersion?validateProduction(draft,draft,validation(id,{sceneLinks:links(id)})):draft,approved:row.approved,version:row.version,approvedVersion:row.approved?row.version:null,previousApproved:parse(baseline?.draft),existingSceneAssets,
       history:all('SELECT version,created,approved IS NOT NULL AS approved FROM creative_history WHERE project_id=? ORDER BY version DESC LIMIT 30',id).map(x=>({...x,approved:!!x.approved}))}:
       {config:configDefault,draft:null,approved:null,version:0};
   };
@@ -177,8 +182,9 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
         creativeRecoveryReview:['plan','scene-shots'].includes(j.process)&&['failed','interrupted','cancelled'].includes(j.state)&&!!j.rejected,
         resultMeta:parse(j.result_meta),
       })),
-      notices:all('SELECT * FROM creative_notices ORDER BY created DESC LIMIT 100'),
-      unread:get('SELECT count(*) AS count FROM creative_notices WHERE seen=0').count,
+      notices:all(`SELECT id,job_id,title,detail,created,seen FROM creative_notices
+        UNION ALL SELECT id,'' AS job_id,title,detail,created,seen FROM timing_notices ORDER BY created DESC LIMIT 100`),
+      unread:get('SELECT (SELECT count(*) FROM creative_notices WHERE seen=0)+(SELECT count(*) FROM timing_notices WHERE seen=0) AS count').count,
     };
   }
   async function catalog(provider,renew=false,connect=false){
@@ -260,17 +266,23 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
    * A timing change is held to the full approval rules, not the lenient draft rules: it may not add any problem the saved
    * plan does not already have.
    */
-  function timingCheck(id,p,c){
-    const problems=draft=>{
-      try{validatePlan(structuredClone(draft),c.config,p.kind,false,validation(id));return [];}
+  function timingCheck(id,p,c,nextConfig=c.config){
+    const problems=(draft,config)=>{
+      try{validatePlan(structuredClone(draft),config,p.kind,false,validation(id));return [];}
       catch(e){if(!(e instanceof CreativeError))throw e;return e.issues??[e.message];}
     };
     let known;
     return draft=>{
-      known??=new Set(problems(c.draft));
-      const added=problems(draft).filter(issue=>!known.has(issue));
+      known??=new Set(problems(c.draft,c.config));
+      const added=problems(draft,nextConfig).filter(issue=>!known.has(issue));
       if(added.length)throw error(409,'This timing change would break the plan, so nothing was changed. '+added[0]);
     };
+  }
+  // Timing changes are calculations, not jobs, so each one leaves its own notice saying what changed.
+  function timingNotice(project,title,detail){
+    run('INSERT INTO timing_notices VALUES (?,?,?,?,?,0)',randomUUID(),project.id,title,
+      `${project.title}: ${detail} Calculated on this computer; no AI was used.`,now());
+    run('DELETE FROM timing_notices WHERE id NOT IN (SELECT id FROM timing_notices ORDER BY created DESC,rowid DESC LIMIT 100)');
   }
   function speechRebalance(id,body){
     const p=projectBy(id),c=read(id);requireVersion(body,c);
@@ -279,22 +291,28 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     const validate=timingCheck(id,p,c);
     // Scopes: scene (default), shot inside one scene, all (scenes then shots). Manual lengths replace the automatic plan.
     const scope=body.scope??'scene';
-    let result;
-    if(body.shotTargets!==undefined)result=manualShotRetime(c.draft,body.sceneIndex,body.shotTargets,validate);
+    let result,config=c.config;
+    const longer=planLengthen(c.draft);
+    if(scope==='lengthen'){
+      if(longer.duration>600)throw error(409,'The speech would need more than 600 seconds. Shorten the script instead.');
+      result=longer;config={...c.config,duration:Math.max(c.config.duration,longer.duration)};
+      if(result.changes.length)timingCheck(id,p,c,config)(result.draft);
+    }
+    else if(body.shotTargets!==undefined)result=manualShotRetime(c.draft,body.sceneIndex,body.shotTargets,validate);
     else if(body.targets!==undefined)result=manualRetime(c.draft,body.targets,validate,c.config.duration);
     else if(scope==='shot'){if(!Number.isSafeInteger(body.sceneIndex))throw error(400,'Choose a scene for shot rebalancing.');result=planShotRebalance(c.draft,body.sceneIndex,validate);}
     else if(scope==='all'){const scenes=planSpeechRebalance(c.draft,validate),shots=planShotRebalanceAll(scenes.draft,validate);result={draft:shots.draft,changes:[...scenes.changes,...shots.changes],unresolved:[...scenes.unresolved,...shots.unresolved],transfers:[...scenes.transfers,...shots.transfers]};}
     else if(scope==='scene')result=planSpeechRebalance(c.draft,validate);
-    else throw error(400,'Choose scene, shot or all timing.');
+    else throw error(400,'Choose scene, shot, all or longer timing.');
     const sceneLengthsChanged=result.draft.scenes.some((s,i)=>s.seconds!==c.draft.scenes[i]?.seconds);
     // Receipts for the retimed scenes are renewed deterministically; scenes that cannot be renewed need replanning.
-    const renewal=renewPlanningReceipts(c.draft,result.draft,p,c.config,{sourceRevision:c.version,validation:'retimed and validated'});
+    const renewal=renewPlanningReceipts(c.draft,result.draft,p,config,{sourceRevision:c.version,validation:'retimed and validated'});
     const next=renewal.stagedPlanning?{...result.draft,stagedPlanning:renewal.stagedPlanning}:result.draft;
-    const proposal=hash([id,c.version,c.draft,next]);
+    const proposal=hash([id,c.version,c.draft,next,config]);
     const scriptApproved=!!c.staging?.scriptApproved&&sceneLengthsChanged;
     if(body.confirm!==true){
       const sceneName=(i)=>c.draft.scenes[i]?.title??'Scene';
-      return {version:c.version,proposal,changes:result.changes,
+      return {version:c.version,proposal,changes:result.changes,duration:c.config.duration,lengthenTo:longer.duration,lengthen:scope==='lengthen',
         unresolved:result.unresolved.map(x=>x.index!==undefined?{scene:sceneName(x.index),missing:x.missing}:{scene:sceneName(x.sceneIndex)+' · '+x.shot,missing:x.missing}),
         transfers:result.transfers.map(t=>t.sceneIndex!==undefined?{from:t.from,to:t.to,seconds:t.seconds,scene:sceneName(t.sceneIndex)}:{from:sceneName(t.from),to:sceneName(t.to),seconds:t.seconds}),
         renewedReceipts:renewal.renewals.map(r=>({scene:r.title,from:r.previousSeconds,to:r.revisedSeconds,reason:r.reason})),
@@ -307,7 +325,13 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     tx(()=>{
       const latest=read(id);requireVersion(body,latest);
       if(latest.approved||hash([latest.config,latest.draft])!==hash([c.config,c.draft]))throw conflict();
-      persist(id,{...c,draft:next,version:c.version+1});
+      persist(id,{...c,config,draft:next,version:c.version+1});
+      const over=next.scenes.flatMap(s=>s.production?.shots??[]).filter(q=>shotSpeechSeconds(q)>q.seconds).length;
+      const count=result.changes.length,what=count+(count===1?' length changed':' lengths changed');
+      timingNotice(p,scope==='lengthen'?'Video lengthened':'Timing updated',
+        (scope==='lengthen'?`the video is now ${config.duration}s (was ${c.config.duration}s); ${what}.`:`${what}; the video stays ${config.duration}s.`)+
+        (over?` ${over} ${over===1?'shot still has':'shots still have'} more speech than time.`:' Every shot has room for its speech.')+
+        (sceneLengthsChanged&&c.staging?' Approve the script again.':''));
     });
     publish();
     return read(id);
@@ -330,7 +354,8 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     if(restored.length!==stale.length)return {available:false,reason:'Not every scene can be restored safely; plan the remaining scenes again.'};
     if(body.confirm!==true)return {available:true,fromVersion:earlier.version,scenes:restored.map(s=>s.title)};
     timingCheck(id,p,c)(draft);
-    tx(()=>{const latest=read(id);requireVersion(body,latest);persist(id,{...c,draft,version:c.version+1});});
+    tx(()=>{const latest=read(id);requireVersion(body,latest);persist(id,{...c,draft,version:c.version+1});
+      timingNotice(p,'Scene plans restored',`${restored.length} scene ${restored.length===1?'plan is':'plans are'} current again, from saved version ${earlier.version}.`);});
     publish();
     return {available:true,restored:restored.length};
   }
@@ -1007,7 +1032,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
   }
   return {responseHistory,responseDetail,responseRetention,stats,read,catalog,verifyOpenRouterKey,signIn,saveRoutes,initialize,saveConfig,saveDraft,timingRepair,speechRebalance,restoreReceipts,productionRepair,scopedProductionRepair,generate,approve,approveScript,unlockScript,confirmScenePlan,unlock,restore,recover,retry,recoverRejected,previewRejected,
     clearLimit(provider){if(!providers.includes(provider))throw error(400,'Unknown provider.');run('DELETE FROM creative_limits WHERE provider=?',provider);publish();},
-    mark(id){if(id)run('UPDATE creative_notices SET seen=1 WHERE id=?',id);else run('UPDATE creative_notices SET seen=1');},
+    mark(id){for(const table of ['creative_notices','timing_notices'])if(id)run('UPDATE '+table+' SET seen=1 WHERE id=?',id);else run('UPDATE '+table+' SET seen=1');},
     cancel(job){const s=active.get(job);if(!s)return false;s.controller.abort();return true;},
     async close(){const jobs=[...active.values()];for(const s of jobs)s.controller.abort();await Promise.allSettled(jobs.map(s=>s.promise));},
   };
