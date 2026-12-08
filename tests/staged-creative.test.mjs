@@ -342,6 +342,13 @@ test('reviewed missing movement can retain an already closed composition as the 
  draft=compileScene(input,draft,draft.scenes[0],p,config,namespace);
  const shot=draft.scenes[0].production.shots[3],seq=shot.sequences.find(s=>s.fullFrame),subject=draft.environments[0].identity.id;
  const repair=scopedRepair(draft,[shot.id]),before=structuredClone(draft);
+ assert.match(repair.prompt,/MISSING MOVEMENT:/);
+ assert.match(repair.prompt,/explicitly authorized for review/);
+ assert.doesNotMatch(repair.prompt,/LEGACY ACTION TARGETS:/);
+ const omitted=repair.apply({replacements:[]});
+ assert.equal(omitted.changes.length,0);
+ assert.match(omitted.skipped[0].reason,/No proposal is available to approve/);
+ assert.deepEqual(omitted.draft,before);
  const row={sequenceId:seq.id,method:'frames',effect:'',actions:[],existingStateAt:6,movements:[{subjectId:subject,type:'environment-motion',visible:'Doors close',start:0,end:7,evidence:'Door opening narrows'}],states:[{at:0,description:'Open elevator doors',visibleSubjectIds:[subject],preserve:'Same doors'},{at:3,description:'Half-closed elevator doors',visibleSubjectIds:[subject],preserve:'Same doors'}]};
  const result=repair.apply({replacements:[row]});
  assert.equal(result.changes.length,1,JSON.stringify(result.skipped));
