@@ -169,7 +169,7 @@ try {
   await page.getByRole('region',{name:'Production readiness'}).getByText('30s · 2 scenes · 2 shots',{exact:true}).waitFor();
   const sceneReview=page.getByRole('region',{name:'Scene review: The Entrance',exact:true});
   await sceneReview.getByText('1 shot',{exact:true}).waitFor();
-  await sceneReview.getByText('1 planned images',{exact:true}).waitFor();
+  await sceneReview.getByText('1 planned image',{exact:true}).waitFor();
   await sceneReview.getByText('Shots, artwork, motion & audio · 1',{exact:true}).click();
   await sceneReview.getByText('Shot 1 · The Entrance wide',{exact:true}).waitFor();
   await sceneReview.getByText('Still artwork',{exact:true}).click();
