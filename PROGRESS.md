@@ -2,6 +2,27 @@
 
 Visuals has **Regenerate All References (n)** below "Generate All Required References". It covers every required reference in the selection, approved ones included, after the usual prompt check. It only adds candidates: approvals stay until the author chooses a new picture.
 
+## Speech & Timing workspace — Phase 0 and Phase 1 (2026-12-08)
+
+Branch `feature/speech-timing-workspace` from `main` at `b3b2568`. Stopped at the Phase 1 review gate. Nothing merged; no live AI requests; no live project changed.
+
+**Phase 0 findings (read-only, from `main`)**
+- Script approval is a fingerprint of the scene text, lengths and context (`staged.mjs` `scriptFingerprint`). Scene planning receipts hash the scene's length and text (`sceneBasis`). A length change makes an old receipt stale.
+- Scene Timing rebalance (`speech-rebalance.mjs`) moves whole seconds between scenes and retimes shots deterministically. It is the base for Phase 2 retiming.
+- Timing repair (`timingRepair`) handles blocker-level findings only. Shot-level speech warnings are not repaired.
+- Confirmed defect: `synchronizeSpeech()` rewrote approved script wording from a shot or cue edit. Reproduced: a shot dialogue change "Hello there." to "Hi." changed the scene's script line.
+- Missing: a receipt renewal mechanism (required by the approved receipt decision, to be built in Phase 2).
+
+**Phase 1 changes**
+- `speech-sync.mjs`: a shot, cue or timing edit can no longer change approved narration or dialogue. Script edits still propagate to cues and shots. The check runs on the server, in the same save path as today.
+- `app/shared/speech-timing.ts`: one analysis (145 words per minute, rounded up), surplus and deficit, and the overlap rules. `speech-duration.ts` and the Review speech finding use it.
+- Planner instructions: speech-aware timing rules for scene planning. The planning receipt basis does not include instruction text, so this change does not invalidate existing receipts.
+- Tests: `speech-wording-protection.test.mjs`, `speech-timing.test.mjs`, updated `script-speech-sync.test.mjs`, and `browser.mjs` (Review & Approval now stays closed until scenes are planned).
+
+**Verification:** typecheck; unit suite 398 tests, 397 passed, 1 skipped, 0 failed; browser tests for sequence controls, speech warnings, speech rebalance, project menu and the general workflow pass in a scratch build.
+
+**Known gaps (not in Phase 1):** overlap rules are reported by the analysis but not enforced on save; receipt renewal is Phase 2; the Speech & Timing workspace is Phase 3.
+
 ## Reference Generation V2 — text placement and Gate D (2026-12-08)
 
 The author then said the generated artwork is good overall, and asked for the branch to be pushed and merged to `main`.

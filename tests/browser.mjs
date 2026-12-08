@@ -71,8 +71,8 @@ try {
   await page.getByRole('tab',{name:/Script Writing/}).click();
   await page.getByRole('button',{name:'Approve Script',exact:true}).waitFor();
   const review=page.getByRole('tab',{name:/Review & Approval/});
-  await review.click();
-  assert.equal(await page.getByRole('button',{name:'Approve plan',exact:true}).isEnabled(),false);
+  // Review & Approval stays closed until every scene is planned.
+  assert.equal(await review.isDisabled(),true);
   assert.equal(providerRequests,1,'script generation must not automatically call scene planning');
   await page.getByRole('tab',{name:/Script Writing/}).click();
   await page.getByRole('button',{name:'Approve Script',exact:true}).click();
