@@ -104,8 +104,10 @@ export function scenePlanningPrompt(draft,scene,p,config,legacyBasis=false){
 const compactText=(v,max,label,empty=false)=>{const problem=creativeTextProblem(v,label,!empty,max);if(problem)fail('Invalid '+label+': '+problem);return v.trim();};
 const list=(v,max,label)=>{if(!Array.isArray(v)||v.length>max)fail('Invalid '+label+'.');return v;};
 const exactSpeech=s=>s.replace(/\s+/g,' ').trim();
-const cuesFor=(shot,shotId)=>{
- const cues=[...(shot.narration.trim()?[{kind:'narration',subjectId:'',text:shot.narration.trim()}]:[]),...shot.dialogue.map(x=>({kind:'dialogue',subjectId:x.speakerId,text:x.line.trim()}))];
+// A speaker outside the shot's cast can only be the one cast member when there is exactly one; any other value stays visible to validation.
+const speakerFor=(id,cast)=>cast.includes(id)?id:cast.length===1?cast[0]:id;
+const cuesFor=(shot,shotId,cast=[])=>{
+ const cues=[...(shot.narration.trim()?[{kind:'narration',subjectId:'',text:shot.narration.trim()}]:[]),...shot.dialogue.map(x=>({kind:'dialogue',subjectId:speakerFor(x.speakerId,cast),text:x.line.trim()}))];
  if(!cues.length)return [];
  const weights=cues.map(c=>Math.max(1,c.text.split(/\s+/).length)),sum=weights.reduce((a,b)=>a+b,0);let elapsed=0;
  return cues.map((c,i)=>{const start=elapsed;elapsed+=weights[i];return {id:id(shotId,'speech',i,c.kind),name:c.kind==='narration'?'Narration':'Dialogue '+(i+1),kind:c.kind,subjectId:c.subjectId,track:'speech',start:start*shot.seconds/sum,end:i===cues.length-1?shot.seconds:elapsed*shot.seconds/sum,speed:1,loop:false,hold:false,method:'audio',perspective:'',description:c.text,action:'',positive:'',negative:'',alpha:false,poses:[],frameHint:0,continuity:'',reuseKey:''};});
@@ -128,7 +130,7 @@ export function reviewExistingScene(draft,scene,p,config,namespace){
  return {...draft,stagedPlanning:{...draft.stagedPlanning,planned:{...draft.stagedPlanning.planned,[scene.production.id]:sceneBasis(draft,scene,p,config)}}};
 }
 export function compileScene(result,draft,scene,p,config,namespace){
- const raw=decodePlan(result),shots=list(raw?.shots,24,'scene shots');
+ const raw=decodePlan(result),shots=list(raw?.shots,24,'scene shots').map(s=>s&&typeof s==='object'&&Array.isArray(s.dialogue)&&Array.isArray(s.characterIds)?{...s,dialogue:s.dialogue.map(d=>d&&typeof d==='object'?{...d,speakerId:speakerFor(d.speakerId,s.characterIds)}:d)}:s);
  if(!stagedStatus(draft,p,config)?.scriptApproved)fail('Approve the current narrative before compiling shots.');
  if(shots.some(s=>!s||typeof s!=='object'||Array.isArray(s)))fail('Invalid shot record.');
  if(shots.some(s=>s.sequences!==undefined||s.actions!==undefined||s.production!==undefined||s.shots!==undefined))fail('Return compact independent shot records; do not nest complete production sequences or shots inside a shot.');
@@ -140,7 +142,7 @@ export function compileScene(result,draft,scene,p,config,namespace){
  const oldShots=scene.production.shots??[];
  const narration=shots.map(s=>compactText(s.narration,500,'shot narration',true)).filter(Boolean).join(' ');
  if(exactSpeech(narration)!==exactSpeech(scene.narration))fail('Shot narration must preserve the approved scene script verbatim.');
- const dialogue=shots.flatMap(s=>list(s.dialogue,12,'shot dialogue')).map(x=>[x.speakerId,exactSpeech(compactText(x.line,500,'dialogue'))]);
+ const dialogue=shots.flatMap(s=>list(s.dialogue,12,'shot dialogue').map(x=>[speakerFor(x.speakerId,list(s.characterIds,12,'shot cast')),exactSpeech(compactText(x.line,500,'dialogue'))]));
  const expected=scene.dialogue.map(x=>[draft.characters.find(c=>c.name===x.speaker)?.identity.id,exactSpeech(x.line)]);
  if(JSON.stringify(dialogue)!==JSON.stringify(expected))fail('Shot dialogue must preserve the approved scene script verbatim and in order.');
  const compiled=shots.map((s,index)=>{
@@ -168,7 +170,7 @@ export function compileScene(result,draft,scene,p,config,namespace){
    const motionIntents=list(s.movements,32,'motion intents').map((m,i)=>({id:id(shotId,'intent',i),subjectId:m.subjectId,type:m.type,visible:m.visible,start:m.start,end:m.end,evidence:scene.beat,importance:m.importance,actionIds:[],sequenceIds:[seqId]}));
    // Camera instructions are retained as creative direction; do not invent an
    // executable camera path or claim support for a real 3D movement.
-   return {id:shotId,title:s.title,seconds:s.seconds,fields,characterIds,objectIds,camera:s.camera,dialogue:s.dialogue,motions:[],assets:[],reuseIds:[],style:{},sequences:[sequence,...cuesFor(s,shotId)],motionIntents};
+   return {id:shotId,title:s.title,seconds:s.seconds,fields,characterIds,objectIds,camera:s.camera,dialogue:s.dialogue,motions:[],assets:[],reuseIds:[],style:{},sequences:[sequence,...cuesFor(s,shotId,characterIds)],motionIntents};
  });
  const production={id:localId,objective:raw.objective,emotion:raw.emotion,style:raw.style,shots:compiled};
  const replacement={...scene,shot:'See planned shots',art:'See planned shots',motion:'See ordered visual states',transition:scene.transition||'Cut',audio:'See shot audio direction',production};
