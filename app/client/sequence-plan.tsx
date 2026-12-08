@@ -3,7 +3,7 @@ import { ComputeConfirmDialog } from './ai-confirm.tsx';
 import {canProposeSequenceRepair} from '../shared/production-capabilities.ts';
 import { Images, Layers, Wrench } from 'lucide-react';
 import {useState,type ReactNode} from 'react';
-import { newSequence, plannedFrames, trimSequence, sequenceKinds, sequenceMethods, visualStateDescription, visualChangeMagnitudes, staticVisualState, visualStateId, stateDirectionAt, editVisualState, stateProgression } from '../shared/sequences.ts';
+import { newSequence, plannedFrames, trimSequence, sequenceKinds, sequenceMethods, visualStateDescription, visualChangeMagnitudes, staticVisualState, visualStateId, stateDirectionAt, editVisualState, stateProgression, fullFrameDescriptionMax, fullFramePoseLineMax } from '../shared/sequences.ts';
 import type { Sequence } from '../shared/sequences.ts';
 import type { ActionCompatibility, StructuredAction } from '../shared/actions.ts';
 import { actionPlanningStatus } from '../shared/actions.ts';
@@ -165,12 +165,12 @@ export function SequencePlan({seconds,items,subjects,change,quality,refine,scene
       <p className="muted">Each state describes the complete visible shot. Images are generated later in Visuals &amp; Animation.</p>
       {fullFrames.map(s=><section key={s.id} className="panel form">
         <div className="line"><strong>{s.method==='static'?'Still composition':'Animated composition'}</strong><small>{s.start}–{s.end}s · {images(imageCount(s))} planned</small></div>
-        {s.method==='static'?<label>Complete composition<textarea rows={3} maxLength={500} value={s.description} onChange={e=>patch(s.id,{description:e.target.value})}/></label>:<>
+        {s.method==='static'?<label>Complete composition<textarea rows={3} maxLength={fullFrameDescriptionMax} value={s.description} onChange={e=>patch(s.id,{description:e.target.value})}/></label>:<>
           {stateProgression(s).map((state,i)=><div className="soft-details form" key={state.stateId}>
             <strong>State {i+1} · {state.role} · {Number(state.at.toFixed(3))}s</strong>
             {s.poses.every(p=>/^\s*\d+(?:\.\d+)?\s*s?\s*[-:—]/.test(p))&&<label>State {i+1} time (s)<input type="number" step=".001" min={i===0?s.start:0} max={s.end-.001} disabled={i===0} value={state.at} onChange={e=>{if(e.target.value!==''&&Number.isFinite(Number(e.target.value)))patch(s.id,editVisualState(s,i,Number(e.target.value)+'s: '+state.state));}}/></label>}
             <small>{stateDirectionAt(s,i)?.visibleSubjectIds===undefined?'Visible identities inherited':(stateDirectionAt(s,i)?.visibleSubjectIds??[]).map(id=>subjects.find(x=>x.id===id)?.name??id).join(', ')||'No visible identities specified'}</small>
-            <label>Visual state {i+1}<textarea rows={2} maxLength={200} value={s.poses[i]} onChange={e=>patch(s.id,editVisualState(s,i,e.target.value))}/></label>
+            <label>Visual state {i+1}<textarea rows={2} maxLength={fullFramePoseLineMax} value={s.poses[i]} onChange={e=>patch(s.id,editVisualState(s,i,e.target.value))}/><small>{visualStateDescription(s.poses[i]??'').length}/{fullFrameDescriptionMax} description characters (excluding timestamp){visualStateDescription(s.poses[i]??'').length>fullFrameDescriptionMax?' — shorten before saving.':''}</small></label>
             <button type="button" disabled={s.poses.length<=2} onClick={()=>patch(s.id,editVisualState(s,i,null))}>Remove state {i+1}</button>
           </div>)}
           <button type="button" disabled={s.poses.length>=24||s.end-(stateProgression(s).at(-1)?.at??s.start)<.002} title={s.poses.length>=24?'A shot supports at most 24 authored states.':s.end-(stateProgression(s).at(-1)?.at??s.start)<.002?'Adjust the final timestamp to leave room for another state.':undefined} onClick={()=>{const last=stateProgression(s).at(-1)?.at??s.start;const at=Math.round((last+s.end)/2*1000)/1000;if(at>last&&at<s.end)patch(s.id,editVisualState(s,s.poses.length,at+'s - New visual state'));}}>Add visual state</button>
