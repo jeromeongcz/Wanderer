@@ -1807,14 +1807,15 @@ button.tool-button{border-radius:var(--radius-control)}
 .artwork-results-checks li div span{color:var(--muted);font-size:13px}
 .artwork-review .artwork-review-grid .regenerate-suggestion{width:100%;justify-content:center;min-height:44px;border-color:#2563eb;background:#2563eb;color:#fff}
 .artwork-review .artwork-review-grid .regenerate-suggestion:hover:not(:disabled){border-color:#1d4ed8;background:#1d4ed8}
-.artwork-review .artwork-review-grid article>.regenerate-suggestion{scroll-margin-top:140px}
 .artwork-review .artwork-results .regenerate-suggestion{width:100%;justify-content:center;min-height:44px;border-color:#2563eb;background:#2563eb;color:#fff}
 .artwork-review .artwork-results .regenerate-suggestion:hover:not(:disabled){border-color:#1d4ed8;background:#1d4ed8}
-.ai-assessment{display:grid;gap:8px;min-width:0;padding:10px;border:1px solid var(--border);border-radius:10px;overflow-wrap:anywhere}
+.ai-assessment{display:grid;min-width:0;overflow-wrap:anywhere}
+.ai-assessment-body{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;min-width:0;padding-top:8px}
 .ai-assessment :is(p,ul){margin:0}.ai-assessment ul{padding-left:18px}
-.ai-assessment .artwork-results-pills{align-items:center}
 .artwork-results .regenerate-suggestion,.sequence-production-panel .ai-assessment .regenerate-suggestion{width:100%;justify-content:center;min-height:44px;border-color:#2563eb;background:#2563eb;color:#fff}
 button .ai-spark{flex:none;margin-right:6px;vertical-align:-2px}
 /* The prompt check opens inside a narrow picture card: let every part of it shrink. */
 :is(.ai-assessment,.artwork-review-grid article){grid-template-columns:minmax(0,1fr)}
 :is(.ai-assessment,.artwork-review-grid article) :is(details,fieldset,.form,label,textarea,input,select,p,summary){min-width:0;max-width:100%}
+.regenerate-dialog :is(.form,details,fieldset,label,textarea,input,select,p,summary,button){min-width:0;max-width:100%}
+.regenerate-dialog .artwork-results-body{padding-top:8px}
