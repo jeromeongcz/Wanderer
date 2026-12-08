@@ -1,3 +1,24 @@
+## Reference Generation V2 — Phase 3, Gate C awaiting review (2026-12-08)
+
+10 of 10 submissions on SDXL base, in a copy of the workspace without the API key. The live project was not changed. Images and recipes: `phase3-review/` (not committed). The new character reference was approved in the copy only, so shots could use it.
+
+| Image | Assistant's reading (the author decides) |
+|---|---|
+| Character reference | Pass. Authored clothing and hair appear; a tie was added. |
+| Office environment | Pass. |
+| Elevator environment | Borderline pass: an odd door within the car. |
+| Newspaper | Fail: open album of old portraits. |
+| Newspaper, corrected | Flat complete page without hands, but the photograph is a child and there are extra photos. |
+| Shot, End of Shift | Weak: own composition, recognizable, but glasses added and no workstations. |
+| Shot, Ground Floor | Fail: comic drawing holding money. |
+| Ground Floor corrected, and its next state | Consistent face, clothes, room and light, but neither presses a button. Fail on story beat. |
+| Shot, A Page on the Desk | Fail on place: a clean daylight room, not the abandoned office. |
+
+- Gate C is not met on this reading. With the budget spent after one attempt per recipe, the plan records it as inconclusive. The pair was compared as stills, not played in preview.
+- No shot copied its reference's composition. Environment references were not used as conditioning, because each shot conditions on the character.
+- Likely cause of shot failures, not proven: very long shot prompts with instructions, and art direction ("comic contrast") that contradicts Photorealistic. Shot prompts were outside this plan.
+- Found and fixed: Wanderer could ask ComfyUI for a finished image before it was recorded and report "finished without an image". The tenth image was recovered from ComfyUI.
+
 ## Reference Generation V2 — Phase 2 and Gate B (2026-12-08)
 
 - No automatic or manual cutouts. New references and frames are opaque; saved plans, fingerprints and approvals are unchanged.

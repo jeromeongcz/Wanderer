@@ -27,7 +27,7 @@ function frame(text){
   return Buffer.concat([head,data]);
 }
 export async function mockComfy({checkpoints=['sd_xl_base_1.0.safetensors','animagine-xl-3.1.safetensors'],badImage=false,matte=false}={}){
-  const state={jobs:new Map(),calls:[],hold:false,gate:null,sockets:new Map(),allSockets:new Set(),submissions:0,failNumbers:new Set(),dropNextSubmit:false,badImage,makeImage:null};
+  const state={jobs:new Map(),calls:[],hold:false,gate:null,sockets:new Map(),allSockets:new Set(),submissions:0,failNumbers:new Set(),dropNextSubmit:false,historyLag:0,badImage,makeImage:null};
   const release=()=>{state.hold=false;state.gate?.();state.gate=null;};
   async function simulate(job){
     job.status='in_progress';
@@ -75,6 +75,7 @@ export async function mockComfy({checkpoints=['sd_xl_base_1.0.safetensors','anim
     if(path==='/queue')return send(res,200,{queue_running:[],queue_pending:[]});
     const history=/^\/history\/([^/]+)$/.exec(path);
     if(history){const job=state.jobs.get(history[1]);
+      if(job?.status==='completed'&&state.historyLag>0){state.historyLag--;return send(res,200,{});}
       return send(res,200,job&&job.status==='completed'?{[job.id]:{outputs:{7:{images:[{filename:`temp_${job.id.slice(0,8)}_.png`,subfolder:'',type:'temp'}]}},status:{status_str:'success',completed:true}}}:{});}
     if(path==='/view'){
       const id=[...state.jobs.values()].find(j=>url.searchParams.get('filename')?.includes(j.id.slice(0,8)));

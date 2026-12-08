@@ -1,6 +1,6 @@
 # Wanderer — Reference Generation V2
 
-Status: Phase 0 complete (Gate A passed, see PROGRESS.md). Phases 1–3 approved to run without stopping between them; stop at Gate C.
+Status: Phases 0–2 complete (Gates A and B passed). Phase 3 run; stopped at Gate C for review (see PROGRESS.md).
 
 ## Goal
 

@@ -158,3 +158,11 @@ test('retrying a job saved while cutouts existed makes one opaque image',async t
   const {results}=(await f.state()).imagegen;
   assert.equal(results.length,1);assert.equal(results[0].meta.alpha,false);
 });
+
+test('a result recorded shortly after ComfyUI reports success is still saved',async t=>{
+  const {f,mock,selection,id}=await setup(t);
+  mock.state.historyLag=3;
+  assert.equal((await finished(f,await generateReferences(f,id,selection),20000)).state,'completed');
+  assert.equal(mock.state.submissions,1);
+  assert.equal((await f.state()).imagegen.results.length,1);
+});

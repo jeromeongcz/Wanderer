@@ -117,8 +117,13 @@ export function createComfyClient({baseUrl='http://127.0.0.1:8188',fetchImpl=fet
   }
   /** Image references and any error text from the finished job. */
   async function result(promptId){
-    const r=await call(`/history/${encodeURIComponent(promptId)}`);
-    const entry=r.data?.[promptId];
+    // ComfyUI announces success just before it records the outputs, so a missing record is asked for again briefly.
+    let entry;
+    for(let attempt=0;;attempt++){
+      entry=(await call(`/history/${encodeURIComponent(promptId)}`)).data?.[promptId];
+      if(entry||attempt>=20)break;
+      await wait(250);
+    }
     if(!entry)return {images:[],error:null};
     const images=Object.values(entry.outputs??{}).flatMap(o=>o.images??[]);
     const failure=(entry.status?.messages??[]).find(m=>m?.[0]==='execution_error')?.[1];
