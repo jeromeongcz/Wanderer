@@ -1,3 +1,9 @@
+## Missing motion intention repair — V4.3 follow-up
+
+- Review & Approval now offers a scoped AI proposal for missing movement on eligible full-frame shots, manual editing, and explicit zero-token confirmation of a deliberate still. A confirmed still is bound to its reviewed composition and becomes an informational notice; relevant shot edits invalidate that decision.
+- AI proposals include a new validated subject/timing/description/required movement and linked complete visual states. Approval applies both atomically through the existing versioned repair receipt. Original state IDs and descriptions are retained; an unprotected original static result may be moved to a later time only as an explicit reviewed proposal. Existing animated state timestamps, speech and identity membership are preserved. Protected or ambiguous compositions remain manual.
+- Added regression fixtures for invalid subject/timing/missing movement, nonmutating proposal validation, intentional still normalization and closed-door progression. Exact-head CI, end-to-end approval/browser and actual Mac project acceptance remain pending. No live AI calls or project modifications; do not merge without authorization.
+
 ## Creative Studio V4.3 — motion planning and validation
 
 - Baseline main `8dbdfbf`: CI 47938432183 passed typecheck/build but failed the mocked browser suite because two progress summaries matched the same locator. Updated the locator to scope it to Generate Scenes & Shots.
