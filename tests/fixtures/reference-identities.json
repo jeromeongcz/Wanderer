@@ -1,0 +1,94 @@
+{
+ "source": "Story text from a local sample project. No identifiers, paths or images.",
+ "cases": [
+  {
+   "kind": "character",
+   "name": "Mateo Reyes",
+   "description": "A young Filipino office worker finishing a night shift when an impossible elevator stop confronts him with his predicted disappearance.",
+   "fields": {
+    "Narrative role": "Protagonist; a vulnerable witness to the elevator's impossible destination.",
+    "Ethnicity and race": "Filipino; fixed canon specified by the brief.",
+    "Physical appearance": "Young adult man with believable, ordinary office-worker features and a lean average build.",
+    "Anatomy and proportions": "Semi-realistic human anatomy and natural proportions.",
+    "Facial characteristics": "Expressive face; tired eyes become alert and frightened as events unfold.",
+    "Hair": "Short, neat black hair.",
+    "Clothing": "White office shirt, dark trousers, dark belt, and practical office shoes.",
+    "Accessories": "Carries prop_phone, Mateo's smartphone.",
+    "Personality": "Practical and composed at first; increasingly unsettled, then urgently determined to escape.",
+    "Body language": "Initially tired shoulders and economical movement; later stiffens, recoils, and moves quickly under pressure.",
+    "Default expressions": "End-of-shift fatigue, restrained and natural.",
+    "Required expressions": "Curiosity, dawning recognition, fear, urgency.",
+    "Required poses": "Exiting the office, waiting in the elevator, inspecting the newspaper, retreating and pressing the elevator button.",
+    "Clothing variations": "None; maintain the same shirt and trousers throughout.",
+    "Animation requirements": "Preserve face, hair, outfit, and proportions in all full-frame poses.",
+    "Positive prompt": "Mateo Reyes, young Filipino office worker, short neat black hair, white office shirt and dark trousers, semi-realistic digital art, believable anatomy, expressive face.",
+    "Negative prompt": "Different ethnicity, changed outfit, extra fingers, distorted anatomy, duplicate person, text artifacts.",
+    "Appearance restrictions": "Do not infer or alter his specified Filipino identity; keep his appearance and clothing consistent."
+   },
+   "recordedBefore": {
+    "positive": "Photorealistic, live-action photography, natural anatomy, realistic materials, photographic detail, single cinematic image, Character ethnicity and race: Filipino, fixed canon specified by the brief, Follow this specified identity and keep it consistent, Character physical appearance, including any stated ethnicity or race: Young adult man with believable, ordinary office-worker features and a lean average build, Preserve this, full body, neutral pose, plain background, full body head to toe in frame, centered single person, A",
+    "negative": "anime, manga, cartoon rendering, comic panels, storyboard grid, character sheet, expression sheet, collage, duplicate subjects, split screen, multiple views, lowres, watermark, text, deformed anatomy, blurry",
+    "renderingStyle": "Photorealistic"
+   },
+   "problem": "Clothing and hair never reached the prompt.",
+   "promptMustMention": [
+    "shirt",
+    "trousers",
+    "black hair"
+   ],
+   "negativeMustNotMention": []
+  },
+  {
+   "kind": "background",
+   "name": "Night Office Tower",
+   "description": "A modern office tower at night, containing Mateo's workplace, an elevator, and an unmarked abandoned floor.",
+   "fields": {
+    "Location description": "Night-shift office suite, elevator interior, and an impossible abandoned version of the office.",
+    "Architecture": "Modern office tower with a brushed-metal elevator, plain corridor, glass office partitions, desks, and ceiling lights.",
+    "Landscape": "No exterior landscape is prominent; occasional city lights appear beyond office windows.",
+    "Atmosphere": "Claustrophobic and quiet; the abandoned office feels unnaturally old and still.",
+    "Lighting": "Cool office fluorescents and elevator ceiling light; the abandoned office has weak, uneven fluorescent light.",
+    "Color palette": "Muted steel blue, gray, aged beige, and restrained sickly green in the abandoned office.",
+    "Environmental details": "Dust, cobwebs, abandoned desks, a stopped elevator indicator, and a future newspaper.",
+    "Time of day variations": "Late night throughout.",
+    "Weather variations": "No weather change; faint city glow only."
+   },
+   "recordedBefore": {
+    "positive": "Photorealistic, live-action photography, natural anatomy, realistic materials, photographic detail, single cinematic image, environment establishing layer, no people, A modern office tower at night, containing Mateo's workplace, an elevator, and an unmarked abandoned floor, Night-shift office suite, elevator interior, Modern office tower with a brushed-metal elevator, No exterior landscape is prominent, occasional city, Claustrophobic and quiet, the abandoned office feels, Cool office fluorescents and elevator ceiling light, Muted steel blue, gray, aged beige",
+    "negative": "anime, manga, cartoon rendering, comic panels, storyboard grid, character sheet, expression sheet, collage, duplicate subjects, split screen, multiple views, lowres, watermark, text, deformed anatomy, blurry",
+    "renderingStyle": "Photorealistic"
+   },
+   "problem": "One description covers office, elevator and abandoned floor; desks never reached the prompt.",
+   "promptMustMention": [
+    "office",
+    "desks"
+   ],
+   "negativeMustNotMention": []
+  },
+  {
+   "kind": "object",
+   "name": "Future newspaper",
+   "description": "An aged newspaper dated twenty years in the future, bearing Mateo's photo and the headline “Missing Office Worker Finally Found After 20 Years.”",
+   "fields": {
+    "Materials": "Yellowed, dusty newsprint.",
+    "Colors": "Aged beige paper, black ink, faded monochrome photograph.",
+    "Relative scale": "Full newspaper page, readable while held or on desk.",
+    "Required variations": "Flat on desk, edge lifted, front page displayed.",
+    "Animation requirements": "Paper shifts and bends naturally when Mateo handles it."
+   },
+   "recordedBefore": {
+    "positive": "Photorealistic, live-action photography, natural anatomy, realistic materials, photographic detail, single cinematic image, one complete object with readable silhouette and scale, An aged newspaper dated twenty years in the future, bearing Mateo's photo and the headline “Missing Office Worker Finally, Yellowed, dusty newsprint, Aged beige paper, black ink, faded monochrome, Full newspaper page, readable while held or, Cinematic fantasy, consistent lighting, detailed texture, no text",
+    "negative": "anime, manga, cartoon rendering, comic panels, storyboard grid, character sheet, expression sheet, collage, duplicate subjects, split screen, multiple views, lowres, watermark, text, deformed anatomy, blurry",
+    "renderingStyle": "Photorealistic"
+   },
+   "problem": "Produced a person; headline suppressed by \"no text\" and the \"text\" negative.",
+   "promptMustMention": [
+    "newspaper",
+    "headline"
+   ],
+   "negativeMustNotMention": [
+    "text"
+   ]
+  }
+ ]
+}

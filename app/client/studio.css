@@ -646,6 +646,18 @@ details{color:var(--muted);font-size:12px}summary{cursor:pointer;padding:3px 0;c
 .plan-bar-note strong{display:inline;margin-right:6px}
 /* AI confirmation dialog */
 dialog.ai-confirm{width:min(480px,calc(100vw - 24px))}
+dialog.ai-confirm.reference-inspect{width:min(640px,calc(100vw - 24px))}
+.reference-inspect fieldset{margin:0 0 12px;min-width:0}
+.reference-inspect textarea{width:100%}
+.reference-inspect .ai-confirm-actions{flex-wrap:wrap}
+dialog.ai-confirm.text-overlay{width:min(860px,calc(100vw - 24px))}
+.text-overlay-canvas{display:block;max-width:100%;max-height:55vh;margin:0 auto 10px;touch-action:none;cursor:move;border-radius:8px}
+.text-overlay fieldset{margin:0 0 10px;min-width:0}
+.text-overlay textarea{width:100%}
+.text-overlay-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px;align-items:end;margin:8px 0}
+.text-overlay-grid input,.text-overlay-grid select{width:100%;min-width:0}
+.text-overlay-grid label.inline input{width:auto}
+.text-overlay .inline{flex-wrap:wrap}
 .timing-repair-dialog .ai-confirm-list{min-width:0;overflow-wrap:anywhere}
 .timing-repair-dialog .checkline input{flex:none}
 .timing-repair-dialog .ai-confirm-actions{flex-wrap:wrap}

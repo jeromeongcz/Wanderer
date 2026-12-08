@@ -1,3 +1,88 @@
+## Reference Generation V2 — text placement and Gate D (2026-12-08)
+
+The author then said the generated artwork is good overall, and asked for the branch to be pushed and merged to `main`.
+
+- Gate C stays not formally passed: the cartoon look of the character is noted, and the consecutive pair has not been judged by playing it in preview.
+- Phase 4: no feature met its trigger, so none was built.
+- Built: flat text placement on complete shot artwork, and **Reuse settings** on reference candidates (model, size and sampling, not only seed and prompts).
+
+Gate D checks:
+
+| Check | Result |
+|---|---|
+| Typecheck and production build | Passed (build in a scratch copy) |
+| Unit tests | 371: 370 passed, 1 skipped, 0 failed (Phase 0 baseline: 354 with 2 failures) |
+| Browser: app, sequence controls (14), action render, repair render, text overlay | Passed; render tests cover preview seeking and native HyperFrames export with synthetic pictures |
+| Browser: production capability (4), workflow (2) | Fail as at the Phase 0 baseline, for the reasons recorded there |
+| Copy of the workspace, `main` against this branch | Identical: 76 images, 6 approved library entries, 34 frame requirements. It holds no approved frames, so frame approvals are covered by tests only |
+| Required reference counts | No required reference is missing, and the generator offers none |
+
+Not verified: text placement on real generated artwork, and any new live generation after Phase 3. *The Elevator to Nowhere* is not production-ready until both texts are correct in approved artwork.
+
+## Reference Generation V2 — Gate C, author's review (2026-12-08)
+
+| Image | Author's verdict |
+|---|---|
+| Character | OK, but looks like a cartoon |
+| Office, elevator | Good |
+| Newspaper, first | Good, text unreadable |
+| Newspaper, corrected | Worse: unreadable text, a child, poor faces |
+| End of Shift | Good, but cartoony |
+| Ground Floor, first | OK, but like a comic |
+| Ground Floor, corrected | Elevator good, character cartoony |
+| Ground Floor, next state | Better than the corrected one; slightly cartoony |
+| A Page on the Desk | Good |
+
+- Environments and the first newspaper are accepted; this replaces the assistant's earlier "fail" for that newspaper. Readable text is not required by this gate and stays a required follow-up.
+- The open problem is the cartoon look of the character. Gate C is not declared passed.
+- Possible causes, none proven: every shot is conditioned on a character reference that already looks rendered; "semi-realistic", "comic contrast" and "fantasy" in the project's own wording; SDXL base itself. The corrected Ground Floor prompt had none of that wording and still looked cartoony, so wording alone is unlikely to explain it.
+
+## Reference Generation V2 — Phase 3, Gate C awaiting review (2026-12-08)
+
+10 of 10 submissions on SDXL base, in a copy of the workspace without the API key. The live project was not changed. Images and recipes: `phase3-review/` (not committed). The new character reference was approved in the copy only, so shots could use it.
+
+| Image | Assistant's reading (the author decides) |
+|---|---|
+| Character reference | Pass. Authored clothing and hair appear; a tie was added. |
+| Office environment | Pass. |
+| Elevator environment | Borderline pass: an odd door within the car. |
+| Newspaper | Fail: open album of old portraits. |
+| Newspaper, corrected | Flat complete page without hands, but the photograph is a child and there are extra photos. |
+| Shot, End of Shift | Weak: own composition, recognizable, but glasses added and no workstations. |
+| Shot, Ground Floor | Fail: comic drawing holding money. |
+| Ground Floor corrected, and its next state | Consistent face, clothes, room and light, but neither presses a button. Fail on story beat. |
+| Shot, A Page on the Desk | Fail on place: a clean daylight room, not the abandoned office. |
+
+- Gate C is not met on this reading. With the budget spent after one attempt per recipe, the plan records it as inconclusive. The pair was compared as stills, not played in preview.
+- No shot copied its reference's composition. Environment references were not used as conditioning, because each shot conditions on the character.
+- Likely cause of shot failures, not proven: very long shot prompts with instructions, and art direction ("comic contrast") that contradicts Photorealistic. Shot prompts were outside this plan.
+- Found and fixed: Wanderer could ask ComfyUI for a finished image before it was recorded and report "finished without an image". The tenth image was recovered from ComfyUI.
+
+## Reference Generation V2 — Phase 2 and Gate B (2026-12-08)
+
+- No automatic or manual cutouts. New references and frames are opaque; saved plans, fingerprints and approvals are unchanged.
+- Transparent imports are refused for complete shot artwork (a fully opaque alpha channel is accepted). Cutout API operations return 410, including retries of old cutout jobs. Old queued image jobs run opaque.
+- An installed background-removal model is listed only as unused, so it can still be deleted.
+- Tests of the retired cutout behaviour were replaced by tests of the retirement. The unused segmentation code is kept for a separate removal.
+
+## Reference Generation V2 — Phase 1 (2026-12-08)
+
+- Separate reference prompt compiler; the three saved cases now carry clothing, hair, desks and the headline, and objects exclude people.
+- Manual seed mode is exact again, for references and frames. Frames no longer reuse the previous candidate's seed on a plain regenerate. Retries after a lost job or image keep the seed (new additive column `reseeds`).
+- Reference generation requires a server-stored inspection from both References and the Visuals reference actions, with a new "Check reference prompts" dialog and "Reuse seed and prompt". The frame inspector's receipt now also refuses a seed used since inspection.
+- Verification: typecheck and build passed; unit tests and sequence-control browser tests pass; dialog checked at 390px. No real image generated yet. One macOS voice test can skip when the suite runs in parallel; it passes alone.
+
+## Reference Generation V2 — Phase 0, Gate A passed (2026-12-08)
+
+Branch `feature/reference-generation-v2`, baseline `main` at `b0d326e` (plan committed as `e26dab1`). Node 25.2.1.
+
+- Baseline: typecheck and build passed; unit 354 with 2 failures; browser failures in `browser.mjs`, `browser-sequence-controls.mjs` (5 of 14), `browser-workflow.mjs` (2 of 2) and `browser-production-capability.mjs` (4 of 4). The action and repair render tests passed.
+- Fixed, all test faults: Flite tests skip or use a macOS voice when the Flite library is missing; sequence-control tests wait for the current disclosure, inspection and tab behaviour; `browser.mjs` marks its fixture sequence full-frame and finds "Visual state" boxes by their current labels.
+- After fixes: unit 354 = 351 passed, 3 skipped; sequence controls 14 of 14; `browser.mjs` passed.
+- Isolated, outside this plan: 4 production-capability tests expect planning-stage blocking findings that `c12d92b` made non-blocking; 2 workflow tests exercise the archived layer format.
+- Noted, not changed: a shot with no background coverage is not blocking at planning although assembly refuses it. The default voice is Flite, so timed audio fails on this Mac until a macOS voice is chosen.
+- Fixtures: `tests/fixtures/reference-identities.json`.
+
 ## Production reliability — Creative Studio to visuals (2026-12-08)
 
 Branch `feature/production-reliability`, from `main` at `51fe14f`. Follows a code review of that path.

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {app,mockComfy,job,until} from './helpers/imagegen-fixtures.mjs';
+import {app,mockComfy,job,until,productionAssets} from './helpers/imagegen-fixtures.mjs';
 import {forestPlan} from '../benchmarks/sequence-v3/plan.mjs';
 import {encodePng} from '../app/server/imagegen/matte.mjs';
 import {configDefault} from '../app/server/creative/schema.mjs';
+import {staticVisualState} from '../app/shared/sequences.ts';
 
 async function project(f,modify=()=>{}){
   const {body:{id}}=await f.post('/projects',{title:'Forest',kind:'Folklore',format:'16:9',premise:'A lantern in the forest.'});
@@ -116,8 +117,11 @@ test('approval rejects timed poses that cannot be compiled without harming anoth
   assert.equal((await f.state()).projects.length,2);
 });
 
-test('selected local dialogue voice is saved, synthesized and reflected in production status',async t=>{
-  const {runSpeech}=await import('../app/server/audio/engine.mjs');
+// Flite is an optional system library. Tests of Flite itself are skipped, with the reason, where it is not installed.
+const {runSpeech}=await import('../app/server/audio/engine.mjs');
+const fliteMissing=await runSpeech('Hi.',new AbortController().signal).then(()=>false,()=>'The Flite speech library is not installed.');
+
+test('selected local dialogue voice is saved, synthesized and reflected in production status',{skip:fliteMissing},async t=>{
   const voice='cmu_us_kal',line='Look there.';
   const signal=new AbortController().signal;
   const [expected,defaultVoice]=await Promise.all([runSpeech(line,signal,voice),runSpeech(line,signal)]);
@@ -196,6 +200,13 @@ test('script narration edits invalidate only the linked audio and keep recording
  const f=await app(t),{base,draft,approve}=await project(f);
  const ok=await approve();assert.equal(ok.status,200);
  const q=draft.scenes[0].production.shots[0],voice=q.sequences.find(s=>s.kind==='narration').id;
+ // This test is about invalidation, not a particular engine: without Flite, use an installed macOS voice.
+ if(fliteMissing){
+  const {voiceOptions}=await import('../app/server/sequence/audio.mjs');
+  const system=voiceOptions().find(v=>v.id.startsWith('mac:'));
+  if(!system)return t.skip(fliteMissing+' No macOS voice is available either.');
+  assert.equal((await f.post(base+'/sequences/voice',{sequenceId:voice,voice:system.id})).status,200);
+ }
  const prepared=await f.post(base+'/sequences/audio',{sequenceId:voice});
  await until(async()=>(await job(f,prepared.body.id))?.state!=='running');
  assert.equal((await job(f,prepared.body.id)).state,'completed');
@@ -276,50 +287,6 @@ test('review tokens reject an edited shot, preserving unrelated approvals',async
 });
 
 
-test('subject-aware refinement preserves the source and approved cutout',async t=>{
-  const source=process.env.WANDERER_NATIVE_CUTOUT_FIXTURE;
-  if(process.platform!=='darwin'||!source){t.skip('Requires macOS Vision and a local subject PNG fixture.');return;}
-  const {readFile}=await import('node:fs/promises');
-  const {decodePng}=await import('../app/server/imagegen/matte.mjs');
-  const f=await app(t),{base,approve}=await project(f);
-  assert.equal((await approve()).status,200);
-  const key=(await f.get(base+'/sequences')).body.assets.find(a=>a.role==='character').fingerprint;
-  const req=await fetch(f.url()+'/api'+base+'/sequences/import/'+key,{method:'POST',
-    headers:{'Content-Type':'image/png','X-Wanderer':'1','X-File-Name':'subject.png'},body:await readFile(source)});
-  assert.equal(req.status,201,await req.clone().text());
-  const info=async()=>(await f.get(base+'/sequences')).body.assets.find(a=>a.fingerprint===key);
-  const original=(await info()).candidates[0].id,scope={fingerprint:key,candidateId:original};
-  async function prep(options){
-    const result=await f.post(base+'/sequences/prepare',{...scope,...options});
-    assert.equal(result.status,202,JSON.stringify(result.body));
-    const state=await until(async()=>{const j=await job(f,result.body.id);return j?.state!=='running'?j:null;},'cutout job did not finish',75000);
-    assert.equal(state.state,'completed',state.detail);
-  }
-  await prep({});
-  assert.equal((await f.post(base+'/sequences/approve-frames',scope)).status,200);
-  const old=(await info()).binding;
-  assert.equal(old.original_id,original);
-  assert.equal((await f.post(base+'/sequences/prepare',{fingerprint:key,refineCutout:true})).status,400);
-  await prep({refineCutout:true});
-  const next=await info(),draft=next.candidates.find(c=>c.meta.cutoutSource===original);
-  assert.ok(draft?.prepared);
-  assert.notEqual(draft.id,original);
-  assert.deepEqual(next.binding,old);
-  const {rgba}=decodePng(await f.file('/assets/'+draft.prepared.asset_id));
-  assert.ok(rgba.some((v,i)=>i%4===3&&v===0),'new cutout contains fully transparent pixels');
-  await prep({refineCutout:true});
-  assert.equal((await info()).candidates.filter(c=>c.meta.cutoutSource===original).length,1);
-  assert.deepEqual((await info()).binding,old);
-  assert.equal((await f.post(base+'/sequences/approve-frames',{fingerprint:key,candidateId:draft.id})).status,200);
-  assert.equal((await info()).binding.original_id,draft.id);
-  await prep({candidateId:draft.id,refineCutout:true});
-  const tightened=await info();
-  assert.equal(tightened.binding.original_id,draft.id);
-  const tightDraft=tightened.candidates.find(c=>c.meta.matteMethod==='mac-subject-tight-v1');
-  assert.ok(tightDraft?.prepared);
-  assert.equal(tightDraft.meta.cutoutSource,original);
-
-});
 
 test('offline ComfyUI reports unverified capabilities and does not enqueue sequence image work',async t=>{
   const mock=await mockComfy();
@@ -412,7 +379,7 @@ test('full-frame primary object reference is reconciled, counted and selectable'
   assert.equal(initial.body.referenceReadiness.find(r=>r.key===key)?.id,required.id);
   assert.equal(initial.body.missingReferences.find(r=>r.key===key)?.id,required.id);
   assert.equal(mock.state.submissions,0,'local reconciliation never renders an image');
-  const started=await f.post(base+'/sequences/production-assets',{referencesOnly:true,referenceMode:'missing',referenceKeys:[key],confirm:true});
+  const started=await productionAssets(f,base,{referencesOnly:true,referenceMode:'missing',referenceKeys:[key],confirm:true});
   assert.equal(started.status,202,JSON.stringify(started.body));
   assert.deepEqual(started.body.referenceIds,[required.id]);
   await until(async()=>(await job(f,started.body.id))?.state==='completed');
@@ -422,4 +389,58 @@ test('full-frame primary object reference is reconciled, counted and selectable'
   assert.equal(after.body.referenceNeeds.find(r=>r.key===key)?.stage,'review');
   assert.equal(after.body.references.filter(r=>r.key===key).length,1);
   assert.equal(after.body.missingReferences.some(r=>r.key===key),false);
+});
+
+test('complete shot artwork refuses a transparent import but accepts an opaque one with an alpha channel',async t=>{
+  const {encodePng}=await import('../app/server/imagegen/matte.mjs');
+  const f=await app(t),{base,approve}=await project(f,draft=>{
+    for(const q of draft.scenes[0].production.shots){
+      const bg=q.sequences.find(s=>s.kind==='background');
+      q.sequences=[{...bg,fullFrame:true,method:'static',track:'full-frame',poses:[],frameHint:1}];
+    }
+  });
+  assert.equal((await approve()).status,200);
+  const row=(await f.get(base+'/sequences')).body.assets[0];
+  const image=alpha=>{const rgba=Buffer.alloc(64*64*4,200);for(let i=3;i<rgba.length;i+=4)rgba[i]=255;rgba[3]=alpha;return encodePng({width:64,height:64,rgba});};
+  const send=bytes=>fetch(f.url()+'/api'+base+'/sequences/import/'+row.fingerprint,{method:'POST',headers:{'Content-Type':'image/png','X-Wanderer':'1','X-File-Name':'shot.png'},body:bytes});
+  const refused=await send(image(0));
+  assert.equal(refused.status,415);assert.match((await refused.json()).error,/must be opaque/);
+  assert.deepEqual((await f.get(base+'/sequences')).body.assets[0].candidates,[]);
+  assert.equal((await send(image(255))).status,201);
+});
+
+test('exact text is saved as a new editable version of a complete shot and keeps the original',async t=>{
+  const f=await app(t),{base,approve}=await project(f,draft=>{
+    for(const q of draft.scenes[0].production.shots){
+      const bg=q.sequences.find(s=>s.kind==='background');
+      q.sequences=[{...bg,fullFrame:true,method:'static',track:'full-frame',poses:[],frameHint:1,
+        stateDirections:[{state:staticVisualState,change:'subtle',preserve:'',visibleText:'Ground floor'}]}];
+    }
+  });
+  const approved=await approve();assert.equal(approved.status,200,JSON.stringify(approved.body));
+  const rows=async()=>(await f.get(base+'/sequences')).body.assets;
+  const [row,other]=await rows();
+  assert.equal(row.compiler.visibleText,'Ground floor','the editor is told the authored wording');
+  const picture=(size,value)=>{const rgba=Buffer.alloc(size*size*4,value);for(let i=3;i<rgba.length;i+=4)rgba[i]=255;return encodePng({width:size,height:size,rgba});};
+  const send=async(key,bytes,layer)=>{
+    const r=await fetch(f.url()+'/api'+base+'/sequences/import/'+key,{method:'POST',headers:{'Content-Type':'image/png','X-Wanderer':'1','X-File-Name':'shot.png',
+      ...(layer?{'X-Text-Layer':typeof layer==='string'?layer:encodeURIComponent(JSON.stringify(layer))}:{})},body:bytes});
+    return {status:r.status,body:await r.json()};
+  };
+  const original=await send(row.fingerprint,picture(64,200));assert.equal(original.status,201);
+  const box={text:'Ground floor',x:.1,y:.1,width:.8,size:.1,font:'sans',color:'#111111',background:'#ffffff',align:'center',rotation:0};
+  const layer={source:original.body.id,boxes:[box]};
+  assert.equal((await send(row.fingerprint,picture(64,90),'%7Bnot json')).status,400);
+  assert.equal((await send(row.fingerprint,picture(64,90),{...layer,boxes:[{...box,color:'red'}]})).status,400);
+  assert.equal((await send(row.fingerprint,picture(64,90),{...layer,source:'unknown'})).status,409);
+  if(other)assert.equal((await send(other.fingerprint,picture(64,90),layer)).status,409,'text stays on its own frame');
+  assert.equal((await send(row.fingerprint,picture(32,90),layer)).status,415,'same size as the picture underneath');
+  assert.equal((await rows())[0].candidates.length,1,'refused saves add nothing');
+  const lettered=await send(row.fingerprint,picture(64,90),layer);assert.equal(lettered.status,201,JSON.stringify(lettered.body));
+  const [newest,first]=(await rows())[0].candidates;
+  assert.equal(newest.id,lettered.body.id);assert.equal(first.id,original.body.id,'the original stays in history');
+  assert.deepEqual(newest.meta.textLayer,layer);assert.equal(newest.alpha,false);
+  assert.equal(newest.meta.source.asset,original.body.id);assert.equal(newest.sourceOutdated,false);
+  assert.equal((await rows())[0].binding??null,null,'saving text approves nothing');
+  assert.equal((await send(row.fingerprint,picture(64,90),{...layer,source:lettered.body.id})).status,409,'editing starts again from the picture without text');
 });

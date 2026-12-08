@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
-import {app,mockComfy,job,until,sceneFor,request as imageRequest} from './helpers/imagegen-fixtures.mjs';
+import {app,mockComfy,job,until,sceneFor,request as imageRequest,generateReferences} from './helpers/imagegen-fixtures.mjs';
 import {forestPlan} from '../benchmarks/sequence-v3/plan.mjs';
 import {configDefault} from '../app/server/creative/schema.mjs';
 
@@ -27,7 +27,7 @@ async function finished(f,started){
 const seeds=mock=>[...mock.state.jobs.values()].map(j=>Object.values(j.workflow).find(n=>n.inputs?.seed!==undefined).inputs.seed);
 const sheet=async(f,base)=>(await f.get(base+'/sequences')).body;
 const reference=async(f,p)=>{await f.post(p.base+'/asset-list/sync');return (await f.state()).imagegen.requirements.find(r=>r.project_id===p.id&&r.kind==='character');};
-const makeReference=(f,p,r)=>f.post(p.base+'/imagegen/batch',{scope:'selected',requirementIds:[r.id],confirm:true});
+const makeReference=(f,p,r)=>generateReferences(f,p.id,{scope:'selected',requirementIds:[r.id],confirm:true});
 
 test('another reference uses a new seed, also after the previous one was discarded',async t=>{
   const mock=await mockComfy();t.after(()=>mock.close());
@@ -99,23 +99,20 @@ test('sampling steps are coalesced into far fewer change events',async t=>{
   assert.ok(events>0&&events<20,events+' events for 60 steps');
 });
 
-test('segmentation keeps the heavy-job lock alive and cancelling it stops ComfyUI',async t=>{
-  const mock=await mockComfy({matte:true});t.after(()=>mock.close());
+test('an older plan asking for transparency gets opaque artwork that prepares without a cutout',async t=>{
+  const mock=await mockComfy();t.after(()=>mock.close());
   const f=await app(t,{mock}),p=await sequenceProject(f);
   await finished(f,await f.post(p.base+'/sequences',p.frame));
-  const row=(await sheet(f,p.base)).assets.find(a=>a.candidates.length);
-  t.mock.timers.enable({apis:['setInterval']});
-  const started=await f.post(p.base+'/sequences/prepare',{fingerprint:row.fingerprint,candidateId:row.candidates[0].id,segment:true});
-  assert.equal(started.status,202,JSON.stringify(started.body));
-  await until(async()=>mock.state.submissions===2,'segmentation was not submitted');
-  const db=new DatabaseSync(join(f.dir,'wanderer.sqlite'));
-  db.prepare('UPDATE heavy_lock SET heartbeat=1').run();
-  t.mock.timers.tick(10_000);
-  assert.ok(db.prepare('SELECT heartbeat FROM heavy_lock').get().heartbeat>1,'heartbeat refreshed');
-  db.close();
-  t.mock.timers.reset();
-  const promptId=[...mock.state.jobs.keys()].at(-1);
-  assert.equal((await f.post('/jobs/'+started.body.id+'/cancel')).status,202);
-  await until(async()=>mock.state.calls.some(([kind,id])=>kind==='cancel'&&id===promptId),'ComfyUI was not told to stop');
-  await until(async()=>(await job(f,started.body.id))?.state==='cancelled');
+  const find=async()=>(await sheet(f,p.base)).assets.find(a=>a.candidates.length);
+  const row=await find();
+  assert.equal(row.alpha,true,'the saved plan still asks for transparency');
+  assert.equal(row.candidates[0].meta.alpha,false);
+  const scope={fingerprint:row.fingerprint,candidateId:row.candidates[0].id};
+  assert.equal((await finished(f,await f.post(p.base+'/sequences/prepare',scope))).state,'completed');
+  assert.equal((await f.post(p.base+'/sequences/approve-frames',scope)).status,200);
+  const after=await find();
+  assert.equal(after.fingerprint,row.fingerprint,'nothing became outdated');
+  assert.equal(after.binding.asset_id,row.candidates[0].id,'the generated image itself is used');
+  for(const retired of [{segment:true},{refineCutout:true}])assert.equal((await f.post(p.base+'/sequences/prepare',{...scope,...retired})).status,410);
+  assert.equal(mock.state.submissions,1);
 });

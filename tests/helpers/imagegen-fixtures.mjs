@@ -27,7 +27,7 @@ function frame(text){
   return Buffer.concat([head,data]);
 }
 export async function mockComfy({checkpoints=['sd_xl_base_1.0.safetensors','animagine-xl-3.1.safetensors'],badImage=false,matte=false}={}){
-  const state={jobs:new Map(),calls:[],hold:false,gate:null,sockets:new Map(),allSockets:new Set(),submissions:0,failNumbers:new Set(),dropNextSubmit:false,badImage,makeImage:null};
+  const state={jobs:new Map(),calls:[],hold:false,gate:null,sockets:new Map(),allSockets:new Set(),submissions:0,failNumbers:new Set(),dropNextSubmit:false,historyLag:0,badImage,makeImage:null};
   const release=()=>{state.hold=false;state.gate?.();state.gate=null;};
   async function simulate(job){
     job.status='in_progress';
@@ -75,6 +75,7 @@ export async function mockComfy({checkpoints=['sd_xl_base_1.0.safetensors','anim
     if(path==='/queue')return send(res,200,{queue_running:[],queue_pending:[]});
     const history=/^\/history\/([^/]+)$/.exec(path);
     if(history){const job=state.jobs.get(history[1]);
+      if(job?.status==='completed'&&state.historyLag>0){state.historyLag--;return send(res,200,{});}
       return send(res,200,job&&job.status==='completed'?{[job.id]:{outputs:{7:{images:[{filename:`temp_${job.id.slice(0,8)}_.png`,subfolder:'',type:'temp'}]}},status:{status_str:'success',completed:true}}}:{});}
     if(path==='/view'){
       const id=[...state.jobs.values()].find(j=>url.searchParams.get('filename')?.includes(j.id.slice(0,8)));
@@ -120,3 +121,17 @@ export async function until(fn,message='timed out',ms=4000){
 export const job=async(f,id)=>(await f.state()).jobs.find(j=>j.id===id);
 export const request={model:'sdxl',kind:'background',positive:'a moonlit ridge',negative:'blurry',count:1,seed:7};
 
+/** Reference generation as the app does it: inspect the recipe, then generate exactly that. */
+export async function generateReferences(f,projectId,body){
+  const base=`/projects/${projectId}/imagegen/`,plan=await f.post(base+'plan',body);
+  if(plan.status!==200)return plan;
+  return f.post(base+'batch',{inspectionId:plan.body.inspectionId,confirm:body.confirm});
+}
+/** The Visuals "production assets" action, inspecting reference prompts when asked to. */
+export async function productionAssets(f,base,body){
+  const first=await f.post(base+'/sequences/production-assets',body);
+  if(!first.body.needsInspection)return first;
+  const plan=await f.post(base+'/imagegen/plan',{scope:'selected',requirementIds:first.body.requirementIds});
+  if(plan.status!==200)return plan;
+  return f.post(base+'/sequences/production-assets',{...body,inspectionId:plan.body.inspectionId});
+}

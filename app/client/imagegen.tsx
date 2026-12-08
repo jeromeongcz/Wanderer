@@ -17,7 +17,7 @@ function systemItems(s:ImageGenStatus):ImageGenStatus['system']{
   if(s.system?.length)return s.system;
   const need=(id:ImageModel,label:string,file:string)=>({id,label,need:'required',ok:!!s.installed[id],detail:s.installed[id]??`Put ${file} in ComfyUI/models/checkpoints.`});
   return [need('sdxl','Stable Diffusion XL checkpoint','sd_xl_base_1.0.safetensors'),need('animagine','Animagine XL checkpoint','animagine-xl-3.1.safetensors'),
-    {id:'restart',label:'Optional add-ons (IP-Adapter, background removal)',need:'optional',ok:false,detail:'Restart the Wanderer server to check these.'}];
+    {id:'restart',label:'Optional add-ons (IP-Adapter)',need:'optional',ok:false,detail:'Restart the Wanderer server to check these.'}];
 }
 const size=(bytes:number)=>bytes>=1e9?`${(bytes/1e9).toFixed(1)} GB`:`${Math.round(bytes/1e6)} MB`;
 /** Install and Delete for one model file. Both ask first; nothing downloads or disappears without a confirmation. */

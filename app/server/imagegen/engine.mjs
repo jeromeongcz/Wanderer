@@ -1,5 +1,6 @@
 import {formatCheckpointPrompt,promptBudgetEvidence} from '../sequence/visual-spec.mjs';
 import {renderingStyleRegistryVersion,renderingStyleByName} from '../../shared/rendering-styles.ts';
+import {compileReferencePrompt} from '../../shared/reference-prompt.ts';
 import {compileImagePrompt,migrateVisualConfig,generationPreset,stableSeed,chooseGenerationMethod,chooseFullFrameMethod,selectShotReference,shotReferenceConditioning,renderingStyles} from '../../shared/image-generation-v2.ts';
 import {routeCheckpoint} from './registry.mjs';
 import {inspectArtwork} from './inspection.mjs';
@@ -54,6 +55,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       job_id TEXT PRIMARY KEY REFERENCES jobs(id), request TEXT NOT NULL, current_index INTEGER NOT NULL DEFAULT 0,
       prompt_id TEXT, client_id TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS imagegen_inspections (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, signature TEXT NOT NULL, items TEXT NOT NULL, created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS imagegen_job_retries (parent_id TEXT PRIMARY KEY, retry_id TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS imagegen_image_tasks (job_id TEXT NOT NULL, task_index INTEGER NOT NULL, state TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, result_id TEXT, error TEXT, PRIMARY KEY(job_id,task_index));
     CREATE TABLE IF NOT EXISTS imagegen_dispatch_evidence (prompt_id TEXT PRIMARY KEY,job_id TEXT NOT NULL,task_index INTEGER NOT NULL,workflow TEXT NOT NULL,created INTEGER NOT NULL,accepted INTEGER);
@@ -64,6 +66,8 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
   `);
   // Results can belong to a requirement in the project's asset list (added after the first release; idempotent).
   if(!all('PRAGMA table_info(imagegen_results)').some(c=>c.name==='requirement_id'))store.exec('ALTER TABLE imagegen_results ADD COLUMN requirement_id TEXT');
+  // How often a retry changed the seed. Retries recorded before this column always changed it.
+  if(!all('PRAGMA table_info(imagegen_image_tasks)').some(c=>c.name==='reseeds'))store.exec('ALTER TABLE imagegen_image_tasks ADD COLUMN reseeds INTEGER NOT NULL DEFAULT 0; UPDATE imagegen_image_tasks SET reseeds=attempts');
   const active=new Map();
   let closing=false;
   const jobIds=()=>new Set(all('SELECT job_id FROM imagegen_jobs').map(x=>x.job_id));
@@ -88,8 +92,8 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
   // The app state is reloaded on every change, so it omits the bulky provenance fields. Sequence details still carry them.
   const stateResults=()=>results().map(r=>{const {dispatchedWorkflow,compiler,visualContext,referenceSelection,...meta}=r.meta;return {...r,meta};});
 
-  // Candidates and automatic retries each take their own seed; an identical request would only repeat the same picture.
-  const seedFor=(item,candidate,attempt=0)=>(item.seed+candidate+attempt*item.count)>>>0;
+  // Each candidate has its own seed. A retry changes it only after a rejected picture (see reseeds).
+  const seedFor=(item,candidate,reseeds=0)=>(item.seed+candidate+reseeds*item.count)>>>0;
   /** Seeds already spent on each reference ('r:' id) or frame ('s:' fingerprint), including discarded and failed attempts. */
   function seedHistory(projectId){
     const spent=new Map();
@@ -100,11 +104,11 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       if(key&&Number.isFinite(meta.seed))add(key,meta.seed);
     }
     for(const job of all('SELECT r.job_id,r.request FROM imagegen_jobs r JOIN jobs j ON j.id=r.job_id JOIN scenes s ON s.id=j.scene_id WHERE s.project_id=?',projectId)){
-      const attempts=new Map(all('SELECT task_index,attempts FROM imagegen_image_tasks WHERE job_id=?',job.job_id).map(t=>[t.task_index,t.attempts]));
+      const reseeds=new Map(all('SELECT task_index,reseeds FROM imagegen_image_tasks WHERE job_id=?',job.job_id).map(t=>[t.task_index,t.reseeds]));
       let index=0;
       for(const item of JSON.parse(job.request).items??[]){
         const key=keyFor(item.requirementId,item.sequenceKey);
-        for(let c=0;c<item.count;c++,index++)if(key)for(let a=0;a<=(attempts.get(index)??0);a++)add(key,seedFor(item,c,a));
+        for(let c=0;c<item.count;c++,index++)if(key)for(let a=0;a<=(reseeds.get(index)??0);a++)add(key,seedFor(item,c,a));
       }
     }
     return spent;
@@ -144,7 +148,8 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
           {id:'ipadapter-node',label:'IP-Adapter nodes (ComfyUI_IPAdapter_plus)',need:'optional · character consistency',ok:x.ipadapterNode,detail:x.ipadapterNode?'Loaded.':'Not loaded. Install the custom node in ComfyUI/custom_nodes, then restart ComfyUI.'},
           {id:'ipadapter-model',label:'IP-Adapter model',need:'optional · character consistency',ok:!!x.ipadapterModel,detail:x.ipadapterModel??(x.ipadapterNode?'Put ip-adapter-plus_sdxl_vit-h.safetensors in ComfyUI/models/ipadapter.':'Listed once the IP-Adapter nodes are loaded.')},
           {id:'clip-vision',label:'CLIP Vision model',need:'optional · character consistency',ok:!!x.clipVision,detail:x.clipVision??'Put CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors in ComfyUI/models/clip_vision.'},
-          {id:'bg-removal',label:'Background-removal model',need:'optional · transparent characters',ok:!!x.bgRemovalModel,detail:x.bgRemovalModel??(x.bgRemovalNode?'None installed. Still images use the built-in matte; video frame cut-outs need this model.':'This ComfyUI has no background-removal node. Still images use the built-in matte.')},
+          // Cutouts are retired. An installed model is still listed so it can be removed.
+          ...(x.bgRemovalModel?[{id:'bg-removal',label:'Background-removal model',need:'not used',ok:true,detail:x.bgRemovalModel+'. Wanderer no longer makes cutouts, so you can delete it.'}]:[]),
         ]:[{id:'extras',label:'Optional add-ons',need:'optional',ok:false,detail:'Could not read ComfyUI’s node list.'}]),
       ];
       system=await Promise.all(system.map(async item=>({...item,setup:item.ok?null:setupFor(item.id,folders),manage:await installer.describe(item.id,lists)})));
@@ -274,7 +279,15 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       const picked=(()=>{try{return routeCheckpoint({registry,override:item.modelOverride??(!config?item.model:null),overrideScope:item.sequenceKey?'Frame':'Asset',project:visual.generation.checkpoint,
         style:config?visual.renderingStyle:(item.model==='animagine'?'Anime':'Illustrated'),global:prefs.explicitRoleDefaults.includes(item.kind)?prefs.roleDefaults[item.kind]:null});}catch(e){throw err(409,e.message,'no_model');}})();
       item.model=picked.id;item.label=picked.label;item.checkpoint=picked.filename;item.verifiedCheckpoint=picked.verified;item.routing=picked.reason;
-      if(item.requirementId){const r=requirements.one(item.requirementId);Object.assign(item,requirementPrompt(r,picked.id,project),{identityRevision:r.identityRevision});}
+      if(item.requirementId){
+        const r=requirements.one(item.requirementId),built=requirementPrompt(r,picked.id,project);
+        if(!item.positiveExplicit)item.positive=built.positive;
+        if(!item.negativeExplicit)item.negative=built.negative;
+        item.compiler=built.compiler;item.identityRevision=r.identityRevision;item.warnings??=[];
+        const notes=[built.compiler.omitted.length&&!item.positiveExplicit?'Left out of the prompt: '+built.compiler.omitted.join(', ')+'.':null,
+          built.compiler.visibleText?'Lettering in the picture is not guaranteed to be correct. Check it before approval.':null];
+        for(const note of notes)if(note&&!item.warnings.includes(note))item.warnings.push(note);
+      }
       if(item.recipeSampling){const defaults=settings().models[picked.id]??settings().models.sdxl;item.sampler=defaults.sampler;item.scheduler=defaults.scheduler;}
       item.visualTheme=visual.visualTheme;item.requestedCheckpoint=item.modelOverride??visual.generation.checkpoint??null;
       item.renderingStyle=config?visual.renderingStyle:(item.model==='animagine'?'Anime':'Illustrated');
@@ -362,7 +375,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     const sampling=checkSampling({...(s.models[model]??s.models.sdxl),...(policy.config?{steps:policy.preset.steps,cfg:policy.preset.cfg}:{}),...(body.sampling??{})},models[model]?.label??model);
     let width,height;
     try{[width,height]=dimensions(quality,project.format,kind,body.shape??'auto');}catch(e){throw err(400,e.message);}
-    return {scene,project,item:{sceneId:scene.id,requirementId:null,name:null,model,modelOverride:body.model??null,kind,quality,positive,negative,count,seed,width,height,transparent:body.transparent===undefined?kind!=='background':!!body.transparent,...sampling}};
+    return {scene,project,item:{sceneId:scene.id,requirementId:null,name:null,model,modelOverride:body.model??null,kind,quality,positive,negative,count,seed,width,height,transparent:false,...sampling}};
   }
 
   // ---- the project's asset list: batch planning ----
@@ -373,22 +386,53 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     const visual=projectPolicy(project.id).visual;
     const entries=r.kind==='character'?draft?.characters:r.kind==='background'?draft?.environments:draft?.props;
     const profile=entries?.find(x=>x.name.toLowerCase()===r.name.toLowerCase()),fields=(profile?.identity??profile)?.fields??{};
-    const physicalAppearance=fields['Physical appearance']?.trim();
-    const built=compileImagePrompt({kind:r.kind,environment:r.description||r.name,subject:r.description||r.name,pose:r.kind==='character'?'full body, neutral pose, plain background':'',
-      fields,identityCues:physicalAppearance?[`Character physical appearance, including any stated ethnicity or race: ${physicalAppearance}. Preserve this specified identity.`]:[],role:r.kind==='character'?'character-reference':r.kind,style:visual.renderingStyle,theme:visual.visualTheme,tags:model==='animagine'});
-    const ethnicity=fields['Ethnicity and race']?.trim(),manualPrompt=r.prompt;
-    const positive=manualPrompt&&ethnicity?(`Character ethnicity and race: ${ethnicity}. Follow this specified identity consistently. `+manualPrompt).slice(0,4000):manualPrompt??built.positive;
-    return {positive,negative:r.negative??built.negative};
+    const built=compileReferencePrompt({kind:r.kind,name:r.name,description:r.description,fields,style:visual.renderingStyle,theme:visual.visualTheme,tags:model==='animagine'});
+    // A hand-written prompt is used as written, apart from a specified ethnicity it does not mention.
+    const ethnicity=(fields['Ethnicity and race']??'').split(/[;.\n]/)[0].trim();
+    const manual=r.prompt&&ethnicity&&!r.prompt.toLowerCase().includes(ethnicity.toLowerCase())?(ethnicity+', '+r.prompt).slice(0,4000):r.prompt;
+    return {positive:manual??built.positive,negative:r.negative??built.negative,compiler:{...built.compiler,omitted:manual?[]:built.omitted,visibleText:built.visibleText}};
   }
-  function itemFor(r,{quality,count,project,s,transparent,spent}){
+  function itemFor(r,{quality,count,project,s,spent}){
     const model=r.model??s.roleDefaults[r.kind];
     const scenes=all('SELECT id FROM scenes WHERE project_id=? ORDER BY created,rowid',project.id).map(x=>x.id);
     const sceneId=r.scenes.find(id=>scenes.includes(id))??scenes[0];
     if(!sceneId)throw err(409,'Add a scene first. Generated images are saved to a scene.','no_scene');
     const policy=projectPolicy(project.id);if(policy.config)quality=policy.preset.quality;
     const [width,height]=dimensions(quality,project.format,r.kind);
-    return {sceneId,requirementId:r.id,name:r.name,recipeSampling:true,model,modelOverride:r.model,kind:r.kind,quality,count,transparent:transparent??r.kind!=='background',seed:unusedSeed(stableSeed(r.key,policy.visual.generation.seedMode==='manual'?policy.visual.generation.seed:undefined),spent.get('r:'+r.id),count),width,height,
+    // A manual seed is used exactly, every time. Automatic seeds move past those already spent.
+    const manual=policy.visual.generation.seedMode==='manual';
+    const seed=manual?policy.visual.generation.seed:unusedSeed(stableSeed(r.key),spent.get('r:'+r.id),count);
+    return {sceneId,requirementId:r.id,name:r.name,recipeSampling:true,model,modelOverride:r.model,kind:r.kind,quality,count,transparent:false,seed,seedFixed:manual,width,height,
       ...requirementPrompt(r,model,project),...checkSampling({...s.models[model]??s.models.sdxl,...(policy.config?{steps:policy.preset.steps,cfg:policy.preset.cfg}:{})},models[model]?.label??model)};
+  }
+  const seedsUsed=(spent,item)=>Array.from({length:item.count},(_,c)=>spent.get('r:'+item.requirementId)?.has(seedFor(item,c))===true);
+  /** One-off corrections made while inspecting. They change neither the saved identity nor its approval. */
+  function applyOverrides(items,overrides){
+    if(overrides===undefined)return;
+    if(!overrides||typeof overrides!=='object'||Array.isArray(overrides))throw err(400,'Invalid prompt corrections.');
+    for(const item of items){
+      const own=overrides[item.requirementId];
+      if(!own)continue;
+      for(const key of ['positive','negative'])if(own[key]!==undefined){
+        if(typeof own[key]!=='string'||own[key].length>4000||key==='positive'&&!own[key].trim())throw err(400,'Prompts must be text up to 4000 characters, with a positive prompt.');
+        item[key]=own[key];item[key+'Explicit']=true;
+      }
+      if(own.seed!==undefined){item.seed=number(own.seed,0,2**32-1,'Seed',true);item.seedFixed=true;}
+      // Settings recorded on an earlier candidate. A model that is no longer installed is refused, never swapped.
+      if(own.model!==undefined){
+        if(!modelIds.includes(own.model))throw err(400,'That model is not available.');
+        item.model=item.modelOverride=own.model;
+      }
+      for(const key of ['width','height'])if(own[key]!==undefined){
+        item[key]=number(own[key],512,1536,'Picture size',true);
+        if(item[key]%8)throw err(400,'Picture size must be a multiple of 8.');
+      }
+      if(own.quality!==undefined&&qualities.includes(own.quality))item.quality=own.quality;
+      if(['steps','cfg','sampler','scheduler'].some(key=>own[key]!==undefined)){
+        Object.assign(item,checkSampling({steps:own.steps??item.steps,cfg:own.cfg??item.cfg,sampler:own.sampler??item.sampler,scheduler:own.scheduler??item.scheduler},models[item.model]?.label??item.model));
+        item.recipeSampling=false;
+      }
+    }
   }
   /** What a batch would generate: items grouped by model (so each ~7 GB checkpoint loads once), the image count and a measured time estimate. */
   async function planBatch(projectId,body){
@@ -413,14 +457,22 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     if(!chosen.length)throw err(409,'Nothing to generate: every asset already has images.','nothing');
     chosen=[...new Map(chosen.map(r=>[r.identity_source??r.id,r.identity_source?requirements.one(r.identity_source):r])).values()];
     const spent=seedHistory(projectId);
-    const items=chosen.map(r=>itemFor(r,{quality,count,project,s,spent,transparent:body.transparent===undefined?undefined:!!body.transparent})).sort((a,b)=>modelIds.indexOf(a.model)-modelIds.indexOf(b.model));
+    const items=chosen.map(r=>itemFor(r,{quality,count,project,s,spent})).sort((a,b)=>modelIds.indexOf(a.model)-modelIds.indexOf(b.model));
+    applyOverrides(items,body.overrides);
+    const signature=signatureOf(projectId);
     await resolveItems(items);items.sort((a,b)=>a.checkpoint.localeCompare(b.checkpoint));
+    if(signature!==signatureOf(projectId))throw err(409,'Production inputs changed during inspection. Inspect again.','recipe_changed');
+    for(const item of items)item.seedUsed=seedsUsed(spent,item);
     const byModel={};for(const i of items)byModel[i.model]=(byModel[i.model]??0)+i.count;
     const effectiveQuality=items[0].quality;
     const avg=averages();
     const known=Object.keys(byModel).every(m=>avg[`${m}:${effectiveQuality}`]!==undefined);
     const estimateSeconds=known?Object.entries(byModel).reduce((sum,[m,n])=>sum+n*avg[`${m}:${effectiveQuality}`],0):null;
-    return {items,images:items.reduce((n,i)=>n+i.count,0),byModel,swaps:Math.max(0,Object.keys(byModel).length-1),estimateSeconds,quality:effectiveQuality,
+    // The inspected recipe is kept here, so generation uses exactly what was shown.
+    const inspectionId=randomUUID(),now=Date.now();
+    run('DELETE FROM imagegen_inspections WHERE created<?',now-86_400_000);
+    run('INSERT INTO imagegen_inspections VALUES (?,?,?,?,?)',inspectionId,projectId,signature,JSON.stringify(items),now);
+    return {inspectionId,items,images:items.reduce((n,i)=>n+i.count,0),byModel,swaps:Math.max(0,Object.keys(byModel).length-1),estimateSeconds,quality:effectiveQuality,
       assets:items.map(i=>({requirementId:i.requirementId,name:i.name,kind:i.kind,model:i.model,count:i.count}))};
   }
 
@@ -458,7 +510,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       sampler:item.sampler,scheduler:item.scheduler,positive:item.positive,negative:item.negative,seconds,promptId,comfyVersion:version,alpha:info.alpha,
       name:item.name,...(item.sequenceKey?{sequenceKey:item.sequenceKey,frameBaseKey:item.frameBaseKey,needsAlpha:item.transparent}:{}),
       ...(item.actionId?{actionId:item.actionId,actionFrame:item.actionFrame,actionRequirementId:item.actionRequirementId}:{}),
-      flags:[...(item.kind==='character'&&!info.alpha?['Has a background (not transparent)']:[]),...(item.warnings??[]),...inspection.warnings],
+      flags:[...(item.warnings??[]),...inspection.warnings],
       rights:`Generated locally with ${label}. Check the model license before publishing.`};
     try{
       tx(()=>{
@@ -470,15 +522,6 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         if(item.requirementId)requirements?.setError(item.requirementId,null);
       });
     }catch(e){await rm(file,{force:true}).catch(()=>{});throw e;}
-    // Characters and objects are made on a plain backdrop; by default a transparent copy is made right away. The original is kept.
-    if(!item.sequenceKey&&item.transparent&&item.kind!=='background'&&!info.alpha){
-      try{await removeBackground(key);}
-      catch(e){
-        if(!(e instanceof ImageGenError))throw e;
-        const row=get('SELECT meta FROM imagegen_results WHERE id=?',key),m=JSON.parse(row.meta);
-        run('UPDATE imagegen_results SET meta=? WHERE id=?',JSON.stringify({...m,flags:[...m.flags.filter(f=>!/Has a background/.test(f)),'Background could not be removed automatically']}),key);
-      }
-    }
     return key;
   }
   // Failures of one image (a bad render, a rejected workflow) are recorded on that asset and the batch carries on.
@@ -501,7 +544,8 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         for(let i=resume?.index??0;i<tasks.length;i++){
           controller.signal.throwIfAborted();
           const {item:recipe,c}=tasks[i];
-          let item=recipe;
+          // All new artwork is opaque, including jobs queued while cutouts existed.
+          let item={...recipe,transparent:false};
           const prior=get('SELECT * FROM imagegen_image_tasks WHERE job_id=? AND task_index=?',job,i);
           if(prior&&['completed','failed','blocked'].includes(prior.state)){if(prior.state!=='completed')failures.push({name:item.name,message:prior.error});offset+=item.steps;continue;}
           if(item.dependency){
@@ -519,8 +563,8 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
             item={...item,source:{asset:source.id,mime:source.mime,provisional:true},compositionReference:{asset:source.id,mime:source.mime,kind:'provisional preceding state'}};
           }
           const resumed=!!(resume&&i===resume.index&&resume.promptId&&prior?.state!=='retry');
-          const attempt=prior?.attempts??0;
-          run("INSERT INTO imagegen_image_tasks VALUES (?,?,'running',?,NULL,NULL) ON CONFLICT(job_id,task_index) DO UPDATE SET state='running'",job,i,attempt);
+          const attempt=prior?.attempts??0,seed=seedFor(item,c,prior?.reseeds??0);
+          run("INSERT INTO imagegen_image_tasks (job_id,task_index,state,attempts) VALUES (?,?,'running',?) ON CONFLICT(job_id,task_index) DO UPDATE SET state='running'",job,i,attempt);
           const promptId=resumed?resume.promptId:randomUUID();
           task.promptId=promptId;
           run('UPDATE imagegen_jobs SET current_index=?,prompt_id=? WHERE job_id=?',i,promptId,job);
@@ -561,7 +605,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
                   if(mask)source.mask=await comfy.uploadReference(await readFile(join(media,mask)), 'image/png','wanderer-mask-'+promptId+'.png',controller.signal);
                 }
                 const workflow=buildWorkflow({checkpoint:item.checkpoint,positive:item.positive,negative:item.negative,width:item.width,height:item.height,
-                  seed:seedFor(item,c,attempt),steps:item.steps,cfg:item.cfg,sampler:item.sampler,scheduler:item.scheduler,reference,pose,source,denoise:item.denoise??1,verifiedCheckpoint:item.verifiedCheckpoint});
+                  seed,steps:item.steps,cfg:item.cfg,sampler:item.sampler,scheduler:item.scheduler,reference,pose,source,denoise:item.denoise??1,verifiedCheckpoint:item.verifiedCheckpoint});
                 assertDispatchCurrent(req,item);
                 setProgress(job,total,offset,`${label} · queued in ComfyUI`);
                 run('INSERT INTO imagegen_dispatch_evidence VALUES (?,?,?,?,?,NULL)',promptId,job,i,JSON.stringify(workflow),Date.now());
@@ -580,13 +624,15 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
             const bytes=await comfy.fetchImage(images[0]);
             // A completed, identified ComfyUI result proves acceptance even after a restart.
             run('UPDATE imagegen_dispatch_evidence SET accepted=COALESCE(accepted,?) WHERE prompt_id=? AND job_id=?',Date.now(),promptId,job);
-            const resultId=await saveImage({job,item,seed:seedFor(item,c,attempt),promptId,bytes,seconds:(Date.now()-started)/1000,version});
+            const resultId=await saveImage({job,item,seed,promptId,bytes,seconds:(Date.now()-started)/1000,version});
             run("UPDATE imagegen_image_tasks SET state='completed',result_id=?,error=NULL WHERE job_id=? AND task_index=?",resultId,job,i);
             saved++;
           }catch(e){
             if(!itemFailure(e)||controller.signal.aborted||closing)throw e;
             if(attempt<(item.maxRetries??0)){
-              run("UPDATE imagegen_image_tasks SET state='retry',attempts=attempts+1,error=? WHERE job_id=? AND task_index=?",e.message,job,i);
+              // A lost job or image is repeated as it was. Only a rejected picture gets another seed.
+              const reseed=!item.seedFixed&&(e.code==='bad_image'||e instanceof ImageError)?1:0;
+              run("UPDATE imagegen_image_tasks SET state='retry',attempts=attempts+1,reseeds=reseeds+?,error=? WHERE job_id=? AND task_index=?",reseed,e.message,job,i);
               setProgress(job,total,offset,label+' · targeted retry '+(attempt+1));i--;continue;
             }
             run("UPDATE imagegen_image_tasks SET state='failed',error=? WHERE job_id=? AND task_index=?",e.message,job,i);
@@ -701,9 +747,11 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     // Only production inputs, not warnings or presentation labels. The receipt
     // is recomputed from server-resolved data; it conveys no extra authority.
     const keys=['sceneId','sequenceKey','frameBaseKey','model','checkpoint','renderingStyle','positive','negative','width','height','seed','count','steps','cfg','sampler','scheduler','method','denoise','reference','source','pose','dependency','stateChange','referenceDependencies','identityRevision','styleRevision','transparent','maxRetries'];
-    return createHash('sha256').update(JSON.stringify(['inspected-sequence-recipe-v1',projectId,signature,keys.map(k=>[k,item[k]??null])])).digest('hex');
+    // A seed used after inspection changes the receipt, so one inspection cannot silently repeat a picture.
+    const used=seedHistory(projectId).get('s:'+item.sequenceKey)?.has(item.seed)===true;
+    return createHash('sha256').update(JSON.stringify(['inspected-sequence-recipe-v2',projectId,signature,used,keys.map(k=>[k,item[k]??null])])).digest('hex');
   }
-  async function startJob(items,{name,retry=null,inspectionReceipt=null,expectedRevision=null}){
+  async function startJob(items,{name,retry=null,inspectionReceipt=null,expectedRevision=null,prepared=false}){
     const comfy=client();
     let health,found;
     try{health=await comfy.health();found=await comfy.checkpoints();}
@@ -713,7 +761,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     const scopedRetry=retry?.dispatchRevisionVersion===2&&items.every(i=>i.sequenceKey&&!i.requirementId);
     const retryLease=()=>dispatchRevision(projectId,items);
     const beforeResolve=scopedRetry?retryLease():signatureOf(projectId);
-    if(!retry)await resolveItems(items,{found,comfy});
+    if(!retry&&!prepared)await resolveItems(items,{found,comfy});
     if(beforeResolve!==(scopedRetry?retryLease():signatureOf(projectId)))throw err(409,'Production inputs changed during generation preparation. Inspect and try again.','recipe_changed');
     if(expectedRevision!==null&&expectedRevision!==generationRevision(projectId))throw err(409,'Production inputs changed during recipe resolution. Inspect and try again.','recipe_changed');
     if(inspectionReceipt){if(items.length!==1||inspectionReceipt!==recipeReceipt(projectId,items[0],beforeResolve))throw err(409,'The inspected generation recipe changed. Re-inspect this frame before generating.','recipe_changed');}
@@ -759,7 +807,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         const count=items.reduce((n,i)=>n+i.count,0);
         for(let i=0;i<count;i++){
           const previous=retry?.completed.get(i);
-          run('INSERT INTO imagegen_image_tasks VALUES (?,?,?,0,?,NULL)',job,i,previous?'completed':'pending',previous??null);
+          run('INSERT INTO imagegen_image_tasks (job_id,task_index,state,result_id) VALUES (?,?,?,?)',job,i,previous?'completed':'pending',previous??null);
         }
       });
     }catch(e){lock.release(job);throw e;}
@@ -792,13 +840,26 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     const started=await startJob([item],{name:`Local image · ${item.checkpoint??item.label??models[item.model]?.label??item.model} · ${item.method??'text-to-image'}`});
     return {...started,seed:item.seed};
   }
-  /** Generate several assets in one job. More than three images needs an explicit confirmation (it keeps the Mac busy for a long time). */
+  /** Generate exactly an inspected recipe. More than three images also needs confirmation (it keeps the Mac busy for a long time). */
   async function batch(projectId,body){
-    const plan=await planBatch(projectId,body);
-    if(plan.images>3&&body.confirm!==true)
-      throw err(409,`This will generate ${plan.images} images${plan.estimateSeconds?` (about ${Math.max(1,Math.round(plan.estimateSeconds/60))} minutes)`:''} and keep this Mac busy. Confirm to continue.`,'confirm_required');
-    const started=await startJob(plan.items,{name:`Local images · ${plan.assets.length} asset${plan.assets.length===1?'':'s'}`});
-    return {...started,images:plan.images,estimateSeconds:plan.estimateSeconds};
+    const saved=typeof body.inspectionId==='string'?get('SELECT * FROM imagegen_inspections WHERE id=? AND project_id=?',body.inspectionId,projectId):null;
+    if(!saved)throw err(409,'Inspect the prompts before generating.','inspection_required');
+    const items=JSON.parse(saved.items),images=items.reduce((n,i)=>n+i.count,0);
+    if(body.requirementIds){
+      const owners=new Set(body.requirementIds.map(id=>requirements.one(id).identity_source??id));
+      if(owners.size!==items.length||items.some(item=>!owners.has(item.requirementId)))throw err(409,'The selection changed after inspection. Inspect again before generating.','recipe_changed');
+    }
+    if(images>3&&body.confirm!==true)throw err(409,`This will generate ${images} images and keep this Mac busy. Confirm to continue.`,'confirm_required');
+    const changed=why=>err(409,why+' Inspect again before generating.','recipe_changed');
+    if(saved.signature!==signatureOf(projectId))throw changed('The project, image settings or references changed after inspection.');
+    const spent=seedHistory(projectId);
+    if(items.some(item=>JSON.stringify(seedsUsed(spent,item))!==JSON.stringify(item.seedUsed)))throw changed('An inspected seed has been used since.');
+    const current=await resolveItems(structuredClone(items));
+    const recipe=item=>JSON.stringify(['checkpoint','positive','negative','width','height','steps','cfg','sampler','scheduler','method','denoise','identityRevision','renderingStyle'].map(k=>item[k]??null));
+    if(items.some((item,i)=>recipe(item)!==recipe(current[i])))throw changed('The installed models or prompt rules changed after inspection.');
+    const started=await startJob(items,{name:`Local images · ${items.length} asset${items.length===1?'':'s'}`,prepared:true});
+    run('DELETE FROM imagegen_inspections WHERE id=?',body.inspectionId);
+    return {...started,images};
   }
 
   async function sequenceItems(project,rows,options={},inspectOnly=false){
@@ -916,9 +977,10 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         const info=validatePng(await readFile(join(media,mask.asset)),{expect:{width,height}});
         if(!info.alpha)throw err(400,'The inpainting mask needs an alpha channel. Transparent pixels mark the correction region.');source.mask=mask.asset;
       }
-      const seed=options.seed!==undefined?number(options.seed,0,2**32-1,'Seed',true):(options.replace===true&&row.seed!==undefined?randomInt(2**32):row.seed)??unusedSeed(stableSeed(prefs.seedMode==='sequence'?project.id+row.sequenceId:row.fingerprint,prefs.seedMode==='manual'?prefs.seed:undefined),spent.get('s:'+row.fingerprint));
+      const seedFixed=options.seed!==undefined||prefs.seedMode==='manual';
+      const seed=options.seed!==undefined?number(options.seed,0,2**32-1,'Seed',true):prefs.seedMode==='manual'?prefs.seed:unusedSeed(stableSeed(prefs.seedMode==='sequence'?project.id+row.sequenceId:row.fingerprint),spent.get('s:'+row.fingerprint));
       return {sceneId:row.sceneId,requirementId:null,sequenceKey:row.fingerprint,frameBaseKey:row.baseFingerprint,visualStateId:row.visualStateId??null,openingFingerprint:row.openingFingerprint??null,name:row.name,model,modelOverride:override??null,fullFrame,
-        quality,kind,positive,negative,positiveExplicit:options.positive!==undefined,width,height,seed,warnings,recipeSampling:true,transparent:row.alpha,count:1,reference,source,sourceExplicit:!!options.sourceId,dependency:!source&&prefs.frameContinuity&&!options.pureTextToImage&&!options.independentComposition?row.dependency:null,change:row.change,
+        quality,kind,positive,negative,positiveExplicit:options.positive!==undefined,width,height,seed,seedFixed,warnings,recipeSampling:true,transparent:false,count:1,reference,source,sourceExplicit:!!options.sourceId,dependency:!source&&prefs.frameContinuity&&!options.pureTextToImage&&!options.independentComposition?row.dependency:null,change:row.change,
         pose:prefs.poseGuidance==='off'||options.pureTextToImage===true?null:row.pose??null,compiler:row.compiler,stateChange:fullFrame?(options.pureTextToImage||options.independentComposition?'new-composition':options.stateChange)??(options.sourceId||options.maskId?'unknown':row.visualContext?.stateChange??'unknown'):undefined,denoiseExplicit:options.denoise!==undefined,denoise:options.denoise===undefined?undefined:number(options.denoise,.01,1,'Denoise'),
         actionId:row.actionId??null,actionFrame:row.actionFrame??null,actionRequirementId:row.requirementId??null,identityRevision:row.identityRevision??null,styleRevision:row.styleRevision??null,referenceDependencies:row.referenceDependencies??null,
         compositionReference:source?{asset:source.asset,mime:source.mime,kind:options.sourceId?'selected source':row.actionId?'accepted action frame':'accepted sequence frame'}:null,
