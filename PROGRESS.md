@@ -1,3 +1,11 @@
+## Review Artworks (2026-12-09)
+
+Visuals has a third tab, **Review Artworks**: AI looks at the references and shot pictures (one scene or all), answers Usable or Redo with reasons, and suggests a prompt that opens the normal prompt check. It is advice only: nothing is approved, discarded or generated. It uses the Quality review AI route (Codex or Claude Code; OpenRouter Free is refused) and asks before sending anything.
+
+- Verified: fake-AI tests, typecheck, full tests, and the tab at desktop and phone width on a copy of a project with a fake AI.
+- **Not verified:** no real picture has been sent to Codex or Claude, so whether the verdicts are any good is unknown.
+- Known: loading the list takes about 2 seconds on a 6-scene project.
+
 ## Regenerate all references (2026-12-08)
 
 Visuals has **Regenerate All References (n)** below "Generate All Required References". It covers every required reference in the selection, approved ones included, after the usual prompt check. It only adds candidates: approvals stay until the author chooses a new picture.

@@ -24,6 +24,7 @@ import { createHeavyLock } from './heavy-lock.mjs';
 import { createImageGen } from './imagegen/engine.mjs';
 import { createRequirements } from './imagegen/requirements.mjs';
 import { createProviders } from './creative/providers.mjs';
+import { createArtworkReview } from './creative/artwork-review.mjs';
 import { formats, kinds } from '../shared/model.ts';
 
 const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -118,6 +119,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
   const requirements=createRequirements({store,publish,artwork});
   const imagegen=createImageGen({store,media,publish,lock:heavyLock,requirements,exporter,clientOptions:imagegenClient});
   sequences=createSequenceProduction({store,creative,imagegen,publish,media,lock:heavyLock,exporter});
+  const artworkReview=createArtworkReview({store,media,creative,sequences,requirements,imagegen,publish});
   store.exec(`CREATE TABLE IF NOT EXISTS scene_import_jobs(job_id TEXT PRIMARY KEY REFERENCES jobs(id));
     INSERT OR IGNORE INTO scene_import_jobs SELECT id FROM jobs WHERE stage IN ('Receiving file','Saving asset','Import failed','Import cancelled','Import interrupted')
       AND id NOT IN (SELECT job_id FROM sound_jobs);`);
@@ -450,6 +452,9 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     const seqCompose=idRoute('projects','/sequences/composition').exec(p);
     if(method==='GET'&&seqCompose)return reply(res,200,sequences.composition(seqCompose[1],{fps:url.searchParams.has('fps')?Number(url.searchParams.get('fps')):undefined}));
     if(method==='POST'&&seqCompose)return reply(res,200,sequences.saveComposition(seqCompose[1],await jsonBody(req,160_000)));
+    const reviewRoute=idRoute('projects','/artwork-review').exec(p);
+    if(method==='GET'&&reviewRoute)return reply(res,200,artworkReview.list(reviewRoute[1]));
+    if(method==='POST'&&reviewRoute)return reply(res,202,artworkReview.start(reviewRoute[1],await jsonBody(req,4_000)));
     const seqRoute=idRoute('projects','/sequences').exec(p);
     if(method==='GET'&&seqRoute)return reply(res,200,sequences.inspect(seqRoute[1],{fps:url.searchParams.has('fps')?Number(url.searchParams.get('fps')):undefined}));
     if(method==='POST'&&seqRoute)return reply(res,202,await sequences.generate(seqRoute[1],await jsonBody(req)));

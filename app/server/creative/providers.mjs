@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -153,7 +153,8 @@ async function readCodexCatalog(){
         for(const m of rows){
           if(m.hidden||!m.inputModalities?.includes('text'))continue;
           const row=catalogRow(m.model,m.displayName,m.supportedReasoningEfforts?.map(x=>x.reasoningEffort));
-          if(row&&!models.some(x=>x.id===row.id))models.push(row);
+          // Marked only when pictures are known to be refused, so picture review can stop before sending.
+          if(row&&!models.some(x=>x.id===row.id))models.push(m.inputModalities.includes('image')?row:{...row,textOnly:true});
         }
         cursor=v.result?.nextCursor;
         if(cursor&&++page<8)next();else done();
@@ -162,13 +163,19 @@ async function readCodexCatalog(){
     send({id:1,method:'initialize',params:{clientInfo:{name:'wanderer',title:'Wanderer',version:'0.2.0'}}});
   }));
 }
-async function codexGenerate(route,prompt,schema,maxOutput,signal){
+const extensions={'image/png':'png','image/jpeg':'jpg','image/webp':'webp'};
+async function codexGenerate(route,prompt,schema,maxOutput,signal,images=[]){
   return inScratch(async cwd=>{
     const shape=join(cwd,'plan.schema.json');
     await writeFile(shape,JSON.stringify(schema),{mode:0o600});
     const explicit=route.reasoning==='default'?[]:['-c',`model_reasoning_effort=${JSON.stringify(route.reasoning)}`];
+    const attached=[];
+    for(const [i,image] of images.entries()){
+      const name=`picture${i+1}.${extensions[image.mime]}`;
+      await copyFile(image.path,join(cwd,name));attached.push('--image='+name);
+    }
     const {out}=await command(codexBin(),[...codexGuards,...explicit,
-      'exec','--ignore-user-config','--json','--ephemeral','--skip-git-repo-check','--output-schema',shape,'--model',route.model,'-'],
+      'exec','--ignore-user-config','--json','--ephemeral','--skip-git-repo-check','--output-schema',shape,'--model',route.model,...attached,'-'],
       {cwd,env:envBase(),input:prompt,signal,name:'Codex',failure:codexFailure});
     let result,used=null;
     for(const line of out.split(/\r?\n/)){
@@ -213,7 +220,15 @@ async function claudeCatalog(){
   });
 }
 export const planTurns=4;
-async function claudeGenerate(route,prompt,schema,maxOutput,signal){
+/** Pictures travel inside the message itself, so Claude needs no file or tool access. */
+async function claudeMessage(prompt,images){
+  if(!images.length)return prompt;
+  const content=[];
+  for(const image of images)content.push({type:'image',source:{type:'base64',media_type:image.mime,data:(await readFile(image.path)).toString('base64')}});
+  content.push({type:'text',text:prompt});
+  return (async function*(){yield {type:'user',message:{role:'user',content},parent_tool_use_id:null,session_id:''};})();
+}
+async function claudeGenerate(route,prompt,schema,maxOutput,signal,images=[]){
   return inScratch(async cwd=>{
     const {query}=await sdk();
     const ac=new AbortController();
@@ -225,7 +240,7 @@ async function claudeGenerate(route,prompt,schema,maxOutput,signal){
     try{
       // Structured output needs more than one turn: the model submits the plan through an internal tool and may have to correct it.
       // Tools stay disabled, so the extra turns cannot read, write or browse anything.
-      stream=query({prompt,options:{...claudeOptions(cwd,ac),maxTurns:planTurns,model:route.model,
+      stream=query({prompt:await claudeMessage(prompt,images),options:{...claudeOptions(cwd,ac),maxTurns:planTurns,model:route.model,
         ...(route.reasoning==='default'?{}:{effort:route.reasoning}),
         outputFormat:{type:'json_schema',schema}}});
       for await(const e of stream){
@@ -281,7 +296,8 @@ async function routerCatalog(fetcher){
     m.architecture?.input_modalities?.includes('text')&&m.architecture?.output_modalities?.includes('text')&&
     m.supported_parameters?.includes('structured_outputs')).map(m=>catalogRow(m.id,m.name,[])).filter(Boolean);
 }
-async function routerGenerate(fetcher,getKey,route,prompt,schema,maxOutput,signal){
+async function routerGenerate(fetcher,getKey,route,prompt,schema,maxOutput,signal,images=[]){
+  if(images.length)throw invalid('OpenRouter Free cannot review pictures yet. Choose Codex or Claude Code for Quality review.');
   if(!slugPattern.test(route.model)||route.reasoning!=='default')throw invalid('Select a verified OpenRouter Free model and provider-default reasoning.');
   const key=getKey();
   if(!key)throw unavailable('Set OPENROUTER_API_KEY on the local Wanderer server.');
