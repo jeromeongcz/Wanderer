@@ -1,3 +1,4 @@
+import {canConfirmStill} from '../shared/motion-coverage.ts';
 import { useMemo, type ReactNode } from 'react';
 import { AlertTriangle, ArrowRight, Ban, CircleCheck, Clapperboard, ClipboardCheck, Clock3, HardDrive, Info, Layers, Link2, OctagonAlert, Smile, Users, Wrench } from 'lucide-react';
 import { inspectProduction } from '../shared/creative-review.ts';
@@ -14,10 +15,10 @@ const minutes=(seconds:number)=>seconds?((Math.round(seconds/6)/10)+' min'):'0 m
 const places:Record<string,string>={scenes:'scene planning',identity:'visual identity',script:'script'};
 const repairLabels:Record<Repairability,string>={local:'Safe local fix',review:'Needs manual review',creative:'Creative decision · manual or optional AI',dependency:'Required input missing'};
 const levels=[['Blocking','blocking',OctagonAlert,'Blocking'],['Warning','warning',AlertTriangle,'Warnings'],['Unsupported','unsupported',Ban,'Unsupported'],['Unverified','warning',AlertTriangle,'Capabilities not verified'],['Info','info',Info,'Informational notices']] as const;
-export function ReviewV2({report,draft,go,repair,repairDisabled,repairToolbar,approveAll,proposals,shotChecks,skipped}:{
+export function ReviewV2({report,draft,go,repair,repairDisabled,repairToolbar,approveAll,proposals,shotChecks,skipped,confirmStill}:{
   report:Report;draft:Draft;go:(area:Area,sceneId?:string,shotId?:string)=>void;
   repair?:(kind:NonNullable<Report['issues'][number]['repair']>,shotId:string)=>void;repairDisabled?:boolean;
-  repairToolbar?:ReactNode;approveAll?:ReactNode;
+  repairToolbar?:ReactNode;approveAll?:ReactNode;confirmStill?:(shotId:string)=>void;
   proposals?:ReadonlyMap<string,{title:string;button:ReactNode;details:ReactNode}>;
   shotChecks?:ReadonlyMap<string,ReactNode>;skipped?:ReadonlyMap<string,string>;
 }){
@@ -32,13 +33,15 @@ export function ReviewV2({report,draft,go,repair,repairDisabled,repairToolbar,ap
     if(check&&item.shotId)checkedShots.add(item.shotId);
     const reason=sequence?skipped?.get(sequence):undefined;
     const missingIntention=item.id?.includes('missing-motion-intention');
+    const target=missingIntention?draft.scenes.flatMap(s=>s.production?.shots??[]).find(q=>q.id===item.shotId):undefined;
     return <li key={(item.id??item.text)+':'+i} className={'ready-issue '+tone}>
       <span className="ready-issue-n" aria-hidden="true">{i+1}</span>
-      <span className="ready-issue-text">{item.text}{tone==='blocking'&&<small>{repairLabels[item.repairability??'review']}</small>}{proposal&&<small>Proposal ready — review and approve to apply.</small>}{reason&&!proposal&&<small><strong>Rejected — draft unchanged.</strong> {reason}</small>}{missingIntention&&<small>Manual decision: add the movement and visual states, or specify an intentional still.</small>}</span>
+      <span className="ready-issue-text">{item.text}{tone==='blocking'&&<small>{repairLabels[item.repairability??'review']}</small>}{proposal&&<small>Proposal ready — review and approve to apply.</small>}{reason&&!proposal&&<small><strong>Rejected — draft unchanged.</strong> {reason}</small>}{missingIntention&&<small>{item.repair==='motion'?'Propose the missing movement and visual progression with AI, or edit manually.':'Edit the intended movement manually.'} {target&&canConfirmStill(target)?'If the shot intentionally holds a still composition, confirm that decision instead.':''}</small>}</span>
       <div className="inline ready-issue-actions">
         {check}
-        <button type="button" onClick={()=>go(item.area,item.sceneId,item.shotId)} >{missingIntention?'Edit movement intention':item.shotId?'Open affected shot':'Go to '+(places[item.area]??'brief')} <ArrowRight size={14}/></button>
-        {(tone==='blocking'||item.repair==='motion')&&item.repair&&item.shotId&&repair&&<button type="button" disabled={repairDisabled} onClick={()=>repair(item.repair!,item.shotId!)}><Wrench size={14}/> {item.repair==='motion'?(proposal?'Review proposal':reason?'Review rejected repair':'Review AI repair'):'Review local repair'}</button>}
+        <button type="button" onClick={()=>go(item.area,item.sceneId,item.shotId)} >{missingIntention?'Edit manually':item.shotId?'Open affected shot':'Go to '+(places[item.area]??'brief')} <ArrowRight size={14}/></button>
+        {(tone==='blocking'||item.repair==='motion')&&item.repair&&item.shotId&&repair&&<button type="button" disabled={repairDisabled} onClick={()=>repair(item.repair!,item.shotId!)}><Wrench size={14}/> {item.repair==='motion'?(proposal?'Review proposal':reason?'Review rejected repair':missingIntention?'Generate missing movement with AI':'Review AI repair'):'Review local repair'}</button>}
+        {target&&canConfirmStill(target)&&confirmStill&&<button type="button" disabled={repairDisabled} onClick={()=>confirmStill(target.id)}>Confirm intentional still</button>}
         {proposal?.button}
       </div>{proposal&&<div className="ready-proposal-details">{proposal.details}</div>}
     </li>;
