@@ -597,8 +597,8 @@ details{color:var(--muted);font-size:12px}summary{cursor:pointer;padding:3px 0;c
 .tag-rows small{min-width:44px}
 .mini-tag{padding:2px 10px;border-radius:999px;font-size:12px;background:color-mix(in srgb,var(--accent) 18%,transparent);border:1px solid color-mix(in srgb,var(--accent) 40%,transparent)}
 .review-timeline{position:relative}
-.review-timeline li{display:grid;grid-template-columns:28px minmax(0,1fr);gap:12px;position:relative}
-.review-timeline li:not(:last-child)::before{content:"";position:absolute;left:13px;top:32px;bottom:-14px;width:2px;background:var(--border)}
+.review-timeline>li{display:grid;grid-template-columns:28px minmax(0,1fr);gap:12px;position:relative}
+.review-timeline>li:not(:last-child)::before{content:"";position:absolute;left:13px;top:32px;bottom:-14px;width:2px;background:var(--border)}
 .review-card{display:grid;gap:8px;padding:12px 14px;border:1px solid var(--border);border-radius:14px;background:color-mix(in srgb,var(--bg) 55%,transparent);min-width:0}
 .review-card p{margin:0}
 .review-card blockquote{margin:0;padding:6px 12px;border-left:3px solid var(--accent);background:color-mix(in srgb,var(--accent) 8%,transparent);border-radius:0 8px 8px 0;font-style:italic}
@@ -1444,6 +1444,27 @@ section.panel.form.seq{max-width:none;margin-inline:0;width:100%}
 .repair-footer>small{min-width:0;overflow-wrap:anywhere}
 
 .ready-issue-actions{flex-wrap:wrap}
+/* Timeline layout applies to scene rows only, never nested findings or states.
+   Keep warning actions on a full-width line beneath the message. */
+.review-timeline .ready-issue{align-items:flex-start;min-width:0;overflow-wrap:anywhere}
+.review-timeline .ready-issue>.ready-issue-text{flex:1 1 calc(100% - 36px)}
+.review-timeline .ready-issue>.ready-issue-actions{display:flex;flex:1 0 100%;min-width:0;justify-content:flex-start;align-items:center;gap:8px;padding-left:36px}
+.review-timeline .ready-issue>.ready-issue-actions>button{flex:0 1 auto;max-width:100%;min-width:0;white-space:normal;text-align:left;overflow-wrap:anywhere}
+.review-timeline .ready-issue>.ready-issue-actions>button>svg{flex:none}
+.review-timeline .ready-issue>.ready-proposal-details{max-width:100%;overflow-wrap:anywhere}
+.review-timeline .ready-assets>li{min-width:0;overflow-wrap:anywhere}
+.review-timeline .ready-assets>li>.ready-issue-text{min-width:0}
+.review-timeline .ready-more>summary,.review-timeline .review-card details>summary{flex-wrap:wrap;overflow-wrap:anywhere}
+@media(max-width:720px){
+  .review-timeline>li{grid-template-columns:24px minmax(0,1fr);gap:6px}
+  .review-timeline>li:not(:last-child)::before{left:11px}
+  .review-timeline .review-card{padding:10px}
+  .review-timeline .ready-issue{gap:8px;padding:10px}
+  .review-timeline .ready-issue>.ready-issue-text{flex-basis:calc(100% - 32px)}
+  .review-timeline .ready-issue>.ready-issue-actions{padding-left:0}
+  .review-timeline .ready-issue>.ready-issue-actions>button{flex:1 1 140px;justify-content:center;min-height:40px;text-align:center}
+}
+
 #safe-background-repair,#scoped-motion-repair{scroll-margin-top:90px}
 
 .ready-block>.repair-header{margin-bottom:8px}
