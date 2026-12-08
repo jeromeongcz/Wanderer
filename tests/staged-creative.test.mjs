@@ -334,3 +334,20 @@ test('intentional still is an explicit composition-bound decision, not a warning
  const changed=structuredClone(shot);changed.title='Doors open';
  assert.equal(hasConfirmedStill(changed),false);assert.equal(missingMotionDirection([changed]),true);
 });
+
+test('reviewed missing movement can retain an already closed composition as the final state',async()=>{
+ const {scopedRepair}=await import('../app/server/creative/scoped-repair.mjs');
+ let draft=approveNarrative(compileNarrative(raw,null,p,config,namespace),p,config,namespace);
+ const input=plan(draft,draft.scenes[0]);input.shots[3].title='Doors shut';input.shots[3].states=[{...input.shots[3].states[0],description:'Elevator doors closed'}];
+ draft=compileScene(input,draft,draft.scenes[0],p,config,namespace);
+ const shot=draft.scenes[0].production.shots[3],seq=shot.sequences.find(s=>s.fullFrame),subject=draft.environments[0].identity.id;
+ const repair=scopedRepair(draft,[shot.id]),before=structuredClone(draft);
+ const row={sequenceId:seq.id,method:'frames',effect:'',actions:[],existingStateAt:6,movements:[{subjectId:subject,type:'environment-motion',visible:'Doors close',start:0,end:7,evidence:'Door opening narrows'}],states:[{at:0,description:'Open elevator doors',visibleSubjectIds:[subject],preserve:'Same doors'},{at:3,description:'Half-closed elevator doors',visibleSubjectIds:[subject],preserve:'Same doors'}]};
+ const result=repair.apply({replacements:[row]});
+ assert.equal(result.changes.length,1,JSON.stringify(result.skipped));
+ const changed=result.draft.scenes[0].production.shots[3].sequences.find(s=>s.id===seq.id);
+ assert.equal(changed.visualStateIds.at(-1),seq.visualStateIds[0]);
+ assert.equal(changed.poses.at(-1),'6s: '+seq.description);
+ assert.equal(repair.apply({replacements:[{...row,states:row.states.slice(1)}]}).changes.length,0);
+ assert.deepEqual(draft,before);
+});
