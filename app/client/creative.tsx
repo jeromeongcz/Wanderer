@@ -327,8 +327,53 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
     }catch(e){setError(e instanceof Error?e.message:'Could not check scene repair scope.');}
     finally{setBusy('');}
   }
+  // A Review & Approval AI action has one confirmation, not an intermediate
+  // shot-scope dialog. The local scope read is free and the returned revision
+  // and receipt are authoritative. Results stay in the scene review.
+  const directRepairContext=useRef({projectId:project.id,version:seenVersion,tab,start:startAiRepair});
+  directRepairContext.current={projectId:project.id,version:seenVersion,tab,start:startAiRepair};
+  async function confirmReviewMotionRepair(shotId:string,opener:HTMLElement|null){
+    if(repairUnavailable||asking)return;
+    const shot=draft?.scenes.flatMap(s=>s.production?.shots??[]).find(q=>q.id===shotId);
+    if(!shot)return;
+    const current=()=>{const ctx=directRepairContext.current;return ctx.projectId===project.id&&ctx.version===seenVersion&&ctx.tab==='review';};
+    setBusy('Checking repair scope');setError('');setFeedback('');
+    try{
+      const epoch=++repairReadEpoch.current;
+      const next=await request<NonNullable<typeof aiRepair>>(`/projects/${project.id}/creative/scoped-production-repair`,{operation:'review',version:seenVersion});
+      if(!current()||epoch!==repairReadEpoch.current||next.version!==seenVersion)return;
+      setRepairProjectId(project.id);setAiRepair(next);
+      setRepairShots(next.candidates.some(q=>q.id===shotId)?[shotId]:[]);
+      const sequenceIds=new Set(shot.sequences?.map(s=>s.id));
+      const saved=next.attempt?.proposal??[];
+      if(saved.some(p=>sequenceIds.has(p.sequenceId))){
+        sceneRepairOpener.current=opener;setSceneRepair({kind:'results',shotId});return;
+      }
+      if(saved.length){setError('Approve or dismiss pending proposals before requesting another AI repair.');return;}
+      const candidate=next.candidates.find(q=>q.id===shotId);
+      if(!candidate){setError('This shot is no longer eligible for an AI repair. Review its current movement and visual states.');return;}
+      if(!next.route||config.mode==='Manual'||limits.includes(next.route.provider)){
+        setError('Choose an available AI provider and enable AI mode before requesting a repair.');return;
+      }
+      const reasons=(next.attempt?.skipped??[]).filter(r=>candidate.sequences.some(s=>s.id===r.sequenceId)).map(r=>r.reason);
+      const missing=report?.issues.some(i=>i.shotId===shotId&&i.id?.includes('missing-motion-intention'));
+      setSceneRepair(null);
+      confirmAi(next.route,reasons.length?'Retry rejected repair for this shot?':missing?'Generate missing movement with AI?':'Request a repair proposal for this shot?',[
+        candidate.scene+' · '+candidate.title,
+        missing?'Propose the missing movement intention and its linked full-frame visual states.':'Propose visual progression for the selected movement.',
+        'Only this shot and its necessary context are sent. Your draft changes only after approval.',
+        ...reasons
+      ],reasons.length?'Retry with AI':'Request proposal',()=>{
+        if(current())void directRepairContext.current.start(next.route,next.attempt?.jobId??null,[shotId],reasons.length>0);
+      },reasons.length?'A new AI request uses tokens and includes the previous rejection reasons.':undefined,opener);
+    }catch(e){if(current())setError(e instanceof Error?e.message:'Could not check the repair scope.');}
+    finally{setBusy('');}
+  }
   function openRepair(kind:'background'|'motion'|'results',shotId:string,opener?:HTMLElement){
     if(kind==='results'?resultsUnavailable:repairUnavailable)return;
+    if(kind==='motion'&&tab==='review'){
+      void confirmReviewMotionRepair(shotId,opener??(window.document.activeElement instanceof HTMLElement?window.document.activeElement:null));return;
+    }
     const inline=tab==='scenes'||tab==='review';
     if(inline){
       sceneRepairOpener.current=opener??(window.document.activeElement instanceof HTMLElement?window.document.activeElement:null);
