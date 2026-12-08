@@ -2,6 +2,7 @@
 // Deterministic: no model requests. The total video length never changes, and every change is validated before it is offered.
 import {sceneSpeechSeconds} from '../../shared/speech-duration.ts';
 import {CreativeError} from './providers.mjs';
+import {estimateSeconds} from '../../shared/speech-timing.ts';
 
 const sum=values=>values.reduce((total,value)=>total+value,0);
 const round3=value=>Math.round(value*1000)/1000;
@@ -69,7 +70,7 @@ export function retimeDraft(draft,targets,validate){
     const shots=scene.production?.shots??[];
     if(shots.length){
       const parts=splitSeconds(shots.map(shot=>shot.seconds),target);
-      scene.production.shots=shots.map((shot,i)=>retimeShot(shot,parts[i]));
+      scene.production.shots=shots.map((shot,i)=>allocateCueTiming(retimeShot(shot,parts[i])).shot);
     }
     scene.seconds=target;
   });
@@ -87,4 +88,27 @@ export function planSpeechRebalance(draft,validate){
   const next=retimeDraft(draft,plan.seconds,validate);
   const changes=draft.scenes.flatMap((scene,index)=>plan.seconds[index]===scene.seconds?[]:[{index,title:scene.title,from:scene.seconds,to:plan.seconds[index],speech:plan.rows[index].speech}]);
   return {draft:next,changes,unresolved:plan.unresolved,transfers:plan.transfers};
+}
+
+/**
+ * Deterministic cue allocation inside one shot. Speech cues (narration and dialogue, audio method) are laid out in their
+ * existing order across the shot, each with at least its estimated speaking time, and the surplus is shared in proportion
+ * to those estimates. Wording, speakers and order never change. A shot whose speech cannot fit is returned unchanged.
+ */
+export function allocateCueTiming(shot){
+  const cues=(shot.sequences??[]).filter(x=>x.method==='audio'&&(x.kind==='narration'||x.kind==='dialogue')).sort((a,b)=>a.start-b.start);
+  if(!cues.length)return {shot,fits:true,deficit:0};
+  const needs=cues.map(cue=>Math.max(1,estimateSeconds(String(cue.description??''))));
+  const total=sum(needs);
+  if(total>shot.seconds)return {shot,fits:false,deficit:round3(total-shot.seconds)};
+  const surplus=shot.seconds-total;
+  const timings=new Map();
+  let at=0;
+  cues.forEach((cue,i)=>{
+    const length=needs[i]+surplus*needs[i]/total;
+    timings.set(cue,{start:round3(at),end:round3(i===cues.length-1?shot.seconds:at+length)});
+    at+=length;
+  });
+  const sequences=shot.sequences.map(x=>timings.has(x)?{...x,...timings.get(x)}:x);
+  return {shot:{...shot,sequences},fits:true,deficit:0};
 }

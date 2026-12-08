@@ -1,0 +1,78 @@
+import {useState} from 'react';
+import {sceneTiming,estimateSeconds,speechOverlaps} from '../shared/speech-timing.ts';
+import type {CueRow} from '../shared/speech-timing.ts';
+import {SpeechRebalance} from './speech-rebalance.tsx';
+
+type Scene={title:string;seconds:number;narration:string;dialogue:{speaker:string;line:string}[];production?:{id:string;shots:Shot[]}};
+type Shot={id:string;title:string;seconds:number;fields:Record<string,string>;dialogue:{speakerId:string;line:string}[];sequences?:{id:string;kind:string;method:string;start:number;end:number;subjectId?:string;description?:string}[]};
+
+export type TimingStatus='Fits'|'Warning'|'Rebalance available'|'Insufficient duration'|'Technical blocker'|'Not planned';
+
+const cuesOf=(shot:Shot):CueRow[]=>(shot.sequences??[]).filter(x=>x.method==='audio'&&(x.kind==='narration'||x.kind==='dialogue'))
+  .map(x=>({id:x.id,kind:x.kind as 'narration'|'dialogue',speaker:x.subjectId??null,start:x.start,end:x.end,shotId:shot.id}));
+
+/** Shot-level estimate: its narration field and dialogue lines together. */
+export function shotSpeech(shot:Shot){
+  const text=[shot.fields?.Narration??'',...shot.dialogue.map(x=>x.line)].join(' ');
+  const speech=estimateSeconds(text);
+  return {speech,deficit:Math.max(0,speech-shot.seconds),surplus:Math.max(0,shot.seconds-speech)};
+}
+
+/** Scene status, from estimated speech only. Estimates never block approval. */
+export function sceneStatus(scene:Scene,planned:boolean,transferable:number):TimingStatus{
+  if(!planned)return 'Not planned';
+  const t=sceneTiming(scene);
+  const overlaps=(scene.production?.shots??[]).some(q=>speechOverlaps(cuesOf(q)).length>0);
+  if(t.deficit>0)return transferable>=t.deficit?'Rebalance available':'Insufficient duration';
+  if(overlaps)return 'Warning';
+  return 'Fits';
+}
+
+/** Speech & Timing: an overview of planned timing, with scene and shot inspectors. Every correction runs through the deterministic preview. */
+export function SpeechTimingWorkspace({projectId,scenes,plannedFlags,version,scriptApproved,disabled,onOpenPlanning,onSaved}:{projectId:string;scenes:Scene[];plannedFlags:boolean[];version:number;scriptApproved:boolean;disabled:boolean;onOpenPlanning:()=>void;onSaved:()=>void}){
+  const [filter,setFilter]=useState<'all'|'warnings'|'fits'|'unplanned'>('all');
+  const [selected,setSelected]=useState(0);
+  const timing=scenes.map(scene=>sceneTiming(scene));
+  const transferable=timing.reduce((n,t)=>n+t.surplus,0);
+  const statuses=scenes.map((scene,i)=>sceneStatus(scene,plannedFlags[i]??false,transferable-timing[i]!.surplus));
+  const shotWarnings=scenes.flatMap(s=>(s.production?.shots??[]).filter(q=>shotSpeech(q).deficit>0)).length;
+  const cueWarnings=scenes.flatMap(s=>(s.production?.shots??[]).flatMap(q=>speechOverlaps(cuesOf(q)))).length;
+  const totalSeconds=scenes.reduce((n,s)=>n+s.seconds,0),totalSpeech=timing.reduce((n,t)=>n+t.speech,0);
+  const shown=scenes.map((_,i)=>i).filter(i=>filter==='all'||(filter==='warnings'&&['Warning','Rebalance available','Insufficient duration'].includes(statuses[i]!))||(filter==='fits'&&statuses[i]==='Fits')||(filter==='unplanned'&&statuses[i]==='Not planned'));
+  const scene=scenes[selected];
+  return <section className="speech-timing" aria-label="Speech and timing">
+    <div className="speech-timing-summary" role="group" aria-label="Project timing overview">
+      <div><strong>{totalSeconds}s</strong><small>video duration</small></div>
+      <div><strong>{totalSpeech}s</strong><small>estimated speech (145 words/min)</small></div>
+      <div><strong>{scenes.length}</strong><small>scenes</small></div>
+      <div><strong>{scenes.reduce((n,s)=>n+(s.production?.shots.length??0),0)}</strong><small>shots</small></div>
+      <div><strong>{timing.filter(t=>t.deficit>0).length}</strong><small>scenes with warnings</small></div>
+      <div><strong>{shotWarnings}</strong><small>shots with warnings</small></div>
+      <div><strong>{cueWarnings}</strong><small>overlapping speech cues</small></div>
+      <div><strong>{transferable}s</strong><small>estimated spare time (not all of it can move)</small></div>
+    </div>
+    <div className="speech-timing-filters" role="group" aria-label="Scene filter">
+      {(['all','warnings','fits','unplanned'] as const).map(f=><button key={f} type="button" aria-pressed={filter===f} onClick={()=>setFilter(f)}>{({all:'All scenes',warnings:'With warnings',fits:'Without warnings',unplanned:'Unplanned'})[f]}</button>)}
+    </div>
+    <table className="speech-timing-table">
+      <thead><tr><th scope="col">Scene</th><th scope="col">Length</th><th scope="col">Speech</th><th scope="col">Remaining or overflow</th><th scope="col">Status</th></tr></thead>
+      <tbody>{shown.map(i=><tr key={i} aria-selected={selected===i}>
+        <td><button type="button" className="text-button" onClick={()=>setSelected(i)}>{i+1}. {scenes[i]!.title}</button></td>
+        <td>{scenes[i]!.seconds}s</td><td>{timing[i]!.speech}s</td>
+        <td>{timing[i]!.deficit>0?`${timing[i]!.deficit}s over`:`${timing[i]!.surplus}s spare`}</td>
+        <td><span className={'speech-status speech-status-'+statuses[i]!.replace(/ /g,'-').toLowerCase()}>{statuses[i]}</span></td></tr>)}</tbody>
+    </table>
+    {scene&&<div className="speech-timing-shots">
+      <strong>{scene.title}: shots</strong>
+      <table>
+        <thead><tr><th scope="col">Shot</th><th scope="col">Start–end</th><th scope="col">Length</th><th scope="col">Speech</th><th scope="col">Status</th></tr></thead>
+        <tbody>{(()=>{let at=0;return (scene.production?.shots??[]).map(q=>{const start=at;at+=q.seconds;const t=shotSpeech(q),overlaps=speechOverlaps(cuesOf(q)).length;return <tr key={q.id}>
+          <td>{q.title}</td><td>{start}s–{at}s</td><td>{q.seconds}s</td><td>{t.speech}s</td>
+          <td>{t.deficit>0?<span className="speech-status speech-status-warning">{t.deficit}s over</span>:overlaps?<span className="speech-status speech-status-warning">{overlaps} overlap{overlaps===1?'':'s'}</span>:<span className="speech-status speech-status-fits">Fits</span>}</td></tr>;});})()}</tbody>
+      </table>
+      <button type="button" onClick={onOpenPlanning}>Open in Scene &amp; Shot Planning</button>
+    </div>}
+    <SpeechRebalance projectId={projectId} version={version} scriptApproved={scriptApproved} disabled={disabled} onSaved={onSaved}/>
+    <p className="muted">Estimates use 145 words per minute and are not proof of generated audio length. Speech warnings never block approval.</p>
+  </section>;
+}

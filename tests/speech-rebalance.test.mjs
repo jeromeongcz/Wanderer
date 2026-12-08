@@ -72,3 +72,23 @@ test('preview changes nothing, a stale proposal is refused, and a confirmed reba
   assert.deepEqual(after.scenes.map(s=>s.seconds),[9,1]);
   assert.equal(after.scenes[0].narration,words(20),'the wording is unchanged');
 });
+
+test('cue allocation keeps order and wording, covers the shot and gives speech more time than silence',async()=>{
+  const {allocateCueTiming}=await import('../app/server/creative/speech-rebalance.mjs');
+  const shot={seconds:12,sequences:[
+    {id:'c1',kind:'narration',method:'audio',start:0,end:1,description:words(20)},
+    {id:'c2',kind:'dialogue',method:'audio',subjectId:'mara',start:6,end:7,description:words(5)}]};
+  const out=allocateCueTiming(shot);
+  assert.equal(out.fits,true);
+  const [a,b]=out.shot.sequences;
+  assert.equal(a.description,words(20));assert.equal(b.description,words(5));
+  assert.equal(a.start,0);assert.equal(a.end,b.start);assert.equal(b.end,12);
+  assert.ok(a.end-a.start>b.end-b.start,'the longer speech gets more time');
+});
+
+test('cue allocation reports a shot whose speech cannot fit and leaves it unchanged',async()=>{
+  const {allocateCueTiming}=await import('../app/server/creative/speech-rebalance.mjs');
+  const shot={seconds:3,sequences:[{id:'c1',kind:'narration',method:'audio',start:0,end:3,description:words(40)}]};
+  const out=allocateCueTiming(shot);
+  assert.equal(out.fits,false);assert.equal(out.deficit,14);assert.equal(out.shot,shot);
+});
