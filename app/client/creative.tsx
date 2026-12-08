@@ -806,7 +806,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
       void send('restore','Restoring visual specification',{version:seenVersion,restoreVersion,scope:{key,id}});
     }}/>:needDraft}</div>
     <div hidden={tab!=='timing'} className="form">
-      {persisted.draft?.scenes.length?<SpeechTimingWorkspace key={seenVersion} projectId={project.id} scenes={persisted.draft.scenes} plannedFlags={staging?staging.scenes.map(x=>x.planned):persisted.draft.scenes.map(x=>!!x.production?.id)} version={seenVersion} scriptApproved={!!staging?.scriptApproved} disabled={disabled||stale||configDirty||draftDirty||busy!==''} onOpenPlanning={()=>setTab('scenes')} onSaved={message=>{setFeedback(message);refresh();}}/>:<p className="muted">Generate scenes first; the timing workspace opens once a plan has scenes.</p>}
+      {persisted.draft?.scenes.length?<SpeechTimingWorkspace key={seenVersion} projectId={project.id} scenes={persisted.draft.scenes} plannedFlags={staging?staging.scenes.map(x=>x.planned):persisted.draft.scenes.map(x=>!!x.production?.id)} version={seenVersion} scriptApproved={!!staging?.scriptApproved} disabled={disabled||stale||configDirty||draftDirty||busy!==''} onOpenPlanning={()=>setTab('scenes')} onKeep={stagePending?undefined:()=>setTab('review')} onSaved={message=>{setFeedback(message);refresh();}}/>:<p className="muted">Generate scenes first; the timing workspace opens once a plan has scenes.</p>}
     </div>
     <div hidden={tab!=='review'} className="form">
       {persisted.draft?.scenes.length?<TimingReviewSummary scenes={persisted.draft.scenes} plannedFlags={staging?staging.scenes.map(x=>x.planned):persisted.draft.scenes.map(x=>!!x.production?.id)} onOpen={()=>setTab('timing')}/>:null}

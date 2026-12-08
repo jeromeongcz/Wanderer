@@ -64,3 +64,7 @@ New controls should rely on these defaults rather than add their own sizes.
 ## Project card menu (2026-12-08)
 
 On Projects, each card has a three-dot menu with **Edit** (name, content type, aspect ratio; the last two are locked while the plan is approved) and **Delete** (same confirmation as before).
+
+## Keep or lengthen (2026-12-08)
+
+When shots have more speech than time, Speech & Timing and the rebalance popup offer **Keep** the current length (approve with warnings) or **Lengthen** the video so every shot fits. Lengthening changes no words, uses no AI, keeps scene plans, and asks for the script to be approved again.

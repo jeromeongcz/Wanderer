@@ -188,3 +188,20 @@ export function manualRetime(draft,targets,validate,total){
   const changes=draft.scenes.flatMap((scene,index)=>targets[index]===scene.seconds?[]:[{index,title:scene.title,from:scene.seconds,to:targets[index],speech:estimateSeconds([scene.narration,...scene.dialogue.map(x=>x.line)].join(' '))}]);
   return {draft:next,changes,unresolved:[],transfers:[]};
 }
+
+/** Give every shot enough seconds for its speech by making the video longer. No wording changes and nothing is cut. */
+export function planLengthen(draft){
+  const next=structuredClone(draft),changes=[];
+  next.scenes.forEach((scene,sceneIndex)=>{
+    const shots=scene.production?.shots??[];
+    if(!shots.length){scene.seconds=Math.max(scene.seconds,sceneSpeechSeconds(scene));return;}
+    scene.production.shots=shots.map(q=>{
+      const speech=shotSpeechSeconds(q);
+      if(speech<=q.seconds)return q;
+      changes.push({sceneIndex,shotId:q.id,title:scene.title+' · '+q.title,from:q.seconds,to:speech,speech});
+      return resize(q,speech);
+    });
+    scene.seconds=sum(scene.production.shots.map(q=>q.seconds));
+  });
+  return {draft:next,changes,unresolved:[],transfers:[],duration:sum(next.scenes.map(s=>s.seconds))};
+}

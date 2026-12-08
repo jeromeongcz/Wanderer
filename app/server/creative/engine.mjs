@@ -7,7 +7,7 @@ import { proposeSafeBackgrounds } from '../../shared/scene-plan-repair.ts';
 import {proposeLocalRepairs,proposeMotionLinkRepairs} from '../../shared/local-plan-repair.ts';
 import {effectiveGenerationQuality} from '../../shared/image-generation-v2.ts';
 import {synchronizeSpeech} from './speech-sync.mjs';
-import {planSpeechRebalance,manualRetime,planShotRebalance,planShotRebalanceAll,manualShotRetime} from './speech-rebalance.mjs';
+import {planSpeechRebalance,planLengthen,manualRetime,planShotRebalance,planShotRebalanceAll,manualShotRetime} from './speech-rebalance.mjs';
 import {renewPlanningReceipts,onlyTimingChanged} from './staged.mjs';
 import {migrateVisualConfig} from '../../shared/image-generation-v2.ts';
 import {planAssets} from '../sequence/assets.mjs';
@@ -260,15 +260,15 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
    * A timing change is held to the full approval rules, not the lenient draft rules: it may not add any problem the saved
    * plan does not already have.
    */
-  function timingCheck(id,p,c){
-    const problems=draft=>{
-      try{validatePlan(structuredClone(draft),c.config,p.kind,false,validation(id));return [];}
+  function timingCheck(id,p,c,nextConfig=c.config){
+    const problems=(draft,config)=>{
+      try{validatePlan(structuredClone(draft),config,p.kind,false,validation(id));return [];}
       catch(e){if(!(e instanceof CreativeError))throw e;return e.issues??[e.message];}
     };
     let known;
     return draft=>{
-      known??=new Set(problems(c.draft));
-      const added=problems(draft).filter(issue=>!known.has(issue));
+      known??=new Set(problems(c.draft,c.config));
+      const added=problems(draft,nextConfig).filter(issue=>!known.has(issue));
       if(added.length)throw error(409,'This timing change would break the plan, so nothing was changed. '+added[0]);
     };
   }
@@ -279,22 +279,28 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     const validate=timingCheck(id,p,c);
     // Scopes: scene (default), shot inside one scene, all (scenes then shots). Manual lengths replace the automatic plan.
     const scope=body.scope??'scene';
-    let result;
-    if(body.shotTargets!==undefined)result=manualShotRetime(c.draft,body.sceneIndex,body.shotTargets,validate);
+    let result,config=c.config;
+    const longer=planLengthen(c.draft);
+    if(scope==='lengthen'){
+      if(longer.duration>600)throw error(409,'The speech would need more than 600 seconds. Shorten the script instead.');
+      result=longer;config={...c.config,duration:Math.max(c.config.duration,longer.duration)};
+      if(result.changes.length)timingCheck(id,p,c,config)(result.draft);
+    }
+    else if(body.shotTargets!==undefined)result=manualShotRetime(c.draft,body.sceneIndex,body.shotTargets,validate);
     else if(body.targets!==undefined)result=manualRetime(c.draft,body.targets,validate,c.config.duration);
     else if(scope==='shot'){if(!Number.isSafeInteger(body.sceneIndex))throw error(400,'Choose a scene for shot rebalancing.');result=planShotRebalance(c.draft,body.sceneIndex,validate);}
     else if(scope==='all'){const scenes=planSpeechRebalance(c.draft,validate),shots=planShotRebalanceAll(scenes.draft,validate);result={draft:shots.draft,changes:[...scenes.changes,...shots.changes],unresolved:[...scenes.unresolved,...shots.unresolved],transfers:[...scenes.transfers,...shots.transfers]};}
     else if(scope==='scene')result=planSpeechRebalance(c.draft,validate);
-    else throw error(400,'Choose scene, shot or all timing.');
+    else throw error(400,'Choose scene, shot, all or longer timing.');
     const sceneLengthsChanged=result.draft.scenes.some((s,i)=>s.seconds!==c.draft.scenes[i]?.seconds);
     // Receipts for the retimed scenes are renewed deterministically; scenes that cannot be renewed need replanning.
-    const renewal=renewPlanningReceipts(c.draft,result.draft,p,c.config,{sourceRevision:c.version,validation:'retimed and validated'});
+    const renewal=renewPlanningReceipts(c.draft,result.draft,p,config,{sourceRevision:c.version,validation:'retimed and validated'});
     const next=renewal.stagedPlanning?{...result.draft,stagedPlanning:renewal.stagedPlanning}:result.draft;
-    const proposal=hash([id,c.version,c.draft,next]);
+    const proposal=hash([id,c.version,c.draft,next,config]);
     const scriptApproved=!!c.staging?.scriptApproved&&sceneLengthsChanged;
     if(body.confirm!==true){
       const sceneName=(i)=>c.draft.scenes[i]?.title??'Scene';
-      return {version:c.version,proposal,changes:result.changes,
+      return {version:c.version,proposal,changes:result.changes,duration:c.config.duration,lengthenTo:longer.duration,lengthen:scope==='lengthen',
         unresolved:result.unresolved.map(x=>x.index!==undefined?{scene:sceneName(x.index),missing:x.missing}:{scene:sceneName(x.sceneIndex)+' · '+x.shot,missing:x.missing}),
         transfers:result.transfers.map(t=>t.sceneIndex!==undefined?{from:t.from,to:t.to,seconds:t.seconds,scene:sceneName(t.sceneIndex)}:{from:sceneName(t.from),to:sceneName(t.to),seconds:t.seconds}),
         renewedReceipts:renewal.renewals.map(r=>({scene:r.title,from:r.previousSeconds,to:r.revisedSeconds,reason:r.reason})),
@@ -307,7 +313,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     tx(()=>{
       const latest=read(id);requireVersion(body,latest);
       if(latest.approved||hash([latest.config,latest.draft])!==hash([c.config,c.draft]))throw conflict();
-      persist(id,{...c,draft:next,version:c.version+1});
+      persist(id,{...c,config,draft:next,version:c.version+1});
     });
     publish();
     return read(id);
