@@ -441,6 +441,7 @@ details{color:var(--muted);font-size:12px}summary{cursor:pointer;padding:3px 0;c
 .plan-tabs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,112px),1fr));gap:6px;padding:5px;border:1px solid var(--border);border-radius:14px;background:color-mix(in srgb,var(--bg) 70%,transparent)}
 .plan-tabs button{justify-content:flex-start;gap:9px;min-height:48px;padding:6px 10px;border-color:transparent;background:transparent;text-align:left;border-radius:10px}
 .plan-tabs button:hover{background:color-mix(in srgb,var(--control) 80%,transparent)}
+.plan-tabs button:disabled{opacity:.45;cursor:not-allowed}
 .plan-tabs button[aria-selected=true]{background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 55%,var(--control)),color-mix(in srgb,var(--accent) 28%,var(--control)));border-color:color-mix(in srgb,var(--accent) 60%,transparent);box-shadow:0 4px 14px color-mix(in srgb,var(--accent) 22%,transparent)}
 .plan-tab-icon{display:grid;place-items:center;flex:none;width:30px;height:30px;border-radius:9px;background:color-mix(in srgb,var(--bg) 60%,transparent)}
 .plan-tabs button[aria-selected=true] .plan-tab-icon{background:rgba(255,255,255,.18)}
