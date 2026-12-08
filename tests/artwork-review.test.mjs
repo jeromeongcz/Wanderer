@@ -10,8 +10,8 @@ import {createProviders,CreativeError} from '../app/server/creative/providers.mj
 import {createArtworkReview,readReview} from '../app/server/creative/artwork-review.mjs';
 
 const route={provider:'Codex',model:'model-a',reasoning:'default'};
-const redo={verdict:'redo',reasons:['The bell is a church bell.'],suggestedPrompt:'small blue bicycle bell',suggestedNegative:'church bell'};
-const usable={verdict:'usable',reasons:[],suggestedPrompt:'',suggestedNegative:''};
+const redo={verdict:'redo',followedPrompt:'no',summary:'It shows a church bell.',checks:[{asked:'Bicycle bell',status:'missed',seen:'A church bell'}],reasons:['The bell is a church bell.'],suggestedPrompt:'small blue bicycle bell',suggestedNegative:'church bell'};
+const usable={verdict:'usable',followedPrompt:'yes',summary:'It matches.',checks:[],reasons:[],suggestedPrompt:'',suggestedNegative:''};
 
 async function harness(t,{answer=()=>usable,chosen=route,catalog=[{id:'model-a',label:'A',reasoning:['default']}]}={}){
   const dir=await mkdtemp(join(tmpdir(),'wanderer-review-')),media=join(dir,'media');await mkdir(media);
@@ -55,10 +55,24 @@ test('each scope reviews only its own unreviewed pictures, with the shot’s ref
   assert.equal(h.verdicts()['reference:r1'],'outdated');
 });
 
+test('the point-by-point result is saved with what was asked, and older reviews still read',async t=>{
+  const h=await harness(t,{answer:()=>redo});
+  await h.finished(h.start({scope:'one',key:'frame:f1'}).id);
+  const item=h.review.list(h.project).items.find(i=>i.key==='frame:f1');
+  assert.equal(item.asked.direction,'direction f1');
+  assert.equal(item.review.followedPrompt,'no');
+  assert.equal(item.review.checks[0].seen,'A church bell');
+  h.store.run('UPDATE artwork_reviews SET detail=NULL');
+  const older=h.review.list(h.project).items.find(i=>i.key==='frame:f1').review;
+  assert.equal(older.verdict,'redo');assert.equal(older.summary,undefined);
+});
+
 test('unreadable answers are not saved, and three in a row stop the run',async t=>{
   assert.equal(readReview('{"verdict":"maybe","reasons":[]}'),null);
   assert.equal(readReview({...redo,suggestedPrompt:''}),null);
   assert.equal(readReview(JSON.stringify(redo)).prompt,'small blue bicycle bell');
+  assert.equal(readReview({...redo,summary:''}),null);
+  assert.equal(readReview({...redo,checks:[{asked:'x',status:'maybe',seen:''}]}).detail.checks.length,0);
   const h=await harness(t,{answer:()=>'not json'});
   const job=await h.finished(h.start({scope:'all'}).id);
   assert.equal(job.state,'failed');assert.match(job.detail,/Three answers/);
