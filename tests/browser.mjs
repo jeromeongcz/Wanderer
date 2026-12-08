@@ -32,7 +32,10 @@ const creativeAdapters={Codex:{catalog:async()=>[{id:'fixture-model',label:'Fixt
       const input=JSON.parse(prompt.slice(prompt.lastIndexOf('Return the requested JSON only. ')+'Return the requested JSON only. '.length));
       // Hold the mock job briefly so the browser sees the running-to-completed transition.
       await new Promise(resolve=>setTimeout(resolve,600));
-      result={replacements:input.shots.flatMap(q=>q.sequences.map(s=>({sequenceId:s.id,method:'frames',effect:'',actions:[],states:[{at:5,description:'The same forest with visibly swaying branches',visibleSubjectIds:[s.requiredMovements[0].subjectId],preserve:'Same trees and dusk lighting'}]})))};
+      result={replacements:input.shots.flatMap(q=>q.sequences.map(s=>{
+        const subjectId=s.requiredMovements[0]?.subjectId??s.repairConstraints.allowedVisibleSubjectIds[0];
+        return {sequenceId:s.id,method:'frames',effect:'',actions:[],...(s.missingMovement?{existingStateAt:0,movements:[{subjectId,type:'environment-motion',visible:'The doors close',start:0,end:10,evidence:'Doors visibly close'}]}:{}),states:[{at:5,description:s.missingMovement?'The doors close across the view':'The same forest with visibly swaying branches',visibleSubjectIds:[subjectId],preserve:'Same setting and lighting'}]};
+      }))};
     }else result=structuredClone(draft);
     return {result,actualModel:'fixture-model',usage:{input:210,output:300,reasoning:null}};
   }}};
@@ -276,7 +279,7 @@ try {
   assert.equal(providerRequests,4);
   assert.equal((await request('/state')).creative[warningProject.id].version,savedWarning.version+2);
   assert.deepEqual(crashes,[]);
-  // Missing-movement warning opens a shot-specific dialog directly from Review.
+  // Missing-movement warning opens only the AI confirmation directly from Review.
   const missingProject=await request('/projects',{title:'Missing movement dialog fixture',kind:'Folklore',format:'16:9',premise:draft.logline,config});
   const missingBase='/projects/'+missingProject.id+'/creative/';
   const missingDraft=structuredClone(recovered.draft);
@@ -291,21 +294,27 @@ try {
   const missingRow=page.getByRole('region',{name:'Scene review: The Entrance',exact:true});
   const generateMissing=missingRow.getByRole('button',{name:'Generate missing movement with AI',exact:true});
   await generateMissing.click();
-  const shotRepair=page.getByRole('dialog',{name:'Shot repair',exact:true});
-  await shotRepair.getByRole('heading',{name:'Doors shut',exact:true}).waitFor();
-  const requestMissing=shotRepair.getByRole('button',{name:'Request AI repair proposal',exact:true});
-  await requestMissing.waitFor();
-  assert.equal(providerRequests,4,'opening the missing-movement dialog does not spend tokens');
-  await shotRepair.getByRole('button',{name:'Close repair',exact:true}).click();
-  await page.waitForFunction(()=>document.activeElement?.textContent?.includes('Generate missing movement with AI'));
-  await generateMissing.click();
-  await shotRepair.getByRole('button',{name:'Request AI repair proposal',exact:true}).click();
-  const confirmMissing=page.getByRole('dialog',{name:'Request a repair proposal for this shot?',exact:true});
+  const confirmMissing=page.getByRole('dialog',{name:'Generate missing movement with AI?',exact:true});
   await confirmMissing.waitFor();
-  assert.equal(providerRequests,4,'confirmation does not spend tokens until accepted');
+  assert.equal(await page.getByRole('dialog',{name:'Shot repair',exact:true}).count(),0,'no intermediate scope dialog');
+  assert.equal(await page.locator('dialog[open]').count(),1,'one confirmation only');
+  await confirmMissing.getByText(/Doors shut/).waitFor();
+  assert.equal(providerRequests,4,'opening the confirmation does not spend tokens');
   await confirmMissing.getByRole('button',{name:'Cancel',exact:true}).click();
+  await page.waitForFunction(()=>document.activeElement?.textContent?.includes('Generate missing movement with AI'));
   assert.equal((await request('/state')).creative[missingProject.id].version,missingSaved.version);
   assert.equal(providerRequests,4,'cancelling the proposal does not call AI');
+  await generateMissing.click();
+  await confirmMissing.waitFor();
+  await confirmMissing.getByRole('button',{name:'Yes, use AI',exact:true}).click();
+  await missingRow.getByRole('button',{name:'Approve',exact:true}).waitFor({timeout:30000});
+  assert.equal(await page.locator('dialog[open]').count(),0,'completed proposals appear inline, not in a second popup');
+  assert.equal(providerRequests,5,'one explicitly confirmed repair request');
+  assert.equal((await request('/state')).creative[missingProject.id].version,missingSaved.version,'proposal requires separate approval');
+  await missingRow.getByRole('button',{name:'Review proposal',exact:true}).click();
+  await page.getByRole('dialog',{name:'Repair results',exact:true}).waitFor();
+  assert.equal(providerRequests,5,'opening saved proposals does not spend tokens');
+  await page.getByRole('dialog',{name:'Repair results',exact:true}).getByRole('button',{name:'Close repair',exact:true}).click();
   const repairProject=await request('/projects',{title:'Mobile timing repair fixture',kind:'Folklore',format:'9:16',premise:draft.logline,config});
   const repairBase='/projects/'+repairProject.id+'/creative/';
   const repairVersion=(await request('/state')).creative[repairProject.id].version;
@@ -356,7 +365,7 @@ try {
   for(const scene of repaired.draft.scenes)assert.equal(scene.production.shots[0].sequences[0].poses[1],'14.5s - Leaves move');
   await approve.waitFor();assert.equal(await approve.isEnabled(),true);
   assert.equal(await mobile.evaluate(()=>document.documentElement.scrollWidth),390);
-  assert.equal(providerRequests,4,'local repair UI made no additional AI requests');
+  assert.equal(providerRequests,5,'local repair UI made no additional AI requests');
   console.log('Browser checks passed: legacy isolation, full-frame approval, mobile layout and reviewed partial local repairs with explicit approval.');
 }finally{
   await browser?.close();
