@@ -1,3 +1,21 @@
+## Reference Generation V2 — Gate C, author's review (2026-12-08)
+
+| Image | Author's verdict |
+|---|---|
+| Character | OK, but looks like a cartoon |
+| Office, elevator | Good |
+| Newspaper, first | Good, text unreadable |
+| Newspaper, corrected | Worse: unreadable text, a child, poor faces |
+| End of Shift | Good, but cartoony |
+| Ground Floor, first | OK, but like a comic |
+| Ground Floor, corrected | Elevator good, character cartoony |
+| Ground Floor, next state | Better than the corrected one; slightly cartoony |
+| A Page on the Desk | Good |
+
+- Environments and the first newspaper are accepted; this replaces the assistant's earlier "fail" for that newspaper. Readable text is not required by this gate and stays a required follow-up.
+- The open problem is the cartoon look of the character. Gate C is not declared passed.
+- Possible causes, none proven: every shot is conditioned on a character reference that already looks rendered; "semi-realistic", "comic contrast" and "fantasy" in the project's own wording; SDXL base itself. The corrected Ground Floor prompt had none of that wording and still looked cartoony, so wording alone is unlikely to explain it.
+
 ## Reference Generation V2 — Phase 3, Gate C awaiting review (2026-12-08)
 
 10 of 10 submissions on SDXL base, in a copy of the workspace without the API key. The live project was not changed. Images and recipes: `phase3-review/` (not committed). The new character reference was approved in the copy only, so shots could use it.
