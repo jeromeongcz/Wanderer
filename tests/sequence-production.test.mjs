@@ -389,6 +389,17 @@ test('full-frame primary object reference is reconciled, counted and selectable'
   assert.equal(after.body.referenceNeeds.find(r=>r.key===key)?.stage,'review');
   assert.equal(after.body.references.filter(r=>r.key===key).length,1);
   assert.equal(after.body.missingReferences.some(r=>r.key===key),false);
+  // Regenerating adds a candidate for an approved identity and leaves the approval in place.
+  const [candidate]=(await f.state()).imagegen.results;
+  assert.equal((await f.post(`/asset-list/${required.id}/approve`,{resultId:candidate.id})).status,200);
+  assert.equal((await productionAssets(f,base,{referencesOnly:true,referenceMode:'all',confirm:true})).body.referenceIds.includes(required.id),false,'approved references are not generated again');
+  const before=mock.state.submissions;
+  const again=await productionAssets(f,base,{referencesOnly:true,referenceMode:'regenerate',referenceKeys:[key],confirm:true});
+  assert.equal(again.status,202,JSON.stringify(again.body));
+  assert.deepEqual(again.body.referenceIds,[required.id]);
+  await until(async()=>(await job(f,again.body.id))?.state==='completed');
+  assert.equal(mock.state.submissions,before+1);
+  assert.equal((await f.get(base+'/sequences')).body.referenceReadiness.find(r=>r.key===key)?.stage,'approved');
 });
 
 test('complete shot artwork refuses a transparent import but accepts an opaque one with an alpha channel',async t=>{

@@ -59,3 +59,4 @@ New controls should rely on these defaults rather than add their own sizes.
 - Reference generation always opens **Check reference prompts** first: the exact prompts, seed, model, size and sampling, editable for that one generation. "Confirm generation" is unavailable after an edit until the inspection is updated.
 - Saved versions of a complete shot offer **Add text** / **Edit text**. The dialog shows the wording the plan requires, a live picture with draggable boxes, and number fields for the same positions so it works without dragging. Saving shows progress and creates a new, unapproved version.
 - Both dialogs fit a 390px screen and scroll vertically.
+- **Regenerate All References (n)** sits below "Generate All Required References" and counts every required reference in the selection. It opens the same prompt check and keeps current approvals.

@@ -302,8 +302,8 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
   const referenceCounts=Object.fromEntries((['missing','outdated','review','failed','approved'] as const).map(stage=>[stage,referenceReadiness.filter(r=>r.stage===stage).length]));
   const generateReferenceCount=referenceReadiness.filter(r=>['missing','outdated','failed'].includes(r.stage)).length;
   const refLabel={'review':'Needs approval','missing':'Needs an image','outdated':'Needs an updated image',failed:'Failed: retry or replace',approved:'Approved'};
-  function generateMissingReferences(mode:'missing'|'updated'|'all'='missing'){
-    const selected=referenceReadiness.filter(r=>mode==='updated'?r.stage==='outdated':mode==='all'?['missing','outdated','failed'].includes(r.stage):r.stage==='missing');
+  function generateMissingReferences(mode:'missing'|'updated'|'all'|'regenerate'='missing'){
+    const selected=referenceReadiness.filter(r=>mode==='regenerate'?true:mode==='updated'?r.stage==='outdated':mode==='all'?['missing','outdated','failed'].includes(r.stage):r.stage==='missing');
     const count=selected.length;
     if(busy)return;
     if(!count){setError('');setStatus('No missing references in this selection. Existing drafts and approved references were kept.');return;}
@@ -448,6 +448,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
         <div className="sequence-scope-actions reference-selection-actions">
           {sheet.openingFrameApproval?.enabled&&<small role="status">Opening-frame approval enabled. {deferred?`${deferred} states wait for an approved opening image.`:'No missing states are waiting.'} {sheet.preflight?.policy==='guided'?'Prepare, visually accept and approve opening artwork to continue.':'Prepare and approve opening artwork to continue.'}</small>}
           <button type="button" className="reference-generate-all" disabled={busy||!generateReferenceCount} onClick={()=>generateMissingReferences('all')}>Generate All Required References ({generateReferenceCount})</button>
+          <button type="button" disabled={busy||!referenceReadiness.length} onClick={()=>generateMissingReferences('regenerate')}>Regenerate All References ({referenceReadiness.length})</button>
           <div className="reference-generation-options">
             <button type="button" disabled={busy} aria-label={referenceCounts.missing?`Generate missing references (${referenceCounts.missing})`:"Generate missing references"} onClick={()=>generateMissingReferences()}>Generate Missing ({referenceCounts.missing})</button>
             <button type="button" disabled={busy||!referenceCounts.outdated} onClick={()=>generateMissingReferences('updated')}>Generate Updated ({referenceCounts.outdated})</button>
