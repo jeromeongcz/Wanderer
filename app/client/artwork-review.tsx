@@ -1,0 +1,93 @@
+import {useEffect,useState} from 'react';
+import type {ReactNode} from 'react';
+import {request} from './api.ts';
+import {ComputeConfirmDialog} from './ai-confirm.tsx';
+import {ArtworkThumbnail} from './frame-viewer.tsx';
+import {ReferenceInspectDialog} from './reference-inspect.tsx';
+import {Progress} from './progress.tsx';
+import type {Job} from '../shared/model.ts';
+
+type Route={provider:string;model:string;reasoning:string};
+type Review={verdict:'usable'|'redo';reasons:string[];prompt:string;negative:string;outdated:boolean};
+export type ReviewItem={key:string;kind:'reference'|'frame';name:string;resultId:string|null;requirementId?:string;sceneId?:string;sceneTitle?:string;sceneNumber?:number;frame?:number;use?:Record<string,unknown>;review:Review|null};
+type Ask={scope:'all'|'scene'|'references'|'one';sceneId?:string;key?:string;count:number};
+
+const waiting=(i:ReviewItem)=>!!i.resultId&&(!i.review||i.review.outdated);
+function tally(items:ReviewItem[]){
+  const of=(verdict:string)=>items.filter(i=>i.review&&!i.review.outdated&&i.review.verdict===verdict).length;
+  const missing=items.filter(i=>!i.resultId).length;
+  return `${of('usable')} usable, ${of('redo')} redo, ${items.filter(waiting).length} not reviewed${missing?`, ${missing} without a picture`:''}`;
+}
+
+/** AI advice on generated pictures. Approval and generation stay with the user. */
+export function ArtworkReview({projectId,scene,jobs,busy,version,frameInspector}:{projectId:string;scene:string;jobs:Job[];busy:boolean;version:unknown;frameInspector:(item:ReviewItem,suggestion:{positive:string;negative?:string})=>ReactNode}){
+  const [data,setData]=useState<{route:Route|null;items:ReviewItem[]}|null>(null);
+  const [error,setError]=useState(''),[asking,setAsking]=useState<Ask|null>(null),[starting,setStarting]=useState(false);
+  const [onlyRedo,setOnlyRedo]=useState(false),[regenerate,setRegenerate]=useState('');
+  const job=jobs.filter(j=>j.project_id===projectId&&j.process==='review').sort((a,b)=>b.created-a.created)[0];
+  const running=job?.state==='running';
+  useEffect(()=>{
+    let current=true;
+    request<{route:Route|null;items:ReviewItem[]}>('/projects/'+projectId+'/artwork-review')
+      .then(value=>{if(current){setData(value);setError('');}}).catch(e=>{if(current)setError((e as Error).message);});
+    return ()=>{current=false;};
+  },[projectId,running?null:version,job?.id,job?.state,job?.done]);
+
+  async function send(ask:Ask){
+    setAsking(null);setStarting(true);setError('');
+    try{await request('/projects/'+projectId+'/artwork-review',{scope:ask.scope,sceneId:ask.sceneId,key:ask.key,route:data?.route,confirm:true});}
+    catch(e){setError((e as Error).message);}finally{setStarting(false);}
+  }
+  if(!data)return error?<p role="alert" className="error">{error}</p>:<Progress label="Reading the generated pictures"/>;
+
+  const references=scene?[]:data.items.filter(i=>i.kind==='reference');
+  const frames=data.items.filter(i=>i.kind==='frame'&&(!scene||i.sceneId===scene));
+  const shown=[...references,...frames];
+  const groups:[string,string,ReviewItem[]][]=[...(references.length?[['references','References',references] as [string,string,ReviewItem[]]]:[]),
+    ...[...new Set(frames.map(f=>f.sceneId!))].map(id=>{const own=frames.filter(f=>f.sceneId===id);return [id,`Scene ${own[0]!.sceneNumber}: ${own[0]!.sceneTitle}`,own] as [string,string,ReviewItem[]];})];
+  const idle=!busy&&!running&&!starting&&!!data.route;
+  const button=(label:string,ask:Ask,primary=false)=><button type="button" className={primary?'primary':''} disabled={!idle||!ask.count} onClick={()=>setAsking(ask)}>{label} ({ask.count})</button>;
+
+  return <section className="artwork-review" aria-label="Review Artworks">
+    <div><h3>Review Artworks</h3>
+      <p className="muted">AI says which pictures are usable and why. It never approves, discards or generates anything.</p>
+      <p className="muted">{data.route?`Quality review uses ${data.route.provider} · ${data.route.model}.`:'Choose a default AI or a Quality review override in AI settings first.'}</p>
+      <p><strong>{tally(shown)}</strong></p></div>
+    <div className="inline">
+      {scene?button('Review this scene',{scope:'scene',sceneId:scene,count:frames.filter(waiting).length},true)
+        :button('Review all artworks',{scope:'all',count:shown.filter(waiting).length},true)}
+      {!scene&&button('Review references',{scope:'references',count:references.filter(waiting).length})}
+      <label className="checkline"><input type="checkbox" checked={onlyRedo} onChange={e=>setOnlyRedo(e.target.checked)}/>Show only Redo</label>
+    </div>
+    {running&&<Progress label={job.stage} done={job.done??undefined} total={job.total??undefined}/>}
+    {running&&<button type="button" onClick={()=>void request('/jobs/'+job.id+'/cancel',{}).catch(e=>setError((e as Error).message))}>Cancel review</button>}
+    {!running&&job&&job.state!=='completed'&&job.detail&&<p className="warn-text" role="status">{job.detail}</p>}
+    {error&&<p role="alert" className="error">{error}</p>}
+    {groups.map(([id,title,items])=>{
+      const visible=items.filter(i=>!onlyRedo||i.review?.verdict==='redo');
+      return <section key={id} aria-label={title}><h4>{title}</h4><small className="muted">{tally(items)}</small>
+        {!visible.length&&<p className="muted">Nothing to redo here.</p>}
+        <div className="artwork-review-grid">{visible.map(item=>{
+          const review=item.review,label=item.name+(item.kind==='frame'?` · frame ${(item.frame??0)+1}`:'');
+          const state=!item.resultId?['neutral','No picture yet']:!review?['neutral','Not reviewed']:review.outdated?['neutral','Review outdated']:review.verdict==='usable'?['good','Usable']:['bad','Redo'];
+          return <article key={item.key}>
+            {item.resultId&&<ArtworkThumbnail frame={{key:item.resultId,src:'/api/assets/'+item.resultId,title:label,note:state[1]!,alpha:false}}/>}
+            <strong>{label}</strong><span className={'pill '+state[0]}>{state[1]}</span>
+            {!!review?.reasons.length&&<ul>{review.reasons.map((r,i)=><li key={i}>{r}</li>)}</ul>}
+            {review?.verdict==='redo'&&<details><summary>Suggested prompt</summary><p>{review.prompt}</p>{review.negative&&<p className="muted">Exclude: {review.negative}</p>}</details>}
+            <div className="inline">
+              {item.resultId&&<button type="button" disabled={!idle} onClick={()=>setAsking({scope:'one',key:item.key,count:1})}>{review?'Review again':'Review'}</button>}
+              {review?.verdict==='redo'&&<button type="button" disabled={busy||running} aria-expanded={regenerate===item.key} onClick={()=>setRegenerate(regenerate===item.key?'':item.key)}>Regenerate with suggestion</button>}
+            </div>
+            {regenerate===item.key&&review&&item.kind==='frame'&&frameInspector(item,{positive:review.prompt,...(review.negative?{negative:review.negative}:{})})}
+            {regenerate===item.key&&review&&item.kind==='reference'&&<ReferenceInspectDialog projectId={projectId} requirementIds={[item.requirementId!]}
+              corrections={{[item.requirementId!]:{positive:review.prompt,...(review.negative?{negative:review.negative}:{})}}} onCancel={()=>setRegenerate('')}
+              onGenerate={inspectionId=>{setRegenerate('');void request('/projects/'+projectId+'/imagegen/batch',{inspectionId}).catch(e=>setError((e as Error).message));}}/>}
+          </article>;
+        })}</div></section>;
+    })}
+    {asking&&data.route&&<ComputeConfirmDialog title="Send pictures for review?" confirm="Send for review" onCancel={()=>setAsking(null)} onConfirm={()=>void send(asking)}
+      lines={[`${asking.count} ${asking.count===1?'picture':'pictures'}, one request each, to ${data.route.provider} · ${data.route.model}.`,
+        'Shot pictures are sent with up to three of their approved references.','This uses that service’s allowance. Pictures and approvals are not changed.']}/>}
+  </section>;
+}

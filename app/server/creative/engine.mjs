@@ -175,7 +175,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
       creative: Object.fromEntries(all('SELECT project_id FROM creative_plans').map(x=>[x.project_id,read(x.project_id)])),
       jobs:all('SELECT j.*, i.job_id IS NOT NULL AS retryable, i.spec, r.job IS NOT NULL AS rejected, p.version AS current_version, p.approved AS current_approval, project.updated AS project_updated FROM creative_jobs j LEFT JOIN creative_job_inputs i ON i.job_id=j.id LEFT JOIN creative_rejected r ON r.job=j.id LEFT JOIN creative_plans p ON p.project_id=j.project_id LEFT JOIN projects project ON project.id=j.project_id ORDER BY j.created DESC LIMIT 150').map(j=>({
         id:j.id,scene_id:null,project_id:j.project_id,name:processNames.get(j.process)||'Creative Studio',
-        process:j.process,state:j.state,stage:j.stage,done:null,total:null,created:j.created,updated:j.updated,detail:j.detail,
+        process:j.process,state:j.state,stage:j.stage,done:active.get(j.id)?.done??null,total:active.get(j.id)?.total??null,created:j.created,updated:j.updated,detail:j.detail,
         route:parse(j.route),creativeRetry:!!j.retryable&&['failed','interrupted','cancelled','limit'].includes(j.state),
         creativeRecover:recoveryStatus(j)?.eligible??false,
         creativeRecoveryIssue:recoveryStatus(j)?.reason,
@@ -983,6 +983,52 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     })();
     return {id:job,cached:false};
   }
+  /** Looks at pictures one at a time. Uses the same job record, cancel, limit pause and recovery as planning. */
+  function runReview(id,{route,total,step,summary,confirmLimit=false}){
+    projectBy(id);
+    if(get("SELECT id FROM creative_jobs WHERE state='running'"))throw error(409,'Another creative job is already running.');
+    const locked=get('SELECT provider FROM creative_limits WHERE provider=?',route.provider);
+    if(locked&&!confirmLimit)throw error(429,'Provider is paused after a usage limit. Explicitly confirm a new attempt in Settings.');
+    const job=randomUUID(),controller=new AbortController();
+    tx(()=>{
+      if(locked)run('DELETE FROM creative_limits WHERE provider=?',route.provider);
+      run('INSERT INTO creative_jobs VALUES (?,?,?,?,?,?,?,?,?,?,?)',job,id,'review',null,'running','Checking provider',stringify(route),null,now(),now(),null);
+    });
+    const state={controller,promise:null,done:0,total};
+    active.set(job,state);publish();
+    const update=stage=>{run('UPDATE creative_jobs SET stage=?,updated=? WHERE id=?',stage,now(),job);publish();};
+    const finish=(status,stage,detail,title)=>tx(()=>{
+      run('UPDATE creative_jobs SET state=?,stage=?,detail=?,updated=? WHERE id=?',status,stage,detail,now(),job);
+      notice(job,title,detail);
+    });
+    state.promise=(async()=>{
+      let unreadable=0,streak=0;
+      try{
+        const models=await catalog(route.provider);
+        exactRoute(models,route);
+        if(models.find(m=>m.id===route.model)?.textOnly)throw error(400,'This model cannot look at pictures. Choose another model for Quality review.');
+        for(let i=0;i<total;i++){
+          controller.signal.throwIfAborted();
+          update(`Reviewing ${i+1} of ${total}`);
+          const read=await step(i,async(prompt,schema,images)=>{
+            const answer=await adapters[route.provider].generate(route,prompt,schema,null,controller.signal,images);
+            controller.signal.throwIfAborted();
+            return answer.result;
+          });
+          if(read){streak=0;}else{unreadable++;if(++streak===3)throw error(502,'Three answers in a row could not be read, so the review stopped. Finished reviews are kept.');}
+          state.done++;
+        }
+        finish('completed','Review finished',summary(unreadable),'Artwork review finished');
+      }catch(e){
+        const status=controller.signal.aborted?'cancelled':e.code==='limit'?'limit':'failed';
+        const detail=(status==='cancelled'?'Review cancelled.':e instanceof CreativeError?e.message:'The provider attempt failed. No fallback or automatic retry was used.')+` ${state.done} of ${total} finished reviews are kept.`;
+        if(status==='limit')run('INSERT OR REPLACE INTO creative_limits VALUES (?,?)',route.provider,now());
+        finish(status,status==='limit'?'Usage limit reached':status==='cancelled'?'Cancelled':'Review stopped',detail,status==='limit'?'Provider limit reached':'Artwork review stopped');
+      }finally{active.delete(job);publish();}
+    })();
+    return {id:job};
+  }
+  const reviewRoute=()=>routeFor(routes(),'review')??null;
   // Raw response history is intentionally paginated and scoped to a project.
   // Do not send full payloads with the polling state endpoint.
   function responseHistory(id,body={}){
@@ -1030,7 +1076,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
       }
     });
   }
-  return {responseHistory,responseDetail,responseRetention,stats,read,catalog,verifyOpenRouterKey,signIn,saveRoutes,initialize,saveConfig,saveDraft,timingRepair,speechRebalance,restoreReceipts,productionRepair,scopedProductionRepair,generate,approve,approveScript,unlockScript,confirmScenePlan,unlock,restore,recover,retry,recoverRejected,previewRejected,
+  return {runReview,reviewRoute,responseHistory,responseDetail,responseRetention,stats,read,catalog,verifyOpenRouterKey,signIn,saveRoutes,initialize,saveConfig,saveDraft,timingRepair,speechRebalance,restoreReceipts,productionRepair,scopedProductionRepair,generate,approve,approveScript,unlockScript,confirmScenePlan,unlock,restore,recover,retry,recoverRejected,previewRejected,
     clearLimit(provider){if(!providers.includes(provider))throw error(400,'Unknown provider.');run('DELETE FROM creative_limits WHERE provider=?',provider);publish();},
     mark(id){for(const table of ['creative_notices','timing_notices'])if(id)run('UPDATE '+table+' SET seen=1 WHERE id=?',id);else run('UPDATE '+table+' SET seen=1');},
     cancel(job){const s=active.get(job);if(!s)return false;s.controller.abort();return true;},

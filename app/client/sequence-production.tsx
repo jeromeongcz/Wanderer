@@ -4,6 +4,7 @@ import type {VisualReview} from '../shared/visual-review.ts';
 import {candidateApproved,currentCandidate,artworkStatusLabels} from '../shared/artwork-lifecycle.ts';
 import type {ArtworkLifecycle} from '../shared/artwork-lifecycle.ts';
 import {ImagePromptInspector,ReferenceWorkspace} from './imagegen-inspector.tsx';
+import {ArtworkReview} from './artwork-review.tsx';
 import {ReferenceInspectDialog} from './reference-inspect.tsx';
 import {TextOverlayDialog} from './text-overlay.tsx';
 import {requiredText} from '../shared/text-layer.ts';
@@ -380,7 +381,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
     setView(nextView);if(!isSceneAssets||which==='References'||which==='Scene Preview'||which==='Artwork')setTab(nextTab);setPreview(null);
   }
   const workspace=view==='Visuals'?(tab==='References'?'References':'Artwork'):(tab==='Scene Preview'||tab==='Review & Approval'?'Scene Preview':'Animation');
-  const actions=view==='Visuals'?['Asset Requirements','Scene Assets']:['Generate Motion','Review & Approval','Scene Assets'];
+  const actions=view==='Visuals'?['Asset Requirements','Scene Assets','Review Artworks']:['Generate Motion','Review & Approval','Scene Assets'];
   const scopeReady=sheet?.approvals.shots.filter(q=>scopedShots.some(s=>s.id===q.id))??[];
   const approvedFrames=approved,withImage=rows.filter(a=>a.lifecycle.hasArtwork).length;
 
@@ -570,6 +571,10 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
         </div>}
       </section>}
       {!reviewOnly&&view==='Visuals'&&!isSceneAssets&&<>
+        {tab==='Review Artworks'&&!reviewOnly&&<ArtworkReview projectId={project.id} scene={scene} jobs={jobs} busy={busy} version={sheet}
+          frameInspector={(item,suggestion)=><ImagePromptInspector base={base} scope={item.use!} initial={suggestion} references={sheet.references} busy={busy}
+            assets={assets.filter(a=>!!a.scene_id&&sceneIds.has(a.scene_id)&&['image/png','image/jpeg','image/webp'].includes(a.mime))}
+            onGenerate={options=>generate({...item.use!,...options} as Parameters<typeof generate>[0],1,true)}/>}/>}
         {tab==='Asset Requirements'&&<>
           <p className="muted">These are image assets, not rendered video frames. Estimated project generation: {Math.ceil(sheet.summary.estimatedSeconds/60)} min ({sheet.summary.estimate}).{sheet.budget!==null?' Project image budget: '+sheet.budget+'.':''}</p>
           <details><summary>Inspect shot readiness</summary>

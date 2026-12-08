@@ -6,12 +6,12 @@ import {Progress} from './progress.tsx';
 import {ArtworkThumbnail} from './frame-viewer.tsx';
 import type {Asset,ImageGenRequirement} from '../shared/model.ts';
 export type CompiledImage={inspectionReceipt:string;continuityDecision?:{reason:string;change:string;method:string;denoise:number};compiler?:{version:number;requiredOmissions?:string[];omissions?:{field:string;required:boolean;reason:string}[];visibleText?:string|null;textLimitation?:string|null;resolvedSpecification?:{fragments:{label:string;value:string;required:boolean}[];overrides:string[];visibleText:string|null};checkpointStrategy?:string;budgetEvidence?:{checkpoint:string|null;tokenizer:string;positiveCharacters:number;negativeCharacters:number;positiveWords:number;negativeWords:number;automaticCharacterBudget:number;automaticWordBudget:number;overConservativeBudget:boolean}};referenceSelection?:{selectedId:string|null;limitation:string;references:{id:string;name:string;kind:string;selected:boolean;reason:string}[]}|null;positive:string;negative:string;seed:number;width:number;height:number;checkpoint:string;method:string;denoise:number;reference:{asset:string;libraryId?:string;weight?:number;purpose?:string;startAt?:number;endAt?:number;reason?:string;styleReference?:{asset:string;libraryId?:string;weight:number}}|null;source:{asset:string;mask?:string}|null;warnings:string[];routing:string;effectiveSettings?:{style:string;quality:string;poseGuidance:string;seedMode:string;frameContinuity:boolean;identityConsistency:boolean|null;inspection:string;retries:number};steps:number;cfg:number;sampler:string;scheduler:string};
-type InspectorProps={base:string;scope:Record<string,unknown>;assets:Asset[];references:ImageGenRequirement[];busy:boolean;onGenerate:(options:Record<string,unknown>)=>void};
+type InspectorProps={base:string;scope:Record<string,unknown>;assets:Asset[];references:ImageGenRequirement[];busy:boolean;onGenerate:(options:Record<string,unknown>)=>void;initial?:Record<string,unknown>};
 export function ImagePromptInspector(props:InspectorProps){
  return <ScopedImageInspector key={props.base+':'+JSON.stringify(props.scope)} {...props}/>;
 }
-function ScopedImageInspector({base,scope,assets,references,busy,onGenerate}:InspectorProps){
- const [item,setItem]=useState<CompiledImage|null>(null),[options,setOptions]=useState<Record<string,unknown>>({}),[work,setWork]=useState(false),[error,setError]=useState(''),[current,setCurrent]=useState(false);
+function ScopedImageInspector({base,scope,assets,references,busy,onGenerate,initial}:InspectorProps){
+ const [item,setItem]=useState<CompiledImage|null>(null),[options,setOptions]=useState<Record<string,unknown>>(initial??{}),[work,setWork]=useState(false),[error,setError]=useState(''),[current,setCurrent]=useState(false);
  async function inspect(){setWork(true);setCurrent(false);setError('');try{const result=await request<{items:CompiledImage[]}>(base+'/inspect-generation',{...scope,...options});const candidate=result.items[0];if(!candidate||result.items.length!==1)throw new Error('Select exactly one frame to inspect.');setItem(candidate);setCurrent(true);}catch(e){setError((e as Error).message);}finally{setWork(false);}}
  const field=(key:string,value:unknown)=>{
    setCurrent(false);
@@ -20,7 +20,7 @@ function ScopedImageInspector({base,scope,assets,references,busy,onGenerate}:Ins
  const assetName=(id:string)=>assets.find(a=>a.id===id)?.name??id;
  const refName=(ref:{asset:string;libraryId?:string;weight?:number}|null|undefined)=>ref?
    (references.find(r=>r.library_id===ref.libraryId)?.name??assetName(ref.asset))+(ref.weight===undefined?'':' (weight '+ref.weight+')'):'none';
- return <details className="form"><summary>Prompt inspector and targeted correction</summary>
+ return <details className="form" open={!!initial}><summary>Prompt inspector and targeted correction</summary>{initial&&<p className="muted">The suggested prompt is filled in. Inspect the request to check it, then generate.</p>}
   <button type="button" disabled={busy||work} onClick={()=>void inspect()}>Inspect final generation request</button>
   {work&&<Progress label="Compiling and checking installed capabilities"/>}
   <fieldset className="form" disabled={busy||work}>
