@@ -1,6 +1,7 @@
 import {loadLocalEnvironment,readPort,readRemoteAccess,requestAccess} from './remote-access.mjs';
 import {validatePng} from './imagegen/png.mjs';
 import {hasTransparency} from './sequence/prepare.mjs';
+import {parseTextLayer} from '../shared/text-layer.ts';
 import {createSequenceProduction} from './sequence/production.mjs';
 import { createServer } from 'node:http';
 import { createReadStream } from 'node:fs';
@@ -149,6 +150,17 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     let name;
     try { name = decodeURIComponent(req.headers['x-file-name'] ?? ''); } catch { throw new Fault(400,'Invalid file name.'); }
     name = required(name,200,'file name');
+    // Wording placed on a saved version of this frame travels with the finished picture, so it stays editable.
+    let textLayer=null,textSource=null;
+    const layerHeader=frame&&req.headers['x-text-layer'];
+    if(layerHeader){
+      if(layerHeader.length>12000)throw new Fault(413,'Shorten the wording on this picture.');
+      try{textLayer=parseTextLayer(JSON.parse(decodeURIComponent(layerHeader)));}
+      catch(e){throw new Fault(400,e instanceof SyntaxError||e instanceof URIError?'Invalid text layer.':e.message);}
+      const row=get("SELECT meta FROM imagegen_results WHERE id=? AND project_id=? AND state!='discarded'",textLayer.source,scene.project_id);
+      textSource=row&&JSON.parse(row.meta);
+      if(textSource?.sequenceKey!==frame||textSource.textLayer)throw new Fault(409,'Add text to a saved version of this frame.');
+    }
     if (get("SELECT id FROM jobs WHERE scene_id=? AND state='running'",scene.id))
       throw new Fault(409,'This scene already has an active import.');
     const retry = url.searchParams.get('retry');
@@ -195,19 +207,25 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       await fh.sync(); await fh.close(); fh=undefined;
       await rename(tmp,saved);
       if (active.cancelled) throw new Fault(409,'Import cancelled.');
-      let image=null;
+      let image=null,fullFrame=false;
       if(frame){
         const bytes=await readFile(saved);
         try{image=validatePng(bytes);}catch(e){throw new Fault(415,'Invalid sequence PNG: '+e.message);}
-        if(sequences.isFullFrame(scene.project_id,frame)&&hasTransparency(bytes))
+        fullFrame=sequences.isFullFrame(scene.project_id,frame);
+        if(fullFrame&&hasTransparency(bytes))
           throw new Fault(415,'Complete shot artwork must be opaque. Place this image on its background in an image editor, then import it again.');
+        if(textLayer&&(!fullFrame||image.width!==textSource.width||image.height!==textSource.height))
+          throw new Fault(415,'The text must be placed on the complete saved picture at its original size.');
       }
       tx(() => {
         const now = Date.now();
         run('INSERT INTO assets (id,scene_id,name,mime,bytes,created) VALUES (?,?,?,?,?,?)',asset,scene.id,name,mime,size,now);
         if(frame)run("INSERT INTO imagegen_results (id,job_id,scene_id,project_id,state,meta,created,requirement_id) VALUES (?,?,?,?,'candidate',?,?,NULL)",
-          asset,job,scene.id,scene.project_id,JSON.stringify({model:'local-import',sequenceKey:frame,seconds:0,alpha:image.alpha,
-            width:image.width,height:image.height,name,flags:[],rights:'Imported local production artwork. Review its license before publishing.'}),now);
+          asset,job,scene.id,scene.project_id,JSON.stringify({model:'local-import',sequenceKey:frame,seconds:0,alpha:fullFrame?false:image.alpha,
+            width:image.width,height:image.height,name,flags:[],rights:'Imported local production artwork. Review its license before publishing.',
+            // The picture underneath keeps its references and rights, so replacing them still marks this version outdated.
+            ...(textLayer?{textLayer,source:{asset:textLayer.source},reference:textSource.reference??null,
+              ...(textSource.fullFrame?{fullFrame:true,frameBaseKey:textSource.frameBaseKey}:{}),rights:textSource.rights}:{})}),now);
         else if(slot)sound.writeTrack(scene.id,slot,asset);
         else run('UPDATE scenes SET asset_id=? WHERE id=?',asset,scene.id);
         run('UPDATE projects SET updated=? WHERE id=?',now,scene.project_id);

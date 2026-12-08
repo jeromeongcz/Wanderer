@@ -4,6 +4,7 @@ import {app,mockComfy,job,until,productionAssets} from './helpers/imagegen-fixtu
 import {forestPlan} from '../benchmarks/sequence-v3/plan.mjs';
 import {encodePng} from '../app/server/imagegen/matte.mjs';
 import {configDefault} from '../app/server/creative/schema.mjs';
+import {staticVisualState} from '../app/shared/sequences.ts';
 
 async function project(f,modify=()=>{}){
   const {body:{id}}=await f.post('/projects',{title:'Forest',kind:'Folklore',format:'16:9',premise:'A lantern in the forest.'});
@@ -406,4 +407,40 @@ test('complete shot artwork refuses a transparent import but accepts an opaque o
   assert.equal(refused.status,415);assert.match((await refused.json()).error,/must be opaque/);
   assert.deepEqual((await f.get(base+'/sequences')).body.assets[0].candidates,[]);
   assert.equal((await send(image(255))).status,201);
+});
+
+test('exact text is saved as a new editable version of a complete shot and keeps the original',async t=>{
+  const f=await app(t),{base,approve}=await project(f,draft=>{
+    for(const q of draft.scenes[0].production.shots){
+      const bg=q.sequences.find(s=>s.kind==='background');
+      q.sequences=[{...bg,fullFrame:true,method:'static',track:'full-frame',poses:[],frameHint:1,
+        stateDirections:[{state:staticVisualState,change:'subtle',preserve:'',visibleText:'Ground floor'}]}];
+    }
+  });
+  const approved=await approve();assert.equal(approved.status,200,JSON.stringify(approved.body));
+  const rows=async()=>(await f.get(base+'/sequences')).body.assets;
+  const [row,other]=await rows();
+  assert.equal(row.compiler.visibleText,'Ground floor','the editor is told the authored wording');
+  const picture=(size,value)=>{const rgba=Buffer.alloc(size*size*4,value);for(let i=3;i<rgba.length;i+=4)rgba[i]=255;return encodePng({width:size,height:size,rgba});};
+  const send=async(key,bytes,layer)=>{
+    const r=await fetch(f.url()+'/api'+base+'/sequences/import/'+key,{method:'POST',headers:{'Content-Type':'image/png','X-Wanderer':'1','X-File-Name':'shot.png',
+      ...(layer?{'X-Text-Layer':typeof layer==='string'?layer:encodeURIComponent(JSON.stringify(layer))}:{})},body:bytes});
+    return {status:r.status,body:await r.json()};
+  };
+  const original=await send(row.fingerprint,picture(64,200));assert.equal(original.status,201);
+  const box={text:'Ground floor',x:.1,y:.1,width:.8,size:.1,font:'sans',color:'#111111',background:'#ffffff',align:'center',rotation:0};
+  const layer={source:original.body.id,boxes:[box]};
+  assert.equal((await send(row.fingerprint,picture(64,90),'%7Bnot json')).status,400);
+  assert.equal((await send(row.fingerprint,picture(64,90),{...layer,boxes:[{...box,color:'red'}]})).status,400);
+  assert.equal((await send(row.fingerprint,picture(64,90),{...layer,source:'unknown'})).status,409);
+  if(other)assert.equal((await send(other.fingerprint,picture(64,90),layer)).status,409,'text stays on its own frame');
+  assert.equal((await send(row.fingerprint,picture(32,90),layer)).status,415,'same size as the picture underneath');
+  assert.equal((await rows())[0].candidates.length,1,'refused saves add nothing');
+  const lettered=await send(row.fingerprint,picture(64,90),layer);assert.equal(lettered.status,201,JSON.stringify(lettered.body));
+  const [newest,first]=(await rows())[0].candidates;
+  assert.equal(newest.id,lettered.body.id);assert.equal(first.id,original.body.id,'the original stays in history');
+  assert.deepEqual(newest.meta.textLayer,layer);assert.equal(newest.alpha,false);
+  assert.equal(newest.meta.source.asset,original.body.id);assert.equal(newest.sourceOutdated,false);
+  assert.equal((await rows())[0].binding??null,null,'saving text approves nothing');
+  assert.equal((await send(row.fingerprint,picture(64,90),{...layer,source:lettered.body.id})).status,409,'editing starts again from the picture without text');
 });
