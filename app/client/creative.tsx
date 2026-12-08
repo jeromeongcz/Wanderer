@@ -38,15 +38,16 @@ function starter(p:Project,c:CreativeConfig):Draft{
       shot:'',art:'',motion:'',transition:'Cut',audio:'',sourceIds:[],production:newScene(c.duration,wantsSequences(c.details?.fields))}]};
 }
 
-type RepairResult={movements?:{subjectId:string;type:string;visible:string;start:number|null;end:number|null}[];existingStateAt?:number;sequenceId:string;index:number;title:string;method:string;effect:string;usable:boolean;approved?:boolean;dismissed?:boolean;reason:string|null;
+type RepairResult={notes?:string[];approvedStates?:{at:number;description:string}[];movements?:{subjectId:string;type:string;visible:string;start:number|null;end:number|null}[];existingStateAt?:number;sequenceId:string;index:number;title:string;method:string;effect:string;usable:boolean;approved?:boolean;dismissed?:boolean;reason:string|null;
   actions:{id:string;type:string;states:{at:number|null;description:string;prompt:string}[]}[]};
 function RepairResults({results,approve}:{results:RepairResult[];approve?:(id:string)=>ReactNode}){
   return <ul className="ready-issues">{results.map(r=><li key={r.index} className="ready-issue">
     <div className="ready-issue-text"><strong>{r.title}</strong>
       <small>{r.approved?'Applied to draft':r.dismissed?'Dismissed · Nothing applied':r.usable?'Ready for approval':'Rejected · Nothing applied'}</small>
-      {r.reason&&<small>{r.reason}</small>}</div>
+      {r.reason&&<small>{r.reason}</small>}{r.notes?.map((note,i)=><small key={i}>{note}</small>)}</div>
     {r.usable&&!r.approved&&approve?.(r.sequenceId)}
     <div className="ready-proposal-details">
+      {r.approvedStates?.length?<details className="soft-details" open={!!r.notes?.length}><summary>Actual progression proposed for approval</summary><ol>{r.approvedStates.map(s=><li key={s.at}>{s.at}s · {s.description}</li>)}</ol></details>:null}
       <details className="soft-details" open={!r.usable}><summary>View returned result{r.method?' · '+r.method:''}</summary>
         {r.effect&&<p>{r.effect}</p>}
         {r.movements?.map((m,i)=><p key={i}><strong>Proposed movement:</strong> {m.visible} · {m.start??'?'}–{m.end??'?'}s · {m.type} · subject {m.subjectId}</p>)}
@@ -106,7 +107,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
   const [sceneRepair,setSceneRepair]=useState<{kind:'background'|'motion'|'results';shotId:string}|null>(null);
   const [bulkRepair,setBulkRepair]=useState<'repair'|'approve'|null>(null);
   const [aiRepair,setAiRepair]=useState<{version:number;route:Routes['default'];candidates:{id:string;scene:string;title:string;sequences:{id:string;name:string;method:string}[]}[];
-    attempt:{jobId:string;results?:RepairResult[];skipped?:{sequenceId:string;title:string;reason:string}[];recovered?:boolean;proposal:{sequenceId:string;title:string;from:string;to:string;before:string;after:string;newIntent?:{subjectId:string;visible:string;start:number;end:number;type:string};actions:{title:string;type:string;states:{at:number;description:string}[]}[]}[]|null}|null}|null>(null);
+    attempt:{jobId:string;results?:RepairResult[];skipped?:{sequenceId:string;title:string;reason:string}[];recovered?:boolean;proposal:{sequenceId:string;title:string;from:string;to:string;before:string;after:string;newIntent?:{subjectId:string;visible:string;start:number;end:number;type:string};notes?:string[];actions:{title:string;type:string;states:{at:number;description:string}[]}[]}[]|null}|null}|null>(null);
   const [repairProjectId,setRepairProjectId]=useState<string|null>(null);
   const [appliedRepairVersion,setAppliedRepairVersion]=useState<number|null>(null);
   const repairJob=aiRepair?.attempt?jobs.find(job=>job.id===aiRepair.attempt?.jobId):undefined;
@@ -244,6 +245,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
     title:c.title,
     button:<button type="button" className="primary" disabled={repairUnavailable} onClick={()=>void applyAiRepair(jobId!,c.sequenceId)}>Approve</button>,
     details:<details className="soft-details"><summary>View proposed change · {c.from} → {c.to}</summary>
+      {c.notes?.map((note,i)=><p key={i}>{note}</p>)}
       {c.newIntent&&<p><strong>New required movement:</strong> {c.newIntent.visible} · {c.newIntent.start}–{c.newIntent.end}s · {c.newIntent.type} · subject {c.newIntent.subjectId}</p>}
       {c.before!==c.after&&<p>{c.before} → {c.after}</p>}
       <ul>{c.actions.map((a,i)=><li key={i}>{a.title}{a.type?' · '+a.type:''}{a.states.length>0&&<ol>{a.states.map(s=><li key={s.at}>{s.at}s · {s.description}</li>)}</ol>}</li>)}</ul>
