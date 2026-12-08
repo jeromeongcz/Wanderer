@@ -1,3 +1,7 @@
+## Regenerate all references (2026-12-08)
+
+Visuals has **Regenerate All References (n)** below "Generate All Required References". It covers every required reference in the selection, approved ones included, after the usual prompt check. It only adds candidates: approvals stay until the author chooses a new picture.
+
 ## Reference Generation V2 — text placement and Gate D (2026-12-08)
 
 The author then said the generated artwork is good overall, and asked for the branch to be pushed and merged to `main`.

@@ -556,7 +556,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     :{needsInspection:true,requirementIds,message:'Check the reference prompts, then generate.'};
   async function productionAssets(id,body={}){
     const loaded=loadWithReferences(id);
-    if(body.referenceMode!==undefined&&!['missing','updated','all'].includes(body.referenceMode))throw err(400,'Choose missing, updated or all required references.');
+    if(body.referenceMode!==undefined&&!['missing','updated','all','regenerate'].includes(body.referenceMode))throw err(400,'Choose missing, updated or all required references.');
     if(body.referenceIds!==undefined&&(!Array.isArray(body.referenceIds)||body.referenceIds.length>120||body.referenceIds.some(id=>typeof id!=='string')))throw err(400,'Choose valid reference identifiers.');
     if(body.referenceKeys!==undefined&&(!Array.isArray(body.referenceKeys)||body.referenceKeys.length>120||body.referenceKeys.some(key=>typeof key!=='string'||key.length>240)))throw err(400,'Choose valid reference keys.');
     if(!imagegen.requirements)throw err(501,'Reference requirements are unavailable.');
@@ -572,13 +572,15 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     const refs=imagegen.requirements.list().filter(r=>r.project_id===id);
     const candidates=imagegen.referenceResults(id);
     if(body.referencesOnly===true){
-      const selectedReferences=requiredReferences(id,loaded,scoped,refs,candidates).filter(r=>body.referenceMode==='updated'?r.stage==='outdated':body.referenceMode==='all'?['missing','outdated','failed'].includes(r.stage):r.stage==='missing').filter(r=>(!body.referenceIds||body.referenceIds.includes(r.id))&&(!body.referenceKeys||body.referenceKeys.includes(r.key)));
+      // Regenerating covers every required identity, approved ones included. It only adds candidates.
+      const again=body.referenceMode==='regenerate';
+      const selectedReferences=requiredReferences(id,loaded,scoped,refs,candidates,false,again).filter(r=>again?true:body.referenceMode==='updated'?r.stage==='outdated':body.referenceMode==='all'?['missing','outdated','failed'].includes(r.stage):r.stage==='missing').filter(r=>(!body.referenceIds||body.referenceIds.includes(r.id))&&(!body.referenceKeys||body.referenceKeys.includes(r.key)));
       const unresolved=selectedReferences.filter(r=>!r.id);
       if(unresolved.length)throw err(409,'Reference requirements could not be reconciled for '+unresolved.map(r=>r.name).join(', ')+'. Review these identities in the approved creative plan. No generation was started.');
       const referenceIds=selectedReferences.map(r=>r.id);
       if(!referenceIds.length)return {referenceIds:[],message:'No missing references in this selection. Existing drafts and approved references were kept.'};
       const job=await referenceJob(id,referenceIds,body);
-      return {message:'Missing references are being generated. Existing drafts and approved references were kept.',...job,references:true,referenceIds};
+      return {message:(again?'New reference candidates':'Missing references')+' are being generated. Existing drafts and approved references were kept.',...job,references:true,referenceIds};
     }
     const missing=requiredReferences(id,loaded,scoped,refs,candidates,false,false,true);
     const prefs=migrateVisualConfig(loaded.config).generation;
