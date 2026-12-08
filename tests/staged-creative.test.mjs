@@ -290,3 +290,47 @@ test('full-frame repair explains rejected fields and sends precise constraints o
  assert.equal(retry.apply(propose(state)).changes.length,1);
  assert.deepEqual(draft,before);
 });
+
+test('missing movement repair creates a linked intention and retains authored states and speech',async()=>{
+ const {scopedRepair,repairCandidates}=await import('../app/server/creative/scoped-repair.mjs');
+ const {missingMotionDirection,evaluateMotionAtExportRates}=await import('../app/shared/motion-coverage.ts');
+ let draft=approveNarrative(compileNarrative(raw,null,p,config,namespace),p,config,namespace);
+ const input=plan(draft,draft.scenes[0]);
+ input.shots[3].title='Doors shut';input.shots[3].states=[{...input.shots[3].states[0],description:'Elevator doors open, Mateo visible'}];
+ draft=compileScene(input,draft,draft.scenes[0],p,config,namespace);
+ const shot=draft.scenes[0].production.shots[3],seq=shot.sequences.find(s=>s.fullFrame),subject=draft.environments[0].identity.id,before=structuredClone(draft);
+ assert.equal(missingMotionDirection([shot]),true);
+ assert.ok(repairCandidates(draft).some(q=>q.id===shot.id));
+ const repair=scopedRepair(draft,[shot.id]);
+ assert.ok(repair.schema.properties.replacements.items.properties.movements);
+ const movement={subjectId:subject,type:'environment-motion',visible:'The elevator doors close',start:0,end:7,evidence:'Doors progressively conceal Mateo'};
+ const row={sequenceId:seq.id,method:'frames',effect:'',actions:[],movements:[movement],states:[{at:3,description:'Elevator doors partly closed',visibleSubjectIds:[subject],preserve:'Same elevator'},{at:6,description:'Elevator doors fully closed',visibleSubjectIds:[subject],preserve:'Same elevator'}]};
+ for(const bad of [{...row,movements:[]},{...row,movements:[{...movement,subjectId:'invented'}]},{...row,movements:[{...movement,end:1}]}]){
+  const rejected=repair.apply({replacements:[bad]});assert.equal(rejected.changes.length,0);assert.deepEqual(rejected.draft,before);
+ }
+ const result=repair.apply({replacements:[row]});
+ assert.equal(result.changes.length,1,JSON.stringify(result.skipped));
+ const next=result.draft.scenes[0].production.shots[3];
+ assert.equal(next.motionIntents.length,1);assert.equal(result.changes[0].newIntent.id,next.motionIntents[0].id);
+ assert.equal(evaluateMotionAtExportRates(next.motionIntents[0],next.sequences).coverage,'covered');
+ assert.equal(next.sequences.find(s=>s.id===seq.id).visualStateIds[0],seq.visualStateIds[0]);
+ assert.deepEqual(next.sequences.filter(s=>!s.fullFrame),shot.sequences.filter(s=>!s.fullFrame));
+ assert.equal(scriptFingerprint(result.draft,p,config),scriptFingerprint(draft,p,config));
+ assert.deepEqual(draft,before);
+});
+test('intentional still is an explicit composition-bound decision, not a warning override',async()=>{
+ const {missingMotionDirection,stillDecisionBasis,hasConfirmedStill}=await import('../app/shared/motion-coverage.ts');
+ const {validateShot}=await import('../app/server/creative/production.mjs');
+ let draft=approveNarrative(compileNarrative(raw,null,p,config,namespace),p,config,namespace);
+ const input=plan(draft,draft.scenes[0]);input.shots[3].title='Doors shut';input.shots[3].states=input.shots[3].states.slice(0,1);
+ draft=compileScene(input,draft,draft.scenes[0],p,config,namespace);
+ const shot=draft.scenes[0].production.shots[3],before=structuredClone(shot.sequences);
+ assert.equal(missingMotionDirection([shot]),true);
+ shot.intentionalStill={reason:'Cut directly to the closed doors.',basis:stillDecisionBasis(shot)};
+ assert.equal(hasConfirmedStill(shot),true);assert.equal(missingMotionDirection([shot]),false);
+ const validated=validateShot(shot,shot.characterIds,shot.objectIds,{environment:draft.environments[0].identity.id,editing:true});
+ assert.equal(hasConfirmedStill(validated),true);
+ assert.deepEqual(shot.sequences,before);
+ const changed=structuredClone(shot);changed.title='Doors open';
+ assert.equal(hasConfirmedStill(changed),false);assert.equal(missingMotionDirection([changed]),true);
+});
