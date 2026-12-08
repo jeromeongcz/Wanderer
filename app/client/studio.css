@@ -1718,3 +1718,19 @@ button.tool-button{border-radius:var(--radius-control)}
 }
 .speech-warnings{margin:8px 0;padding:10px 12px;border:1px solid color-mix(in srgb,var(--warn) 55%,var(--border));border-radius:12px;background:color-mix(in srgb,var(--warn) 10%,transparent);display:grid;gap:4px}
 .speech-warnings ul{margin:4px 0 0;padding-left:18px;display:grid;gap:3px;font-size:13px}
+.speech-timing{display:grid;gap:12px;margin:12px 0}
+.speech-timing-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
+.speech-timing-summary>div{display:grid;gap:2px;padding:10px 12px;border:1px solid var(--border);border-radius:12px;background:var(--surface)}
+.speech-timing-summary strong{font-size:18px}
+.speech-timing-summary small{color:var(--muted);font-size:12px}
+.speech-timing-filters{display:flex;flex-wrap:wrap;gap:6px}
+.speech-timing-filters button[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 22%,var(--control))}
+.speech-timing table{width:100%;border-collapse:collapse;font-size:13px}
+.speech-timing th,.speech-timing td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--border);vertical-align:top}
+.speech-timing tr[aria-selected=true]{background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.speech-status{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;border:1px solid var(--border)}
+.speech-status-fits{color:var(--good)}
+.speech-status-warning,.speech-status-rebalance-available{color:var(--warn)}
+.speech-status-insufficient-duration,.speech-status-technical-blocker{color:var(--bad)}
+.speech-status-not-planned{color:var(--muted)}
+.speech-timing-shots{display:grid;gap:8px;overflow-x:auto}

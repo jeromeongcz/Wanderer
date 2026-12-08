@@ -28,8 +28,21 @@ function syncShot(old,q,fail){
     }
   }
 }
+// Approved script wording: the narration and dialogue of a scene as the script defines them.
+const scriptOf=scene=>JSON.stringify({narration:line(scene?.narration),dialogue:(scene?.dialogue??[]).map(x=>[x.speaker,line(x.line)])});
+// The words a scene speaks, in order, wherever they sit. Adding, splitting or removing silent shots changes nothing here.
+const speechText=scene=>{
+  const shots=scene?.production?.shots??[];
+  const cues=kind=>shots.flatMap(q=>(q.sequences??[]).filter(x=>x.method==='audio'&&x.kind===kind).sort((a,b)=>a.start-b.start));
+  return JSON.stringify({narration:line(shots.map(q=>q.fields?.Narration??'').join(' ')),dialogue:shots.flatMap(shotDialogue),
+    narrationCues:line(cues('narration').map(x=>x.description).join(' ')),dialogueCues:cues('dialogue').map(x=>[x.subjectId??null,line(x.description)])});
+};
 export function synchronizeSpeech(previous,next,fail){
   if(!previous?.scenes||!next?.scenes)return next;
+  // Shot and cue text may follow an approved script change, never drive one. Snapshot the script before any sync runs.
+  const scriptChanged=new Map(previous.scenes.map(s=>[s.production?.id,null])),rawScripts=new Map(next.scenes.map(s=>[s.production?.id,scriptOf(s)]));
+  for(const old of previous.scenes){const id=old.production?.id;if(id&&rawScripts.has(id))scriptChanged.set(id,rawScripts.get(id)!==scriptOf(old));}
+  const priorSpeech=new Map(previous.scenes.map(s=>[s.production?.id,speechText(s)]));
   const before=new Map(previous.scenes.map(s=>[s.production?.id,s]));
   const people=new Map(next.characters.map(c=>[c.name,c.identity?.id]));
   const previousPeople=new Map(previous.characters.map(c=>[c.name,c.identity?.id]));
@@ -78,6 +91,15 @@ export function synchronizeSpeech(previous,next,fail){
         if(matching.length===1){matching[0].speakerId=speakerId;matching[0].line=description;}
       });
     }
+  }
+  // A shot, cue or timing edit must not change approved wording. Changing it requires the script to be unlocked and approved again.
+  // Only an approved script is protected. Without one, shot edits keep syncing with the script as before.
+  const approved=!!previous.stagedPlanning?.approvedScript;
+  for(const scene of next.scenes){
+    const id=scene.production?.id,old=before.get(id);
+    if(!approved||!id||!old||scriptChanged.get(id))continue;
+    if(scriptOf(scene)!==scriptOf(old))throw fail(409,'The approved wording of '+scene.title+' cannot change from a shot or timing edit. Unlock the script to change its narration or dialogue.');
+    if(speechText(scene)!==priorSpeech.get(id))throw fail(409,'Shot speech in '+scene.title+' differs from the approved script. Restore the approved wording, or unlock the script to change it.');
   }
   return next;
 }

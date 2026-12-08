@@ -2,6 +2,77 @@
 
 Visuals has **Regenerate All References (n)** below "Generate All Required References". It covers every required reference in the selection, approved ones included, after the usual prompt check. It only adds candidates: approvals stay until the author chooses a new picture.
 
+## Speech & Timing — code review fixes (2026-12-08)
+
+Ten findings fixed before merge:
+- Shot-only changes no longer unlock the approved script; messages match what changed.
+- Timing changes are checked against the full approval rules and may not add a new problem.
+- Shot splits never exceed the scene; a scene keeps a second for each shot; actions and action cycles are retimed.
+- Rebalancing scenes and shots together keeps every plan current; unchanged shots keep their authored pauses.
+- The unused AI replan code, table, endpoints and tests are removed (Phase 5 is not shipped; entries below describe the earlier state).
+- The planner no longer asks for notes its response format does not have.
+
+## Speech & Timing — review before merge (2026-12-08)
+
+- Fixed: the wording guard refused adding a silent shot and blocked plans with no approved script. It now protects only an approved script and compares spoken words in order.
+- Found: the author's project had 0 of 6 scene plans current, because the earlier rebalance (merged in #62) did not renew receipts. Added **Check scene plans** in Speech & Timing: restores plans from the last fully planned version when only timing changed. No AI.
+- Trial on a copy of the workspace with model calls blocked: restore 6/6, rebalance all (shots over time 17 to 12), plan approval succeeded. The live project was not changed.
+- Decision: the AI replan button is not offered. It can only move shot seconds, which the free rebalance already does. Its backend and mock tests remain; the panel is in git history.
+- "Rebalance Selected Shot" is now "Rebalance Shots in Scene", which is what it does.
+
+## Speech & Timing workspace — Phases 2–5 status (2026-12-08, updated)
+
+Branch `feature/speech-timing-workspace`, not merged. No live AI requests; no live project changed.
+
+| Phase | Status | What exists |
+|---|---|---|
+| 0 Baseline | Done | Findings in the Phase 0 entry. |
+| 1 Shared analysis and protection | Done | Server-side approved-wording protection; one speech analysis; overlap rules; planner rules; tests. |
+| 2 Deterministic tools | Done, with limits | Shared retimer; receipt renewal with records; cue allocation within a shot; scene, shot and all-timing rebalance; manual scene and shot lengths. Previews show renewed receipts and scenes needing replanning. Limit: shot durations are not part of the receipt basis. |
+| 3 Workspace | Done, with limits | Speech & Timing tab: overview, status filters, scene and shot tables, Rebalance Scene Timing, Selected Shot and All Timing buttons, manual lengths. Review & Approval shows a timing summary (non-blocking). Limit: no separate cue inspector yet. |
+| 4 Manual editing | Partial | Manual scene and shot lengths through the same preview and confirm. Not built: manual cue timing and unsaved timing drafts. |
+| 5 AI replanning | Built, not run live | `speech-replan.mjs` (request, validation, apply); `speech-replan-run.mjs` and engine endpoints `speech-replan` (preview, then one confirmed request) and `speech-replan-apply`; attempts stored in `creative_replan_attempts`; Replan panel in the workspace. Uses the repair route for the shot process and the existing provider adapter. The request runs in the background with stages (Preparing request, Waiting for provider, Ready for review), polling, and cancellation; a request running when the server stops is marked interrupted and never retried. Tests use a mock adapter (5 tests) and a browser test with no route. Limits: scope is the selected scene only; progress is stage-level, not percentage; no live request has been made. |
+
+**Fixed during this work:** a silent item could give away all its time and leave a zero-length shot; every item now keeps one second. The preview's list of unresolved items failed on shot results; fixed.
+
+**Tests:** full suite 416 tests, 415 passed, 1 skipped, 0 failed; see the commit message for the result of the last run. Browser tests for the workspace, rebalance and general workflow pass in a scratch build.
+
+**Decisions to confirm:** scene-length changes still need script re-approval; shot-only timing changes do not. Phase 5 needs an explicit decision before any live request.
+
+## Speech & Timing workspace — Phase 2 partial (2026-12-08)
+
+Stopped at the Phase 2 review gate; the Phase 2 scope is not complete.
+
+**Built**
+- `retimeDraft` (`speech-rebalance.mjs`): shared deterministic scene and shot retiming, validated before it is returned. Used by the scene rebalance.
+- `renewPlanningReceipts` (`staged.mjs`): renews a planning receipt only when it was valid before the change. Each renewal records the previous and new fingerprints, previous and revised lengths, source revision, origin `deterministic-retiming`, and validation. Stale receipts are not renewed; their scenes are listed as needing replanning. Neighbours whose own content is unchanged renew for their changed context.
+- The rebalance preview lists renewed receipts and scenes needing replanning, with the number of model requests needed if authorized. Applying is still refused while the script is approved.
+
+**Tests:** `receipt-renewal.test.mjs` (3 tests); full suite 401 tests, 398 passed, 0 failed, 3 skipped (macOS voice tests skip under load); scratch build; rebalance and warning browser tests pass.
+
+**Not built:** speech cue allocation within a shot (3.1); shot timing repair beyond the scene rebalance (3.2); the reviewable proposal comparison and rollback tests (3.6). Receipts are renewed from the scene's text basis only; shot durations are not part of that basis, so retimed shots rely on the validation step.
+
+## Speech & Timing workspace — Phase 0 and Phase 1 (2026-12-08)
+
+Branch `feature/speech-timing-workspace` from `main` at `b3b2568`. Stopped at the Phase 1 review gate. Nothing merged; no live AI requests; no live project changed.
+
+**Phase 0 findings (read-only, from `main`)**
+- Script approval is a fingerprint of the scene text, lengths and context (`staged.mjs` `scriptFingerprint`). Scene planning receipts hash the scene's length and text (`sceneBasis`). A length change makes an old receipt stale.
+- Scene Timing rebalance (`speech-rebalance.mjs`) moves whole seconds between scenes and retimes shots deterministically. It is the base for Phase 2 retiming.
+- Timing repair (`timingRepair`) handles blocker-level findings only. Shot-level speech warnings are not repaired.
+- Confirmed defect: `synchronizeSpeech()` rewrote approved script wording from a shot or cue edit. Reproduced: a shot dialogue change "Hello there." to "Hi." changed the scene's script line.
+- Missing: a receipt renewal mechanism (required by the approved receipt decision, to be built in Phase 2).
+
+**Phase 1 changes**
+- `speech-sync.mjs`: a shot, cue or timing edit can no longer change approved narration or dialogue. Script edits still propagate to cues and shots. The check runs on the server, in the same save path as today.
+- `app/shared/speech-timing.ts`: one analysis (145 words per minute, rounded up), surplus and deficit, and the overlap rules. `speech-duration.ts` and the Review speech finding use it.
+- Planner instructions: speech-aware timing rules for scene planning. The planning receipt basis does not include instruction text, so this change does not invalidate existing receipts.
+- Tests: `speech-wording-protection.test.mjs`, `speech-timing.test.mjs`, updated `script-speech-sync.test.mjs`, and `browser.mjs` (Review & Approval now stays closed until scenes are planned).
+
+**Verification:** typecheck; unit suite 398 tests, 397 passed, 1 skipped, 0 failed; browser tests for sequence controls, speech warnings, speech rebalance, project menu and the general workflow pass in a scratch build.
+
+**Known gaps (not in Phase 1):** overlap rules are reported by the analysis but not enforced on save; receipt renewal is Phase 2; the Speech & Timing workspace is Phase 3.
+
 ## Reference Generation V2 — text placement and Gate D (2026-12-08)
 
 The author then said the generated artwork is good overall, and asked for the branch to be pushed and merged to `main`.

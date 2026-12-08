@@ -10,6 +10,7 @@ import type { BriefDetails } from '../shared/creative-v2.ts';
 import { VisualIdentity } from './creative-identity-v2.tsx';
 import { ScriptDetails, ShotEditor } from './creative-story-v2.tsx';
 import { SpeechRebalance } from './speech-rebalance.tsx';
+import { SpeechTimingWorkspace, TimingReviewSummary } from './speech-timing-workspace.tsx';
 import { speechWarnings } from '../shared/speech-duration.ts';
 import type { RefineTarget } from './creative-story-v2.tsx';
 import { emptyVisual, newScene } from '../shared/creative-v2.ts';
@@ -28,8 +29,8 @@ import type { Creative, CreativeConfig, Draft, Provider, Routes, Shot, Source } 
 import { formats, kinds } from '../shared/model.ts';
 import type { ImageGenRequirement, ImageGenResult, Job, LibraryEntry, Project } from '../shared/model.ts';
 
-type Tab='research'|'script'|'scenes'|'identity'|'review';
-const tabs:[Tab,string,typeof Lightbulb][]=[['research','Research & Ideas',Lightbulb],['script','Script Writing',PenLine],['identity','Visual Identity',Palette],['scenes','Scene & Shot Planning',Clapperboard],['review','Review & Approval',ClipboardCheck]];
+type Tab='research'|'script'|'scenes'|'identity'|'timing'|'review';
+const tabs:[Tab,string,typeof Lightbulb][]=[['research','Research & Ideas',Lightbulb],['script','Script Writing',PenLine],['identity','Visual Identity',Palette],['scenes','Scene & Shot Planning',Clapperboard],['timing','Speech & Timing',Clock3],['review','Review & Approval',ClipboardCheck]];
 const empty:Creative={config:configDefault,draft:null,approved:null,version:0};
 const newSource=():Source=>({id:'S'+crypto.randomUUID().slice(0,8),title:'',url:'',excerpt:'',verified:false});
 const lengths:[number,string][]=[[15,'15 seconds'],[30,'30 seconds'],[45,'45 seconds'],[60,'1 minute'],[90,'1.5 minutes'],[120,'2 minutes'],[180,'3 minutes'],[240,'4 minutes'],[300,'5 minutes']];
@@ -570,7 +571,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
         <li key={label} className={done?'done':''}><span aria-hidden="true">{done?<Check size={13}/>:i+1}</span>{label}</li>)}</ol>
     </header>
     <div className="plan-tabs" role="tablist" aria-label="Creative Studio sections">{tabs.map(([id,label,Icon],i)=>
-      <button key={id} role="tab" aria-selected={tab===id} aria-pressed={tab===id} disabled={id==='review'&&(stagePending||!persisted.draft?.scenes.length)} title={id==='review'&&stagePending?'Generate every scene in Scene & Shot Planning first':undefined} onClick={()=>setTab(id)}><span className="plan-tab-icon"><Icon size={16}/></span><span className="plan-tab-text"><small>{id==='script'&&staging?(scriptLocked?'Approved':persisted.draft?'Review script':'Not started'):id==='scenes'&&staging?`${plannedCount}/${staging.scenes.length} planned`:(id==='research'?persisted.version>0:id==='script'?!!persisted.draft?.logline:id==='scenes'?!!persisted.draft?.scenes.length:id==='identity'?!!persisted.draft?.artDirection?.approved:locked)?'Ready':'Step '+(i+1)}</small>{label}</span></button>)}</div>
+      <button key={id} role="tab" aria-selected={tab===id} aria-pressed={tab===id} disabled={(id==='review'&&(stagePending||!persisted.draft?.scenes.length))||(id==='timing'&&!persisted.draft?.scenes.length)} title={id==='review'&&stagePending?'Generate every scene in Scene & Shot Planning first':undefined} onClick={()=>setTab(id)}><span className="plan-tab-icon"><Icon size={16}/></span><span className="plan-tab-text"><small>{id==='script'&&staging?(scriptLocked?'Approved':persisted.draft?'Review script':'Not started'):id==='scenes'&&staging?`${plannedCount}/${staging.scenes.length} planned`:(id==='research'?persisted.version>0:id==='script'?!!persisted.draft?.logline:id==='scenes'?!!persisted.draft?.scenes.length:id==='identity'?!!persisted.draft?.artDirection?.approved:locked)?'Ready':'Step '+(i+1)}</small>{label}</span></button>)}</div>
     {active&&<JobProgress job={active}/>}
     {busy&&<Progress label={busy}/>}
     {feedback&&<p role="status">{feedback}</p>}
@@ -804,7 +805,11 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
       if(draftDirty||configDirty){setError('Save or undo your unsaved changes before restoring visual guidance.');return;}
       void send('restore','Restoring visual specification',{version:seenVersion,restoreVersion,scope:{key,id}});
     }}/>:needDraft}</div>
+    <div hidden={tab!=='timing'} className="form">
+      {persisted.draft?.scenes.length?<SpeechTimingWorkspace key={seenVersion} projectId={project.id} scenes={persisted.draft.scenes} plannedFlags={staging?staging.scenes.map(x=>x.planned):persisted.draft.scenes.map(x=>!!x.production?.id)} version={seenVersion} scriptApproved={!!staging?.scriptApproved} disabled={disabled||stale||configDirty||draftDirty||busy!==''} onOpenPlanning={()=>setTab('scenes')} onSaved={message=>{setFeedback(message);refresh();}}/>:<p className="muted">Generate scenes first; the timing workspace opens once a plan has scenes.</p>}
+    </div>
     <div hidden={tab!=='review'} className="form">
+      {persisted.draft?.scenes.length?<TimingReviewSummary scenes={persisted.draft.scenes} plannedFlags={staging?staging.scenes.map(x=>x.planned):persisted.draft.scenes.map(x=>!!x.production?.id)} onOpen={()=>setTab('timing')}/>:null}
       {!draft?needDraft:<>
         {(()=>{const shots=draft.scenes.flatMap((s,i)=>staging&&!staging.scenes[i]?.planned?[]:s.production?.shots??[]);const summary=shotMotionSummary(shots);const quality=effectiveGenerationQuality(config.quality,visual.generation);const images=shots.flatMap(q=>q.sequences??[]).reduce((n,s)=>n+(s.method==='frames'&&s.actions?.some(a=>a.productionMethod==='frames'&&a.visualStates?.length)?s.actions.reduce((sum,a)=>sum+(a.productionMethod==='frames'?a.visualStates?.length??0:0),0):plannedFrames(s,quality).count),0);return <section className="panel form" aria-label="Creative production summary"><h3>Creative production summary</h3><div className="stat-row"><span className="chip">{staging?plannedCount+' of '+staging.scenes.length:draft.scenes.length} {(staging?staging.scenes.length:draft.scenes.length)===1?'scene':'scenes'}{staging?' planned':''}</span><span className="chip">{shots.length} {shots.length===1?'shot':'shots'}</span><span className="chip">{shots.filter(q=>shotMotionSummary([q]).animated).length} animated compositions</span><span className="chip">{shots.filter(q=>shotMotionSummary([q]).still).length} still compositions</span><span className="chip">{summary.movements} movements</span><span className="chip">{images} planned images</span></div><p>{locked?'Creative plan approved':stagePending?'Complete script approval and all scene plans before approving.':blocked?'Resolve creative blockers before approval.':'Review the creative plan before approval.'}</p><small>Planned images and scheduled motion are not proof of generated artwork quality or playback. Verify those in Visuals &amp; Animation.</small></section>;})()}
         <section className="review-hero">
@@ -961,7 +966,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
         <button type="button" className="plan-bar-save" disabled={saveDraftOff} onClick={doSaveDraft}><Check size={15}/> Save Scene Draft</button>
       </>}
       {tab==='identity'&&draft&&!locked&&<button type="button" className="plan-bar-save" disabled={saveDraftOff} onClick={doSaveDraft}>Save Visual Identity</button>}
-      {tab==='script'&&draft&&!locked&&!!persisted.draft&&speechWarnings(persisted.draft.scenes).length>0&&<SpeechRebalance projectId={project.id} version={seenVersion} scriptApproved={!!persisted.staging?.scriptApproved} disabled={disabled||stale||configDirty||draftDirty||busy!==''} onSaved={()=>{setFeedback('Scene lengths rebalanced. Check the script, then approve it again.');refresh();}}/>}
+      {tab==='script'&&draft&&!locked&&!!persisted.draft&&speechWarnings(persisted.draft.scenes).length>0&&<SpeechRebalance projectId={project.id} version={seenVersion} disabled={disabled||stale||configDirty||draftDirty||busy!==''} onSaved={message=>{setFeedback(message);refresh();}}/>}
       {tab==='review'&&draft&&(locked
         ?<button type="button" className="plan-bar-save" disabled={disabled||stale} onClick={()=>void send('unlock','Unlocking draft',{version:seenVersion})}>Unlock draft for editing</button>
         :<button type="button" className="primary approve-button plan-bar-approve" disabled={disabled||stale||configDirty||draftDirty||!persisted.draft||!!blocked||stagePending||(fact&&!confirmed)}

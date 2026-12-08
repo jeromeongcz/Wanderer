@@ -7,7 +7,8 @@ import { proposeSafeBackgrounds } from '../../shared/scene-plan-repair.ts';
 import {proposeLocalRepairs,proposeMotionLinkRepairs} from '../../shared/local-plan-repair.ts';
 import {effectiveGenerationQuality} from '../../shared/image-generation-v2.ts';
 import {synchronizeSpeech} from './speech-sync.mjs';
-import {planSpeechRebalance} from './speech-rebalance.mjs';
+import {planSpeechRebalance,manualRetime,planShotRebalance,planShotRebalanceAll,manualShotRetime} from './speech-rebalance.mjs';
+import {renewPlanningReceipts,onlyTimingChanged} from './staged.mjs';
 import {migrateVisualConfig} from '../../shared/image-generation-v2.ts';
 import {planAssets} from '../sequence/assets.mjs';
 import {generateLongSequencePlan} from './continuation.mjs';
@@ -255,30 +256,83 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
    * Preview, then apply, a rebalance of scene lengths so speech fits its scene. The total length is unchanged.
    * Applying is refused while the script is approved: scene lengths are part of the approved script.
    */
+  /**
+   * A timing change is held to the full approval rules, not the lenient draft rules: it may not add any problem the saved
+   * plan does not already have.
+   */
+  function timingCheck(id,p,c){
+    const problems=draft=>{
+      try{validatePlan(structuredClone(draft),c.config,p.kind,false,validation(id));return [];}
+      catch(e){if(!(e instanceof CreativeError))throw e;return e.issues??[e.message];}
+    };
+    let known;
+    return draft=>{
+      known??=new Set(problems(c.draft));
+      const added=problems(draft).filter(issue=>!known.has(issue));
+      if(added.length)throw error(409,'This timing change would break the plan, so nothing was changed. '+added[0]);
+    };
+  }
   function speechRebalance(id,body){
     const p=projectBy(id),c=read(id);requireVersion(body,c);
     if(c.approved||!c.draft)throw error(409,'Unlock the approved plan before rebalancing scene lengths.');
     if(!c.draft.scenes?.length)throw error(400,'Add scenes before rebalancing.');
-    const opts=validation(id,{workInProgress:c.draft.schemaVersion===2});
-    const validate=draft=>validatePlan(draft,c.config,p.kind,false,opts);
-    const result=planSpeechRebalance(c.draft,validate);
-    const proposal=hash([id,c.version,c.draft,result.draft]);
-    const scriptApproved=!!c.staging?.scriptApproved;
+    const validate=timingCheck(id,p,c);
+    // Scopes: scene (default), shot inside one scene, all (scenes then shots). Manual lengths replace the automatic plan.
+    const scope=body.scope??'scene';
+    let result;
+    if(body.shotTargets!==undefined)result=manualShotRetime(c.draft,body.sceneIndex,body.shotTargets,validate);
+    else if(body.targets!==undefined)result=manualRetime(c.draft,body.targets,validate,c.config.duration);
+    else if(scope==='shot'){if(!Number.isSafeInteger(body.sceneIndex))throw error(400,'Choose a scene for shot rebalancing.');result=planShotRebalance(c.draft,body.sceneIndex,validate);}
+    else if(scope==='all'){const scenes=planSpeechRebalance(c.draft,validate),shots=planShotRebalanceAll(scenes.draft,validate);result={draft:shots.draft,changes:[...scenes.changes,...shots.changes],unresolved:[...scenes.unresolved,...shots.unresolved],transfers:[...scenes.transfers,...shots.transfers]};}
+    else if(scope==='scene')result=planSpeechRebalance(c.draft,validate);
+    else throw error(400,'Choose scene, shot or all timing.');
+    const sceneLengthsChanged=result.draft.scenes.some((s,i)=>s.seconds!==c.draft.scenes[i]?.seconds);
+    // Receipts for the retimed scenes are renewed deterministically; scenes that cannot be renewed need replanning.
+    const renewal=renewPlanningReceipts(c.draft,result.draft,p,c.config,{sourceRevision:c.version,validation:'retimed and validated'});
+    const next=renewal.stagedPlanning?{...result.draft,stagedPlanning:renewal.stagedPlanning}:result.draft;
+    const proposal=hash([id,c.version,c.draft,next]);
+    const scriptApproved=!!c.staging?.scriptApproved&&sceneLengthsChanged;
     if(body.confirm!==true){
-      return {version:c.version,proposal,changes:result.changes,unresolved:result.unresolved.map(x=>({scene:c.draft.scenes[x.index].title,missing:x.missing})),
-        transfers:result.transfers.map(t=>({from:c.draft.scenes[t.from].title,to:c.draft.scenes[t.to].title,seconds:t.seconds})),
+      const sceneName=(i)=>c.draft.scenes[i]?.title??'Scene';
+      return {version:c.version,proposal,changes:result.changes,
+        unresolved:result.unresolved.map(x=>x.index!==undefined?{scene:sceneName(x.index),missing:x.missing}:{scene:sceneName(x.sceneIndex)+' · '+x.shot,missing:x.missing}),
+        transfers:result.transfers.map(t=>t.sceneIndex!==undefined?{from:t.from,to:t.to,seconds:t.seconds,scene:sceneName(t.sceneIndex)}:{from:sceneName(t.from),to:sceneName(t.to),seconds:t.seconds}),
+        renewedReceipts:renewal.renewals.map(r=>({scene:r.title,from:r.previousSeconds,to:r.revisedSeconds,reason:r.reason})),
+        replanScenes:renewal.replanScenes,modelRequestsIfAuthorized:renewal.replanScenes.length,
         requiresScriptReapproval:scriptApproved,changed:result.changes.length>0};
     }
     if(body.proposal!==proposal)throw conflict();
-    if(!result.changes.length)throw error(409,'Nothing to rebalance: every scene already has room for its speech.');
+    if(!result.changes.length)throw error(409,'Nothing to rebalance: the selected timing already fits its speech.');
     if(scriptApproved)throw error(409,'Unlock the approved script before rebalancing. Scene lengths are part of the approved script; approve it again afterwards.');
     tx(()=>{
       const latest=read(id);requireVersion(body,latest);
       if(latest.approved||hash([latest.config,latest.draft])!==hash([c.config,c.draft]))throw conflict();
-      persist(id,{...c,draft:retainStaging(c.draft,result.draft),version:c.version+1});
+      persist(id,{...c,draft:next,version:c.version+1});
     });
     publish();
     return read(id);
+  }
+  /**
+   * Restore scene plans that went stale only because their timing changed. Needs an approved script (so the new lengths were
+   * accepted), a saved version where every plan was current, and no other change since. No model is called.
+   */
+  function restoreReceipts(id,body){
+    const p=projectBy(id),c=read(id);requireVersion(body,c);
+    const stale=c.staging?.scenes.filter(s=>!s.planned)??[];
+    if(c.approved||!c.draft||!stale.length)return {available:false,reason:'Every scene plan is current.'};
+    if(!c.staging.scriptApproved)return {available:false,reason:'Approve the script first, so the new scene lengths are accepted.'};
+    const earlier=all('SELECT version,draft FROM creative_history WHERE project_id=? ORDER BY version DESC LIMIT 30',id)
+      .map(r=>({version:r.version,draft:parse(r.draft)})).find(r=>r.draft&&onlyTimingChanged(r.draft,c.draft,p,c.config));
+    if(!earlier)return {available:false,reason:'Something other than timing changed, so these scenes need planning again.'};
+    const renewal=renewPlanningReceipts(earlier.draft,c.draft,p,c.config,{sourceRevision:earlier.version,validation:'only timing changed'});
+    const draft={...c.draft,stagedPlanning:{...c.draft.stagedPlanning,planned:renewal.stagedPlanning.planned,renewals:renewal.stagedPlanning.renewals}};
+    const restored=stagedStatus(draft,p,c.config).scenes.filter(s=>s.planned&&stale.some(x=>x.id===s.id));
+    if(restored.length!==stale.length)return {available:false,reason:'Not every scene can be restored safely; plan the remaining scenes again.'};
+    if(body.confirm!==true)return {available:true,fromVersion:earlier.version,scenes:restored.map(s=>s.title)};
+    timingCheck(id,p,c)(draft);
+    tx(()=>{const latest=read(id);requireVersion(body,latest);persist(id,{...c,draft,version:c.version+1});});
+    publish();
+    return {available:true,restored:restored.length};
   }
   function timingRepair(id,body){
     const p=projectBy(id),c=read(id);requireVersion(body,c);
@@ -951,7 +1005,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
       }
     });
   }
-  return {responseHistory,responseDetail,responseRetention,stats,read,catalog,verifyOpenRouterKey,signIn,saveRoutes,initialize,saveConfig,saveDraft,timingRepair,speechRebalance,productionRepair,scopedProductionRepair,generate,approve,approveScript,unlockScript,confirmScenePlan,unlock,restore,recover,retry,recoverRejected,previewRejected,
+  return {responseHistory,responseDetail,responseRetention,stats,read,catalog,verifyOpenRouterKey,signIn,saveRoutes,initialize,saveConfig,saveDraft,timingRepair,speechRebalance,restoreReceipts,productionRepair,scopedProductionRepair,generate,approve,approveScript,unlockScript,confirmScenePlan,unlock,restore,recover,retry,recoverRejected,previewRejected,
     clearLimit(provider){if(!providers.includes(provider))throw error(400,'Unknown provider.');run('DELETE FROM creative_limits WHERE provider=?',provider);publish();},
     mark(id){if(id)run('UPDATE creative_notices SET seen=1 WHERE id=?',id);else run('UPDATE creative_notices SET seen=1');},
     cancel(job){const s=active.get(job);if(!s)return false;s.controller.abort();return true;},

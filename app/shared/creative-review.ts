@@ -10,6 +10,7 @@ import type { CreativeConfig,Draft } from './creative.ts';
 import { factualKinds } from './creative.ts';
 import type { ImageGenRequirement,ImageGenResult,LibraryEntry } from './model.ts';
 import { resolvedStyle,speakingSeconds } from './creative-v2.ts';
+import { sceneTiming } from './speech-timing.ts';
 
 export type Area='research'|'script'|'scenes'|'identity'|'review';
 export type Repairability='local'|'review'|'creative'|'dependency';
@@ -108,7 +109,7 @@ export function inspectProduction(input:Inputs){
     shots+=picks.length;
     if(!scene.beat||!scene.shot||!scene.art||!scene.motion||!scene.transition||!scene.audio)block('directions-incomplete','creative','scenes',tag+'finish the production directions and story beat.',id);
     if(!scene.narration&&!scene.dialogue.length){if(fact)block('factual-script','creative','script',tag+'add factual narration or dialogue.',id);else add('Info','script',tag+'no spoken script; leave blank if the shot is intentionally silent.',id);}
-    const speech=speakingSeconds([scene.narration,...scene.dialogue.map(x=>x.line)].join(' '));
+    const speech=sceneTiming(scene).speech;
     if(speech>scene.seconds)add('Warning','script',tag+'estimated speech lasts '+speech+'s for '+scene.seconds+'s of picture.',id);
     if(fact&&(!scene.sourceIds.length||scene.sourceIds.some(x=>!refSources.has(x))))block('reviewed-source','dependency','scenes',tag+'cite a reviewed source.',id);
     if(!picks.length||picks.reduce((n,q)=>n+q.seconds,0)!==scene.seconds)block('shot-total','review','scenes',tag+'shot lengths must equal scene duration.',id);

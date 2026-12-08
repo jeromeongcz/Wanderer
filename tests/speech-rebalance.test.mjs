@@ -19,9 +19,10 @@ test('spare time moves to the scenes that need it, and the total is kept',()=>{
 
 test('a shortfall is reported, not hidden',()=>{
   const plan=planTransfers([scene('A',3,20),scene('B',3,0)]);
-  assert.deepEqual(plan.seconds,[6,0]);
+  // B keeps one second, so only 2s can move: A needs 6s, gets 2s and is still 4s short.
+  assert.deepEqual(plan.seconds,[5,1]);
   assert.equal(plan.seconds.reduce((a,b)=>a+b,0),6);
-  assert.ok(plan.unresolved.length===1&&plan.unresolved[0].missing>0);
+  assert.deepEqual(plan.unresolved,[{index:0,missing:4}]);
 });
 
 test('no speech over length means no transfers',()=>{
@@ -71,4 +72,35 @@ test('preview changes nothing, a stale proposal is refused, and a confirmed reba
   const after=(await f.state()).creative[id].draft;
   assert.deepEqual(after.scenes.map(s=>s.seconds),[9,1]);
   assert.equal(after.scenes[0].narration,words(20),'the wording is unchanged');
+});
+
+test('cue allocation keeps order and wording, covers the shot and gives speech more time than silence',async()=>{
+  const {allocateCueTiming}=await import('../app/server/creative/speech-rebalance.mjs');
+  const shot={seconds:12,sequences:[
+    {id:'c1',kind:'narration',method:'audio',start:0,end:1,description:words(20)},
+    {id:'c2',kind:'dialogue',method:'audio',subjectId:'mara',start:6,end:7,description:words(5)}]};
+  const out=allocateCueTiming(shot);
+  assert.equal(out.fits,true);
+  const [a,b]=out.shot.sequences;
+  assert.equal(a.description,words(20));assert.equal(b.description,words(5));
+  assert.equal(a.start,0);assert.equal(a.end,b.start);assert.equal(b.end,12);
+  assert.ok(a.end-a.start>b.end-b.start,'the longer speech gets more time');
+});
+
+test('cue allocation reports a shot whose speech cannot fit and leaves it unchanged',async()=>{
+  const {allocateCueTiming}=await import('../app/server/creative/speech-rebalance.mjs');
+  const shot={seconds:3,sequences:[{id:'c1',kind:'narration',method:'audio',start:0,end:3,description:words(40)}]};
+  const out=allocateCueTiming(shot);
+  assert.equal(out.fits,false);assert.equal(out.deficit,14);assert.equal(out.shot,shot);
+});
+
+test('manual scene lengths must keep the total and be whole seconds',async()=>{
+  const {manualRetime}=await import('../app/server/creative/speech-rebalance.mjs');
+  const draft={scenes:[{title:'A',seconds:4,narration:'',dialogue:[],production:{id:'a',shots:[{id:'qa',title:'Q',seconds:4,sequences:[],motionIntents:[],motions:[]}]}},{title:'B',seconds:6,narration:'',dialogue:[],production:{id:'b',shots:[{id:'qb',title:'Q',seconds:6,sequences:[],motionIntents:[],motions:[]}]}}]};
+  assert.throws(()=>manualRetime(draft,[5,6],()=>{},10),/add up to 10s/);
+  assert.throws(()=>manualRetime(draft,[4.5,5.5],()=>{},10),/whole number/);
+  assert.throws(()=>manualRetime(draft,[4],()=>{},10),/every scene/);
+  const out=manualRetime(draft,[7,3],()=>{},10);
+  assert.deepEqual(out.draft.scenes.map(s=>s.seconds),[7,3]);
+  assert.deepEqual(out.changes.map(c=>[c.title,c.from,c.to]),[['A',4,7],['B',6,3]]);
 });
