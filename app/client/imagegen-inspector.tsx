@@ -1,9 +1,10 @@
 import {useEffect,useState} from 'react';
 import {request} from './api.ts';
-import {ComputeConfirmDialog,localImageEstimate,localImageUsage,localImageWork} from './ai-confirm.tsx';
+import {ReferenceInspectDialog} from './reference-inspect.tsx';
+import type {PromptCorrections} from './reference-inspect.tsx';
 import {Progress} from './progress.tsx';
 import {ArtworkThumbnail} from './frame-viewer.tsx';
-import type {Asset,BatchPlan,ImageGenRequirement} from '../shared/model.ts';
+import type {Asset,ImageGenRequirement} from '../shared/model.ts';
 export type CompiledImage={inspectionReceipt:string;continuityDecision?:{reason:string;change:string;method:string;denoise:number};compiler?:{version:number;requiredOmissions?:string[];omissions?:{field:string;required:boolean;reason:string}[];visibleText?:string|null;textLimitation?:string|null;resolvedSpecification?:{fragments:{label:string;value:string;required:boolean}[];overrides:string[];visibleText:string|null};checkpointStrategy?:string;budgetEvidence?:{checkpoint:string|null;tokenizer:string;positiveCharacters:number;negativeCharacters:number;positiveWords:number;negativeWords:number;automaticCharacterBudget:number;automaticWordBudget:number;overConservativeBudget:boolean}};referenceSelection?:{selectedId:string|null;limitation:string;references:{id:string;name:string;kind:string;selected:boolean;reason:string}[]}|null;positive:string;negative:string;seed:number;width:number;height:number;checkpoint:string;method:string;denoise:number;reference:{asset:string;libraryId?:string;weight?:number;purpose?:string;startAt?:number;endAt?:number;reason?:string;styleReference?:{asset:string;libraryId?:string;weight:number}}|null;source:{asset:string;mask?:string}|null;warnings:string[];routing:string;effectiveSettings?:{style:string;quality:string;poseGuidance:string;seedMode:string;frameContinuity:boolean;identityConsistency:boolean|null;inspection:string;retries:number};steps:number;cfg:number;sampler:string;scheduler:string};
 type InspectorProps={base:string;scope:Record<string,unknown>;assets:Asset[];references:ImageGenRequirement[];busy:boolean;onGenerate:(options:Record<string,unknown>)=>void};
 export function ImagePromptInspector(props:InspectorProps){
@@ -59,19 +60,13 @@ function ScopedImageInspector({base,scope,assets,references,busy,onGenerate}:Ins
   {error&&<p role="alert" className="error">{error}</p>}
  </details>;
 }
-export function ReferenceWorkspace({projectId,rows,focusIds=[],results,onChange,busy,onWorkChange}:{projectId:string;rows:ImageGenRequirement[];focusIds?:string[];results:{id:string;requirement_id?:string|null;meta:{seed:number;label:string;flags:string[];alpha?:boolean;matteMethod?:string;identityRevision?:string;inspection?:{blocking?:string[]}}}[];onChange:()=>Promise<void>;busy:boolean;onWorkChange?:(label:string)=>void}){
+export function ReferenceWorkspace({projectId,rows,focusIds=[],results,onChange,busy,onWorkChange}:{projectId:string;rows:ImageGenRequirement[];focusIds?:string[];results:{id:string;requirement_id?:string|null;meta:{seed:number;positive?:string;negative?:string;label:string;flags:string[];alpha?:boolean;matteMethod?:string;identityRevision?:string;inspection?:{blocking?:string[]}}}[];onChange:()=>Promise<void>;busy:boolean;onWorkChange?:(label:string)=>void}){
  const [work,setWork]=useState(''),[error,setError]=useState('');
  const barLabel=/^(Approving|Restoring approved)/.test(work)?work:'';
  useEffect(()=>{onWorkChange?.(barLabel);},[barLabel,onWorkChange]);
  useEffect(()=>()=>onWorkChange?.(''),[onWorkChange]);
  async function act(name:string,path:string,body:unknown){setWork(name);setError('');try{await request(path,body);await onChange();}catch(e){setError((e as Error).message);}finally{setWork('');}}
- const [asking,setAsking]=useState<{name:string;body:{scope:string;requirementIds:string[]};plan:BatchPlan}|null>(null);
- async function planReference(r:ImageGenRequirement){
-   const body={scope:'selected',requirementIds:[r.id]};
-   setWork('Estimating reference generation');setError('');
-   try{const plan=await request<BatchPlan>('/projects/'+projectId+'/imagegen/plan',body);setAsking({name:r.name,body,plan});}
-   catch(e){setError((e as Error).message);}finally{setWork('');}
- }
+ const [asking,setAsking]=useState<{id:string;corrections?:PromptCorrections}|null>(null);
  const visible=rows.filter(r=>!focusIds.length||focusIds.includes(r.id));
  const media=(id:string)=>'/api/assets/'+encodeURIComponent(id);
  const labels={background:'Environment',character:'Character',object:'Object'};
@@ -93,6 +88,7 @@ export function ReferenceWorkspace({projectId,rows,focusIds=[],results,onChange,
     const candidateCard=(c:(typeof results)[number],canApprove:boolean)=><div className="reference-candidate" key={c.id}>
       <ArtworkThumbnail className={c.meta.alpha?'checker':''} frame={{key:c.id,src:media(c.id),title:r.name+' reference candidate',note:'Saved reference candidate',alpha:!!c.meta.alpha}}/>
       <small>Candidate · seed {c.meta.seed}</small>
+      {!owner&&c.meta.positive&&<button type="button" disabled={busy||!!work} onClick={()=>setAsking({id:r.id,corrections:{[r.id]:{seed:c.meta.seed,positive:c.meta.positive,negative:c.meta.negative}}})}>Reuse seed and prompt</button>}
       {c.meta.flags?.map((flag,i)=><small key={i}>{flag}</small>)}
       <div className="inline">
         {canApprove&&!owner&&<button className="primary" type="button" disabled={busy||!!work} onClick={()=>void act('Approving reference','/asset-list/'+r.id+'/approve',{resultId:c.id})}>Approve this reference</button>}
@@ -104,7 +100,7 @@ export function ReferenceWorkspace({projectId,rows,focusIds=[],results,onChange,
       {current.chosen_asset_id&&<details open={ready&&!pending.length}><summary>{ready?'Approved reference':'Earlier approved reference'}</summary>
         <ArtworkThumbnail className="checker" frame={{key:current.chosen_asset_id,src:media(current.chosen_asset_id),title:current.name+' approved reference',note:ready?'Approved reference':'Earlier approved reference',alpha:true}}/>
       </details>}
-      {!owner&&<div className="inline"><button type="button" className={!ready&&!pending.length?'primary':undefined} disabled={busy||!!work} onClick={()=>void planReference(r)}>{pending.length||ready?'Generate another reference':'Generate reference candidate'}</button></div>}
+      {!owner&&<div className="inline"><button type="button" className={!ready&&!pending.length?'primary':undefined} disabled={busy||!!work} onClick={()=>setAsking({id:r.id})}>{pending.length||ready?'Generate another reference':'Generate reference candidate'}</button></div>}
       {!!pending.length&&<div className="reference-candidate-list"><small>Ready to review</small>
         {pending.slice(0,1).map(c=>candidateCard(c,true))}
         {pending.length>1&&<details><summary>More candidates ({pending.length-1})</summary>{pending.slice(1).map(c=>candidateCard(c,true))}</details>}
@@ -117,8 +113,7 @@ export function ReferenceWorkspace({projectId,rows,focusIds=[],results,onChange,
       </details>
     </article>;
   })}</div>
-  {asking&&<ComputeConfirmDialog title={`Generate a reference for ${asking.name}?`} confirm="Confirm generation"
-    lines={['One reference image. Existing drafts and approved references are kept.',localImageEstimate(asking.plan.images,asking.plan.estimateSeconds),localImageUsage,localImageWork]}
-    onCancel={()=>setAsking(null)} onConfirm={()=>{const body=asking.body;setAsking(null);void act('Generating reference','/projects/'+projectId+'/imagegen/batch',{...body,confirm:true});}}/>}
+  {asking&&<ReferenceInspectDialog projectId={projectId} requirementIds={[asking.id]} corrections={asking.corrections} onCancel={()=>setAsking(null)}
+    onGenerate={inspectionId=>{setAsking(null);void act('Generating reference','/projects/'+projectId+'/imagegen/batch',{inspectionId,confirm:true});}}/>}
  </section>;
 }

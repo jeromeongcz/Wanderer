@@ -4,6 +4,7 @@ import type {VisualReview} from '../shared/visual-review.ts';
 import {candidateApproved,currentCandidate,artworkStatusLabels} from '../shared/artwork-lifecycle.ts';
 import type {ArtworkLifecycle} from '../shared/artwork-lifecycle.ts';
 import {ImagePromptInspector,ReferenceWorkspace} from './imagegen-inspector.tsx';
+import {ReferenceInspectDialog} from './reference-inspect.tsx';
 import {createPortal} from 'react-dom';
 import {oneOf,useRemembered} from './remember.ts';
 import {FrameViewer,ArtworkThumbnail} from './frame-viewer.tsx';
@@ -165,6 +166,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
   const [artworkAction,setArtworkAction]=useState(''),[referenceAction,setReferenceAction]=useState('');
   const [preparingJob,setPreparingJob]=useState<{id:string;label:string}|null>(null);
   const [asking,setAsking]=useState<{title:string;lines:string[];confirm:string;run:()=>void}|null>(null);
+  const [inspecting,setInspecting]=useState<{requirementIds:string[];params:Record<string,unknown>}|null>(null);
   // Frames given their own model keep it for single and batch generation.
   const [frameModels,setFrameModels]=useRemembered<Record<string,'sdxl'|'animagine'>>(project.id+'.frameModels',{},
     v=>!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.values(v as object).every(x=>x==='sdxl'||x==='animagine'));
@@ -301,12 +303,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
     const count=selected.length;
     if(busy)return;
     if(!count){setError('');setStatus('No missing references in this selection. Existing drafts and approved references were kept.');return;}
-    const run=()=>void act('Generating missing references','/production-assets',{...scope,referencesOnly:true,referenceMode:mode,referenceKeys:selected.map(r=>r.key),confirm:true});
-    const references=sheet?.referenceCandidates.map(c=>c.meta.seconds).filter(n=>Number.isFinite(n)&&n>1)??[];
-    const estimate=references.length?count*references.reduce((sum,n)=>sum+n,0)/references.length:null;
-    setAsking({title:'Generate '+mode+' references?',confirm:'Confirm generation',run,
-      lines:[`${scopeTitle}: ${count} ${mode==='missing'?'missing':mode==='updated'?'updated':'selected'} reference ${count===1?'image':'images'}. Existing drafts and approved references are kept. No scene artwork is generated.`,
-        localImageEstimate(count,estimate,'recent reference images'),localImageUsage,localImageWork]});
+    void act('Finding required references','/production-assets',{...scope,referencesOnly:true,referenceMode:mode,referenceKeys:selected.map(r=>r.key)});
   }
   const overBudget=sheet?.budget!=null&&readyMissing>0&&sheet.assets.length-sheet.summary.missing+readyMissing>sheet.budget;
   const scopeHelp=!online?'Reconnect to Wanderer to generate artwork.':active?'A local production job is running.':overBudget?'This selection exceeds the saved image budget. Select a smaller scope or update the budget in Creative Studio.':
@@ -338,9 +335,10 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
     try{
       if(previewMode)setPreview(await request<Preview>(base+path,params));
       else{
-        const result=await request<{message?:string;referenceIds?:string[];id?:string}>(path.startsWith('/imagegen/')||path.startsWith('/jobs/')?path:base+path,params);
+        const result=await request<{message?:string;referenceIds?:string[];id?:string;needsInspection?:boolean;requirementIds?:string[]}>(path.startsWith('/imagegen/')||path.startsWith('/jobs/')?path:base+path,params);
         if((path==='/prepare'||path.endsWith('/sequence-retry'))&&result.id)setPreparingJob({id:result.id,label:name});
         setPreview(null);
+        if(result.needsInspection&&result.requirementIds){setInspecting({requirementIds:result.requirementIds,params:params as Record<string,unknown>});return;}
         if(path==='/production-assets'){
           setReferenceFocus(result.referenceIds??[]);
           if(result.referenceIds?.length)setTab('References');
@@ -782,6 +780,8 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
       })):pictures;
       return <FrameViewer frames={versions} at={viewing} change={setViewing}/>;
     })()}
+    {inspecting&&<ReferenceInspectDialog projectId={project.id} requirementIds={inspecting.requirementIds} onCancel={()=>setInspecting(null)}
+      onGenerate={inspectionId=>{const {params}=inspecting;setInspecting(null);void act('Generating references','/production-assets',{...params,inspectionId,confirm:true});}}/>}
     {asking&&<ComputeConfirmDialog title={asking.title} lines={asking.lines} confirm={asking.confirm} onCancel={()=>setAsking(null)} onConfirm={()=>{const run=asking.run;setAsking(null);run();}}/>}
   </section>;
 }

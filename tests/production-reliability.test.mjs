@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
-import {app,mockComfy,job,until,sceneFor,request as imageRequest} from './helpers/imagegen-fixtures.mjs';
+import {app,mockComfy,job,until,sceneFor,request as imageRequest,generateReferences} from './helpers/imagegen-fixtures.mjs';
 import {forestPlan} from '../benchmarks/sequence-v3/plan.mjs';
 import {configDefault} from '../app/server/creative/schema.mjs';
 
@@ -27,7 +27,7 @@ async function finished(f,started){
 const seeds=mock=>[...mock.state.jobs.values()].map(j=>Object.values(j.workflow).find(n=>n.inputs?.seed!==undefined).inputs.seed);
 const sheet=async(f,base)=>(await f.get(base+'/sequences')).body;
 const reference=async(f,p)=>{await f.post(p.base+'/asset-list/sync');return (await f.state()).imagegen.requirements.find(r=>r.project_id===p.id&&r.kind==='character');};
-const makeReference=(f,p,r)=>f.post(p.base+'/imagegen/batch',{scope:'selected',requirementIds:[r.id],confirm:true});
+const makeReference=(f,p,r)=>generateReferences(f,p.id,{scope:'selected',requirementIds:[r.id],confirm:true});
 
 test('another reference uses a new seed, also after the previous one was discarded',async t=>{
   const mock=await mockComfy();t.after(()=>mock.close());

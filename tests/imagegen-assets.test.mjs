@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {configDefault} from '../app/shared/creative.ts';
 import {generationDefaults} from '../app/shared/image-generation-v2.ts';
-import { mockComfy, app, until, job, sleep } from './helpers/imagegen-fixtures.mjs';
+import { mockComfy, app, until, job, sleep ,generateReferences} from './helpers/imagegen-fixtures.mjs';
 
 const shot=(title,environment,characters)=>({title,seconds:15,beat:'b',narration:'n',dialogue:[],characters,environment,shot:'s',art:'Cinematic anime, cold blue dusk',
   motion:'m',transition:'Cut',audio:'x',sourceIds:[]});
@@ -64,7 +64,7 @@ test('a batch plan groups images by model, counts them, and gives no time estima
   const back=p.body.items.find(i=>i.name==='Temple');
   assert.deepEqual([back.width,back.height],[1152,648]);assert.match(back.positive,/no people/);
   const kael=p.body.items.find(i=>i.name==='Kael');
-  assert.deepEqual([kael.width,kael.height],[648,1152],'characters are portrait');assert.match(kael.positive,/single person/);assert.doesNotMatch(kael.positive,/temple|mist/i,'no scene tags on a character');
+  assert.deepEqual([kael.width,kael.height],[648,1152],'characters are portrait');assert.match(kael.positive,/one person/);assert.doesNotMatch(kael.positive,/temple|mist/i,'no scene tags on a character');
   const scoped=await f.post(`/projects/${id}/imagegen/plan`,{scope:'scene',sceneId:scenes[1].id});
   assert.deepEqual(scoped.body.assets.map(a=>a.name).sort(),['Forest','Kael']);
   assert.equal((await f.post(`/projects/${id}/imagegen/plan`,{scope:'selected',requirementIds:[]})).status,400);
@@ -74,10 +74,10 @@ test('a batch plan groups images by model, counts them, and gives no time estima
 test('more than three images needs confirmation; a batch fills the list and then nothing is missing',async t=>{
   const mock=await mockComfy();t.after(()=>mock.close());
   const f=await app(t,{mock});const {id}=await project(f);await f.post(`/projects/${id}/asset-list/sync`);
-  const refused=await f.post(`/projects/${id}/imagegen/batch`,{scope:'missing',count:1});
+  const refused=await generateReferences(f,id,{scope:'missing',count:1});
   assert.equal(refused.status,409);assert.match(refused.body.error,/4 images.*keep this Mac busy.*Confirm/);
   assert.equal(mock.state.submissions,0,'nothing starts before the user confirms');
-  const started=await f.post(`/projects/${id}/imagegen/batch`,{scope:'missing',count:1,confirm:true});
+  const started=await generateReferences(f,id,{scope:'missing',count:1,confirm:true});
   assert.equal(started.status,202);assert.equal(started.body.images,4);
   const done=await until(async()=>{const j=await job(f,started.body.id);return j?.state==='completed'&&j;},'batch never completed',8000);
   assert.equal(done.total,28*4);assert.equal(done.done,done.total);
@@ -96,7 +96,7 @@ test('more than three images needs confirmation; a batch fills the list and then
 test('one failed image is recorded on its asset and the rest of the batch continues',async t=>{
   const mock=await mockComfy();t.after(()=>mock.close());mock.state.failNumbers.add(2);
   const f=await app(t,{mock});const {id}=await project(f);await f.post(`/projects/${id}/asset-list/sync`);
-  const started=await f.post(`/projects/${id}/imagegen/batch`,{scope:'missing',confirm:true});
+  const started=await generateReferences(f,id,{scope:'missing',confirm:true});
   const done=await until(async()=>{const j=await job(f,started.body.id);return j&&j.state!=='running'&&j;},'batch did not finish',8000);
   assert.equal(done.state,'completed');assert.match(done.detail,/3 saved, 1 failed/);
   const s=await f.state();assert.equal(s.imagegen.results.length,3);
@@ -104,7 +104,7 @@ test('one failed image is recorded on its asset and the rest of the batch contin
   assert.equal(failed.length,1);assert.match(failed[0].last_error,/could not generate/);
   // Retrying just that asset clears the error.
   mock.state.failNumbers.clear();
-  const retry=await f.post(`/projects/${id}/imagegen/batch`,{scope:'selected',requirementIds:[failed[0].id],count:1});
+  const retry=await generateReferences(f,id,{scope:'selected',requirementIds:[failed[0].id],count:1});
   assert.equal(retry.status,202);
   await until(async()=>(await job(f,retry.body.id))?.state==='completed');
   const fixed=(await f.state()).imagegen.requirements.find(r=>r.id===failed[0].id);
@@ -114,7 +114,7 @@ test('one failed image is recorded on its asset and the rest of the batch contin
 test('a batch where every image fails is reported as failed',async t=>{
   const mock=await mockComfy();t.after(()=>mock.close());mock.state.failNumbers=new Set([1,2,3]);
   const f=await app(t,{mock});const {id}=await project(f);await f.post(`/projects/${id}/asset-list/sync`);
-  const r=await f.post(`/projects/${id}/imagegen/batch`,{scope:'selected',requirementIds:(await reqs(f,id)).slice(0,3).map(x=>x.id)});
+  const r=await generateReferences(f,id,{scope:'selected',requirementIds:(await reqs(f,id)).slice(0,3).map(x=>x.id)});
   assert.equal(r.status,202,'three images need no confirmation');
   const j=await until(async()=>{const x=await job(f,r.body.id);return x&&x.state!=='running'&&x;},'did not finish',8000);
   assert.equal(j.state,'failed');assert.equal((await f.state()).imagegen.results.length,0);
@@ -124,7 +124,7 @@ test('approving an image saves it to the library, chooses it, and links a charac
   const mock=await mockComfy();t.after(()=>mock.close());
   const f=await app(t,{mock});const {id,scenes}=await project(f);await f.post(`/projects/${id}/asset-list/sync`);
   const kael=byKey(await reqs(f,id),'character:kael');
-  const run=await f.post(`/projects/${id}/imagegen/batch`,{scope:'selected',requirementIds:[kael.id],count:2});
+  const run=await generateReferences(f,id,{scope:'selected',requirementIds:[kael.id],count:2});
   await until(async()=>(await job(f,run.body.id))?.state==='completed');
   const results=(await f.state()).imagegen.results.filter(r=>r.requirement_id===kael.id);
   assert.equal(results.length,2,'two candidates to compare');
@@ -150,7 +150,7 @@ test('a background is approved into the library but never forced onto a scene',a
   const mock=await mockComfy();t.after(()=>mock.close());
   const f=await app(t,{mock});const {id,scenes}=await project(f);await f.post(`/projects/${id}/asset-list/sync`);
   const temple=byKey(await reqs(f,id),'background:temple');
-  const run=await f.post(`/projects/${id}/imagegen/batch`,{scope:'selected',requirementIds:[temple.id]});
+  const run=await generateReferences(f,id,{scope:'selected',requirementIds:[temple.id]});
   await until(async()=>(await job(f,run.body.id))?.state==='completed');
   const [result]=(await f.state()).imagegen.results;
   const ok=await f.post(`/asset-list/${temple.id}/approve`,{resultId:result.id,title:'Moonlit temple'});
@@ -165,7 +165,7 @@ test('a background is approved into the library but never forced onto a scene',a
 test('cancelling a batch keeps the images already saved and clears the lock',async t=>{
   const mock=await mockComfy();t.after(()=>mock.close());
   const f=await app(t,{mock});const {id}=await project(f);await f.post(`/projects/${id}/asset-list/sync`);
-  const start=await f.post(`/projects/${id}/imagegen/batch`,{scope:'missing',confirm:true});
+  const start=await generateReferences(f,id,{scope:'missing',confirm:true});
   await until(async()=>(await f.state()).imagegen.results.length>=1,'first image never saved');
   mock.hold();
   await until(async()=>{const j=await job(f,start.body.id);return j?.stage.includes('Image 2')&&Number(/step (\d+) of/.exec(j.stage)?.[1]??0)>=2&&j;},'second image never started sampling');
@@ -215,7 +215,7 @@ test('removing the background makes a new transparent draft and keeps the origin
   const mock=await mockComfy();t.after(()=>mock.close());
   const f=await app(t,{mock});const {id}=await project(f);await f.post(`/projects/${id}/asset-list/sync`);
   const kael=byKey(await reqs(f,id),'character:kael');
-  const b=await f.post(`/projects/${id}/imagegen/batch`,{scope:'selected',requirementIds:[kael.id],confirm:true});
+  const b=await generateReferences(f,id,{scope:'selected',requirementIds:[kael.id],confirm:true});
   await until(async()=>(await job(f,b.body.id))?.state==='completed');
   const original=(await f.state()).imagegen.results.find(r=>r.requirement_id===kael.id);
   const refused=await f.post(`/imagegen/results/${original.id}/remove-background`);
@@ -234,7 +234,7 @@ test('removing the background makes a new transparent draft and keeps the origin
 test('an image used as the scene picture can be taken out again, restoring the previous picture',async t=>{
   const mock=await mockComfy();t.after(()=>mock.close());
   const f=await app(t,{mock});const {id,scenes}=await project(f);await f.post(`/projects/${id}/asset-list/sync`);
-  const b=await f.post(`/projects/${id}/imagegen/batch`,{scope:'selected',requirementIds:[byKey(await reqs(f,id),'background:temple').id],count:2,confirm:true});
+  const b=await generateReferences(f,id,{scope:'selected',requirementIds:[byKey(await reqs(f,id),'background:temple').id],count:2,confirm:true});
   await until(async()=>(await job(f,b.body.id))?.state==='completed');
   const [one,two]=(await f.state()).imagegen.results.filter(r=>r.project_id===id);
   const picture=async()=>(await f.state()).scenes.find(s=>s.id===scenes[0].id).asset_id;
@@ -266,7 +266,7 @@ test('an approved object is a library Object, linked to its scenes, and usable a
   const mock=await mockComfy();t.after(()=>mock.close());
   const f=await app(t,{mock});const {id,scenes}=await project(f);
   const prop=await f.post(`/projects/${id}/asset-list`,{kind:'object',name:'Ancient altar',description:'a cracked stone altar',scenes:[scenes[0].id]});
-  const b=await f.post(`/projects/${id}/imagegen/batch`,{scope:'selected',requirementIds:[prop.body.id],confirm:true});
+  const b=await generateReferences(f,id,{scope:'selected',requirementIds:[prop.body.id],confirm:true});
   await until(async()=>(await job(f,b.body.id))?.state==='completed');
   const result=(await f.state()).imagegen.results.find(r=>r.requirement_id===prop.body.id);
   const ok=await f.post(`/asset-list/${prop.body.id}/approve`,{resultId:result.id});
@@ -302,20 +302,20 @@ test('characters are made transparent automatically; the original is kept, and a
   mock.state.makeImage=figure;
   const f=await app(t,{mock});const {id}=await project(f);await f.post(`/projects/${id}/asset-list/sync`);
   const kael=byKey(await reqs(f,id),'character:kael');
-  const run=await f.post(`/projects/${id}/imagegen/batch`,{scope:'selected',requirementIds:[kael.id],confirm:true});
+  const run=await generateReferences(f,id,{scope:'selected',requirementIds:[kael.id],confirm:true});
   await until(async()=>(await job(f,run.body.id))?.state==='completed');
   let mine=(await f.state()).imagegen.results.filter(r=>r.requirement_id===kael.id);
     assert.equal(mine.length,2,'the original and its transparent copy');
   const copy=mine.find(r=>r.meta.alpha),original=mine.find(r=>!r.meta.alpha);
   assert.ok(copy&&original);assert.equal(copy.meta.matteOf,original.id);
   // turning it off keeps only the original
-  const off=await f.post(`/projects/${id}/imagegen/batch`,{scope:'selected',requirementIds:[kael.id],transparent:false,confirm:true});
+  const off=await generateReferences(f,id,{scope:'selected',requirementIds:[kael.id],transparent:false,confirm:true});
   await until(async()=>(await job(f,off.body.id))?.state==='completed');
   mine=(await f.state()).imagegen.results.filter(r=>r.requirement_id===kael.id);
   assert.equal(mine.length,3,'one more image, no extra copy');
   // a flat image has nothing to cut out: the original is kept and flagged
   mock.state.makeImage=null;
-  const flat=await f.post(`/projects/${id}/imagegen/batch`,{scope:'selected',requirementIds:[kael.id],confirm:true});
+  const flat=await generateReferences(f,id,{scope:'selected',requirementIds:[kael.id],confirm:true});
   await until(async()=>(await job(f,flat.body.id))?.state==='completed');
   const after=(await f.state()).imagegen.results.filter(r=>r.requirement_id===kael.id);
   assert.equal(after.length,4);

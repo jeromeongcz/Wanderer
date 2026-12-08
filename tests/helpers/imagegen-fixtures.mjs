@@ -120,3 +120,17 @@ export async function until(fn,message='timed out',ms=4000){
 export const job=async(f,id)=>(await f.state()).jobs.find(j=>j.id===id);
 export const request={model:'sdxl',kind:'background',positive:'a moonlit ridge',negative:'blurry',count:1,seed:7};
 
+/** Reference generation as the app does it: inspect the recipe, then generate exactly that. */
+export async function generateReferences(f,projectId,body){
+  const base=`/projects/${projectId}/imagegen/`,plan=await f.post(base+'plan',body);
+  if(plan.status!==200)return plan;
+  return f.post(base+'batch',{inspectionId:plan.body.inspectionId,confirm:body.confirm});
+}
+/** The Visuals "production assets" action, inspecting reference prompts when asked to. */
+export async function productionAssets(f,base,body){
+  const first=await f.post(base+'/sequences/production-assets',body);
+  if(!first.body.needsInspection)return first;
+  const plan=await f.post(base+'/imagegen/plan',{scope:'selected',requirementIds:first.body.requirementIds});
+  if(plan.status!==200)return plan;
+  return f.post(base+'/sequences/production-assets',{...body,inspectionId:plan.body.inspectionId});
+}

@@ -646,6 +646,10 @@ details{color:var(--muted);font-size:12px}summary{cursor:pointer;padding:3px 0;c
 .plan-bar-note strong{display:inline;margin-right:6px}
 /* AI confirmation dialog */
 dialog.ai-confirm{width:min(480px,calc(100vw - 24px))}
+dialog.ai-confirm.reference-inspect{width:min(640px,calc(100vw - 24px))}
+.reference-inspect fieldset{margin:0 0 12px;min-width:0}
+.reference-inspect textarea{width:100%}
+.reference-inspect .ai-confirm-actions{flex-wrap:wrap}
 .timing-repair-dialog .ai-confirm-list{min-width:0;overflow-wrap:anywhere}
 .timing-repair-dialog .checkline input{flex:none}
 .timing-repair-dialog .ai-confirm-actions{flex-wrap:wrap}

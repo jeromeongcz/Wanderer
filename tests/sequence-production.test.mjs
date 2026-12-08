@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {app,mockComfy,job,until} from './helpers/imagegen-fixtures.mjs';
+import {app,mockComfy,job,until,productionAssets} from './helpers/imagegen-fixtures.mjs';
 import {forestPlan} from '../benchmarks/sequence-v3/plan.mjs';
 import {encodePng} from '../app/server/imagegen/matte.mjs';
 import {configDefault} from '../app/server/creative/schema.mjs';
@@ -422,7 +422,7 @@ test('full-frame primary object reference is reconciled, counted and selectable'
   assert.equal(initial.body.referenceReadiness.find(r=>r.key===key)?.id,required.id);
   assert.equal(initial.body.missingReferences.find(r=>r.key===key)?.id,required.id);
   assert.equal(mock.state.submissions,0,'local reconciliation never renders an image');
-  const started=await f.post(base+'/sequences/production-assets',{referencesOnly:true,referenceMode:'missing',referenceKeys:[key],confirm:true});
+  const started=await productionAssets(f,base,{referencesOnly:true,referenceMode:'missing',referenceKeys:[key],confirm:true});
   assert.equal(started.status,202,JSON.stringify(started.body));
   assert.deepEqual(started.body.referenceIds,[required.id]);
   await until(async()=>(await job(f,started.body.id))?.state==='completed');

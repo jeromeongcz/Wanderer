@@ -1,3 +1,10 @@
+## Reference Generation V2 — Phase 1 (2026-12-08)
+
+- Separate reference prompt compiler; the three saved cases now carry clothing, hair, desks and the headline, and objects exclude people.
+- Manual seed mode is exact again, for references and frames. Frames no longer reuse the previous candidate's seed on a plain regenerate. Retries after a lost job or image keep the seed (new additive column `reseeds`).
+- Reference generation requires a server-stored inspection from both References and the Visuals reference actions, with a new "Check reference prompts" dialog and "Reuse seed and prompt". The frame inspector's receipt now also refuses a seed used since inspection.
+- Verification: typecheck and build passed; unit tests and sequence-control browser tests pass; dialog checked at 390px. No real image generated yet. One macOS voice test can skip when the suite runs in parallel; it passes alone.
+
 ## Reference Generation V2 — Phase 0, Gate A passed (2026-12-08)
 
 Branch `feature/reference-generation-v2`, baseline `main` at `b0d326e` (plan committed as `e26dab1`). Node 25.2.1.

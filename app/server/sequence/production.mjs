@@ -549,6 +549,10 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     const bypass=body.bypassConsistency===true&&frames.length===1&&Number.isSafeInteger(body.frame);
     return {...gate,needs,bypass};
   }
+  // Reference prompts are inspected before anything is generated; without an inspection this only says what to inspect.
+  const referenceJob=async(id,requirementIds,body)=>typeof body.inspectionId==='string'
+    ?imagegen.batch(id,{inspectionId:body.inspectionId,requirementIds,confirm:body.confirm===true})
+    :{needsInspection:true,requirementIds,message:'Check the reference prompts, then generate.'};
   async function productionAssets(id,body={}){
     const loaded=loadWithReferences(id);
     if(body.referenceMode!==undefined&&!['missing','updated','all'].includes(body.referenceMode))throw err(400,'Choose missing, updated or all required references.');
@@ -572,8 +576,8 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       if(unresolved.length)throw err(409,'Reference requirements could not be reconciled for '+unresolved.map(r=>r.name).join(', ')+'. Review these identities in the approved creative plan. No generation was started.');
       const referenceIds=selectedReferences.map(r=>r.id);
       if(!referenceIds.length)return {referenceIds:[],message:'No missing references in this selection. Existing drafts and approved references were kept.'};
-      const job=await imagegen.batch(id,{scope:'selected',requirementIds:referenceIds,confirm:body.confirm===true});
-      return {...job,references:true,referenceIds,message:'Missing references are being generated. Existing drafts and approved references were kept.'};
+      const job=await referenceJob(id,referenceIds,body);
+      return {message:'Missing references are being generated. Existing drafts and approved references were kept.',...job,references:true,referenceIds};
     }
     const missing=requiredReferences(id,loaded,scoped,refs,candidates,false,false,true);
     const prefs=migrateVisualConfig(loaded.config).generation;
@@ -582,8 +586,8 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       const ready=missing.flatMap(r=>r.id&&r.stage!=='review'?[r.id]:[]);
       if(body.reviewFirst===true||prefs.referenceGeneration==='manual'||!ready.length)return {awaitingApproval:true,references:referenceIds,referenceIds,
         message:missing.some(r=>r.stage!=='review')?'Create or choose the required references below, then approve them before generating artwork.':'Approve the required references below, then generate artwork for this selection.'};
-      const job=await imagegen.batch(id,{scope:'selected',requirementIds:ready,confirm:body.confirm===true});
-      return {...job,references:true,referenceIds,message:'Reference candidates are being generated. Approve them below, then generate artwork for this selection.'};
+      const job=await referenceJob(id,ready,body);
+      return {message:'Reference candidates are being generated. Approve them below, then generate artwork for this selection.',...job,references:true,referenceIds};
     }
     if(body.reviewFirst===true)return {referenceIds:[],message:'Your required references are ready. Use Generate artwork to start.'};
     return generate(id,body);

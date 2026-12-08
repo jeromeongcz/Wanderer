@@ -62,6 +62,12 @@ async function harness(t,{nodes=true,styleTransfer=false,style='Photorealistic',
  return {id,dir,store,media,fetchImpl,creative,artwork,requirements,imagegen,sequences,lock,events,submissions,draft,fail:n=>{fail=n;},hold:value=>{hold=value;},job:id=>store.get('SELECT * FROM jobs WHERE id=?',id)};
 }
 
+const productionAssets=async(h,body)=>{
+ const first=await h.sequences.productionAssets(h.id,body);
+ return first.needsInspection?h.sequences.productionAssets(h.id,{...body,inspectionId:(await h.imagegen.planBatch(h.id,{scope:'selected',requirementIds:first.requirementIds})).inspectionId}):first;
+};
+// Reference generation runs exactly an inspected recipe.
+const inspectedBatch=async(h,body)=>h.imagegen.batch(h.id,{inspectionId:(await h.imagegen.planBatch(h.id,body)).inspectionId,confirm:body.confirm});
 test('V2 status preserves legacy null keys for absent built-in checkpoints',async t=>{
  const checkpoints=['sd_xl_base_1.0.safetensors'];
  const h=await harness(t,{checkpoints});
@@ -160,7 +166,7 @@ test('full-frame dispatch selects the approved character rather than the sequenc
   }
  }});
  h.requirements.sync(h.id);
- const job=await h.imagegen.batch(h.id,{scope:'selected',requirementIds:h.requirements.list().map(r=>r.id),confirm:true});
+ const job=await inspectedBatch(h,{scope:'selected',requirementIds:h.requirements.list().map(r=>r.id),confirm:true});
  await wait(()=>h.job(job.id).state!=='running');
  for(const r of h.requirements.list()){
   const result=h.imagegen.results().find(x=>x.requirement_id===r.id);
@@ -181,7 +187,7 @@ test('Night Office Tower and Mateo readiness includes outdated and missing full-
  }});
  h.requirements.sync(h.id);
  const environment=h.requirements.list().find(r=>r.kind==='background');
- const job=await h.imagegen.batch(h.id,{scope:'selected',requirementIds:[environment.id],confirm:true});
+ const job=await inspectedBatch(h,{scope:'selected',requirementIds:[environment.id],confirm:true});
  await wait(()=>h.job(job.id).state!=='running');
  const candidate=h.imagegen.results().find(r=>r.requirement_id===environment.id);
  await h.requirements.approve(environment.id,{resultId:candidate.id});
@@ -244,9 +250,9 @@ test('integrated dispatch uses project quality/style, saves immutable routing, p
  assert.equal(h.lock.holder(),null);
 });
 test('production resolves reference prerequisites, versions and shared physical identities before scene generation',async t=>{
- const h=await harness(t,{generation:{characterConsistency:true,environmentConsistency:true}});const started=await h.sequences.productionAssets(h.id,{confirm:true});
+ const h=await harness(t,{generation:{characterConsistency:true,environmentConsistency:true}});const started=await productionAssets(h,{confirm:true});
  assert.equal(started.references,true);await wait(()=>h.job(started.id).state!=='running');
- const pending=await h.sequences.productionAssets(h.id,{confirm:true});assert.equal(pending.awaitingApproval,true);
+ const pending=await productionAssets(h,{confirm:true});assert.equal(pending.awaitingApproval,true);
  for(const r of h.requirements.list()){
   const result=h.imagegen.results().find(a=>a.requirement_id===r.id);if(result)await h.requirements.approve(r.id,{resultId:result.id});
  }
@@ -334,7 +340,7 @@ test('cancel and duplicate prevention share the render lock and preserve complet
 });
 
 test('reference and style conditioning are independently chained and rejected when the node lacks style transfer',async t=>{
- const h=await harness(t,{generation:{characterConsistency:true,environmentConsistency:true}});h.requirements.sync(h.id);const ready=await h.sequences.productionAssets(h.id,{confirm:true});await wait(()=>h.job(ready.id).state!=='running');
+ const h=await harness(t,{generation:{characterConsistency:true,environmentConsistency:true}});h.requirements.sync(h.id);const ready=await productionAssets(h,{confirm:true});await wait(()=>h.job(ready.id).state!=='running');
  for(const r of h.requirements.list()){const c=h.imagegen.results().find(x=>x.requirement_id===r.id);if(c)await h.requirements.approve(r.id,{resultId:c.id});}
  const refs=h.requirements.list(),a=h.sequences.inspect(h.id).assets.find(a=>a.role==='character');
  await assert.rejects(h.sequences.inspectGeneration(h.id,{...a.uses[0],styleReferenceId:refs[0].library_id}),/style transfer/);
@@ -445,7 +451,7 @@ test('appearance revisions preserve reference history and invalidate only depend
  const h=await harness(t,{generation:{characterConsistency:true}});
  h.requirements.sync(h.id);
  const traveler=h.requirements.list().find(x=>x.kind==='character');
- const job=await h.imagegen.batch(h.id,{scope:'selected',requirementIds:[traveler.id]});
+ const job=await inspectedBatch(h,{scope:'selected',requirementIds:[traveler.id]});
  await wait(()=>h.job(job.id).state!=='running');
  const result=h.imagegen.results().find(x=>x.requirement_id===traveler.id);
  await h.requirements.approve(traveler.id,{resultId:result.id});
@@ -470,7 +476,7 @@ test('appearance revisions preserve reference history and invalidate only depend
  const next=h.sequences.inspect(h.id).assets;
  assert.deepEqual(next.filter(x=>x.role==='background').map(x=>x.fingerprint),prior.filter(x=>x.role==='background').map(x=>x.fingerprint));
  assert.ok(next.filter(x=>x.role==='character').every(x=>x.referenceOutdated&&!prior.some(y=>y.fingerprint===x.fingerprint)));
- const freshJob=await h.imagegen.batch(h.id,{scope:'selected',requirementIds:[traveler.id]});
+ const freshJob=await inspectedBatch(h,{scope:'selected',requirementIds:[traveler.id]});
  await wait(()=>h.job(freshJob.id).state!=='running');
  const fresh=h.imagegen.results().find(x=>x.job_id===freshJob.id);
  const chosen=await h.requirements.approve(traveler.id,{resultId:fresh.id});
@@ -489,7 +495,7 @@ test('Jobs retry keeps successful candidates and repeats only unfinished saved r
  h.requirements.sync(h.id);
  const character=h.requirements.list().find(x=>x.kind==='character');
  h.fail(1);
- const first=await h.imagegen.batch(h.id,{scope:'selected',requirementIds:[character.id],count:3});
+ const first=await inspectedBatch(h,{scope:'selected',requirementIds:[character.id],count:3});
  await wait(()=>h.job(first.id).state!=='running');
  assert.equal(h.imagegen.results().length,2);
  assert.ok(h.imagegen.retryableJobs().has(first.id));
@@ -531,7 +537,7 @@ test('asset-aware prompts reserve room for pose and framing rather than truncati
 test('scoped production submits only references used by that sequence, not its scene peers',async t=>{
  const h=await harness(t,{generation:{characterConsistency:true,environmentConsistency:true}});
  const character=h.draft.scenes[0].production.shots[0].sequences.find(q=>q.kind==='character');
- const started=await h.sequences.productionAssets(h.id,{sequenceId:character.id,confirm:true});
+ const started=await productionAssets(h,{sequenceId:character.id,confirm:true});
  assert.equal(started.references,true);
  await wait(()=>h.job(started.id).state!=='running');
  const results=h.imagegen.results().filter(x=>x.job_id===started.id);

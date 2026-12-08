@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {chromium} from 'playwright-core';
-import {app,mockComfy,until,job} from './helpers/imagegen-fixtures.mjs';
+import {app,mockComfy,until,job,productionAssets} from './helpers/imagegen-fixtures.mjs';
 import {encodePng} from '../app/server/imagegen/matte.mjs';
 import {sequenceControlFixture} from './helpers/sequence-control-fixture.mjs';
 
@@ -216,7 +216,8 @@ test('required references send the user directly to review without losing shot s
     assert.equal(mock.state.submissions,0);
     await bulk.click();
     const dialog=await generationDialog(page);
-    await dialog.getByText(/1 missing reference image/).waitFor();
+    await dialog.getByText(/1 reference image\./).waitFor();
+    await dialog.getByRole('textbox',{name:/^Positive prompt/}).waitFor();
     assert.equal(mock.state.submissions,0);
     await dialog.getByRole('button',{name:'Confirm generation'}).click();
     const approve=workspace.getByRole('button',{name:'Approve this reference',exact:true});
@@ -248,7 +249,7 @@ test('missing references stay available after scene artwork has been approved',a
   assert.ok(before.assets.every(a=>a.binding));
   assert.deepEqual(before.referenceNeeds,[]);
   assert.equal(before.missingReferences.length,1);
-  const response=await f.post(setup.scope+'/production-assets',{referencesOnly:true});
+  const response=await productionAssets(f,setup.scope.replace(/\/sequences$/,''),{referencesOnly:true});
   assert.equal(response.status,202,JSON.stringify(response.body));
   assert.equal(response.body.references,true);
   await until(async()=>(await job(f,response.body.id))?.state==='completed');

@@ -81,6 +81,12 @@ Asset requirements per scene, generating asset groups or "all missing assets", m
 Settings → Image Generation → System check can install the five known model files and delete them. This happens only after the user presses the button and confirms. Sources are fixed in `app/server/imagegen/setup.mjs`; a download is kept only if its size and SHA-256 match, it never overwrites a file, and it can be cancelled. Delete moves the file to the Trash. Custom nodes (code) are never installed by Wanderer. This replaces the earlier rule that Wanderer never downloads models automatically: nothing is downloaded automatically.
 
 
+### Identity references: prompts, seeds and inspection (2026-12-08)
+
+- References have their own prompt compiler (`app/shared/reference-prompt.ts`): authored identity details first, then framing, then style. Instructions and internal ids are dropped, phrases are never cut, and fields that do not fit are named. Objects and environments exclude people. Required lettering is not suppressed, but its correctness is not guaranteed.
+- Reference generation always inspects first: prompts, checkpoint, size, sampling and seed are shown and can be corrected for that generation only. The server stores the inspected recipe and refuses it if inputs, models or the inspected seeds changed since.
+- Automatic mode takes unused seeds. Manual mode uses exactly the chosen seed every time. A retry after a lost job or image keeps the seed; only a rejected picture gets another in automatic mode. A lost connection starts no automatic retry.
+
 ### Shot-aware full-frame reference selection (2026-12-07)
 
 Full-frame generation ranks available approved references using derived shot framing and visible identity information, respecting character and environment consistency independently. Explicit inspector selections take precedence. The inspector displays selection/omission reasons and the current single-identity-image workflow limitation; new results retain that decision. This technical selection behavior does not guarantee artistic consistency. See ROADMAP-VISUAL-PRODUCTION-V3.md for remaining structured compiler, opening-frame approval and workflow metadata requirements.
