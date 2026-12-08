@@ -1612,3 +1612,23 @@ dialog.big-image{max-width:calc(100vw - 20px);max-height:calc(100dvh - 20px);ove
 
 /* V5.2 read-only artwork comparison */
 .artwork-compare{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.65rem;min-width:0}.artwork-compare>div{min-width:0;overflow-wrap:anywhere}.artwork-compare select{width:100%;min-width:0}@media(max-width:360px){.artwork-compare{grid-template-columns:1fr}}
+
+/* Review & Approval: surface work to be done without equating approval with
+   verified animation. Keep scene counts compact and action labels readable. */
+.ready-banner.review-needed{border-color:color-mix(in srgb,var(--warn) 60%,var(--border));background:color-mix(in srgb,var(--warn) 7%,var(--surface))}
+.ready-banner.review-needed .ready-banner-icon{color:var(--warn);background:color-mix(in srgb,var(--warn) 12%,var(--surface))}
+.ready .ready-repair-toolbar h4{color:var(--fg);text-transform:none;font-size:15px;letter-spacing:normal}
+.ready .ready-repair-toolbar .soft-details{min-width:0}
+.ready .ready-issue-actions{min-width:0;gap:8px;align-items:center}
+.ready .ready-issue-actions button{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.ready .ready-issue-actions button svg{flex:none}
+.review-timeline .ready-count{padding:6px 9px;gap:6px;justify-content:flex-start;border-radius:9px}
+.review-timeline .ready-count strong{font-size:15px}
+.review-timeline .ready-count small{font-size:12px}
+.review-timeline .review-card .stat-row{gap:6px;flex-wrap:wrap}
+@media(max-width:720px){
+  .ready .ready-repair-toolbar .ready-issue-actions>button{flex:1 1 145px;min-height:40px}
+  .ready .ready-issue-actions button{min-height:40px}
+  .ready .ready-banner{align-items:flex-start;padding:12px}
+  .ready .ready-banner-icon{width:36px;height:36px}
+}
