@@ -50,9 +50,9 @@ function repairStateConstraints(sequence,shot,visibleIds){
    }
    return {id:i.id,subjectId:i.subjectId,start:i.start,end:i.end,suggestedTimes:[...possible].sort((a,b)=>a-b)};
  });
- return {allowedVisibleSubjectIds:[...new Set(visibleIds)],occupiedTimes,existingStates:states.map(({at,state})=>({at,description:state})),maxAdditionalStates:24-states.length,maxDescriptionLength:fullFrameDescriptionMax,maxPreserveLength:creativeTextSafetyMax,maxMovementTextLength:creativeTextSafetyMax,movements};
+ return {allowedVisibleSubjectIds:[...new Set(visibleIds)],occupiedTimes,existingStates:states.map(({at,state})=>({at,description:state})),stateResponsePolicy:'Return only new states. An echoed opening is retained from the authored shot, never overwritten. The end is exclusive.',maxAdditionalStates:24-states.length,maxDescriptionLength:fullFrameDescriptionMax,maxPreserveLength:creativeTextSafetyMax,maxMovementTextLength:creativeTextSafetyMax,movements};
 }
-function applyFullFrameRepair(old,shot,visibleIds,row,missing=false){
+function applyFullFrameRepair(old,shot,visibleIds,row,missing=false,environment=old.subjectId){
  const proposedMovements=row.movements??[];
  if(!Array.isArray(proposedMovements))fail(422,'Movements must be an array.');
  if(!missing&&proposedMovements.length)fail(422,'Do not add movement intentions to an existing motion repair.');
@@ -111,7 +111,7 @@ function applyFullFrameRepair(old,shot,visibleIds,row,missing=false){
  // Require every state to receive a presentation frame via the coverage evaluator.
  if(newIntent){const result=evaluateMotionAtExportRates(newIntent,sequences);newIntent={...newIntent,coverage:result.coverage,reason:result.reason};}
  // Check the actual merged candidate using the same saved-shot validator. Never replace authored data with normalized output here.
- validateShot({...shot,sequences,motionIntents:[...intents,...(newIntent?[newIntent]:[])]},shot.characterIds??[],shot.objectIds??[],{environment:old.subjectId,editing:true});
+ validateShot({...shot,sequences,motionIntents:[...intents,...(newIntent?[newIntent]:[])]},shot.characterIds??[],shot.objectIds??[],{environment,editing:true});
  return {sequence:proposed,newIntent,notes};
 }
 export function repairCandidates(draft){
@@ -149,7 +149,7 @@ export function scopedRepair(draft,ids,priorRejections=[]){
     if(!selected.has(shot.id))continue;
     const sequences=(shot.sequences??[]).filter(x=>eligibleFor(shot,x));
     const env=draft.environments?.find(e=>e.name===scene.environment)?.identity?.id;
-    for(const sequence of sequences)if(fullFrameRepairIntents(shot,sequence).length||missingFor(shot,sequence))fullFrameScopes.set(sequence.id,{shot,missing:missingFor(shot,sequence),visibleIds:[...(shot.characterIds??[]),...(shot.objectIds??[]),...(env?[env]:[])]});
+    for(const sequence of sequences)if(fullFrameRepairIntents(shot,sequence).length||missingFor(shot,sequence))fullFrameScopes.set(sequence.id,{shot,environment:env??'',missing:missingFor(shot,sequence),visibleIds:[...(shot.characterIds??[]),...(shot.objectIds??[]),...(env?[env]:[])]});
     const miniature=sequences.map(s=>({id:s.id,name:s.name,kind:s.kind,subjectId:s.subjectId,start:s.start,end:s.end,method:s.method,
       action:s.action,poses:s.poses,...(fullFrameScopes.has(s.id)?{fullFrame:true,description:s.description,stateDirections:s.stateDirections,missingMovement:missingFor(shot,s),requiredMovements:fullFrameRepairIntents(shot,s),repairConstraints:repairStateConstraints(s,shot,fullFrameScopes.get(s.id).visibleIds),previousRejection:priorRejections.find(r=>r.sequenceId===s.id)?.reason?.slice(0,1400)}:{}),actions:(s.actions??[]).map(a=>({id:a.id,name:a.name,category:a.category,subjectId:a.subjectId,
         type:a.motionType,timing:a.timing,description:a.description,initialState:a.initialState,finalState:a.finalState,visualStates:a.visualStates?.map(x=>({at:x.at,description:x.description}))}))}));
@@ -191,7 +191,7 @@ export function scopedRepair(draft,ids,priorRejections=[]){
       try{
         const scope=fullFrameScopes.get(id);
         if(scope){
-          const {sequence:proposed,newIntent,notes}=applyFullFrameRepair(old,scope.shot,scope.visibleIds,r,scope.missing);
+          const {sequence:proposed,newIntent,notes}=applyFullFrameRepair(old,scope.shot,scope.visibleIds,r,scope.missing,scope.environment);
           patches.set(id,proposed);
           if(newIntent)movementPatches.set(id,newIntent);
           const display=stateProgression(proposed).map(s=>({at:s.at,description:s.state}));
