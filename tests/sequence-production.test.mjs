@@ -392,3 +392,34 @@ test('reviewed endpoint repair preserves prepared artwork and unrelated approval
   assert.equal((await f.post(base+'/compose/approve',{version:0,fps:30})).status,200);
   assert.equal((await f.get(scope)).body.approvals.compose,true);
 });
+
+test('full-frame primary object reference is reconciled, counted and selectable',async t=>{
+  const mock=await mockComfy();t.after(()=>mock.close());
+  const f=await app(t,{mock});
+  const {base,approve}=await project(f,draft=>{
+    for(const q of draft.scenes[0].production.shots){
+      const bg=q.sequences.find(s=>s.kind==='background');
+      q.sequences=[{...bg,fullFrame:true,method:'static',track:'full-frame',description:'Traveler holding a brass lantern in the forest',poses:[],frameHint:1,stateDirections:[{state:'Static composition',change:'new-composition',preserve:'Same lantern',visibleSubjectIds:['lantern'],primaryConditioningId:'lantern'}]},...q.sequences.filter(s=>s.kind==='narration')];
+    }
+  });
+  assert.equal((await approve()).status,200);
+  const initial=await f.get(base+'/sequences');
+  assert.equal(initial.status,200,JSON.stringify(initial.body));
+  const key='object:lantern';
+  const required=initial.body.references.find(r=>r.key===key);
+  assert.ok(required,'full-frame object needs its own persistent requirement');
+  assert.equal(initial.body.referenceNeeds.find(r=>r.key===key)?.stage,'missing');
+  assert.equal(initial.body.referenceReadiness.find(r=>r.key===key)?.id,required.id);
+  assert.equal(initial.body.missingReferences.find(r=>r.key===key)?.id,required.id);
+  assert.equal(mock.state.submissions,0,'local reconciliation never renders an image');
+  const started=await f.post(base+'/sequences/production-assets',{referencesOnly:true,referenceMode:'missing',referenceKeys:[key],confirm:true});
+  assert.equal(started.status,202,JSON.stringify(started.body));
+  assert.deepEqual(started.body.referenceIds,[required.id]);
+  await until(async()=>(await job(f,started.body.id))?.state==='completed');
+  assert.equal(mock.state.submissions,1);
+  const after=await f.get(base+'/sequences');
+  assert.equal(after.body.referenceReadiness.find(r=>r.key===key)?.stage,'review');
+  assert.equal(after.body.referenceNeeds.find(r=>r.key===key)?.stage,'review');
+  assert.equal(after.body.references.filter(r=>r.key===key).length,1);
+  assert.equal(after.body.missingReferences.some(r=>r.key===key),false);
+});

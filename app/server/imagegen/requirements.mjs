@@ -94,16 +94,17 @@ export function createRequirements({store,publish,artwork}){
   });
 
   /** Rebuild the list from the plan. Manual edits, models, prompts, optional flags and chosen images are kept. */
-  function sync(projectId){
+  function sync(projectId,{addOnly=false,notify=true}={}){
     project(projectId);
     const plan=get('SELECT draft FROM creative_plans WHERE project_id=?',projectId);
     const draft=plan?.draft?JSON.parse(plan.draft):null;
     if(!draft)throw err(409,'Create the creative plan first. The asset list is built from its scenes, characters and environments.','no_plan');
     const links=new Map(all('SELECT position,scene_id FROM creative_links WHERE project_id=?',projectId).map(l=>[l.position,l.scene_id]));
     const wanted=new Map();
-    const want=(kind,name,description,sceneId)=>{
+    const want=(kind,name,description,sceneId,required=true)=>{
       const key=keyOf(kind,name);
-      const row=wanted.get(key)??{key,kind,name:name.trim(),description:(description??'').trim(),scenes:[]};
+      const row=wanted.get(key)??{key,kind,name:name.trim(),description:(description??'').trim(),scenes:[],required:false};
+      row.required ||= required;
       if(sceneId&&!row.scenes.includes(sceneId))row.scenes.push(sceneId);
       wanted.set(key,row);
     };
@@ -111,13 +112,22 @@ export function createRequirements({store,publish,artwork}){
       const sceneId=links.get(i)??null;
       if(shot.environment)want('background',shot.environment,draft.environments.find(e=>e.name===shot.environment)?.description,sceneId);
       for(const name of shot.characters??[])want('character',name,draft.characters.find(c=>c.name===name)?.description,sceneId);
-      for(const q of shot.production?.shots??[])for(const seq of q.sequences??[]){
+      for(const q of shot.production?.shots??[]){
+        // Full-frame object appearances are declared on the shot and visual states,
+        // not necessarily as standalone object sequences.
+        for(const prop of draft.props??[])if((q.objectIds??[]).includes(prop.id)||(q.sequences??[]).some(seq=>seq.stateDirections?.some(d=>d.primaryConditioningId===prop.id||d.visibleSubjectIds?.includes(prop.id)))){
+          // Visibility alone must not add a new mandatory conditioning dependency.
+          // Explicit primary conditioning is enforced by the production resolver.
+          want('object',prop.name,prop.description??Object.values(prop.fields??{}).join('; '),sceneId,false);
+        }
+        for(const seq of q.sequences??[]){
         const char=draft.characters.find(c=>c.identity?.id===seq.subjectId);
         const env=draft.environments.find(c=>c.identity?.id===seq.subjectId);
         const prop=draft.props?.find(c=>c.id===seq.subjectId);
         if(char)want('character',char.name,char.description,sceneId);
         if(env)want('background',env.name,env.description,sceneId);
         if(prop)want('object',prop.name,prop.description??Object.values(prop.fields??{}).join('; '),sceneId);
+        }
       }
     });
     const result={added:0,updated:0,removed:0};
@@ -126,22 +136,22 @@ export function createRequirements({store,publish,artwork}){
       for(const w of wanted.values()){
         const old=get('SELECT * FROM asset_requirements WHERE project_id=? AND key=?',projectId,w.key);
         if(!old){
-          run('INSERT INTO asset_requirements (id,project_id,key,kind,name,description,scenes,source,created,updated) VALUES (?,?,?,?,?,?,?,?,?,?)',
-            randomUUID(),projectId,w.key,w.kind,w.name,w.description,JSON.stringify(w.scenes),'plan',now,now);
+          run('INSERT INTO asset_requirements (id,project_id,key,kind,name,description,scenes,source,created,updated,required) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+            randomUUID(),projectId,w.key,w.kind,w.name,w.description,JSON.stringify(w.scenes),'plan',now,now,w.required?1:0);
           result.added++;
-        }else if(old.scenes!==JSON.stringify(w.scenes)||(!old.edited&&old.description!==w.description)){
+        }else if(!addOnly&&(old.scenes!==JSON.stringify(w.scenes)||(!old.edited&&old.description!==w.description))){
           run('UPDATE asset_requirements SET scenes=?,description=?,updated=? WHERE id=?',JSON.stringify(w.scenes),old.edited?old.description:w.description,now,old.id);
           result.updated++;
         }
       }
       // Plan-sourced rows that left the plan disappear unless they already hold images.
-      for(const row of all("SELECT * FROM asset_requirements WHERE project_id=? AND source='plan'",projectId)){
+      if(!addOnly)for(const row of all("SELECT * FROM asset_requirements WHERE project_id=? AND source='plan'",projectId)){
         if(wanted.has(row.key))continue;
         const used=row.chosen_asset_id||get("SELECT id FROM imagegen_results WHERE requirement_id=? AND state!='discarded'",row.id);
         if(!used){run('DELETE FROM asset_requirements WHERE id=?',row.id);result.removed++;}
       }
     });
-    publish();return result;
+    if(notify)publish();return result;
   }
   function add(projectId,body){
     project(projectId);

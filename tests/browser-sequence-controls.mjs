@@ -6,9 +6,9 @@ import {encodePng} from '../app/server/imagegen/matte.mjs';
 import {sequenceControlFixture} from './helpers/sequence-control-fixture.mjs';
 
 async function openMoreTools(panel){
+  await panel.getByRole('navigation',{name:'Workspace sections'}).waitFor({state:'attached'});
   const tools=panel.locator('.sequence-more-tools');
-  await tools.waitFor();
-  if(!(await tools.evaluate(el=>el.open)))await tools.locator('summary').click();
+  if(await tools.count()&&!(await tools.evaluate(el=>el.open)))await tools.locator('summary').click();
 }
 
 async function generationDialog(page){
@@ -57,7 +57,7 @@ test('prompt inspector requires fresh successful inspection after a targeted cor
     await page.goto(f.url()+'/#project='+setup.id,{waitUntil:'domcontentloaded'});
     const panel=page.getByRole('region',{name:'Automatic sequence production'});
     await openMoreTools(panel);
-    await panel.getByRole('button',{name:'Generate Artwork',exact:true}).click();
+    await panel.getByRole('button',{name:'Asset Requirements',exact:true}).click();
     await panel.getByText('Frame details and versions',{exact:true}).click();
     const gallery=panel.getByRole('group',{name:'Frame gallery status'});
     await gallery.getByText('1 approved',{exact:true}).waitFor();
@@ -179,7 +179,10 @@ test('required references send the user directly to review without losing shot s
     await panel.getByLabel('Shot',{exact:true}).selectOption(setup.shot.id);
     await openMoreTools(panel);
     const tabs=panel.getByRole('navigation',{name:'Workspace sections'});
-    const generateTab=tabs.getByRole('button',{name:'Generate Artwork',exact:true});
+    const generateTab=tabs.getByRole('button',{name:'Asset Requirements',exact:true});
+    assert.equal(await tabs.getByRole('button').count(),2);
+    assert.equal(await panel.getByText('Artwork and version tools',{exact:true}).count(),0);
+    for(const name of ['Generate Artwork','Prepare Assets','Review Artwork'])assert.equal(await tabs.getByRole('button',{name,exact:true}).count(),0);
     assert.equal(await panel.getByRole('button',{name:'Artwork generation',exact:true}).count(),0);
     await generateTab.click();
     assert.equal(await generateTab.getAttribute('aria-pressed'),'true');
@@ -270,6 +273,9 @@ test('Scene Assets keeps scope and model filters across workspaces and reviews a
     await panel.getByLabel('Shot',{exact:true}).selectOption(setup.shot.id);
     await panel.getByLabel('Sequence',{exact:true}).selectOption(sequenceId);
     const gallery=panel.getByRole('region',{name:'Scene Assets gallery'});
+    await gallery.getByRole('button',{name:'Prepare generated frames',exact:true}).waitFor();
+    await gallery.getByRole('button',{name:'Needs preparation',exact:true}).waitFor();
+    await gallery.getByRole('button',{name:/Regenerate .*existing .*in selection/}).waitFor();
     const model=panel.getByLabel('Image model',{exact:true});
     await model.selectOption('sdxl');
     await gallery.getByText('No images match these filters.').waitFor();
