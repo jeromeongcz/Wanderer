@@ -123,12 +123,12 @@ test('historical scene receipts survive prompt-limit updates without rewriting t
    return hash(['creative-scene-basis-v2',prefix+'\n'+brief]);
  };
  const current=structuredClone(draft);
- for(const scene of draft.scenes){
+ for(const scene of current.scenes){
    assert.equal(current.stagedPlanning.planned[scene.production.id],sceneBasis(current,scene,p,config));
  }
  for(const afterLimitUpdate of [false,true]){
    const historical=structuredClone(draft);
-   for(const scene of historical.scenes)historical.stagedPlanning.planned[scene.production.id]=historicalReceipt(scene,afterLimitUpdate);
+   for(const scene of draft.scenes)historical.stagedPlanning.planned[scene.production.id]=historicalReceipt(scene,afterLimitUpdate);
    const before=structuredClone(historical);
    const status=stagedStatus(historical,p,config);
    assert.equal(status.scriptApproved,true);
