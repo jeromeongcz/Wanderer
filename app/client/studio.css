@@ -1021,12 +1021,17 @@ details.vi-card.approved:not([open]){border-color:color-mix(in srgb,var(--good) 
 .ready-count{display:flex;align-items:center;justify-content:center;gap:8px;padding:10px;border:1px solid var(--border);border-radius:12px;color:var(--muted);background:var(--surface-top)}
 .ready-count strong{font-size:20px}
 .ready-count.some.blocking{color:var(--bad);border-color:var(--bad);background:color-mix(in srgb,var(--bad) 14%,var(--surface-top))}
-.ready-count.some.warning{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 60%,var(--border))}
+.ready-count.some.warning{color:var(--warn);border-color:var(--warn);background:color-mix(in srgb,var(--warn) 14%,var(--surface-top))}
 .ready-block{display:grid;gap:10px}.ready-block h4{margin:0;display:flex;align-items:center;gap:8px;color:var(--bad);font-size:12px;letter-spacing:.08em;text-transform:uppercase}
 .ready-issues,.ready-assets{list-style:none;margin:0;padding:0;display:grid;gap:8px}
 .ready-issue,.ready-assets li{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 12px;border:1px solid var(--border);border-left-width:5px;border-radius:12px;background:var(--surface-top)}
 .ready-issue.blocking{border-color:color-mix(in srgb,var(--bad) 55%,var(--border));border-left-color:var(--bad);background:color-mix(in srgb,var(--bad) 10%,var(--surface-top))}
-.ready-issue.warning{border-left-color:var(--warn)}.ready-issue.unsupported{border-left-color:var(--muted)}
+.ready-issue.warning{border-color:color-mix(in srgb,var(--warn) 65%,var(--border));border-left-color:var(--warn);background:color-mix(in srgb,var(--warn) 10%,var(--surface-top))}
+.ready-issue.warning .ready-issue-n{background:var(--warn);color:var(--bg)}
+.ready-warning-label{display:flex;align-items:center;gap:6px;color:var(--warn);font-size:13px;font-weight:700;flex-wrap:wrap}
+.ready-warning-label svg{flex:none}
+details.ready-more.warning{border-color:color-mix(in srgb,var(--warn) 65%,var(--border))}
+details.ready-more.warning>summary{color:var(--warn);font-weight:700}.ready-issue.unsupported{border-left-color:var(--muted)}
 .ready-issue-n{display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--control);font-size:12px;font-weight:800;flex:none}
 .ready-issue.blocking .ready-issue-n{background:var(--bad);color:var(--bg)}
 .ready-issue-text{flex:1 1 220px;min-width:0;display:grid;gap:2px}.ready-issue-text small{color:var(--muted)}
@@ -1615,8 +1620,10 @@ dialog.big-image{max-width:calc(100vw - 20px);max-height:calc(100dvh - 20px);ove
 
 /* Review & Approval: surface work to be done without equating approval with
    verified animation. Keep scene counts compact and action labels readable. */
-.ready-banner.review-needed{border-color:color-mix(in srgb,var(--warn) 60%,var(--border));background:color-mix(in srgb,var(--warn) 7%,var(--surface))}
-.ready-banner.review-needed .ready-banner-icon{color:var(--warn);background:color-mix(in srgb,var(--warn) 12%,var(--surface))}
+.ready-banner.review-needed{border:2px solid var(--warn);background:linear-gradient(100deg,color-mix(in srgb,var(--warn) 24%,var(--surface)),color-mix(in srgb,var(--warn) 8%,var(--surface)));box-shadow:0 14px 34px -20px var(--warn)}
+.ready-banner.review-needed strong{color:var(--warn)}
+.ready-nonblocking-label{font-size:13px;font-weight:600;color:var(--fg)}
+.ready-banner.review-needed .ready-banner-icon{background:var(--warn);color:var(--bg)}
 .ready .ready-repair-toolbar h4{color:var(--fg);text-transform:none;font-size:15px;letter-spacing:normal}
 .ready .ready-repair-toolbar .soft-details{min-width:0}
 .ready .ready-issue-actions{min-width:0;gap:8px;align-items:center}

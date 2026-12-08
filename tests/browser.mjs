@@ -243,6 +243,14 @@ try {
   // Nested warning and asset rows must not inherit the scene timeline grid.
   const sceneFinding=page.getByRole('region',{name:'Scene review: The Entrance',exact:true}).locator('.ready-issue.warning').first();
   await sceneFinding.waitFor();
+  await sceneFinding.getByText('Needs attention · Warning',{exact:true}).waitFor();
+  await page.getByText(/production concerns? needs? attention/).waitFor();
+  const warningStyle=await sceneFinding.evaluate(row=>{
+    const style=getComputedStyle(row), label=getComputedStyle(row.querySelector('.ready-warning-label'));
+    return {border:style.borderLeftColor,background:style.backgroundColor,label:label.color,weight:Number(label.fontWeight)};
+  });
+  assert.equal(warningStyle.border,warningStyle.label,'warning uses the attention accent');
+  assert.ok(warningStyle.weight>=700&&warningStyle.background!=='rgba(0, 0, 0, 0)','warning label and card stand out');
   const checkWarningLayout=()=>sceneFinding.evaluate(row=>{
     const actions=row.querySelector('.ready-issue-actions'),text=row.querySelector('.ready-issue-text');
     const bounds=row.getBoundingClientRect(),area=actions.getBoundingClientRect(),message=text.getBoundingClientRect();
@@ -335,12 +343,12 @@ try {
   assert.equal(providerRequests,6);
   assert.equal((await request('/state')).creative[emptyProject.id].version,emptySaved.version);
   await emptyRow.getByRole('button',{name:'View failed response · No AI',exact:true}).click();
-  const failed=page.getByRole('dialog',{name:'Repair results',exact:true});
-  await failed.waitFor();
-  await failed.getByText(/provider returned no replacement/i).waitFor();
+  const failedRepairDialog=page.getByRole('dialog',{name:'Repair results',exact:true});
+  await failedRepairDialog.waitFor();
+  await failedRepairDialog.getByText(/provider returned no replacement/i).waitFor();
   assert.equal(await page.getByRole('button',{name:'Yes, use AI',exact:true}).count(),0);
   assert.equal(providerRequests,6,'viewing failure never calls the provider');
-  await failed.getByRole('button',{name:'Close repair',exact:true}).click();
+  await failedRepairDialog.getByRole('button',{name:'Close repair',exact:true}).click();
   await emptyRow.getByRole('button',{name:'Retry with AI',exact:true}).click();
   const retry=page.getByRole('dialog',{name:'Retry rejected repair for this shot?',exact:true});
   await retry.waitFor();
