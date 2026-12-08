@@ -60,3 +60,7 @@ New controls should rely on these defaults rather than add their own sizes.
 - Saved versions of a complete shot offer **Add text** / **Edit text**. The dialog shows the wording the plan requires, a live picture with draggable boxes, and number fields for the same positions so it works without dragging. Saving shows progress and creates a new, unapproved version.
 - Both dialogs fit a 390px screen and scroll vertically.
 - **Regenerate All References (n)** sits below "Generate All Required References" and counts every required reference in the selection. It opens the same prompt check and keeps current approvals.
+
+## Project card menu (2026-12-08)
+
+On Projects, each card has a three-dot menu with **Edit** (name, content type, aspect ratio; the last two are locked while the plan is approved) and **Delete** (same confirmation as before).

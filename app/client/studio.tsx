@@ -13,6 +13,7 @@ import { ExportPanel } from './export.tsx';
 import { ArtworkLibrary } from './artwork.tsx';
 import { AiSettings } from './ai-settings.tsx';
 import { ImageGenSettingsPanel } from './imagegen.tsx';
+import { ProjectEditForm, ProjectMenu } from './project-menu.tsx';
 import { StepBar } from './step-bar.tsx';
 import { JobToasts } from './job-toast.tsx';
 import { imageEngine } from './job-engine.ts';
@@ -218,6 +219,7 @@ export function Studio() {
   const [responseHistory,setResponseHistory]=useState<Project|null>(null);
   const [dialog,setDialog]=useState<DialogType>(null);
   const [deleteTarget,setDeleteTarget]=useState<{type:'project'|'asset';id:string;name:string}|null>(null);
+  const [editTarget,setEditTarget]=useState<Project|null>(null);
   const [focusedJob,setFocusedJob]=useState('');
   const [jobFilter,setJobFilter]=useState('all');
   const [setting,setSetting]=useState<'appearance'|'ai'|'images'>(()=>{const v=savedView().setting;return v==='ai'||v==='images'?v:'appearance';});
@@ -431,7 +433,7 @@ export function Studio() {
             <span className="project-tile-body"><span className="project-tile-status">{current}</span><strong>{p.title}</strong><span className="project-tile-meta">{p.kind}</span>
               <span className="project-tile-footer"><small>{projectScenes.length?`${completed} of ${projectScenes.length} scenes with visuals`:'No scenes yet'}</small><small>Updated {date(p.updated)}</small></span>
             </span><button className="project-tile-open" aria-label={'Open '+p.title} onClick={()=>open(p)}><ArrowRight size={18}/></button>
-            <button className="project-tile-delete" aria-label={'Delete '+p.title} title="Delete project" onClick={()=>setDeleteTarget({type:'project',id:p.id,name:p.title})}><Trash2 size={16}/></button>
+            <ProjectMenu title={p.title} onEdit={()=>{setError('');setEditTarget(p);}} onDelete={()=>{setError('');setDeleteTarget({type:'project',id:p.id,name:p.title});}}/>
           </article>;
         })}</div>:<div className="projects-empty"><span><Clapperboard size={24}/></span><h2>No projects yet</h2><p>Create a video project to start planning your story.</p><button className="primary" disabled={!!pending} onClick={()=>create()}><Plus size={17}/> Create Video</button></div>}</section>}
       {page==='Assets'&&<section><h1>Assets</h1><ArtworkLibrary entries={state.library} refresh={()=>refresh.current()} onDelete={entry=>setDeleteTarget({type:'asset',id:entry.asset_id,name:entry.title})}/></section>}
@@ -524,6 +526,12 @@ export function Studio() {
           <button className="text-button" onClick={()=>void action('Opening notification',()=>request('/notices/read',{id:n.id}),()=>{setFocusedJob(n.job_id);setJobFilter('all');setDialog('jobs');})}>View job <ChevronRight size={14}/></button>
         </li>)}</ul>
       </Dropdown>}
+      {editTarget&&<Dialog title="Edit project" close={()=>setEditTarget(null)}>
+        <ProjectEditForm project={editTarget} locked={!!state.creative[editTarget.id]?.approved} busy={!!pending} onCancel={()=>setEditTarget(null)}
+          onSave={changes=>void action('Saving project',()=>request('/projects/'+editTarget.id,changes),()=>setEditTarget(null),'Project saved.')}/>
+        {pending&&<Progress label={pending}/>}
+        {error&&<p className="error" role="alert">{error}</p>}
+      </Dialog>}
       {deleteTarget&&<Dialog title={deleteTarget.type==='project'?'Delete project?':'Delete asset?'} close={()=>setDeleteTarget(null)}>
         <div className="form dialog-form"><p>{deleteTarget.type==='project'?<>Delete <strong>{deleteTarget.name}</strong> and its project data? Its assets will remain in the Assets library. Projects linked to a Series or with active jobs cannot be deleted.</>:<>Delete <strong>{deleteTarget.name}</strong> and its stored file? Scene references to this asset will be cleared.</>}</p>
           <div className="inline"><button type="button" onClick={()=>setDeleteTarget(null)}>Cancel</button><button type="button" className="danger" disabled={!!pending} onClick={()=>void action(deleteTarget.type==='project'?'Deleting project':'Deleting asset',()=>request('/'+(deleteTarget.type==='project'?'projects/':'assets/')+deleteTarget.id,undefined,'DELETE'),()=>{if(deleteTarget.type==='project'){planStash.drop(deleteTarget.id);if(selected===deleteTarget.id)goto('Projects');}setDeleteTarget(null);},deleteTarget.type==='project'?'Project deleted.':'Asset deleted.')}> <Trash2 size={16}/> Delete</button></div>
