@@ -45,8 +45,8 @@ export function createArtworkReview({store,media,creative,sequences,requirements
   // Added after the first release: older reviews keep their verdict and have no point-by-point detail.
   if(!all('PRAGMA table_info(artwork_reviews)').some(c=>c.name==='detail'))store.exec('ALTER TABLE artwork_reviews ADD COLUMN detail TEXT');
 
-  /** Every reference and shot frame, with the picture a review would look at. */
-  function targets(projectId){
+  /** Every reference and shot frame, with the picture a review would look at. `pick` asks for one saved version of a frame instead. */
+  function targets(projectId,pick){
     if(!get('SELECT id FROM projects WHERE id=?',projectId))throw error(404,'Project not found.');
     const references=requirements.list().filter(r=>r.project_id===projectId);
     const candidates=imagegen.referenceResults(projectId);
@@ -72,7 +72,8 @@ export function createArtworkReview({store,media,creative,sequences,requirements
     for(const asset of sheet.assets){
       const use=asset.uses[0],shot=sheet.shots.find(s=>s.id===use?.shotId);
       if(!shot)continue;
-      const picture=asset.candidates.find(c=>!c.sourceOutdated)??asset.candidates[0];
+      const chosen=pick?.key==='frame:'+asset.fingerprint?asset.candidates.find(c=>c.id===pick.resultId):null;
+      const picture=chosen??asset.candidates.find(c=>!c.sourceOutdated)??asset.candidates[0];
       const context=asset.visualContext;
       const visible=(context?.identities??[]).flatMap(i=>{
         const r=references.find(r=>r.kind===i.kind&&r.name.toLowerCase()===i.name.toLowerCase());
@@ -95,6 +96,12 @@ export function createArtworkReview({store,media,creative,sequences,requirements
     return row?{...JSON.parse(row.detail??'null'),verdict:row.verdict,reasons:JSON.parse(row.reasons),prompt:row.prompt,negative:row.negative,route:JSON.parse(row.route),created:row.created,outdated:row.basis!==target.basis}:null;
   }
 
+  /** Saved frame verdicts for every version, without reading the whole sequence sheet. A new direction means a new subject, so none are outdated. */
+  function reviews(projectId){
+    return {route:creative.reviewRoute(),reviews:all("SELECT subject,result_id,basis FROM artwork_reviews WHERE project_id=? AND subject LIKE 'frame:%'",projectId)
+      .map(row=>({key:row.subject,resultId:row.result_id,review:saved(projectId,{key:row.subject,resultId:row.result_id,basis:row.basis})}))};
+  }
+
   function list(projectId){
     return {route:creative.reviewRoute(),items:targets(projectId).map(({prompt,extra,basis,...t})=>({...t,review:saved(projectId,{...t,basis})}))};
   }
@@ -115,9 +122,11 @@ export function createArtworkReview({store,media,creative,sequences,requirements
     if(!route)throw error(400,'Choose and save a default AI route or a Quality review override first.');
     if(JSON.stringify(body.route)!==JSON.stringify(route))throw error(409,'The AI choice for Quality review changed. Check it and confirm again.');
     if(route.provider==='OpenRouter Free')throw error(400,'OpenRouter Free cannot review pictures yet. Choose Codex or Claude Code for Quality review.');
-    const chosen=targets(projectId).filter(t=>t.resultId&&(
+    const pick=scope==='one'&&body.resultId?{key,resultId:body.resultId}:null;
+    const chosen=targets(projectId,pick).filter(t=>t.resultId&&(
       scope==='one'?t.key===key:
       (scope==='all'||scope==='references'&&t.kind==='reference'||scope==='scene'&&t.sceneId===sceneId)&&(r=>!r||r.outdated)(saved(projectId,t))));
+    if(pick&&chosen[0]?.resultId!==pick.resultId)throw error(409,'That picture version is no longer here. Refresh and try again.');
     const work=chosen.map(t=>({...t,pictures:[t.resultId,...t.extra].map(id=>picture(projectId,id))})).filter(t=>t.pictures[0]);
     if(!work.length)throw error(409,'There is no picture here that still needs a review.');
     const counts={usable:0,redo:0};
@@ -132,5 +141,5 @@ export function createArtworkReview({store,media,creative,sequences,requirements
         counts[review.verdict]++;publish();return true;
       }});
   }
-  return {list,start,targets};
+  return {list,reviews,start,targets};
 }

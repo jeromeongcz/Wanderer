@@ -8,6 +8,9 @@ export const usageNote=(provider:string)=>provider==='OpenRouter Free'
   :provider==='Codex'?'Uses your signed-in Codex (ChatGPT) allowance.'
   :provider==='Claude Code'?'Uses your signed-in Claude plan allowance.':'Uses the selected provider.';
 
+/** The sparkle on every button that sends something to an AI provider. */
+export const AiMark=()=><Sparkles size={15} className="ai-spark" aria-hidden="true"/>;
+
 /** In-app confirmation shown before anything is sent to an AI provider. The user decides every time. */
 export function AiConfirmDialog({ask,onCancel,onConfirm}:{ask:AiAsk;onCancel:()=>void;onConfirm:()=>void}){
   const ref=useRef<HTMLDialogElement>(null);
@@ -33,12 +36,12 @@ export function localImageEstimate(count:number,seconds?:number|null,source='rec
 }
 
 /** Confirmation before a local compute job. */
-export function ComputeConfirmDialog({title,lines,confirm,onCancel,onConfirm}:{title:string;lines:string[];confirm:string;onCancel:()=>void;onConfirm:()=>void}){
+export function ComputeConfirmDialog({title,lines,confirm,ai,onCancel,onConfirm}:{title:string;lines:string[];confirm:string;ai?:boolean;onCancel:()=>void;onConfirm:()=>void}){
   const ref=useRef<HTMLDialogElement>(null);
   useEffect(()=>{const el=ref.current;el?.showModal();return()=>el?.close();},[]);
   return <dialog ref={ref} className="ai-confirm" aria-labelledby="compute-confirm-title" onCancel={e=>{e.preventDefault();onCancel();}}>
     <div className="dialog-title"><h2 id="compute-confirm-title">{title}</h2><button className="icon" aria-label="Close" onClick={onCancel}><X/></button></div>
     <ul className="ai-confirm-list">{lines.map(l=><li key={l}>{l}</li>)}</ul>
-    <div className="inline ai-confirm-actions"><button autoFocus onClick={onCancel}>Cancel</button><button className="primary" onClick={onConfirm}>{confirm}</button></div>
+    <div className="inline ai-confirm-actions"><button autoFocus onClick={onCancel}>Cancel</button><button className="primary" onClick={onConfirm}>{ai&&<AiMark/>}{confirm}</button></div>
   </dialog>;
 }

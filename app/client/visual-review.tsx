@@ -12,7 +12,7 @@ function VisualAssessmentEditor({basis,review,busy,onSave,requiredCriteria}:{bas
  const [checks,setChecks]=useState<Partial<Record<string,VisualReviewChoice>>>(review?.checks??{}),[notes,setNotes]=useState(review?.notes??'');
  const [reason,setReason]=useState(''),[acknowledging,setAcknowledging]=useState(false);
  const complete=visualReviewCriteria.every(c=>!!checks[c.id]&&(!requiredCriteria.includes(c.id)||checks[c.id]!=='not-applicable'));
- return <details className="soft-details visual-assessment"><summary>Visual assessment · {review?.status==='accepted'?'Accepted by you':review?.status==='needs-correction'?(review.override?'Issue acknowledged':'Needs correction'):'Not reviewed'}</summary>
+ return <details className="soft-details visual-assessment"><summary>Your approval check · {review?.status==='accepted'?'Accepted by you':review?.status==='needs-correction'?(review.override?'Issue acknowledged':'Needs correction'):'Not reviewed'}</summary>
  <p className="muted">Inspect this exact image and compare with the planned state and nearby artwork. This records your visual assessment, not technical artwork or shot approval.</p>
  <fieldset className="form" disabled={busy}>
  {visualReviewCriteria.map(c=><label key={c.id}>{c.label}<select aria-label={c.label} value={checks[c.id]??''} onChange={e=>setChecks(old=>({...old,[c.id]:(e.target.value||undefined) as VisualReviewChoice|undefined}))}><option value="">Not reviewed</option><option value="pass">Pass</option><option value="issue">Needs correction</option>{c.optional&&!requiredCriteria.includes(c.id)&&<option value="not-applicable">Not applicable</option>}</select></label>)}

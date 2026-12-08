@@ -539,13 +539,13 @@ test('phone visual assessment is version-specific and never approves artwork or 
   assert.equal(await viewer.locator('.big-frame img').evaluate(img=>img.naturalWidth),32);
   assert.ok(await viewer.evaluate(el=>el.getBoundingClientRect().width<=innerWidth&&el.getBoundingClientRect().height<=innerHeight));
   await viewer.getByRole('button',{name:'Close',exact:true}).click();await viewer.waitFor({state:'hidden'});
-  await card.getByText('Visual assessment · Not reviewed',{exact:true}).click();
+  await card.getByText('Your approval check · Not reviewed',{exact:true}).click();
   const submit=card.getByRole('button',{name:'Save visual assessment'});assert.equal(await submit.isDisabled(),true);
   for(const criterion of visualReviewCriteria)await card.getByLabel(criterion.label,{exact:true}).selectOption(criterion.id==='state'?'issue':criterion.optional?'not-applicable':'pass');
   await card.getByLabel('Visual review notes').fill('Synthetic inspection fixture; state needs correction.');
   const response=page.waitForResponse(r=>r.url().endsWith(setup.scope+'/visual-review')&&r.request().method()==='POST');
   await submit.click();assert.equal((await response).status(),200);
-  await card.getByText('Visual assessment · Needs correction',{exact:true}).waitFor();
+  await card.getByText('Your approval check · Needs correction',{exact:true}).waitFor();
   const saved=(await f.get(setup.scope)).body.assets.find(a=>a.fingerprint===row.fingerprint);
   assert.equal(saved.binding,null);assert.equal(saved.candidates[0].visualReview.status,'needs-correction');
   await gallery.getByRole('button',{name:'Needs correction',exact:true}).click();await card.waitFor();

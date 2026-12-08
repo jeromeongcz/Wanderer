@@ -1,6 +1,6 @@
 import {wantsSequences} from '../shared/sequences.ts';
 import {SequenceProduction} from './sequence-production.tsx';
-import { AiConfirmDialog } from './ai-confirm.tsx';
+import { AiConfirmDialog, AiMark } from './ai-confirm.tsx';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, Bell, Check, ChevronRight, CircleAlert, Clapperboard, Film, Folder, House,
@@ -195,7 +195,7 @@ function JobRow({job,scene,project,open,full,cancel,manage}:{job:Job;scene:Scene
         <button className="subtle" onClick={()=>manage('priority')}>Cycle priority ({job.priority??0})</button></div>}
       {full&&job.sequenceRetry&&(['failed','interrupted','cancelled'].includes(job.state)||job.state==='completed'&&!!job.detail)&&<button className="subtle" onClick={()=>manage('sequence-retry')}>Retry saved sequence operation</button>}
       {full&&job.imageRetry&&<button className="subtle" onClick={()=>manage('image-retry')}>Retry unfinished images</button>}
-      {full&&job.creativeRetry&&<button className="subtle" onClick={()=>manage('creative-retry')}>Retry creative request</button>}
+      {full&&job.creativeRetry&&<button className="subtle" onClick={()=>manage('creative-retry')}><AiMark/>Retry creative request</button>}
       {full&&(job.creativeRecoveryReview||job.creativeRecover)&&<button className="subtle" onClick={()=>manage('creative-recover')}>Review saved AI result · no new request</button>}
       {full&&job.creativeRecoveryIssue&&<details><summary>Saved result needs further repair</summary><p style={{whiteSpace:'pre-line',overflowWrap:'anywhere'}}>{job.creativeRecoveryIssue}</p></details>}
       {full&&job.nativeExport&&!!job.saved_plan&&['failed','interrupted','cancelled'].includes(job.state)&&

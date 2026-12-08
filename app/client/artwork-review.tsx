@@ -1,8 +1,9 @@
 import {useEffect,useRef,useState} from 'react';
+import {createPortal} from 'react-dom';
 import {X} from 'lucide-react';
 import type {ReactNode} from 'react';
 import {request} from './api.ts';
-import {ComputeConfirmDialog} from './ai-confirm.tsx';
+import {AiMark,ComputeConfirmDialog} from './ai-confirm.tsx';
 import {ArtworkThumbnail} from './frame-viewer.tsx';
 import {ReferenceInspectDialog} from './reference-inspect.tsx';
 import {Progress} from './progress.tsx';
@@ -55,6 +56,58 @@ function ResultsDialog({title,items,blocked,onRegenerate,onClose}:{title:string;
   </dialog>;
 }
 
+const reviewConfirmLines=(count:number,route:Route)=>[`${count} ${count===1?'picture':'pictures'}, one request each, to ${route.provider} · ${route.model}.`,
+  'Shot pictures are sent with up to three of their approved references.','This uses that service’s allowance. Pictures and approvals are not changed.'];
+
+type Saved={route:Route|null;reviews:{key:string;resultId:string;review:Review}[]};
+/** Saved shot reviews, shared by every picture card, refreshed while a review runs. */
+export function useSavedReviews(projectId:string,jobs:Job[],enabled:boolean){
+  const [data,setData]=useState<Saved|null>(null),[error,setError]=useState('');
+  const job=jobs.filter(j=>j.project_id===projectId&&j.process==='review').sort((a,b)=>b.created-a.created)[0];
+  useEffect(()=>{
+    if(!enabled)return;
+    let current=true;
+    request<Saved>('/projects/'+projectId+'/artwork-review?saved=1')
+      .then(value=>{if(current){setData(value);setError('');}}).catch(e=>{if(current)setError((e as Error).message);});
+    return ()=>{current=false;};
+  },[projectId,enabled,job?.id,job?.state,job?.done]);
+  return {projectId,data,error,job,running:job?.state==='running'};
+}
+
+/** The AI review of one saved picture version, where the picture is. Nothing is sent without the confirmation. */
+export function AiAssessment({saved,item,busy,inspector}:{saved:ReturnType<typeof useSavedReviews>;item:Omit<ReviewItem,'review'>&{resultId:string};busy:boolean;inspector:(suggestion:{positive:string;negative?:string})=>ReactNode}){
+  const [confirming,setConfirming]=useState(false),[viewing,setViewing]=useState(false),[regenerate,setRegenerate]=useState(false);
+  const [error,setError]=useState(''),[starting,setStarting]=useState(false);
+  const route=saved.data?.route??null;
+  const review=saved.data?.reviews.find(r=>r.key===item.key&&r.resultId===item.resultId)?.review??null;
+  const followed=review?.followedPrompt&&followedText[review.followedPrompt];
+  const blocked=busy||saved.running;
+  async function send(){
+    setConfirming(false);setStarting(true);setError('');
+    try{await request('/projects/'+saved.projectId+'/artwork-review',{scope:'one',key:item.key,resultId:item.resultId,route,confirm:true});}
+    catch(e){setError((e as Error).message);}finally{setStarting(false);}
+  }
+  return <section className="ai-assessment" aria-label={'AI review of '+labelOf({...item,review})}>
+    <p className="artwork-results-pills"><strong>AI review</strong>
+      <span className={'pill '+(!review?'neutral':review.verdict==='usable'?'good':'bad')}>{!review?'Not reviewed':review.verdict==='usable'?'Usable':'Redo'}</span>
+      {followed&&<span className={'pill '+followed[0]}>{followed[1]}</span>}</p>
+    {review&&(review.summary?<p>{review.summary}</p>:!!review.reasons.length&&<ul>{review.reasons.map((r,i)=><li key={i}>{r}</li>)}</ul>)}
+    {review?.verdict==='redo'&&<button type="button" className="regenerate-suggestion" disabled={blocked} aria-expanded={regenerate} onClick={()=>setRegenerate(v=>!v)}>Regenerate with suggestion</button>}
+    <div className="inline">
+      {review&&<button type="button" onClick={()=>setViewing(true)}>View result</button>}
+      <button type="button" disabled={blocked||starting||!route} onClick={()=>setConfirming(true)}><AiMark/>{review?'Re-review':'Review with AI'}</button>
+    </div>
+    {saved.data&&!route&&<small className="muted">Choose a default AI or a Quality review override in AI settings first.</small>}
+    {saved.running&&<small className="muted" role="status">{saved.job!.stage}</small>}
+    {!saved.running&&saved.job&&saved.job.state!=='completed'&&saved.job.detail&&<small className="warn-text">{saved.job.detail}</small>}
+    {(error||saved.error)&&<p role="alert" className="error">{error||saved.error}</p>}
+    {regenerate&&review?.verdict==='redo'&&inspector({positive:review.prompt,...(review.negative?{negative:review.negative}:{})})}
+    {viewing&&review&&createPortal(<ResultsDialog title="Review result" items={[{...item,review}]} blocked={blocked} onClose={()=>setViewing(false)}
+      onRegenerate={()=>{setViewing(false);setRegenerate(true);}}/>,document.body)}
+    {confirming&&route&&createPortal(<ComputeConfirmDialog ai title="Send this picture for review?" confirm="Send for review" lines={reviewConfirmLines(1,route)} onCancel={()=>setConfirming(false)} onConfirm={()=>void send()}/>,document.body)}
+  </section>;
+}
+
 /** AI advice on generated pictures. Approval and generation stay with the user. */
 export function ArtworkReview({projectId,scene,jobs,busy,version,frameInspector}:{projectId:string;scene:string;jobs:Job[];busy:boolean;version:unknown;frameInspector:(item:ReviewItem,suggestion:{positive:string;negative?:string})=>ReactNode}){
   const [data,setData]=useState<{route:Route|null;items:ReviewItem[]}|null>(null);
@@ -89,7 +142,7 @@ export function ArtworkReview({projectId,scene,jobs,busy,version,frameInspector}
     setTimeout(()=>document.querySelector(`[data-review="${CSS.escape(key)}"]>.regenerate-suggestion`)?.scrollIntoView({block:'start'}),50);
   };
   const idle=!busy&&!running&&!starting&&!!data.route;
-  const button=(label:string,ask:Ask,primary=false)=><button type="button" className={primary?'primary':''} disabled={!idle||!ask.count} onClick={()=>setAsking(ask)}>{label} ({ask.count})</button>;
+  const button=(label:string,ask:Ask,primary=false)=><button type="button" className={primary?'primary':''} disabled={!idle||!ask.count} onClick={()=>setAsking(ask)}><AiMark/>{label} ({ask.count})</button>;
 
   return <section className="artwork-review" aria-label="Review Artworks">
     <div><h3>Review Artworks</h3>
@@ -121,7 +174,7 @@ export function ArtworkReview({projectId,scene,jobs,busy,version,frameInspector}
             {review?.verdict==='redo'&&<details><summary>Suggested prompt</summary><p>{review.prompt}</p>{review.negative&&<p className="muted">Exclude: {review.negative}</p>}</details>}
             {review?.verdict==='redo'&&<button type="button" className="regenerate-suggestion" disabled={busy||running} aria-expanded={regenerate===item.key} onClick={()=>setRegenerate(regenerate===item.key?'':item.key)}>Regenerate with suggestion</button>}
             <div className="inline">
-              {item.resultId&&<button type="button" disabled={!idle} onClick={()=>setAsking({scope:'one',key:item.key,count:1})}>{review?'Review again':'Review'}</button>}
+              {item.resultId&&<button type="button" disabled={!idle} onClick={()=>setAsking({scope:'one',key:item.key,count:1})}><AiMark/>{review?'Review again':'Review'}</button>}
               {review&&<button type="button" onClick={()=>setViewing(item.key)}>View result</button>}
             </div>
             {regenerate===item.key&&review&&item.kind==='frame'&&frameInspector(item,{positive:review.prompt,...(review.negative?{negative:review.negative}:{})})}
@@ -132,8 +185,7 @@ export function ArtworkReview({projectId,scene,jobs,busy,version,frameInspector}
         })}</div></section>;
     })}
     {viewing&&!!viewed.length&&<ResultsDialog title={viewing==='all'?'Review results':'Review result'} items={viewed} blocked={busy||running} onRegenerate={openRegenerate} onClose={()=>setViewing('')}/>}
-    {asking&&data.route&&<ComputeConfirmDialog title="Send pictures for review?" confirm="Send for review" onCancel={()=>setAsking(null)} onConfirm={()=>void send(asking)}
-      lines={[`${asking.count} ${asking.count===1?'picture':'pictures'}, one request each, to ${data.route.provider} · ${data.route.model}.`,
-        'Shot pictures are sent with up to three of their approved references.','This uses that service’s allowance. Pictures and approvals are not changed.']}/>}
+    {asking&&data.route&&<ComputeConfirmDialog ai title="Send pictures for review?" confirm="Send for review" onCancel={()=>setAsking(null)} onConfirm={()=>void send(asking)}
+      lines={reviewConfirmLines(asking.count,data.route)}/>}
   </section>;
 }

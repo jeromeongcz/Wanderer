@@ -1,3 +1,7 @@
+## AI review in Scene Assets, and one AI mark (2026-12-09)
+
+Each current scene asset version shows its AI review with View result, Re-review (confirmation first) and Regenerate with suggestion. The manual checklist is now "Your approval check"; approval rules are unchanged. Every button that sends to an AI provider shows a transparent sparkle (see UI-UX.md). Tested with a fake AI.
+
 ## Review popup header and regenerate (2026-12-09)
 
 The review results popup keeps its title and close button in place while the results scroll. Each Redo entry has Regenerate with suggestion, which closes the popup and opens the usual prompt check.
