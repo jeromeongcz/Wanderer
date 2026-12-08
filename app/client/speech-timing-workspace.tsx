@@ -32,6 +32,7 @@ export function sceneStatus(scene:Scene,planned:boolean,transferable:number):Tim
 export function SpeechTimingWorkspace({projectId,scenes,plannedFlags,version,scriptApproved,disabled,onOpenPlanning,onSaved}:{projectId:string;scenes:Scene[];plannedFlags:boolean[];version:number;scriptApproved:boolean;disabled:boolean;onOpenPlanning:()=>void;onSaved:()=>void}){
   const [filter,setFilter]=useState<'all'|'warnings'|'fits'|'unplanned'>('all');
   const [selected,setSelected]=useState(0);
+  const [manual,setManual]=useState<number[]>(()=>scenes.map(x=>x.seconds));
   const timing=scenes.map(scene=>sceneTiming(scene));
   const transferable=timing.reduce((n,t)=>n+t.surplus,0);
   const statuses=scenes.map((scene,i)=>sceneStatus(scene,plannedFlags[i]??false,transferable-timing[i]!.surplus));
@@ -72,6 +73,13 @@ export function SpeechTimingWorkspace({projectId,scenes,plannedFlags,version,scr
       </table>
       <button type="button" onClick={onOpenPlanning}>Open in Scene &amp; Shot Planning</button>
     </div>}
+    <div className="speech-timing-manual">
+      <strong>Manual scene lengths</strong>
+      <small>Enter a length for each scene. The total stays {totalSeconds}s and the change is previewed before it is saved.</small>
+      <div className="speech-timing-grid">{scenes.map((s,i)=><label key={i}>{s.title}<input type="number" min={1} max={600} value={manual[i]??s.seconds} onChange={e=>setManual(manual.map((v,j)=>j===i?Number(e.target.value):v))}/></label>)}</div>
+      <small className={manual.reduce((a,b)=>a+b,0)===totalSeconds?'muted':'warn-text'}>Entered total {manual.reduce((a,b)=>a+b,0)}s of {totalSeconds}s</small>
+      <SpeechRebalance projectId={projectId} version={version} scriptApproved={scriptApproved} disabled={disabled||manual.reduce((a,b)=>a+b,0)!==totalSeconds} onSaved={onSaved} targets={manual} label="Preview manual lengths"/>
+    </div>
     <SpeechRebalance projectId={projectId} version={version} scriptApproved={scriptApproved} disabled={disabled} onSaved={onSaved}/>
     <p className="muted">Estimates use 145 words per minute and are not proof of generated audio length. Speech warnings never block approval.</p>
   </section>;

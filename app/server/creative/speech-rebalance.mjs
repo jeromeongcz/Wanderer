@@ -112,3 +112,13 @@ export function allocateCueTiming(shot){
   const sequences=shot.sequences.map(x=>timings.has(x)?{...x,...timings.get(x)}:x);
   return {shot:{...shot,sequences},fits:true,deficit:0};
 }
+
+/** Manual scene lengths entered by the user. The total must equal the video duration; each scene keeps at least one second. */
+export function manualRetime(draft,targets,validate,total){
+  if(!Array.isArray(targets)||targets.length!==draft.scenes.length)throw new CreativeError(400,'Enter a length for every scene.','validation');
+  if(targets.some(v=>!Number.isSafeInteger(v)||v<1||v>600))throw new CreativeError(400,'Each scene needs a whole number of seconds from 1 to 600.','validation');
+  if(sum(targets)!==total)throw new CreativeError(400,`Scene lengths must add up to ${total}s, not ${sum(targets)}s.`,'validation');
+  const next=retimeDraft(draft,targets,validate);
+  const changes=draft.scenes.flatMap((scene,index)=>targets[index]===scene.seconds?[]:[{index,title:scene.title,from:scene.seconds,to:targets[index],speech:estimateSeconds([scene.narration,...scene.dialogue.map(x=>x.line)].join(' '))}]);
+  return {draft:next,changes,unresolved:[],transfers:[]};
+}

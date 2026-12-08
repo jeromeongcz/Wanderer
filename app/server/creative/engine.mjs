@@ -7,7 +7,7 @@ import { proposeSafeBackgrounds } from '../../shared/scene-plan-repair.ts';
 import {proposeLocalRepairs,proposeMotionLinkRepairs} from '../../shared/local-plan-repair.ts';
 import {effectiveGenerationQuality} from '../../shared/image-generation-v2.ts';
 import {synchronizeSpeech} from './speech-sync.mjs';
-import {planSpeechRebalance} from './speech-rebalance.mjs';
+import {planSpeechRebalance,manualRetime} from './speech-rebalance.mjs';
 import {renewPlanningReceipts} from './staged.mjs';
 import {migrateVisualConfig} from '../../shared/image-generation-v2.ts';
 import {planAssets} from '../sequence/assets.mjs';
@@ -262,7 +262,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     if(!c.draft.scenes?.length)throw error(400,'Add scenes before rebalancing.');
     const opts=validation(id,{workInProgress:c.draft.schemaVersion===2});
     const validate=draft=>validatePlan(draft,c.config,p.kind,false,opts);
-    const result=planSpeechRebalance(c.draft,validate);
+    const result=body.targets===undefined?planSpeechRebalance(c.draft,validate):manualRetime(c.draft,body.targets,validate,c.config.duration);
     // Receipts for the retimed scenes are renewed deterministically; scenes that cannot be renewed need replanning.
     const renewal=renewPlanningReceipts(c.draft,result.draft,p,c.config,{sourceRevision:c.version,validation:'retimed and validated'});
     const next=renewal.stagedPlanning?{...result.draft,stagedPlanning:renewal.stagedPlanning}:result.draft;

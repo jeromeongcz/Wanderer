@@ -92,3 +92,14 @@ test('cue allocation reports a shot whose speech cannot fit and leaves it unchan
   const out=allocateCueTiming(shot);
   assert.equal(out.fits,false);assert.equal(out.deficit,14);assert.equal(out.shot,shot);
 });
+
+test('manual scene lengths must keep the total and be whole seconds',async()=>{
+  const {manualRetime}=await import('../app/server/creative/speech-rebalance.mjs');
+  const draft={scenes:[{title:'A',seconds:4,narration:'',dialogue:[],production:{id:'a',shots:[{id:'qa',title:'Q',seconds:4,sequences:[],motionIntents:[],motions:[]}]}},{title:'B',seconds:6,narration:'',dialogue:[],production:{id:'b',shots:[{id:'qb',title:'Q',seconds:6,sequences:[],motionIntents:[],motions:[]}]}}]};
+  assert.throws(()=>manualRetime(draft,[5,6],()=>{},10),/add up to 10s/);
+  assert.throws(()=>manualRetime(draft,[4.5,5.5],()=>{},10),/whole number/);
+  assert.throws(()=>manualRetime(draft,[4],()=>{},10),/every scene/);
+  const out=manualRetime(draft,[7,3],()=>{},10);
+  assert.deepEqual(out.draft.scenes.map(s=>s.seconds),[7,3]);
+  assert.deepEqual(out.changes.map(c=>[c.title,c.from,c.to]),[['A',4,7],['B',6,3]]);
+});
