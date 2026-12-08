@@ -584,6 +584,12 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
       </section>}
       {!reviewOnly&&view==='Visuals'&&!isSceneAssets&&<>
         {tab==='Review Artworks'&&!reviewOnly&&<ArtworkReview projectId={project.id} scene={scene} jobs={jobs} busy={busy} version={sheet}
+          batchLines={n=>[`${n} new ${n===1?'version':'versions'}, one per picture marked Redo. Existing drafts and approved artwork are kept.`,artEstimate(n),
+            `Image model: ${model?modelLabel(model):'automatic by picture type'}.`,localImageUsage,localImageWork]}
+          onBatchRedo={corrections=>{
+            const known=new Set(sheet.assets.map(a=>a.fingerprint));
+            void act('Generating sequence visuals','',{corrections,replace:true,confirm:true,...(model?{model}:{}),models:Object.fromEntries(Object.entries(frameModels).filter(([key])=>known.has(key)))});
+          }}
           frameInspector={(item,suggestion,done)=>suggestionInspector(item.use!,suggestion,done)}/>}
         {tab==='Asset Requirements'&&<>
           <p className="muted">These are image assets, not rendered video frames. Estimated project generation: {Math.ceil(sheet.summary.estimatedSeconds/60)} min ({sheet.summary.estimate}).{sheet.budget!==null?' Project image budget: '+sheet.budget+'.':''}</p>

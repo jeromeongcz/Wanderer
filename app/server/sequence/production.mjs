@@ -601,6 +601,15 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     const {project,plan,shots,byKey,bindings}=loaded;
     const {sceneId,shotId,subjectId,sequenceId,actionId,requirementId,actionFrame,frame,confirm}=body??{};
     checkGenerationScope(loaded,body??{});
+    // A batch redo names each frame and the prompt to remake it with.
+    const corrections=body?.corrections;
+    if(corrections!==undefined){
+      const text=v=>typeof v==='string'&&v.length<=4000&&!v.includes('\0');
+      if(inspectOnly||body.replace!==true||!corrections||typeof corrections!=='object'||Array.isArray(corrections))throw err(400,'Choose the pictures to remake.');
+      const entries=Object.values(corrections);
+      if(!entries.length||entries.length>120||entries.some(c=>!c||!text(c.positive)||!c.positive.trim()||c.negative!==undefined&&!text(c.negative)))throw err(400,'Give each picture a prompt of up to 4000 characters, for at most 120 pictures.');
+      if(['positive','negative','seed','sourceId','maskId','referenceId','poseAssetId','inspectionReceipt','frame'].some(k=>body[k]!==undefined))throw err(400,'A batch redo takes only the per-picture prompts.');
+    }
     const redo=body?.replace===true||inspectOnly;
     // A frame can have its own model; it wins over the run's choice.
     const own=body?.models??{};
@@ -616,7 +625,8 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     }
     if(redo&&!inspectOnly&&!confirm)throw err(409,'Confirm before making new versions.');
     const selectable=generationScope(plan,{sceneId,shotId,subjectId,sequenceId,actionId,requirementId,actionFrame,frame,missingOnly:!redo});
-    const selected=selectable.filter(x=>inspectOnly||redo&&frame!==undefined||(redo?lifecycle(loaded,x).hasArtwork:lifecycle(loaded,x).needsGeneration));
+    const selected=selectable.filter(x=>(!corrections||Object.hasOwn(corrections,x.fingerprint))&&(inspectOnly||redo&&frame!==undefined||(redo?lifecycle(loaded,x).hasArtwork:lifecycle(loaded,x).needsGeneration)));
+    if(corrections&&selected.length!==Object.keys(corrections).length)throw err(409,'Some of these pictures changed. Refresh the review and try again.');
     const gate=generationPrerequisites(id,loaded,selected,body??{});
     const rows=inspectOnly?selected:gate.ready;
     if(!inspectOnly&&gate.needs.length&&!gate.bypass)throw err(409,'Approve a compatible current reference before generating this selection: '+gate.needs.map(r=>r.name).join(', ')+'. Review required references first.');

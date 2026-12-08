@@ -1,3 +1,7 @@
+## Review grid and card toggle widths (2026-12-09)
+
+Review Artworks cards: pictures fill the card, name and status share a row, buttons sit at the bottom and frames without a picture stay short. Scene asset toggles are all full width. Results open separately for shot pictures (View Review Artwork Result) and references (View Review References Result). Regenerate Redo Artwork and Regenerate Redo References remake every picture marked Redo after the suggested prompts are checked; older versions and approvals are kept. Batch generation is tested with a fake ComfyUI only.
+
 ## AI review toggle and regenerate popup (2026-12-09)
 
 The AI review on scene assets is a toggle, closed until opened. Regenerate with suggestion opens the shot prompt check in a popup (Scene Assets and Review Artworks); it closes once generation is confirmed and stays open if the confirmation is cancelled.
