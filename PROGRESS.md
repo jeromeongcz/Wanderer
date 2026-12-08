@@ -1,3 +1,7 @@
+## Selection card redesign (2026-12-09)
+
+The Visuals selection card now has a title row with the estimate, count tiles, separate References and Artwork sections, and highlights whichever artwork action can actually be used. Preflight is a quiet line at the bottom.
+
 ## Compact selection card (2026-12-09)
 
 The Visuals selection card has one-line count chips, smaller reference rows (collapsed when more than three need attention) and buttons side by side. It is hidden on Review Artworks, which has its own buttons. Also fixes a browser test left expecting two tabs after Review Artworks.
