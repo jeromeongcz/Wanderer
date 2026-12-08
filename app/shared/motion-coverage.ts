@@ -170,15 +170,20 @@ export const motionLinkRepairId=(sceneId:string,shotId:string,intentId:string)=>
 
 /** A deliberate still decision applies only to the reviewed composition.
  * Changing its direction, duration, subject or visual schedule reopens review. */
+function canonicalStillValue(v:unknown):unknown{
+  if(Array.isArray(v))return v.map(canonicalStillValue);
+  if(v&&typeof v==='object')return Object.fromEntries(Object.entries(v).filter(([,x])=>x!==undefined).sort(([a],[b])=>a.localeCompare(b)).map(([k,x])=>[k,canonicalStillValue(x)]));
+  return v;
+}
 export function stillDecisionBasis(q:import('./creative-v2.ts').ShotSpec){
   const fields=Object.entries(q.fields??{}).sort(([a],[b])=>a.localeCompare(b));
-  return JSON.stringify([q.title,q.seconds,fields,q.camera,q.characterIds,q.objectIds,(q.sequences??[]).filter(s=>s.fullFrame).map(s=>[s.id,s.start,s.end,s.method,s.description,s.poses,s.visualStateIds??[],s.stateDirections??[]])]);
+  return JSON.stringify(canonicalStillValue([q.title,q.seconds,fields,q.camera,q.characterIds,q.objectIds,(q.sequences??[]).filter(s=>s.method!=='audio').map(s=>[s.id,s.start,s.end,s.method,s.description,s.poses,s.visualStateIds??[],s.stateDirections??[]])]));
 }
 export function canConfirmStill(q:import('./creative-v2.ts').ShotSpec){
-  const summary=shotMotionSummary([q]);return summary.still&&!summary.movements&&!summary.actions;
+  const summary=shotMotionSummary([q]);return summary.still&&!summary.movements&&!summary.actions&&!(q.motions??[]).length&&(q.sequences??[]).filter(s=>s.fullFrame).length===1&&(q.sequences??[]).every(s=>s.method==='static'||s.method==='audio');
 }
 export function hasConfirmedStill(q:import('./creative-v2.ts').ShotSpec){
-  return canConfirmStill(q)&&!!q.intentionalStill?.reason.trim()&&q.intentionalStill.basis===stillDecisionBasis(q);
+  return canConfirmStill(q)&&typeof q.intentionalStill?.reason==='string'&&!!q.intentionalStill.reason.trim()&&q.intentionalStill.basis===stillDecisionBasis(q);
 }
 export function missingMotionSequence(q:import('./creative-v2.ts').ShotSpec){
   if(!missingMotionDirection([q]))return undefined;
