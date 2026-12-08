@@ -81,8 +81,8 @@ main{grid-column:2;padding:22px clamp(14px,2.6vw,32px) 38px;min-width:0;width:10
 .project-gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,290px),1fr));gap:16px}
 .project-tile{position:relative;display:grid;grid-template-columns:1fr auto;align-items:stretch;gap:0;min-width:0;padding:0;overflow:hidden;text-align:left;border:1px solid var(--border);border-radius:16px;background:var(--surface);transition:border-color .18s,transform .18s,box-shadow .18s}
 .project-tile:hover{transform:translateY(-2px);border-color:color-mix(in srgb,var(--accent) 70%,var(--border));box-shadow:0 12px 30px color-mix(in srgb,#000 20%,transparent)}
-.project-tile-art{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;min-height:116px;padding:18px 20px;color:var(--accent);background:radial-gradient(ellipse at 78% 30%,color-mix(in srgb,var(--accent) 28%,transparent),transparent 62%),linear-gradient(140deg,var(--surface-top),var(--bg))}
-.project-tile-art>span{align-self:flex-end;padding:5px 9px;border:1px solid var(--border);border-radius:999px;background:color-mix(in srgb,var(--surface) 82%,transparent);color:var(--fg);font-size:11px;font-weight:650}
+.project-tile-art{grid-column:1/-1;display:flex;align-items:flex-start;min-height:116px;padding:10px 18px;color:var(--accent);background:radial-gradient(ellipse at 78% 30%,color-mix(in srgb,var(--accent) 28%,transparent),transparent 62%),linear-gradient(140deg,var(--surface-top),var(--bg))}
+.project-tile-art>svg{box-sizing:content-box;padding:4.5px 0}
 .project-tile-body{display:grid;gap:7px;min-width:0;padding:16px 18px 17px}
 .project-tile-status{font-size:11px;font-weight:700;color:var(--accent);letter-spacing:.03em}
 .project-tile-body>strong{font-size:17px;line-height:1.25;overflow-wrap:anywhere}

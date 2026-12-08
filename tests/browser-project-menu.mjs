@@ -16,6 +16,10 @@ test('a project is renamed and deleted from its card menu',async t=>{
     await page.goto(f.url()+'/',{waitUntil:'domcontentloaded'});
     await page.getByRole('button',{name:'Projects',exact:true}).first().click();
     const options=page.getByRole('button',{name:'Options for '+from});
+    const tile=page.locator('.project-tile').filter({hasText:from});
+    await tile.getByText('Folklore · 16:9',{exact:true}).waitFor();
+    const [icon,dots]=[await tile.locator('.project-tile-art>svg').boundingBox(),await options.boundingBox()];
+    assert.ok(Math.abs((icon.y+icon.height/2)-(dots.y+dots.height/2))<=1,'the video icon lines up with the three dots');
     await options.click();
     const menu=page.locator('.project-menu-items');
     assert.deepEqual(await menu.getByRole('button').allInnerTexts(),['Edit','Delete']);
