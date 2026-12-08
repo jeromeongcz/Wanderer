@@ -87,6 +87,10 @@ Settings → Image Generation → System check can install the five known model 
 - Reference generation always inspects first: prompts, checkpoint, size, sampling and seed are shown and can be corrected for that generation only. The server stores the inspected recipe and refuses it if inputs, models or the inspected seeds changed since.
 - Automatic mode takes unused seeds. Manual mode uses exactly the chosen seed every time. A retry after a lost job or image keeps the seed; only a rejected picture gets another in automatic mode. A lost connection starts no automatic retry.
 
+### Opaque artwork only (2026-12-08)
+
+All newly generated references and shot artwork are opaque and no background removal runs. A transparency request saved in an older plan is ignored for new images without rewriting the plan. Transparent imports are refused for complete shot artwork. Cutout operations are retired (HTTP 410); saved transparent images and their originals stay as they are. The unused segmentation code remains for a later removal. Mentions of cutouts elsewhere in this document describe earlier behaviour.
+
 ### Shot-aware full-frame reference selection (2026-12-07)
 
 Full-frame generation ranks available approved references using derived shot framing and visible identity information, respecting character and environment consistency independently. Explicit inspector selections take precedence. The inspector displays selection/omission reasons and the current single-identity-image workflow limitation; new results retain that decision. This technical selection behavior does not guarantee artistic consistency. See ROADMAP-VISUAL-PRODUCTION-V3.md for remaining structured compiler, opening-frame approval and workflow metadata requirements.

@@ -9,7 +9,7 @@ import {compileShots} from './assemble.mjs';
 import {createHash,randomUUID} from 'node:crypto';
 import {readFile,writeFile,rename,rm} from 'node:fs/promises';
 import {join} from 'node:path';
-import {describeFrame,compositeMask} from './prepare.mjs';
+import {describeFrame} from './prepare.mjs';
 import {CreativeError} from '../creative/providers.mjs';
 import {generationScope,planAssets,historicalPoseVariants,historicalStatePositions} from './assets.mjs';
 import {openingGate} from './opening-gate.mjs';
@@ -484,6 +484,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     if(!scene)throw err(409,'The linked production scene no longer exists.');
     return scene;
   }
+  const isFullFrame=(id,fingerprint)=>load(id).plan.assets.find(x=>x.fingerprint===fingerprint)?.fullFrame===true;
   const requirementKind=role=>['character','expression','face','mouth'].includes(role)?'character':role==='object'?'object':'background';
   function requiredReferences(id,loaded,frames,references,candidates,missingOnly=false,includeApproved=false,conditioningOnly=false){
     const prefs=migrateVisualConfig(loaded.config).generation, rows=new Map(references.map(r=>[r.key,r])), owners=new Map(references.map(r=>[r.id,r]));
@@ -651,28 +652,12 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     const job=await imagegen.generateSequences(project,generationRows,{...body,confirm:confirm===true},revision);
     return gate.waiting.length?{...job,deferred:gate.waiting.length,message:rows.length+' images queued; '+gate.waiting.length+' dependent states wait for opening-frame approval. Existing candidates are kept.'}:job;
   }
-  async function processFrame(asset,candidate,segmentation,signal){
+  async function processFrame(asset,candidate){
     const original=await readFile(join(media,candidate.id));
-    let geometry,assetId=candidate.id,bytes=original;
-    try{geometry=describeFrame(bytes,asset.alpha);}catch(e){
-      if(!asset.alpha)throw e;
-      if(segmentation){
-        bytes=compositeMask(original,await imagegen.segmentFrame(original,signal));
-        geometry=describeFrame(bytes,true);
-        signal.throwIfAborted();
-        assetId=randomUUID();
-        await writeFile(join(media,assetId),bytes,{mode:0o600,flag:'wx'});
-        try{run('INSERT INTO assets (id,scene_id,name,mime,bytes,created) VALUES (?,?,?,?,?,?)',assetId,candidate.sceneId,'Segmented frame.png','image/png',bytes.length,Date.now());}
-        catch(e){await rm(join(media,assetId),{force:true});throw e;}
-      }else{
-        if(candidate.alpha)throw e;
-        const derived=await imagegen.removeBackground(candidate.id);
-        assetId=derived.id;bytes=await readFile(join(media,assetId));
-        geometry=describeFrame(bytes,true);
-      }
-    }
+    // New artwork is opaque even where an older plan asks for transparency. Saved transparent images keep their crop.
+    let geometry=describeFrame(original,asset.alpha&&!!candidate.alpha);
     if(['background','midground','foreground'].includes(asset.role))geometry={...geometry,x:0,y:0,width:geometry.w,height:geometry.h};
-    return {geometry,assetId,digest:createHash('sha256').update(asset.alpha?bytes:original).digest('hex')};
+    return {geometry,assetId:candidate.id,digest:createHash('sha256').update(original).digest('hex')};
   }
   function scopedAssets(plan,scope){
     const {sceneId,shotId,sequenceId,fingerprint}=scope??{};
@@ -682,12 +667,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
   function prepare(id,scope){
     const {plan,byKey,byVersion}=load(id,{candidateId:scope?.candidateId});
     if(scope?.candidateId&&!scope.fingerprint)throw err(400,'Select the artwork frame that matches this candidate.');
-    const refine=scope?.refineCutout===true;
-    const segment=scope?.segment===true;
-    if(refine&&((!scope.fingerprint||!scope.candidateId)&&!scope.selections||segment))throw err(400,'Choose one or more existing cutouts to refine.');
-    if(refine&&process.platform!=='darwin')throw err(501,'Subject-aware cutout needs macOS 14 or later.');
-
-    if(segment&&(!scope.fingerprint||!scope.candidateId))throw err(400,'Choose one unprepared candidate for model-assisted segmentation.');
+    if(scope?.refineCutout===true||scope?.segment===true)throw err(410,'Wanderer no longer makes cutouts. Saved artwork is unchanged.');
     let selections=null;
     if(scope?.selections!==undefined){
       if(!Array.isArray(scope.selections)||!scope.selections.length||scope.selections.length>120||scope.selections.some(x=>!x||typeof x.fingerprint!=='string'||typeof x.candidateId!=='string'))throw err(400,'Choose up to 120 exact prepared artwork candidates.');
@@ -699,20 +679,19 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       const candidateId=selections?.get(asset.fingerprint)??scope?.candidateId;
       const candidate=candidateId?candidates.find(c=>c.id===candidateId):candidates.find(currentCandidate);
       if(candidate&&(asset.referenceOutdated||!currentCandidate(candidate))){if(candidateId)throw err(409,'This artwork has an outdated source or reference. Generate a current candidate instead.');return [];}
-      if(refine&&candidate?.meta.matteMethod==='mac-subject-tight-v1')return [];
-      return candidate&&(refine?asset.alpha:!byVersion.has(asset.fingerprint+':'+candidate.id))?[{asset,candidate}]:[];
+      return candidate&&!byVersion.has(asset.fingerprint+':'+candidate.id)?[{asset,candidate}]:[];
     });
-    if(!items.length)throw err(409,refine?'Choose an original character, object, or foreground image that needs transparency.':'No generated frames in this scope need preparation.');
+    if(!items.length)throw err(409,'No generated frames in this scope need preparation.');
     if(items.length>120)throw err(409,'Prepare up to 120 frames at a time. Choose a smaller scope.');
     const job=randomUUID(),sceneId=items[0].candidate.sceneId;
     if(get("SELECT id FROM jobs WHERE scene_id=? AND state='running'",sceneId)||!lock.acquire('sequence-prepare',job))
       throw err(409,'Wait for the current media job to finish.');
     try{
-      tx(()=>{run('INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?,?,?)',job,sceneId,refine?'Prepare sequence artwork · refine cutout':'Prepare sequence artwork','running','Checking images and transparency',0,items.length,Date.now(),Date.now(),null);
+      tx(()=>{run('INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?,?,?)',job,sceneId,'Prepare sequence artwork','running','Checking images',0,items.length,Date.now(),Date.now(),null);
         rememberJob(job,id,'prepare',scope);for(const {asset,candidate} of items)run('INSERT INTO sequence_job_items VALUES (?,?,?,?,?,?,?)',job,id,asset.fingerprint,candidate.id,'pending',null,Date.now());});
     }catch(e){lock.release(job);throw e;}
     const controller=new AbortController();
-    // Segmentation and cutout work can outlast the lock's 60 s staleness window.
+    // A large selection can outlast the lock's 60 s staleness window.
     const heartbeat=setInterval(()=>lock.beat(job),10_000);heartbeat.unref();
     const task={controller,promise:null};
     active.set(job,task);publish();
@@ -722,13 +701,11 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
         for(const {asset,candidate} of items){
           controller.signal.throwIfAborted();lock.beat(job);
           const label=asset.uses[0].sequenceId+' · frame '+(asset.uses[0].frame+1);
-          run('UPDATE jobs SET stage=?,updated=? WHERE id=?',(refine?'Refining cutout ':segment?'Segmenting ':'Preparing ')+label,Date.now(),job);publish();
+          run('UPDATE jobs SET stage=?,updated=? WHERE id=?','Preparing '+label,Date.now(),job);publish();
           try{
-            const refined=refine?await imagegen.removeBackground(candidate.id,{refine:true,sequenceJob:job,signal:controller.signal}):null;
-            const version=refined?{...candidate,id:refined.id,alpha:true}:candidate;
-            const result=await processFrame(asset,version,segment,controller.signal);
+            const result=await processFrame(asset,candidate);
             controller.signal.throwIfAborted();
-            run('INSERT OR IGNORE INTO sequence_frame_versions VALUES (?,?,?,?,?,?,?)',id,asset.fingerprint,version.id,result.assetId,JSON.stringify(result.geometry),result.digest,Date.now());
+            run('INSERT OR IGNORE INTO sequence_frame_versions VALUES (?,?,?,?,?,?,?)',id,asset.fingerprint,candidate.id,result.assetId,JSON.stringify(result.geometry),result.digest,Date.now());
             run("UPDATE sequence_job_items SET state='completed',detail=NULL,updated=? WHERE job_id=? AND fingerprint=? AND candidate_id=?",Date.now(),job,asset.fingerprint,candidate.id);
             count++;
           }catch(e){
@@ -741,8 +718,8 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
         }
         const state=count?'completed':'failed',detail=failures.length?count+' prepared, '+failures.length+' failed. '+failures.slice(0,2).join('; '):null;
         tx(()=>{
-          run('UPDATE jobs SET state=?,stage=?,detail=?,updated=? WHERE id=?',state,count?(refine?'Refined cutout ready for review':'Frames prepared'):'No usable frames',detail,Date.now(),job);
-          run('INSERT INTO notices VALUES (?,?,?,?,?,0)',randomUUID(),job,count?'Sequence images prepared':'Artwork preparation failed',detail??(refine?'A separate cutout draft is ready in Scene Assets. Existing approvals were kept.':count+' images are ready for visual review.'),Date.now());
+          run('UPDATE jobs SET state=?,stage=?,detail=?,updated=? WHERE id=?',state,count?'Frames prepared':'No usable frames',detail,Date.now(),job);
+          run('INSERT INTO notices VALUES (?,?,?,?,?,0)',randomUUID(),job,count?'Sequence images prepared':'Artwork preparation failed',detail??count+' images are ready for visual review.',Date.now());
         });
       }catch(e){
         run('UPDATE jobs SET state=?,stage=?,detail=?,updated=? WHERE id=?',controller.signal.aborted?'cancelled':'failed',controller.signal.aborted?'Cancelled':'Preparation stopped','Completed frame versions were preserved.',Date.now(),job);
@@ -1119,5 +1096,5 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
   }
   function cancel(id){const job=active.get(id);if(!job)return false;job.controller.abort();return true;}
   async function close(){const tasks=[...active.values()];for(const x of tasks)x.controller.abort();await Promise.allSettled(tasks.map(x=>x.promise));}
-  return {load,inspect,setOutputRate,generate,retryJob,productionAssets,inspectGeneration:(id,body)=>generate(id,body,true),candidateHistory,saveVisualReview,frameDestination,prepare,approveFrames,prepareAudio,restoreAudio,setVoice,compile,has,approvalStatus,approveShots,preview,adjustMotion,attachLayer,analyzeLandmarks,disableMouth,approveComposition,revokeComposition,composition,saveComposition,exportSnapshot,exportVersion,cancel,close,isSequencePlan};
+  return {load,isFullFrame,inspect,setOutputRate,generate,retryJob,productionAssets,inspectGeneration:(id,body)=>generate(id,body,true),candidateHistory,saveVisualReview,frameDestination,prepare,approveFrames,prepareAudio,restoreAudio,setVoice,compile,has,approvalStatus,approveShots,preview,adjustMotion,attachLayer,analyzeLandmarks,disableMouth,approveComposition,revokeComposition,composition,saveComposition,exportSnapshot,exportVersion,cancel,close,isSequencePlan};
 }

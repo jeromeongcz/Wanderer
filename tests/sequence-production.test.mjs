@@ -286,50 +286,6 @@ test('review tokens reject an edited shot, preserving unrelated approvals',async
 });
 
 
-test('subject-aware refinement preserves the source and approved cutout',async t=>{
-  const source=process.env.WANDERER_NATIVE_CUTOUT_FIXTURE;
-  if(process.platform!=='darwin'||!source){t.skip('Requires macOS Vision and a local subject PNG fixture.');return;}
-  const {readFile}=await import('node:fs/promises');
-  const {decodePng}=await import('../app/server/imagegen/matte.mjs');
-  const f=await app(t),{base,approve}=await project(f);
-  assert.equal((await approve()).status,200);
-  const key=(await f.get(base+'/sequences')).body.assets.find(a=>a.role==='character').fingerprint;
-  const req=await fetch(f.url()+'/api'+base+'/sequences/import/'+key,{method:'POST',
-    headers:{'Content-Type':'image/png','X-Wanderer':'1','X-File-Name':'subject.png'},body:await readFile(source)});
-  assert.equal(req.status,201,await req.clone().text());
-  const info=async()=>(await f.get(base+'/sequences')).body.assets.find(a=>a.fingerprint===key);
-  const original=(await info()).candidates[0].id,scope={fingerprint:key,candidateId:original};
-  async function prep(options){
-    const result=await f.post(base+'/sequences/prepare',{...scope,...options});
-    assert.equal(result.status,202,JSON.stringify(result.body));
-    const state=await until(async()=>{const j=await job(f,result.body.id);return j?.state!=='running'?j:null;},'cutout job did not finish',75000);
-    assert.equal(state.state,'completed',state.detail);
-  }
-  await prep({});
-  assert.equal((await f.post(base+'/sequences/approve-frames',scope)).status,200);
-  const old=(await info()).binding;
-  assert.equal(old.original_id,original);
-  assert.equal((await f.post(base+'/sequences/prepare',{fingerprint:key,refineCutout:true})).status,400);
-  await prep({refineCutout:true});
-  const next=await info(),draft=next.candidates.find(c=>c.meta.cutoutSource===original);
-  assert.ok(draft?.prepared);
-  assert.notEqual(draft.id,original);
-  assert.deepEqual(next.binding,old);
-  const {rgba}=decodePng(await f.file('/assets/'+draft.prepared.asset_id));
-  assert.ok(rgba.some((v,i)=>i%4===3&&v===0),'new cutout contains fully transparent pixels');
-  await prep({refineCutout:true});
-  assert.equal((await info()).candidates.filter(c=>c.meta.cutoutSource===original).length,1);
-  assert.deepEqual((await info()).binding,old);
-  assert.equal((await f.post(base+'/sequences/approve-frames',{fingerprint:key,candidateId:draft.id})).status,200);
-  assert.equal((await info()).binding.original_id,draft.id);
-  await prep({candidateId:draft.id,refineCutout:true});
-  const tightened=await info();
-  assert.equal(tightened.binding.original_id,draft.id);
-  const tightDraft=tightened.candidates.find(c=>c.meta.matteMethod==='mac-subject-tight-v1');
-  assert.ok(tightDraft?.prepared);
-  assert.equal(tightDraft.meta.cutoutSource,original);
-
-});
 
 test('offline ComfyUI reports unverified capabilities and does not enqueue sequence image work',async t=>{
   const mock=await mockComfy();
@@ -432,4 +388,22 @@ test('full-frame primary object reference is reconciled, counted and selectable'
   assert.equal(after.body.referenceNeeds.find(r=>r.key===key)?.stage,'review');
   assert.equal(after.body.references.filter(r=>r.key===key).length,1);
   assert.equal(after.body.missingReferences.some(r=>r.key===key),false);
+});
+
+test('complete shot artwork refuses a transparent import but accepts an opaque one with an alpha channel',async t=>{
+  const {encodePng}=await import('../app/server/imagegen/matte.mjs');
+  const f=await app(t),{base,approve}=await project(f,draft=>{
+    for(const q of draft.scenes[0].production.shots){
+      const bg=q.sequences.find(s=>s.kind==='background');
+      q.sequences=[{...bg,fullFrame:true,method:'static',track:'full-frame',poses:[],frameHint:1}];
+    }
+  });
+  assert.equal((await approve()).status,200);
+  const row=(await f.get(base+'/sequences')).body.assets[0];
+  const image=alpha=>{const rgba=Buffer.alloc(64*64*4,200);for(let i=3;i<rgba.length;i+=4)rgba[i]=255;rgba[3]=alpha;return encodePng({width:64,height:64,rgba});};
+  const send=bytes=>fetch(f.url()+'/api'+base+'/sequences/import/'+row.fingerprint,{method:'POST',headers:{'Content-Type':'image/png','X-Wanderer':'1','X-File-Name':'shot.png'},body:bytes});
+  const refused=await send(image(0));
+  assert.equal(refused.status,415);assert.match((await refused.json()).error,/must be opaque/);
+  assert.deepEqual((await f.get(base+'/sequences')).body.assets[0].candidates,[]);
+  assert.equal((await send(image(255))).status,201);
 });

@@ -148,7 +148,8 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
           {id:'ipadapter-node',label:'IP-Adapter nodes (ComfyUI_IPAdapter_plus)',need:'optional · character consistency',ok:x.ipadapterNode,detail:x.ipadapterNode?'Loaded.':'Not loaded. Install the custom node in ComfyUI/custom_nodes, then restart ComfyUI.'},
           {id:'ipadapter-model',label:'IP-Adapter model',need:'optional · character consistency',ok:!!x.ipadapterModel,detail:x.ipadapterModel??(x.ipadapterNode?'Put ip-adapter-plus_sdxl_vit-h.safetensors in ComfyUI/models/ipadapter.':'Listed once the IP-Adapter nodes are loaded.')},
           {id:'clip-vision',label:'CLIP Vision model',need:'optional · character consistency',ok:!!x.clipVision,detail:x.clipVision??'Put CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors in ComfyUI/models/clip_vision.'},
-          {id:'bg-removal',label:'Background-removal model',need:'optional · transparent characters',ok:!!x.bgRemovalModel,detail:x.bgRemovalModel??(x.bgRemovalNode?'None installed. Still images use the built-in matte; video frame cut-outs need this model.':'This ComfyUI has no background-removal node. Still images use the built-in matte.')},
+          // Cutouts are retired. An installed model is still listed so it can be removed.
+          ...(x.bgRemovalModel?[{id:'bg-removal',label:'Background-removal model',need:'not used',ok:true,detail:x.bgRemovalModel+'. Wanderer no longer makes cutouts, so you can delete it.'}]:[]),
         ]:[{id:'extras',label:'Optional add-ons',need:'optional',ok:false,detail:'Could not read ComfyUI’s node list.'}]),
       ];
       system=await Promise.all(system.map(async item=>({...item,setup:item.ok?null:setupFor(item.id,folders),manage:await installer.describe(item.id,lists)})));
@@ -374,7 +375,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     const sampling=checkSampling({...(s.models[model]??s.models.sdxl),...(policy.config?{steps:policy.preset.steps,cfg:policy.preset.cfg}:{}),...(body.sampling??{})},models[model]?.label??model);
     let width,height;
     try{[width,height]=dimensions(quality,project.format,kind,body.shape??'auto');}catch(e){throw err(400,e.message);}
-    return {scene,project,item:{sceneId:scene.id,requirementId:null,name:null,model,modelOverride:body.model??null,kind,quality,positive,negative,count,seed,width,height,transparent:body.transparent===undefined?kind!=='background':!!body.transparent,...sampling}};
+    return {scene,project,item:{sceneId:scene.id,requirementId:null,name:null,model,modelOverride:body.model??null,kind,quality,positive,negative,count,seed,width,height,transparent:false,...sampling}};
   }
 
   // ---- the project's asset list: batch planning ----
@@ -391,7 +392,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     const manual=r.prompt&&ethnicity&&!r.prompt.toLowerCase().includes(ethnicity.toLowerCase())?(ethnicity+', '+r.prompt).slice(0,4000):r.prompt;
     return {positive:manual??built.positive,negative:r.negative??built.negative,compiler:{...built.compiler,omitted:manual?[]:built.omitted,visibleText:built.visibleText}};
   }
-  function itemFor(r,{quality,count,project,s,transparent,spent}){
+  function itemFor(r,{quality,count,project,s,spent}){
     const model=r.model??s.roleDefaults[r.kind];
     const scenes=all('SELECT id FROM scenes WHERE project_id=? ORDER BY created,rowid',project.id).map(x=>x.id);
     const sceneId=r.scenes.find(id=>scenes.includes(id))??scenes[0];
@@ -401,7 +402,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     // A manual seed is used exactly, every time. Automatic seeds move past those already spent.
     const manual=policy.visual.generation.seedMode==='manual';
     const seed=manual?policy.visual.generation.seed:unusedSeed(stableSeed(r.key),spent.get('r:'+r.id),count);
-    return {sceneId,requirementId:r.id,name:r.name,recipeSampling:true,model,modelOverride:r.model,kind:r.kind,quality,count,transparent:transparent??r.kind!=='background',seed,seedFixed:manual,width,height,
+    return {sceneId,requirementId:r.id,name:r.name,recipeSampling:true,model,modelOverride:r.model,kind:r.kind,quality,count,transparent:false,seed,seedFixed:manual,width,height,
       ...requirementPrompt(r,model,project),...checkSampling({...s.models[model]??s.models.sdxl,...(policy.config?{steps:policy.preset.steps,cfg:policy.preset.cfg}:{})},models[model]?.label??model)};
   }
   const seedsUsed=(spent,item)=>Array.from({length:item.count},(_,c)=>spent.get('r:'+item.requirementId)?.has(seedFor(item,c))===true);
@@ -442,7 +443,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     if(!chosen.length)throw err(409,'Nothing to generate: every asset already has images.','nothing');
     chosen=[...new Map(chosen.map(r=>[r.identity_source??r.id,r.identity_source?requirements.one(r.identity_source):r])).values()];
     const spent=seedHistory(projectId);
-    const items=chosen.map(r=>itemFor(r,{quality,count,project,s,spent,transparent:body.transparent===undefined?undefined:!!body.transparent})).sort((a,b)=>modelIds.indexOf(a.model)-modelIds.indexOf(b.model));
+    const items=chosen.map(r=>itemFor(r,{quality,count,project,s,spent})).sort((a,b)=>modelIds.indexOf(a.model)-modelIds.indexOf(b.model));
     applyOverrides(items,body.overrides);
     const signature=signatureOf(projectId);
     await resolveItems(items);items.sort((a,b)=>a.checkpoint.localeCompare(b.checkpoint));
@@ -495,7 +496,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       sampler:item.sampler,scheduler:item.scheduler,positive:item.positive,negative:item.negative,seconds,promptId,comfyVersion:version,alpha:info.alpha,
       name:item.name,...(item.sequenceKey?{sequenceKey:item.sequenceKey,frameBaseKey:item.frameBaseKey,needsAlpha:item.transparent}:{}),
       ...(item.actionId?{actionId:item.actionId,actionFrame:item.actionFrame,actionRequirementId:item.actionRequirementId}:{}),
-      flags:[...(item.kind==='character'&&!info.alpha?['Has a background (not transparent)']:[]),...(item.warnings??[]),...inspection.warnings],
+      flags:[...(item.warnings??[]),...inspection.warnings],
       rights:`Generated locally with ${label}. Check the model license before publishing.`};
     try{
       tx(()=>{
@@ -507,15 +508,6 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         if(item.requirementId)requirements?.setError(item.requirementId,null);
       });
     }catch(e){await rm(file,{force:true}).catch(()=>{});throw e;}
-    // Characters and objects are made on a plain backdrop; by default a transparent copy is made right away. The original is kept.
-    if(!item.sequenceKey&&item.transparent&&item.kind!=='background'&&!info.alpha){
-      try{await removeBackground(key);}
-      catch(e){
-        if(!(e instanceof ImageGenError))throw e;
-        const row=get('SELECT meta FROM imagegen_results WHERE id=?',key),m=JSON.parse(row.meta);
-        run('UPDATE imagegen_results SET meta=? WHERE id=?',JSON.stringify({...m,flags:[...m.flags.filter(f=>!/Has a background/.test(f)),'Background could not be removed automatically']}),key);
-      }
-    }
     return key;
   }
   // Failures of one image (a bad render, a rejected workflow) are recorded on that asset and the batch carries on.
@@ -538,7 +530,8 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         for(let i=resume?.index??0;i<tasks.length;i++){
           controller.signal.throwIfAborted();
           const {item:recipe,c}=tasks[i];
-          let item=recipe;
+          // All new artwork is opaque, including jobs queued while cutouts existed.
+          let item={...recipe,transparent:false};
           const prior=get('SELECT * FROM imagegen_image_tasks WHERE job_id=? AND task_index=?',job,i);
           if(prior&&['completed','failed','blocked'].includes(prior.state)){if(prior.state!=='completed')failures.push({name:item.name,message:prior.error});offset+=item.steps;continue;}
           if(item.dependency){
@@ -973,7 +966,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       const seedFixed=options.seed!==undefined||prefs.seedMode==='manual';
       const seed=options.seed!==undefined?number(options.seed,0,2**32-1,'Seed',true):prefs.seedMode==='manual'?prefs.seed:unusedSeed(stableSeed(prefs.seedMode==='sequence'?project.id+row.sequenceId:row.fingerprint),spent.get('s:'+row.fingerprint));
       return {sceneId:row.sceneId,requirementId:null,sequenceKey:row.fingerprint,frameBaseKey:row.baseFingerprint,visualStateId:row.visualStateId??null,openingFingerprint:row.openingFingerprint??null,name:row.name,model,modelOverride:override??null,fullFrame,
-        quality,kind,positive,negative,positiveExplicit:options.positive!==undefined,width,height,seed,seedFixed,warnings,recipeSampling:true,transparent:row.alpha,count:1,reference,source,sourceExplicit:!!options.sourceId,dependency:!source&&prefs.frameContinuity&&!options.pureTextToImage&&!options.independentComposition?row.dependency:null,change:row.change,
+        quality,kind,positive,negative,positiveExplicit:options.positive!==undefined,width,height,seed,seedFixed,warnings,recipeSampling:true,transparent:false,count:1,reference,source,sourceExplicit:!!options.sourceId,dependency:!source&&prefs.frameContinuity&&!options.pureTextToImage&&!options.independentComposition?row.dependency:null,change:row.change,
         pose:prefs.poseGuidance==='off'||options.pureTextToImage===true?null:row.pose??null,compiler:row.compiler,stateChange:fullFrame?(options.pureTextToImage||options.independentComposition?'new-composition':options.stateChange)??(options.sourceId||options.maskId?'unknown':row.visualContext?.stateChange??'unknown'):undefined,denoiseExplicit:options.denoise!==undefined,denoise:options.denoise===undefined?undefined:number(options.denoise,.01,1,'Denoise'),
         actionId:row.actionId??null,actionFrame:row.actionFrame??null,actionRequirementId:row.requirementId??null,identityRevision:row.identityRevision??null,styleRevision:row.styleRevision??null,referenceDependencies:row.referenceDependencies??null,
         compositionReference:source?{asset:source.asset,mime:source.mime,kind:options.sourceId?'selected source':row.actionId?'accepted action frame':'accepted sequence frame'}:null,

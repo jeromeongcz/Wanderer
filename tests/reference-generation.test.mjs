@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {readFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {DatabaseSync} from 'node:sqlite';
 import {app,mockComfy,job,until,generateReferences} from './helpers/imagegen-fixtures.mjs';
 import {compileReferencePrompt} from '../app/shared/reference-prompt.ts';
 import {configDefault} from '../app/server/creative/schema.mjs';
@@ -139,4 +141,18 @@ test('a lost connection starts no automatic retry',async t=>{
   const ended=await finished(f,started,60000);
   assert.equal(ended.state,'interrupted');
   assert.equal(mock.state.submissions,1);
+});
+
+test('retrying a job saved while cutouts existed makes one opaque image',async t=>{
+  const {f,mock,selection,id}=await setup(t);
+  mock.state.failNumbers.add(1);
+  const failed=await finished(f,await generateReferences(f,id,selection));
+  assert.equal(failed.state,'failed');
+  const db=new DatabaseSync(join(f.dir,'wanderer.sqlite'));
+  const request=JSON.parse(db.prepare('SELECT request FROM imagegen_jobs WHERE job_id=?').get(failed.id).request);
+  request.items[0].transparent=true;
+  db.prepare('UPDATE imagegen_jobs SET request=? WHERE job_id=?').run(JSON.stringify(request),failed.id);db.close();
+  assert.equal((await finished(f,await f.post(`/jobs/${failed.id}/image-retry`))).state,'completed');
+  const {results}=(await f.state()).imagegen;
+  assert.equal(results.length,1);assert.equal(results[0].meta.alpha,false);
 });

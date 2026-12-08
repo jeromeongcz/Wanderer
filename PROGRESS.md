@@ -1,3 +1,10 @@
+## Reference Generation V2 — Phase 2 and Gate B (2026-12-08)
+
+- No automatic or manual cutouts. New references and frames are opaque; saved plans, fingerprints and approvals are unchanged.
+- Transparent imports are refused for complete shot artwork (a fully opaque alpha channel is accepted). Cutout API operations return 410, including retries of old cutout jobs. Old queued image jobs run opaque.
+- An installed background-removal model is listed only as unused, so it can still be deleted.
+- Tests of the retired cutout behaviour were replaced by tests of the retirement. The unused segmentation code is kept for a separate removal.
+
 ## Reference Generation V2 — Phase 1 (2026-12-08)
 
 - Separate reference prompt compiler; the three saved cases now carry clothing, hair, desks and the headline, and objects exclude people.

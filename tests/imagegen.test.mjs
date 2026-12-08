@@ -126,7 +126,7 @@ test('Animagine is used for characters by default, with its own sampler settings
   assert.deepEqual([jobs[0].workflow[4].inputs.width,jobs[0].workflow[4].inputs.height],[768,1344]);
   assert.deepEqual(jobs.map(j=>j.workflow[5].inputs.seed),[100,101]);
   const {results}=(await f.state()).imagegen;
-  assert.equal(results.length,2);assert.ok(results.every(x=>x.meta.flags.some(f=>/background/i.test(f))),'characters without a transparent background are flagged');
+  assert.equal(results.length,2);assert.ok(results.every(x=>!x.meta.alpha&&!x.meta.flags.some(f=>/background/i.test(f))),'opaque character images are expected, not flagged');
 });
 
 test('cancel stops only Wanderer’s own job through the targeted endpoint and never the global interrupt',async t=>{

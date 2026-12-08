@@ -1,5 +1,6 @@
 import {loadLocalEnvironment,readPort,readRemoteAccess,requestAccess} from './remote-access.mjs';
 import {validatePng} from './imagegen/png.mjs';
+import {hasTransparency} from './sequence/prepare.mjs';
 import {createSequenceProduction} from './sequence/production.mjs';
 import { createServer } from 'node:http';
 import { createReadStream } from 'node:fs';
@@ -196,7 +197,10 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       if (active.cancelled) throw new Fault(409,'Import cancelled.');
       let image=null;
       if(frame){
-        try{image=validatePng(await readFile(saved));}catch(e){throw new Fault(415,'Invalid sequence PNG: '+e.message);}
+        const bytes=await readFile(saved);
+        try{image=validatePng(bytes);}catch(e){throw new Fault(415,'Invalid sequence PNG: '+e.message);}
+        if(sequences.isFullFrame(scene.project_id,frame)&&hasTransparency(bytes))
+          throw new Fault(415,'Complete shot artwork must be opaque. Place this image on its background in an image editor, then import it again.');
       }
       tx(() => {
         const now = Date.now();
@@ -553,13 +557,10 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       const body=await jsonBody(req,16_000);
       return reply(res,200,match[2]==='update'?requirements.update(match[1],body):match[2]==='delete'?requirements.remove(match[1]):match[2]==='adopt'?requirements.adopt(match[1],body):await requirements.approve(match[1],body));
     }
-    match=idRoute('imagegen/results','/edit-cutout').exec(p);
-    if(method==='POST'&&match){
-      const body=await jsonBody(req,24_000);
-      return reply(res,201,await imagegen.editCutout(match[1],body?.strokes));
-    }
-    match=idRoute('imagegen/results','/(use|unuse|discard|remove-background|refine-cutout)').exec(p);
-    if(method==='POST'&&match)return reply(res,200,match[2]==='use'?imagegen.use(match[1]):match[2]==='unuse'?imagegen.unuse(match[1]):match[2]==='discard'?imagegen.discard(match[1]):await imagegen.removeBackground(match[1],{refine:match[2]==='refine-cutout'}));
+    if(method==='POST'&&idRoute('imagegen/results','/(edit-cutout|remove-background|refine-cutout)').test(p))
+      throw new Fault(410,'Wanderer no longer makes cutouts. Saved artwork is unchanged.');
+    match=idRoute('imagegen/results','/(use|unuse|discard)').exec(p);
+    if(method==='POST'&&match)return reply(res,200,match[2]==='use'?imagegen.use(match[1]):match[2]==='unuse'?imagegen.unuse(match[1]):imagegen.discard(match[1]));
     match=idRoute('jobs','/image-retry').exec(p);
     if(method==='POST'&&match)return reply(res,202,await imagegen.retryJob(match[1]));
     match=idRoute('jobs','/sequence-retry').exec(p);

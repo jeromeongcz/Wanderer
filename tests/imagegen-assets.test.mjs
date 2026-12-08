@@ -211,24 +211,16 @@ test('background enclosed by the subject is kept, and a colourful busy backdrop 
   assert.throws(()=>removeBackground(subject({bg:[200,30,40]})),e=>e instanceof ImageError,'nothing left to separate');
 });
 
-test('removing the background makes a new transparent draft and keeps the original',async t=>{
+test('cutout operations are retired; saved artwork is left alone',async t=>{
   const mock=await mockComfy();t.after(()=>mock.close());
   const f=await app(t,{mock});const {id}=await project(f);await f.post(`/projects/${id}/asset-list/sync`);
   const kael=byKey(await reqs(f,id),'character:kael');
   const b=await generateReferences(f,id,{scope:'selected',requirementIds:[kael.id],confirm:true});
   await until(async()=>(await job(f,b.body.id))?.state==='completed');
-  const original=(await f.state()).imagegen.results.find(r=>r.requirement_id===kael.id);
-  const refused=await f.post(`/imagegen/results/${original.id}/remove-background`);
-  assert.equal(refused.status,422,'a flat colour image has no subject to keep');
-  await writeFile(join(f.dir,'media',original.id),subject());
-  const done=await f.post(`/imagegen/results/${original.id}/remove-background`);
-  assert.equal(done.status,200);
-  const state=await f.state();
-  const copy=state.imagegen.results.find(r=>r.id===done.body.id);
-  assert.equal(copy.meta.alpha,true);assert.deepEqual(copy.meta.flags,[]);assert.equal(copy.requirement_id,kael.id);
-  assert.ok(state.imagegen.results.find(r=>r.id===original.id),'the original is kept');
-  assert.equal((await f.post(`/imagegen/results/${original.id}/remove-background`)).body.id,done.body.id,'asking again returns the same copy');
-  assert.equal((await f.post(`/imagegen/results/${done.body.id}/remove-background`)).status,409,'already transparent');
+  const [original]=(await f.state()).imagegen.results;
+  for(const action of ['remove-background','refine-cutout','edit-cutout'])
+    assert.equal((await f.post(`/imagegen/results/${original.id}/${action}`,{strokes:[]})).status,410,action);
+  assert.deepEqual((await f.state()).imagegen.results.map(r=>r.id),[original.id]);
 });
 
 test('an image used as the scene picture can be taken out again, restoring the previous picture',async t=>{
@@ -297,29 +289,16 @@ test('an existing generated image can be added to an asset from the project’s 
   assert.equal((await f.post(`/asset-list/${forest.id}/adopt`,{resultId:loose.id})).status,409,'an approved image cannot be taken by another asset');
 });
 
-test('characters are made transparent automatically; the original is kept, and a failed cut-out is flagged',async t=>{
+test('new character references stay opaque, even when a cutout is asked for',async t=>{
   const mock=await mockComfy();t.after(()=>mock.close());
   mock.state.makeImage=figure;
   const f=await app(t,{mock});const {id}=await project(f);await f.post(`/projects/${id}/asset-list/sync`);
   const kael=byKey(await reqs(f,id),'character:kael');
-  const run=await generateReferences(f,id,{scope:'selected',requirementIds:[kael.id],confirm:true});
+  const run=await generateReferences(f,id,{scope:'selected',requirementIds:[kael.id],transparent:true,confirm:true});
   await until(async()=>(await job(f,run.body.id))?.state==='completed');
-  let mine=(await f.state()).imagegen.results.filter(r=>r.requirement_id===kael.id);
-    assert.equal(mine.length,2,'the original and its transparent copy');
-  const copy=mine.find(r=>r.meta.alpha),original=mine.find(r=>!r.meta.alpha);
-  assert.ok(copy&&original);assert.equal(copy.meta.matteOf,original.id);
-  // turning it off keeps only the original
-  const off=await generateReferences(f,id,{scope:'selected',requirementIds:[kael.id],transparent:false,confirm:true});
-  await until(async()=>(await job(f,off.body.id))?.state==='completed');
-  mine=(await f.state()).imagegen.results.filter(r=>r.requirement_id===kael.id);
-  assert.equal(mine.length,3,'one more image, no extra copy');
-  // a flat image has nothing to cut out: the original is kept and flagged
-  mock.state.makeImage=null;
-  const flat=await generateReferences(f,id,{scope:'selected',requirementIds:[kael.id],confirm:true});
-  await until(async()=>(await job(f,flat.body.id))?.state==='completed');
-  const after=(await f.state()).imagegen.results.filter(r=>r.requirement_id===kael.id);
-  assert.equal(after.length,4);
-  assert.ok(after.some(r=>r.meta.flags.includes('Background could not be removed automatically')));
+  const mine=(await f.state()).imagegen.results.filter(r=>r.requirement_id===kael.id);
+  assert.equal(mine.length,1,'no transparent copy');
+  assert.equal(mine[0].meta.alpha,false);assert.deepEqual(mine[0].meta.flags,[]);
 });
 function figure(w,h,n){
   // An RGB (not RGBA) PNG like ComfyUI's: a red figure on a plain light backdrop.
