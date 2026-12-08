@@ -2,6 +2,14 @@
 
 Visuals has **Regenerate All References (n)** below "Generate All Required References". It covers every required reference in the selection, approved ones included, after the usual prompt check. It only adds candidates: approvals stay until the author chooses a new picture.
 
+## Speech & Timing — review before merge (2026-12-08)
+
+- Fixed: the wording guard refused adding a silent shot and blocked plans with no approved script. It now protects only an approved script and compares spoken words in order.
+- Found: the author's project had 0 of 6 scene plans current, because the earlier rebalance (merged in #62) did not renew receipts. Added **Check scene plans** in Speech & Timing: restores plans from the last fully planned version when only timing changed. No AI.
+- Trial on a copy of the workspace with model calls blocked: restore 6/6, rebalance all (shots over time 17 to 12), plan approval succeeded. The live project was not changed.
+- Decision: the AI replan button is not offered. It can only move shot seconds, which the free rebalance already does. Its backend and mock tests remain; the panel is in git history.
+- "Rebalance Selected Shot" is now "Rebalance Shots in Scene", which is what it does.
+
 ## Speech & Timing workspace — Phases 2–5 status (2026-12-08, updated)
 
 Branch `feature/speech-timing-workspace`, not merged. No live AI requests; no live project changed.

@@ -1,8 +1,8 @@
 import {useState} from 'react';
+import {request} from './api.ts';
 import {sceneTiming,estimateSeconds,speechOverlaps} from '../shared/speech-timing.ts';
 import type {CueRow} from '../shared/speech-timing.ts';
 import {SpeechRebalance} from './speech-rebalance.tsx';
-import {SpeechReplanButton} from './speech-replan-panel.tsx';
 
 type Scene={title:string;seconds:number;narration:string;dialogue:{speaker:string;line:string}[];production?:{id:string;shots:Shot[]}};
 type Shot={id:string;title:string;seconds:number;fields:Record<string,string>;dialogue:{speakerId:string;line:string}[];sequences?:{id:string;kind:string;method:string;start:number;end:number;subjectId?:string;description?:string}[]};
@@ -47,6 +47,7 @@ export function SpeechTimingWorkspace({projectId,scenes,plannedFlags,version,scr
   const [shotKey,setShotKey]=useState(shotsKey);
   if(shotKey!==shotsKey){setShotKey(shotsKey);setShotManual(scene?.production?.shots.map(q=>q.seconds)??[]);}
   return <section className="speech-timing" aria-label="Speech and timing">
+    {scriptApproved&&plannedFlags.some(x=>!x)&&<RestorePlans projectId={projectId} version={version} disabled={disabled} onSaved={onSaved}/>}
     <div className="speech-timing-summary" role="group" aria-label="Project timing overview">
       <div><strong>{totalSeconds}s</strong><small>video duration</small></div>
       <div><strong>{totalSpeech}s</strong><small>estimated speech (145 words/min)</small></div>
@@ -86,9 +87,8 @@ export function SpeechTimingWorkspace({projectId,scenes,plannedFlags,version,scr
       <SpeechRebalance projectId={projectId} version={version} scriptApproved={scriptApproved} disabled={disabled||manual.reduce((a,b)=>a+b,0)!==totalSeconds} onSaved={onSaved} params={{targets:manual}} label="Preview manual scene lengths"/>
     </div>
     <div className="speech-timing-actions">
-      <SpeechReplanButton projectId={projectId} version={version} sceneIndexes={[selected]} disabled={disabled||!scene?.production?.shots?.length} onSaved={onSaved}/>
       <SpeechRebalance projectId={projectId} version={version} scriptApproved={scriptApproved} disabled={disabled} onSaved={onSaved} params={{scope:'scene'}} label="Rebalance Scene Timing"/>
-      <SpeechRebalance projectId={projectId} version={version} scriptApproved={scriptApproved} disabled={disabled||!scene?.production?.shots?.length} onSaved={onSaved} params={{scope:'shot',sceneIndex:selected}} label="Rebalance Selected Shot"/>
+      <SpeechRebalance projectId={projectId} version={version} scriptApproved={scriptApproved} disabled={disabled||!scene?.production?.shots?.length} onSaved={onSaved} params={{scope:'shot',sceneIndex:selected}} label="Rebalance Shots in Scene"/>
       <SpeechRebalance projectId={projectId} version={version} scriptApproved={scriptApproved} disabled={disabled} onSaved={onSaved} params={{scope:'all'}} label="Rebalance All Timing"/>
     </div>
     {scene?.production?.shots?.length?<div className="speech-timing-manual">
@@ -114,4 +114,22 @@ export function TimingReviewSummary({scenes,plannedFlags,onOpen}:{scenes:Scene[]
     <ul>{counts.map(([s,n])=><li key={s}><span className={'speech-status speech-status-'+s.replace(/ /g,'-').toLowerCase()}>{s}</span> {n} scene{n===1?'':'s'}</li>)}</ul>
     <button type="button" onClick={onOpen}>Open Speech &amp; Timing</button>
   </section>;
+}
+
+/** Offered when scenes count as unplanned: restores plans whose only change was timing, after showing which ones. */
+function RestorePlans({projectId,version,disabled,onSaved}:{projectId:string;version:number;disabled:boolean;onSaved:()=>void}){
+  const [found,setFound]=useState<{available:boolean;reason?:string;fromVersion?:number;scenes?:string[]}|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
+  async function call(confirm:boolean){
+    setBusy(true);setError('');
+    try{const r=await request<NonNullable<typeof found>>(`/projects/${projectId}/creative/restore-receipts`,{version,confirm});if(confirm){setFound(null);onSaved();}else setFound(r);}
+    catch(e){setError((e as Error).message);}finally{setBusy(false);}
+  }
+  return <div className="speech-warnings">
+    <strong>Some scenes count as unplanned</strong>
+    <small>If only their timing changed, their plans can be restored without AI.</small>
+    {found&&<p>{found.available?`Restore ${found.scenes?.join(', ')} from saved version ${found.fromVersion}? Wording, shots and lengths stay as they are now.`:found.reason}</p>}
+    {error&&<p role="alert" className="error">{error}</p>}
+    <div className="inline">{found?.available?<><button type="button" onClick={()=>setFound(null)}>Cancel</button><button type="button" className="primary" disabled={disabled||busy} onClick={()=>void call(true)}>Restore scene plans</button></>:
+      <button type="button" disabled={disabled||busy} onClick={()=>void call(false)}>Check scene plans</button>}</div>
+  </div>;
 }

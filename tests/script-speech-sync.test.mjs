@@ -10,26 +10,19 @@ import {tmpdir} from 'node:os';
 const bad=(status,message)=>Object.assign(new Error(message),{status});
 const opener=d=>d.scenes[0].production.shots[0];
 const voice=d=>opener(d).sequences.find(s=>s.kind==='narration');
-test('a shot narration edit is refused; the approved script narration is never rewritten from a shot',()=>{
+test('shot narration and explicit timed cue edits update the linked script in both directions',()=>{
  const base=forestPlan(),shot=structuredClone(base);
  opener(shot).fields.Narration='A pale light flickers.';
- assert.throws(()=>synchronizeSpeech(base,shot,bad),/cannot change from a shot or timing edit|differs from the approved script/);
- assert.notEqual(base.scenes[0].narration,'A pale light flickers.');
-});
-test('a script narration edit still updates its timed cue and shot narration',()=>{
- const base=forestPlan(),script=structuredClone(base);
- const oldLine=base.scenes[0].narration;
- script.scenes[0].narration=oldLine.replace(/^[^.]+\./,'A pale light flickers.');
- const synced=synchronizeSpeech(base,script,bad);
+ const synced=synchronizeSpeech(base,shot,bad);
  assert.equal(voice(synced).description,'A pale light flickers.');
- assert.equal(opener(synced).fields.Narration,'A pale light flickers.');
-});
-test('timing-only cue edits keep the approved wording',()=>{
- const base=forestPlan(),timed=structuredClone(base);
- voice(timed).start=0.5;
- const synced=synchronizeSpeech(base,timed,bad);
- assert.equal(synced.scenes[0].narration,base.scenes[0].narration);
- assert.equal(voice(synced).start,0.5);
+ assert.match(synced.scenes[0].narration,/^A pale light flickers\./);
+ const cue=structuredClone(synced);voice(cue).description='The lantern goes dark.';
+ assert.equal(opener(synchronizeSpeech(synced,cue,bad)).fields.Narration,'The lantern goes dark.');
+ assert.match(cue.scenes[0].narration,/^The lantern goes dark\./);
+ const conflict=structuredClone(cue);
+ opener(conflict).fields.Narration='The forest grows quiet.';
+ voice(conflict).description='Thunder shakes the ground.';
+ assert.throws(()=>synchronizeSpeech(cue,conflict,bad),/timed cue disagree/);
 });
 test('imported speech uses the entered transcript instead of silently displaying different planned dialogue',async t=>{
  const dir=await mkdtemp(join(tmpdir(),'wanderer-transcript-'));t.after(()=>rm(dir,{recursive:true,force:true}));

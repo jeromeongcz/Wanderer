@@ -1,7 +1,7 @@
 // Deterministic receipt renewal after approved scene lengths change: only valid receipts renew, stale ones need replanning.
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {sceneBasis,renewPlanningReceipts,stagedStatus} from '../app/server/creative/staged.mjs';
+import {sceneBasis,renewPlanningReceipts,stagedStatus,onlyTimingChanged} from '../app/server/creative/staged.mjs';
 import {retimeDraft} from '../app/server/creative/speech-rebalance.mjs';
 import {configDefault} from '../app/shared/creative.ts';
 
@@ -49,4 +49,17 @@ test('a neighbour renews only when its own content is unchanged',()=>{
   const edited=structuredClone(next);edited.scenes[0].beat='A different beat';
   const renewed2=renewPlanningReceipts(old,edited,p,config,{sourceRevision:1});
   assert.ok(renewed2.replanScenes.some(r=>r.title==='Scene 1'));
+});
+
+test('stale plans are restorable only when nothing but timing changed',()=>{
+  const scenes=[scene(1,4),scene(2,4)];
+  const old=draftWith(scenes,receiptsFor(scenes));
+  const retimed=retimeDraft(old,[6,2],noValidation);
+  assert.equal(onlyTimingChanged(old,retimed,p,config),true);
+  const reworded=structuredClone(retimed);reworded.scenes[0].narration='Different words.';
+  assert.equal(onlyTimingChanged(old,reworded,p,config),false);
+  const reshot=structuredClone(retimed);reshot.scenes[0].production.shots[0].title='Another shot';
+  assert.equal(onlyTimingChanged(old,reshot,p,config),false);
+  const recast=structuredClone(retimed);recast.environments[0].description='A different place';
+  assert.equal(onlyTimingChanged(old,recast,p,config),false);
 });

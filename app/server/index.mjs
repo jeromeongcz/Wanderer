@@ -477,10 +477,10 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
       const body=await jsonBody(req,16_000);
       return reply(res,body.operation==='start'?202:200,await creative.scopedProductionRepair(scopedRepairRoute[1],body));
     }
-    const planning=idRoute('projects','/creative/(config|draft|generate|approve|approve-script|unlock-script|confirm-scene-plan|unlock|restore|production-repair|timing-repair|speech-rebalance|speech-replan|speech-replan-apply)').exec(p);
+    const planning=idRoute('projects','/creative/(config|draft|generate|approve|approve-script|unlock-script|confirm-scene-plan|unlock|restore|production-repair|timing-repair|speech-rebalance|speech-replan|speech-replan-apply|restore-receipts)').exec(p);
     if(method==='POST'&&planning){
       const [,id,op]=planning;const b=await jsonBody(req,op==='draft'?650_000:40_000);
-      const map={config:'saveConfig',draft:'saveDraft',generate:'generate',approve:'approve','approve-script':'approveScript','unlock-script':'unlockScript','confirm-scene-plan':'confirmScenePlan',unlock:'unlock',restore:'restore','production-repair':'productionRepair','timing-repair':'timingRepair','speech-rebalance':'speechRebalance','speech-replan':'speechReplan','speech-replan-apply':'speechReplanApply'};
+      const map={config:'saveConfig',draft:'saveDraft',generate:'generate',approve:'approve','approve-script':'approveScript','unlock-script':'unlockScript','confirm-scene-plan':'confirmScenePlan',unlock:'unlock',restore:'restore','production-repair':'productionRepair','timing-repair':'timingRepair','speech-rebalance':'speechRebalance','speech-replan':'speechReplan','speech-replan-apply':'speechReplanApply','restore-receipts':'restoreReceipts'};
       return reply(res,op==='generate'?202:200,await creative[map[op]](id,b));
     }
     if (method==='POST'&&p==='/api/projects') {

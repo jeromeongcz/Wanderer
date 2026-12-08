@@ -4,7 +4,7 @@ import {test} from 'node:test';
 import {synchronizeSpeech} from '../app/server/creative/speech-sync.mjs';
 
 const fail=(status,message)=>Object.assign(new Error(message),{status});
-const plan=()=>({title:'T',characters:[{name:'Mara',identity:{id:'char_mara'}}],environments:[],
+const plan=()=>({stagedPlanning:{approvedScript:'approved'},title:'T',characters:[{name:'Mara',identity:{id:'char_mara'}}],environments:[],
   scenes:[{title:'S',seconds:4,narration:'',dialogue:[{speaker:'Mara',line:'Hello there.'}],production:{id:'p1',shots:[{id:'q1',title:'Shot',seconds:4,characterIds:['char_mara'],fields:{Narration:''},
     dialogue:[{speakerId:'char_mara',line:'Hello there.'}],sequences:[{id:'c1',kind:'dialogue',method:'audio',subjectId:'char_mara',start:0,end:4,description:'Hello there.'}]}]}}]});
 
@@ -45,4 +45,18 @@ test('an approved script edit still reaches the shot and its cue',()=>{
   assert.equal(out.scenes[0].production.shots[0].dialogue[0].line,'Hi.');
   assert.equal(out.scenes[0].production.shots[0].sequences[0].description,'Hi.');
   assert.equal(out.scenes[0].dialogue[0].line,'Hi.');
+});
+
+test('silent shots can be added or removed under an approved script',()=>{
+  const prev=plan(),next=plan();
+  next.scenes[0].production.shots.push({id:'q2',title:'Silent',seconds:1,characterIds:[],fields:{Narration:''},dialogue:[],sequences:[]});
+  assert.doesNotThrow(()=>synchronizeSpeech(prev,next,fail));
+  assert.doesNotThrow(()=>synchronizeSpeech(next,plan(),fail));
+});
+
+test('without an approved script a shot edit still updates the script, as before',()=>{
+  const prev=plan(),next=plan();
+  delete prev.stagedPlanning;delete next.stagedPlanning;
+  next.scenes[0].production.shots[0].sequences[0].description='Hi.';
+  assert.equal(synchronizeSpeech(prev,next,fail).scenes[0].dialogue[0].line,'Hi.');
 });

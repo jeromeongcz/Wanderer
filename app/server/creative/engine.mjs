@@ -8,7 +8,7 @@ import {proposeLocalRepairs,proposeMotionLinkRepairs} from '../../shared/local-p
 import {effectiveGenerationQuality} from '../../shared/image-generation-v2.ts';
 import {synchronizeSpeech} from './speech-sync.mjs';
 import {planSpeechRebalance,manualRetime,planShotRebalance,planShotRebalanceAll,manualShotRetime} from './speech-rebalance.mjs';
-import {renewPlanningReceipts} from './staged.mjs';
+import {renewPlanningReceipts,onlyTimingChanged} from './staged.mjs';
 import {replanPreview,runReplan,applyReplanProposal} from './speech-replan-run.mjs';
 import {buildReplanRequest} from './speech-replan.mjs';
 import {migrateVisualConfig} from '../../shared/image-generation-v2.ts';
@@ -308,6 +308,28 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
    * Targeted speech and timing replanning for the chosen scenes (default: all). Without confirmation it only describes the
    * request. With confirmation it makes one bounded request, validates the answer and records the attempt. Nothing is saved.
    */
+  /**
+   * Restore scene plans that went stale only because their timing changed. Needs an approved script (so the new lengths were
+   * accepted), a saved version where every plan was current, and no other change since. No model is called.
+   */
+  function restoreReceipts(id,body){
+    const p=projectBy(id),c=read(id);requireVersion(body,c);
+    const stale=c.staging?.scenes.filter(s=>!s.planned)??[];
+    if(c.approved||!c.draft||!stale.length)return {available:false,reason:'Every scene plan is current.'};
+    if(!c.staging.scriptApproved)return {available:false,reason:'Approve the script first, so the new scene lengths are accepted.'};
+    const earlier=all('SELECT version,draft FROM creative_history WHERE project_id=? ORDER BY version DESC LIMIT 30',id)
+      .map(r=>({version:r.version,draft:parse(r.draft)})).find(r=>r.draft&&onlyTimingChanged(r.draft,c.draft,p,c.config));
+    if(!earlier)return {available:false,reason:'Something other than timing changed, so these scenes need planning again.'};
+    const renewal=renewPlanningReceipts(earlier.draft,c.draft,p,c.config,{sourceRevision:earlier.version,validation:'only timing changed'});
+    const draft={...c.draft,stagedPlanning:{...c.draft.stagedPlanning,planned:renewal.stagedPlanning.planned,renewals:renewal.stagedPlanning.renewals}};
+    const restored=stagedStatus(draft,p,c.config).scenes.filter(s=>s.planned&&stale.some(x=>x.id===s.id));
+    if(restored.length!==stale.length)return {available:false,reason:'Not every scene can be restored safely; plan the remaining scenes again.'};
+    if(body.confirm!==true)return {available:true,fromVersion:earlier.version,scenes:restored.map(s=>s.title)};
+    validatePlan(structuredClone(draft),c.config,p.kind,false,validation(id,{workInProgress:draft.schemaVersion===2}));
+    tx(()=>{const latest=read(id);requireVersion(body,latest);persist(id,{...c,draft,version:c.version+1});});
+    publish();
+    return {available:true,restored:restored.length};
+  }
   const replanRuns=new Map();
   const replanStatus=(id,attemptId)=>{const a=get('SELECT * FROM creative_replan_attempts WHERE id=? AND project_id=?',attemptId,id);if(!a)throw error(404,'Replanning attempt not found.');
     return {attemptId,status:a.status,stage:a.stage,detail:a.detail,issues:parse(a.issues,[]),proposal:parse(a.proposal),actualModel:parse(a.route,{})?.actualModel??null,usage:parse(a.usage),version:a.version};};
@@ -1043,7 +1065,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
       }
     });
   }
-  return {responseHistory,responseDetail,responseRetention,stats,read,catalog,verifyOpenRouterKey,signIn,saveRoutes,initialize,saveConfig,saveDraft,timingRepair,speechRebalance,speechReplan,speechReplanApply,productionRepair,scopedProductionRepair,generate,approve,approveScript,unlockScript,confirmScenePlan,unlock,restore,recover,retry,recoverRejected,previewRejected,
+  return {responseHistory,responseDetail,responseRetention,stats,read,catalog,verifyOpenRouterKey,signIn,saveRoutes,initialize,saveConfig,saveDraft,timingRepair,speechRebalance,restoreReceipts,speechReplan,speechReplanApply,productionRepair,scopedProductionRepair,generate,approve,approveScript,unlockScript,confirmScenePlan,unlock,restore,recover,retry,recoverRejected,previewRejected,
     clearLimit(provider){if(!providers.includes(provider))throw error(400,'Unknown provider.');run('DELETE FROM creative_limits WHERE provider=?',provider);publish();},
     mark(id){if(id)run('UPDATE creative_notices SET seen=1 WHERE id=?',id);else run('UPDATE creative_notices SET seen=1');},
     cancel(job){const s=active.get(job);if(!s)return false;s.controller.abort();return true;},

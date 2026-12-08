@@ -272,3 +272,17 @@ export function renewPlanningReceipts(oldDraft,newDraft,p,config,{sourceRevision
   });
   return {stagedPlanning:{...stage,planned,renewals:renewals.slice(-100)},renewals:renewals.slice(stage.renewals?.length??0),replanScenes};
 }
+
+// Everything a shot plan says apart from its timing numbers.
+const planContent=draft=>JSON.stringify(draft.scenes.map(s=>[s.production?.id,s.production?.shots.map(q=>[q.id,q.title,q.fields,q.dialogue,q.characterIds,q.objectIds,
+  (q.sequences??[]).map(x=>[x.id,x.kind,x.subjectId,x.description,(x.poses??[]).map(pose=>pose.replace(/^\s*[\d.]+s\s*:\s*/,''))])])]));
+
+/**
+ * True when `current` differs from a fully planned `earlier` draft only in timing: same shot content, and every earlier
+ * receipt still matches once the earlier scene lengths are put back. Any other change to a planning input returns false.
+ */
+export function onlyTimingChanged(earlier,current,p,config){
+  if(!earlier?.stagedPlanning||earlier.scenes.length!==current.scenes.length||planContent(earlier)!==planContent(current))return false;
+  const restored={...current,scenes:current.scenes.map((s,i)=>({...s,seconds:earlier.scenes[i].seconds}))};
+  return restored.scenes.every(s=>compatibleSceneBasis(earlier.stagedPlanning.planned?.[s.production?.id],restored,s,p,config));
+}
