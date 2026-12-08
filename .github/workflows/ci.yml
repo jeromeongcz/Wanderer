@@ -38,4 +38,5 @@ jobs:
               npm test
               npm run test:browser
               node --test tests/browser-repair-render.mjs
+              node --test tests/browser-text-overlay.mjs
             '

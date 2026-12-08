@@ -1,3 +1,24 @@
+## Reference Generation V2 — text placement and Gate D (2026-12-08)
+
+The author then said the generated artwork is good overall, and asked for the branch to be pushed and merged to `main`.
+
+- Gate C stays not formally passed: the cartoon look of the character is noted, and the consecutive pair has not been judged by playing it in preview.
+- Phase 4: no feature met its trigger, so none was built.
+- Built: flat text placement on complete shot artwork, and **Reuse settings** on reference candidates (model, size and sampling, not only seed and prompts).
+
+Gate D checks:
+
+| Check | Result |
+|---|---|
+| Typecheck and production build | Passed (build in a scratch copy) |
+| Unit tests | 371: 370 passed, 1 skipped, 0 failed (Phase 0 baseline: 354 with 2 failures) |
+| Browser: app, sequence controls (14), action render, repair render, text overlay | Passed; render tests cover preview seeking and native HyperFrames export with synthetic pictures |
+| Browser: production capability (4), workflow (2) | Fail as at the Phase 0 baseline, for the reasons recorded there |
+| Copy of the workspace, `main` against this branch | Identical: 76 images, 6 approved library entries, 34 frame requirements. It holds no approved frames, so frame approvals are covered by tests only |
+| Required reference counts | No required reference is missing, and the generator offers none |
+
+Not verified: text placement on real generated artwork, and any new live generation after Phase 3. *The Elevator to Nowhere* is not production-ready until both texts are correct in approved artwork.
+
 ## Reference Generation V2 — Gate C, author's review (2026-12-08)
 
 | Image | Author's verdict |

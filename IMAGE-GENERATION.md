@@ -91,6 +91,17 @@ Settings → Image Generation → System check can install the five known model 
 
 All newly generated references and shot artwork are opaque and no background removal runs. A transparency request saved in an older plan is ignored for new images without rewriting the plan. Transparent imports are refused for complete shot artwork. Cutout operations are retired (HTTP 410); saved transparent images and their originals stay as they are. The unused segmentation code remains for a later removal. Mentions of cutouts elsewhere in this document describe earlier behaviour.
 
+### Exact text on shot artwork (2026-12-08)
+
+Image models do not reliably draw wording. **Add text**, on a saved version of a complete shot, places it flat on the picture in the browser; no model is called.
+
+- The wording a plan requires for that visual state is filled in. A state marked "None" requires none, and nothing is invented. Cards without added text say what must be checked.
+- Saving makes a new opaque candidate at the original size. The picture underneath stays in history, and the new version needs preparing and approval like any other.
+- The layer (`meta.textLayer`) is stored with the candidate, so **Edit text** starts again from the picture without text. It keeps that picture's references, so replacing them marks this version outdated too.
+- No perspective matching, and nothing is detected in the picture: the author decides where the words go.
+
+**Reuse settings** on a reference candidate opens the inspection with its seed, prompts, model, size and sampling. A model that is no longer installed is refused rather than replaced.
+
 ### Shot-aware full-frame reference selection (2026-12-07)
 
 Full-frame generation ranks available approved references using derived shot framing and visible identity information, respecting character and environment consistency independently. Explicit inspector selections take precedence. The inspector displays selection/omission reasons and the current single-identity-image workflow limitation; new results retain that decision. This technical selection behavior does not guarantee artistic consistency. See ROADMAP-VISUAL-PRODUCTION-V3.md for remaining structured compiler, opening-frame approval and workflow metadata requirements.

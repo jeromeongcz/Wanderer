@@ -1,6 +1,6 @@
 # Wanderer — Reference Generation V2
 
-Status: Phases 0–2 complete (Gates A and B passed). Phase 3 run; stopped at Gate C for review (see PROGRESS.md).
+Status: Phases 0–2 complete (Gates A and B passed). Phase 3 run; Gate C reviewed but not declared passed. Phase 4: no feature met its trigger. Flat text placement built. Gate D checked; see PROGRESS.md.
 
 ## Goal
 
