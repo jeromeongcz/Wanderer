@@ -24,7 +24,7 @@ export function VisualDecision({basis,review,busy,onSave,requiredCriteria=[]}:{b
 export function RecordedGeneration({meta}:{meta?:ImageGenResult['meta']}){
  const [showGraph,setShowGraph]=useState(false);
  if(!meta)return null;
- return <details className="soft-details recorded-generation"><summary>Recorded generation evidence</summary>
+ return <details className="soft-details recorded-generation"><summary>Generation Evidence</summary>
  <p>{meta.dispatchEvidence==='confirmed'?'Confirmed dispatched ComfyUI workflow.':'Final dispatched workflow was not recorded for this version.'}</p>
  {meta.checkpoint&&<p>{meta.checkpoint} · {meta.method??'Unknown method'} · seed {meta.seed} · {meta.steps} steps · CFG {meta.cfg} · denoise {meta.denoise??'Unknown'}</p>}
  {meta.continuityDecision&&<p>{meta.continuityDecision.reason}</p>}
