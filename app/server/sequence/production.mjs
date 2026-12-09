@@ -751,6 +751,8 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
   function approveFrames(id,scope){
     const {plan,byKey,byVersion,bindings}=load(id,{candidateId:scope?.candidateId});
     if(scope?.candidateId&&!scope.fingerprint)throw err(400,'Select the exact frame to replace.');
+    // A recorded visual rejection is never approved over. Bulk approval skips it and says so; a single approval refuses it.
+    const rejected=[];
     const rows=scopedAssets(plan,scope).flatMap(a=>{
       const binding=bindings.get(a.fingerprint);
       if(binding?.approved&&!scope?.candidateId)return [];
@@ -759,8 +761,14 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       if(a.referenceOutdated)return [];
       const selected=candidates.find(c=>currentCandidate(c)&&(scope?.candidateId?scope.candidateId===c.id:c.id!==binding?.original_id)&&byVersion.has(a.fingerprint+':'+c.id));
       const v=selected?byVersion.get(a.fingerprint+':'+selected.id):null;
+      const recorded=v?candidateVisualReview(id,a,v.original_id).visualReview:null;
+      if(recorded?.status==='needs-correction'&&!recorded.override){
+        if(scope?.candidateId)throw err(409,'This artwork failed its visual review. Acknowledge the issue with a reason, then approve it.','needs_acknowledgement');
+        rejected.push(a.fingerprint);return [];
+      }
       return v?[v]:[];
     });
+    if(!rows.length&&rejected.length)throw err(409,`${rejected.length} prepared picture${rejected.length===1?' needs':'s need'} correction. Acknowledge each visual issue with a reason, then approve it.`,'needs_acknowledgement');
     if(!rows.length)throw err(409,'No new prepared artwork in this scope. Prepare it before approving.');
     let dependentFrames=0;
     tx(()=>{
@@ -773,9 +781,11 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
         // Approving is your acceptance of this exact picture: the visual record says every required check passed.
         const frame=plan.assets.find(a=>a.fingerprint===v.fingerprint&&a.fullFrame);
         if(frame){
-          const required=candidateVisualReview(id,frame,v.original_id).requiredVisualCriteria;
+          const current=candidateVisualReview(id,frame,v.original_id),required=current.requiredVisualCriteria,prior=current.visualReview;
           const checks=Object.fromEntries(visualReviewCriteria.map(c=>[c.id,c.optional&&!required.includes(c.id)?'not-applicable':'pass']));
-          const review={checks,status:'accepted',basis:visualReviewBasis(frame,v.original_id),notes:'Accepted when approved.',reviewedAt:Date.now()};
+          // An acknowledged rejection keeps its original findings and reason beside the acceptance.
+          const acknowledgedIssue=prior?.status==='needs-correction'?{status:prior.status,checks:prior.checks,notes:prior.notes,reviewedAt:prior.reviewedAt,override:prior.override??null}:undefined;
+          const review={checks,status:'accepted',basis:visualReviewBasis(frame,v.original_id),notes:'Accepted when approved.',reviewedAt:Date.now(),...(acknowledgedIssue?{acknowledgedIssue}:{})};
           run('INSERT OR REPLACE INTO sequence_visual_reviews (project_id,fingerprint,candidate_id,basis,review) VALUES (?,?,?,?,?)',id,frame.fingerprint,v.original_id,review.basis,JSON.stringify(review));
         }
       }
@@ -793,7 +803,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       }
     });
     const approved=rows.filter(v=>get('SELECT approved FROM sequence_frames WHERE project_id=? AND fingerprint=?',id,v.fingerprint)?.approved).length;
-    invalidate(id);publish();return {approved,dependentFrames};
+    invalidate(id);publish();return {approved,dependentFrames,needsAcknowledgement:rejected.length};
   }
   const alphaVersions=r=>new Map([...r.bindings].flatMap(([key,v])=>{
     const version=r.byVersion.get(key+':'+v.original_id);
