@@ -1,3 +1,16 @@
+## Reference consistency: composition-inheritance guards (2026-12-09) — branch feature/reference-consistency (Phase 3)
+
+Phase 3 of the visual generation review, started from `main` (7e85aac).
+
+- Added `tests/reference-consistency.test.mjs` (4 tests). They pin the current behavior: a `new-composition` shot never inherits the previous frame, continuity off with no explicit source does not inherit, an explicit source is still honored, and a disabled identity is never selected as the shot reference.
+- These guards already held before this change; the tests document them rather than fix a defect. No generation behavior changed.
+
+Not done, and why:
+- Subject-focused reference crops: not implemented. It needs image processing that the local fixtures cannot validate, and the artistic result needs live comparison (Phase 6, not authorized).
+- Default `unknown` change inherits the previous frame at denoise 0.68 (`chooseFullFrameMethod`). This is an intentional, uncalibrated default that an existing test asserts. Changing it would alter every project with frame continuity on, so it is left for a decision after live review. Decision needed: keep 0.68, or make `unknown` non-inheriting by default.
+
+Verification: `tests/reference-consistency.test.mjs` and `tests/image-generation-v2.test.mjs`: 59 pass, 0 fail. No source file changed, so no full suite or typecheck was run for this slice.
+
 ## Required objects in reference generation (2026-12-09) — branch feature/required-objects-only
 
 Objects a shot uses (`objectIds`) were created as optional references, so "Generate All Required References" and the readiness check skipped them. A full-frame artwork using such an object was generated without an approved picture of it.
