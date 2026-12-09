@@ -993,3 +993,8 @@ Shot planning no longer throws away a whole AI answer for a fixable slip. A repa
 - Staged narrative character fields now include `Age` as an explicit key (`appearanceFields` in `app/server/creative/staged.mjs`), and the narrative prompt asks for a concrete age range such as "early 30s" instead of folding age into Physical appearance.
 - Existing drafts are not changed: characters whose Age is blank still block Review & Approval until Age is entered in Visual Identity and saved. No AI request or regeneration is needed for that.
 - Regression: `tests/staged-creative.test.mjs` "narrative asks every character for an explicit Age…" (fails before the change, passes after; 29/29 in that file).
+
+## Visual Identity shows missing character appearance on the card — December 9, 2026
+
+- Character cards in Visual Identity now show a red "Needs Age, …" pill in the collapsed summary when Review & Approval would block on that character. Previously the only signal was the review blocker, and Age sat inside a collapsed card.
+- Fields and saving are unchanged. Typecheck passes; no browser run on the Mac mini was done from this container.

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Check, ChevronDown, Lock, Mountain, Package, Palette, Plus, Sparkles, SwatchBook, Trash2, Unlock, Users } from 'lucide-react';
 import type { Draft, Profile } from '../shared/creative.ts';
 import { artFields, emptyVisual, identityFields, newIdentity, referenceUses } from '../shared/creative-v2.ts';
+import { missingAppearance } from '../shared/artwork-planning.ts';
 import type { IdentityKind, PlanHistory, Prop, VisualSpec } from '../shared/creative-v2.ts';
 import type { LibraryEntry } from '../shared/model.ts';
 import { Fields, ReusePicker, Selection } from './creative-story-v2.tsx';
@@ -84,6 +85,7 @@ export function VisualIdentity({draft,change,library,disabled,refine,history,res
           return <details key={spec.id} className={'vi-card '+stateOf(spec)}><summary>
             <span className="vi-avatar" aria-hidden="true">{picture?<img src={'/api/assets/'+picture.asset_id} alt="" loading="lazy"/>:item.name.trim().charAt(0).toUpperCase()||'?'}</span>
             <span className="vi-title"><strong>{item.name}</strong><small>{item.description||'No description yet'}</small></span>
+            {kind==='character'&&!!missingAppearance(spec.fields).length&&<span className="vi-pill missing" title="Review & Approval is blocked until these are filled">Needs {missingAppearance(spec.fields).join(', ')}</span>}
             <StatePill spec={spec}/><ChevronDown size={16} className="vi-chevron"/></summary>
             <div className="vi-body">
             <fieldset className="form" disabled={spec.locked}><legend>{kind} identity</legend>
