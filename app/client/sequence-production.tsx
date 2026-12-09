@@ -605,7 +605,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
             }}>Approve</button>:<button type="button" disabled={queueBusy||pendingImages.has(row.fingerprint)} onClick={()=>void act('Preparing scene asset','/prepare',{fingerprint:row.fingerprint,candidateId:c.id})}>Prepare for approval</button>)}
             {!!sheet.failedPreparation?.items.some(x=>x.fingerprint===row.fingerprint&&x.candidateId===c.id)&&<button type="button" disabled={busy} onClick={()=>retryPreparation([row.fingerprint])}>Retry this item</button>}
             {firstVisibleVersion.get(row.fingerprint)===key&&canLoadVersions(row)&&
-              <button type="button" disabled={busy} onClick={()=>void openVersionPicker(row,'Load earlier versions')}>Load earlier versions</button>}
+              <button type="button" disabled={queueBusy} onClick={()=>void openVersionPicker(row,'Load earlier versions')}>Load earlier versions</button>}
             <button type="button" disabled={queueBusy||pendingImages.has(row.fingerprint)} onClick={()=>generate(use,1,true)}><RefreshCw size={14} aria-hidden="true"/> {pendingImages.get(row.fingerprint)??'Regenerate'}</button>
           </div>
         </article>)}</div>
@@ -629,7 +629,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
           {hiddenVersionRows.map(row=>{
             const use=row.uses.find(u=>(!scene||scene===u.sceneId)&&(!shot||shot===u.shotId)&&(!sequence||sequence===u.sequenceId));
             const name=scopedShots.find(q=>q.id===use?.shotId)?.sequences.find(q=>q.id===use?.sequenceId)?.name??row.role;
-            return <button key={row.fingerprint} type="button" disabled={busy} onClick={()=>void openVersionPicker(row,'Load earlier versions · '+name+' · frame '+((use?.frame??0)+1))}>Load earlier versions · {name} · frame {(use?.frame??0)+1}</button>;
+            return <button key={row.fingerprint} type="button" disabled={queueBusy} onClick={()=>void openVersionPicker(row,'Load earlier versions · '+name+' · frame '+((use?.frame??0)+1))}>Load earlier versions · {name} · frame {(use?.frame??0)+1}</button>;
           })}
         </div>}
       </section>}
@@ -724,7 +724,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
                     </div>
                   </div>)}
                 </div>:<p className="muted">No versions loaded. New artwork will appear here.</p>}
-                {canLoadVersions(row)&&<button type="button" disabled={busy} onClick={()=>void openVersionPicker(row,'Load earlier artwork versions')}>Load earlier artwork versions</button>}
+                {canLoadVersions(row)&&<button type="button" disabled={queueBusy} onClick={()=>void openVersionPicker(row,'Load earlier artwork versions')}>Load earlier artwork versions</button>}
                 {candidates.length>1&&<CompareArtworkVersions row={row} candidates={candidates}/>}
                 {row.visualContext&&preceding&&<details className="soft-details"><summary>Compare physical progression with preceding state</summary><div className="artwork-compare"><div className="form"><strong>Preceding state</strong><p>{preceding.visualContext?.state??'Earlier composition'}</p>{precedingCandidate?<ArtworkThumbnail frame={{key:precedingCandidate.id,src:media(precedingCandidate.prepared?.asset_id??precedingCandidate.id),title:'Preceding visual state',note:versionStatus(preceding,precedingCandidate),alpha:preceding.alpha}}/>:<small>No current preceding artwork.</small>}</div><div className="form"><strong>Current state</strong><p>{row.visualContext.state}</p>{shown?<ArtworkThumbnail frame={{key:shown.id,src:media(shown.prepared?.asset_id??shown.id),title:'Current visual state',note:versionStatus(row,shown),alpha:row.alpha}}/>:<small>No current artwork.</small>}</div></div><p className="muted">Inspect whether the required physical change is visible while unaffected details remain consistent. This comparison does not automatically accept either version.</p></details>}
                 <details className="frame-advanced">
