@@ -388,7 +388,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
   function show(which:string){
     const destination:Record<string,[string,string]>={References:['Visuals','References'],Artwork:['Visuals','Scene Assets'],Animation:['Animation','Generate Motion'],'Scene Preview':['Animation','Scene Preview']};
     const [nextView,nextTab]=destination[which]??['Visuals','Scene Assets'];
-    setView(nextView);if(!isSceneAssets||which==='References'||which==='Scene Preview'||which==='Artwork')setTab(nextTab);setPreview(null);
+    setView(nextView);setTab(nextTab);setViewing('');setPreview(null);
   }
   const workspace=view==='Visuals'?(tab==='References'?'References':'Artwork'):(tab==='Scene Preview'||tab==='Review & Approval'?'Scene Preview':'Animation');
   const actions=view==='Visuals'?[]:['Generate Motion','Review & Approval','Scene Assets'];

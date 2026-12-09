@@ -281,6 +281,9 @@ test('Scene Assets keeps scope and model filters across workspaces and reviews a
     await gallery.getByText('No images match these filters.').waitFor();
     await panel.getByRole('button',{name:'Animation',exact:true}).click();
     await openMoreTools(panel);
+    // Animation opens on its motion tools, not on the gallery that Artwork shows.
+    await panel.getByRole('button',{name:'Generate motion preview'}).waitFor();
+    await openScene(panel);
     assert.equal(await panel.getByLabel('Scene',{exact:true}).inputValue(),setup.sceneId);
     assert.equal(await panel.getByLabel('Shot',{exact:true}).inputValue(),setup.shot.id);
     assert.equal(await panel.getByLabel('Sequence',{exact:true}).inputValue(),sequenceId);
