@@ -109,7 +109,7 @@ export function AiAssessment({saved,item,busy,generateBusy,pending,inspector}:{s
   const route=saved.data?.route??null;
   const review=saved.data?.reviews.find(r=>r.key===item.key&&r.resultId===item.resultId)?.review??null;
   const followed=review?.followedPrompt&&followedText[review.followedPrompt];
-  const blocked=busy||saved.running,regenerateBlocked=generateBusy||saved.running||!!pending;
+  const blocked=busy||saved.running,regenerateBlocked=generateBusy||!!pending;
   async function send(){
     setConfirming(false);setStarting(true);setError('');
     try{await request('/projects/'+saved.projectId+'/artwork-review',{scope:'one',key:item.key,resultId:item.resultId,route,confirm:true});}
@@ -182,15 +182,22 @@ export function ArtworkReview({projectId,scene,jobs,busy,generateBusy,pending,ve
       <p className="muted">AI says which pictures are usable and why. It never approves, discards or generates anything.</p>
       <p className="muted">{data.route?`Quality review uses ${data.route.provider} · ${data.route.model}.`:'Choose a default AI or a Quality review override in AI settings first.'}</p>
       <p><strong>{tally(shown)}</strong></p></div>
-    <div className="inline">
+    <div className="artwork-review-bar" role="group" aria-label="Review">
+      <span className="artwork-review-bar-label">Review</span>
       {scene?button('Review this scene',{scope:'scene',sceneId:scene,count:frames.filter(waiting).length},true)
         :button('Review all artworks',{scope:'all',count:shown.filter(waiting).length},true)}
-      <button type="button" disabled={!reviewedArtwork.length} onClick={()=>setViewing('artworks')}>View Review Artwork Result ({reviewedArtwork.length})</button>
       {!scene&&button('Review references',{scope:'references',count:references.filter(waiting).length})}
-      {!scene&&<button type="button" disabled={!reviewedReferences.length} onClick={()=>setViewing('references')}>View Review References Result ({reviewedReferences.length})</button>}
-      <button type="button" className="regenerate-suggestion" disabled={generateBusy||running||!redoArtwork.length} aria-haspopup="dialog" onClick={()=>setBatch('artworks')}>Regenerate Redo Artwork ({redoArtwork.length})</button>
-      {!scene&&<button type="button" className="regenerate-suggestion" disabled={generateBusy||running||!redoReferences.length} aria-haspopup="dialog" onClick={()=>setBatch('references')}>Regenerate Redo References ({redoReferences.length})</button>}
       <label className="checkline"><input type="checkbox" checked={onlyRedo} onChange={e=>setOnlyRedo(e.target.checked)}/>Show only Redo</label>
+    </div>
+    <div className="artwork-review-bar" role="group" aria-label="Results">
+      <span className="artwork-review-bar-label">Results</span>
+      <button type="button" disabled={!reviewedArtwork.length} onClick={()=>setViewing('artworks')}>Artwork ({reviewedArtwork.length})</button>
+      {!scene&&<button type="button" disabled={!reviewedReferences.length} onClick={()=>setViewing('references')}>References ({reviewedReferences.length})</button>}
+    </div>
+    <div className="artwork-review-bar" role="group" aria-label="Regenerate Redo">
+      <span className="artwork-review-bar-label">Redo</span>
+      <button type="button" className="regenerate-suggestion" disabled={generateBusy||!redoArtwork.length} aria-haspopup="dialog" onClick={()=>setBatch('artworks')}>Regenerate Redo artwork ({redoArtwork.length})</button>
+      {!scene&&<button type="button" className="regenerate-suggestion" disabled={generateBusy||!redoReferences.length} aria-haspopup="dialog" onClick={()=>setBatch('references')}>Regenerate Redo references ({redoReferences.length})</button>}
     </div>
     {running&&<Progress label={job.stage} done={job.done??undefined} total={job.total??undefined}/>}
     {running&&<button type="button" onClick={()=>void request('/jobs/'+job.id+'/cancel',{}).catch(e=>setError((e as Error).message))}>Cancel review</button>}
@@ -210,7 +217,7 @@ export function ArtworkReview({projectId,scene,jobs,busy,generateBusy,pending,ve
             {!!review?.reasons.length&&<ul>{review.reasons.map((r,i)=><li key={i}>{r}</li>)}</ul>}
             {review?.verdict==='redo'&&<details><summary>Suggested prompt</summary><p>{review.prompt}</p>{review.negative&&<p className="muted">Exclude: {review.negative}</p>}</details>}
             <div className="artwork-review-actions">
-            {review?.verdict==='redo'&&<button type="button" className="regenerate-suggestion" disabled={generateBusy||running||pending.has(targetOf(item))} aria-haspopup="dialog" onClick={()=>setRegenerate(item.key)}>{pending.get(targetOf(item))??'Regenerate with suggestion'}</button>}
+            {review?.verdict==='redo'&&<button type="button" className="regenerate-suggestion" disabled={generateBusy||pending.has(targetOf(item))} aria-haspopup="dialog" onClick={()=>setRegenerate(item.key)}>{pending.get(targetOf(item))??'Regenerate with suggestion'}</button>}
               {item.resultId&&<button type="button" disabled={!idle} onClick={()=>setAsking({scope:'one',key:item.key,count:1})}><AiMark/>{review?'Review again':'Review'}</button>}
               {review&&<button type="button" onClick={()=>setViewing(item.key)}>View result</button>}
             </div>
@@ -222,11 +229,11 @@ export function ArtworkReview({projectId,scene,jobs,busy,generateBusy,pending,ve
           </article>;
         })}</div></section>;
     })}
-    {batch==='artworks'&&!!redoArtwork.length&&<BatchRedoDialog items={redoArtwork} lines={batchLines(redoArtwork.length)} blocked={generateBusy||running} onClose={()=>setBatch('')}
+    {batch==='artworks'&&!!redoArtwork.length&&<BatchRedoDialog items={redoArtwork} lines={batchLines(redoArtwork.length)} blocked={generateBusy} onClose={()=>setBatch('')}
       onConfirm={prompts=>{setBatch('');onBatchRedo(prompts);}}/>}
     {batch==='references'&&!!redoReferences.length&&<ReferenceInspectDialog projectId={projectId} requirementIds={redoReferences.map(i=>i.requirementId!)} corrections={redoPrompts} onCancel={()=>setBatch('')}
       onGenerate={inspectionId=>{setBatch('');void request('/projects/'+projectId+'/imagegen/batch',{inspectionId,confirm:true}).catch(e=>setError((e as Error).message));}}/>}
-    {viewing&&!!viewed.length&&<ResultsDialog title={viewing==='artworks'?'Review Artwork Result':viewing==='references'?'Review References Result':'Review result'} items={viewed} blocked={generateBusy||running} pending={pending} onRegenerate={openRegenerate} onClose={()=>setViewing('')}/>}
+    {viewing&&!!viewed.length&&<ResultsDialog title={viewing==='artworks'?'Review Artwork Result':viewing==='references'?'Review References Result':'Review result'} items={viewed} blocked={generateBusy} pending={pending} onRegenerate={openRegenerate} onClose={()=>setViewing('')}/>}
     {asking&&data.route&&<ComputeConfirmDialog ai title="Send pictures for review?" confirm="Send for review" onCancel={()=>setAsking(null)} onConfirm={()=>void send(asking)}
       lines={reviewConfirmLines(asking.count,data.route)}/>}
   </section>;
