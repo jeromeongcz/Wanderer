@@ -769,9 +769,10 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       let health=null;
       try{health=await comfy.health();}catch{}
       if(closing||get('SELECT state FROM jobs WHERE id=?',row.job_id)?.state!=='queued')return;
-      let current=false;
-      try{current=request.queuedRevision===waitingRevision(projectOf(request.items[0].sceneId).project.id,request.items);}catch{}
-      if(!current)endWaiting(row.job_id,'failed','Not generated','The direction, references or image settings changed while this was waiting. Nothing was generated; start it again.','Waiting image not generated');
+      let current=null;
+      try{current=request.queuedRevision===waitingRevision(projectOf(request.items[0].sceneId).project.id,request.items);}catch(e){console.error('[imagegen] could not check waiting job '+row.job_id+':',e);}
+      if(current===null)endWaiting(row.job_id,'failed','Not generated','Wanderer could not check this waiting job (details are in the server log). Nothing was generated; start it again.','Waiting image not generated');
+      else if(!current)endWaiting(row.job_id,'failed','Not generated','The direction, references or image settings changed while this was waiting. Nothing was generated; start it again.','Waiting image not generated');
       else if(!health)endWaiting(row.job_id,'interrupted','Connection lost','ComfyUI was not reachable when this job reached the front of the line. Retry it from Jobs.','Image generation interrupted');
       else{
         const now=Date.now();
@@ -1069,7 +1070,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     if(rows.length>3&&!confirm)throw err(409,'Confirm before generating '+rows.length+' images locally.','confirm_required');
     if(options.inspectionReceipt!==undefined&&(typeof options.inspectionReceipt!=='string'||!/^[a-f0-9]{64}$/.test(options.inspectionReceipt)))throw err(400,'Invalid inspected generation receipt.');
     if(expectedRevision!==generationRevision(project.id))throw err(409,'Production inputs changed before recipe construction. Inspect and try again.','recipe_changed');
-    return startJob(await sequenceItems(project,rows,options),{name:'Sequence visuals · '+rows.length+' images',inspectionReceipt:options.inspectionReceipt??null,expectedRevision});
+    return startJob(await sequenceItems(project,rows,options),{name:'Sequence visuals · '+rows.length+(rows.length===1?' image':' images'),inspectionReceipt:options.inspectionReceipt??null,expectedRevision});
   }
 
   async function segmentFrame(bytes,signal){
