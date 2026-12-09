@@ -1,3 +1,17 @@
+## Performance and workload estimates (2026-12-09) — branch feature/performance-ui (Phase 5)
+
+Phase 5 of the visual generation review, started from `main` (7e85aac).
+
+- Workload estimate: the sequence summary used one average across every model and quality, so a Draft timing and a High timing were mixed. `estimateGeneration` (shared) now measures each model and quality group separately. It needs at least three recorded images in a group, and reports whether the estimate is measured and what it is based on. Otherwise it uses the planning fallback and says so. The summary field `measured` replaces the string comparison the client used.
+- Reloads: the client reloaded the full `/api/state` on every server change event, and a batch sends many. `coalesce` (shared) now collapses a burst into one reload after 250 ms of quiet.
+- Tests: `tests/performance-ui.test.mjs` (4 tests). They cover per-group measurement, the fallback label, unusable samples, and one reload per burst.
+
+Not done:
+- The state payload itself is still whole (every project and up to 300 results on each reload). Shrinking it needs a per-section endpoint and was not started.
+- The asset-list estimate in `assets.mjs` still uses the fixed fallback, because the production path never passes it a measured time.
+
+Verification: full suite 461 tests, 460 pass, 0 fail, 1 skipped. Typecheck passes. No live generation was run.
+
 ## Required objects in reference generation (2026-12-09) — branch feature/required-objects-only
 
 Objects a shot uses (`objectIds`) were created as optional references, so "Generate All Required References" and the readiness check skipped them. A full-frame artwork using such an object was generated without an approved picture of it.

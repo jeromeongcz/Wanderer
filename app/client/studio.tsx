@@ -25,6 +25,7 @@ import { CreativePlanner } from './creative.tsx';
 import { Settings, useSettings } from './settings.tsx';
 import { formats, gateMessages, kinds, steps } from '../shared/model.ts';
 import type { Job, Project, Scene, State } from '../shared/model.ts';
+import {coalesce} from '../shared/coalesce.ts';
 
 const initial:State={projects:[],scenes:[],assets:[],jobs:[],notices:[],unread:0,aiRoutes:{default:null,overrides:{}},aiLimits:[],creative:{},library:[],artLayers:[],motion:{},sound:{},exports:[],timelines:{},publish:{},gates:{},imagegen:{settings:{url:'http://127.0.0.1:8188',quality:'draft',roleDefaults:{background:'sdxl',character:'animagine',object:'sdxl'},models:{sdxl:{steps:25,cfg:6,sampler:'dpmpp_2m',scheduler:'karras'},animagine:{steps:28,cfg:5,sampler:'euler_ancestral',scheduler:'normal'}}},results:[],requirements:[]},series:[]};
 const nav=[['Home',House],['Create Video',Sparkles],['Projects',Folder],['Assets',Image],['Series',Layers],['Settings',Gear]] as const;
@@ -260,10 +261,12 @@ export function Studio() {
     };
     refresh.current=()=>void load();
     const events=new EventSource('/api/events');
-    events.addEventListener('change',load);
+    // Server progress events arrive in bursts; one state reload per quiet moment is enough.
+    const burst=coalesce(()=>void load(),250);
+    events.addEventListener('change',()=>burst.call());
     events.onerror=()=>{if(alive)setConnected(false);};
     void load();
-    return()=>{alive=false;events.close();refresh.current=()=>{};};
+    return()=>{alive=false;burst.cancel();events.close();refresh.current=()=>{};};
   },[]);
   useEffect(()=>{
     const changed=()=>{const id=projectFromHash();const creating=id===unsavedId||isCreateVideoRoute();setSelected(creating?unsavedId:id);setPage(id&&id!==unsavedId&&!creating?'Workspace':creating?'Workspace':'Home');};
