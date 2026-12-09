@@ -591,3 +591,27 @@ test('a stray period the model puts inside approved narration is removed without
  const changed=plan(draft,scene);changed.shots[0].narration='The shift is over.';changed.shots[1].narration='It is done.';
  assert.throws(()=>compileScene(changed,draft,scene,p,config,namespace),/verbatim/);
 });
+
+test('narration and dialogue are restored to approved wording across shots when only case, quotes, spacing or punctuation differ',()=>{
+ const draft=approveNarrative(compileNarrative(raw,null,p,config,namespace),p,config,namespace);
+ const scene=draft.scenes[0];
+ const result=plan(draft,scene);
+ result.shots[0].narration='the shift is.';result.shots[1].narration='Over.';
+ let compiled=compileScene(result,draft,scene,p,config,namespace);
+ let shots=compiled.scenes[0].production.shots;
+ assert.equal(shots[0].fields.Narration,'The shift is');
+ assert.equal(shots[1].fields.Narration,'over.');
+ // Curly quotes and a missing final period are restored to the approved characters.
+ const rawQuoted=structuredClone(raw);rawQuoted.scenes[0].narration="Don't stop.";
+ const quoted=approveNarrative(compileNarrative(rawQuoted,null,p,config,namespace),p,config,namespace);
+ const quotedPlan=plan(quoted,quoted.scenes[0]);
+ quotedPlan.shots[0].narration='Don’t stop';
+ for(const q of quotedPlan.shots.slice(1))q.narration='';
+ compiled=compileScene(quotedPlan,quoted,quoted.scenes[0],p,config,namespace);
+ assert.equal(compiled.scenes[0].production.shots[0].fields.Narration,"Don't stop.");
+ // Dialogue with different capitalization and a dropped period is restored.
+ const spoken=plan(draft,scene);
+ spoken.shots[1].dialogue=[{speakerId:spoken.shots[1].characterIds[0],line:'ground floor'}];
+ compiled=compileScene(spoken,draft,scene,p,config,namespace);
+ assert.equal(JSON.stringify(compiled.scenes[0].production.shots[1]).includes('Ground floor.'),true);
+});

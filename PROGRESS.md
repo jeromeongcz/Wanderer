@@ -1034,3 +1034,9 @@ Shot planning no longer throws away a whole AI answer for a fixable slip. A repa
 - A shot-narration mismatch that differs only by punctuation the model inserted (for example "pills." before "and keeps…") is corrected during compile, without an AI request. The approved words must still match in order; any missing or changed word still rejects the scene with "must preserve the approved scene script verbatim". A note records the correction.
 - Applies to saved responses through Reuse compatible saved response, so a rejected response of this kind can be reused after restart without another request.
 - Regression test in `tests/staged-creative.test.mjs` (32/32 in that file). The live project on the Mac mini was not changed.
+
+## Approved wording restored across shots, and stricter scene prompt — December 9, 2026
+
+- Narration and dialogue that differ from the approved script only in capitalization, quote or dash style, spacing or punctuation are rebuilt from the approved text during compile, without AI. Any missing, added or changed word still refuses the scene with the existing verbatim message. Notes record each correction.
+- The scene planning prompt now asks Codex to copy approved wording character for character and to split only at shot boundaries. The frozen legacy prompt that recognises saved receipts is unchanged, so existing saved responses stay reusable.
+- Tests in `tests/staged-creative.test.mjs` (33/33 in that file): case, spacing, quotes, stray and missing punctuation, dialogue, and the unchanged rejection for changed wording. The live project on the Mac mini was not changed.
