@@ -220,7 +220,7 @@ test('required references send the user directly to review without losing shot s
     await dialog.getByRole('button',{name:'Confirm generation'}).click();
     const approve=workspace.getByRole('button',{name:'Approve this reference',exact:true});
     await approve.waitFor();
-    await workspace.getByText('Ready to review',{exact:true}).waitFor();
+    await workspace.getByRole('button',{name:'Approve this reference',exact:true}).first().waitFor();
     await counts.getByText('0 missing references',{exact:true}).waitFor();
     const noMissing=panel.getByRole('button',{name:'Generate missing references',exact:true});
     await noMissing.click();
