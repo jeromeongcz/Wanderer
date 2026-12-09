@@ -4,7 +4,7 @@ const text=v=>typeof v==='string'?v.replace(/\s+/g,' ').trim():'';
 const words=v=>v.split(/\s+/).filter(Boolean).length;
 const pairs=(fields,keys)=>keys.flatMap(key=>text(fields?.[key])?[{label:key,value:text(fields[key])}]:[]);
 const identityKeys={
- character:['Ethnicity and race','Physical appearance','Anatomy and proportions','Facial characteristics','Hair','Clothing','Accessories','Appearance restrictions'],
+ character:['Ethnicity and race','Age','Physical appearance','Anatomy and proportions','Facial characteristics','Hair','Clothing','Accessories','Appearance restrictions'],
  background:['Location description','Architecture','Landscape','Atmosphere','Lighting','Color palette','Environmental details'],
  object:['Materials','Colors','Relative scale'],
 };
@@ -91,13 +91,25 @@ export function resolveFullFrameVisual({shot,sequence,scene,subjects,style,visua
 /** Keep V4 fingerprints compatible: the resolver is inspectable independently,
  * and the existing budget produces the same conditioning for unchanged specs. */
 export function compileFullFrameVisual(input){
- const {legacyBudget=false}=input;
+ const {legacyBudget=false,previousBudget=false}=input;
+ const compact=!legacyBudget&&!previousBudget;
  const specification=resolveFullFrameVisual(input);
- const {fragments,overrides,negativeParts,visibleText,textConflict,technique,renderingStyle,mixedLegacyInstructionsOmitted}=specification;
+ const {fragments:original,overrides,negativeParts,visibleText,textConflict,technique,renderingStyle,mixedLegacyInstructionsOmitted}=specification;
+ let fragments=original;
+ if(compact){
+   const names=specification.visibleIdentities.filter(x=>x.kind!=='background').map(x=>x.name).join(', ')||specification.visibleIdentities.map(x=>x.name).join(', ');
+   const state=text(input.state)||(input.sequence.method==='static'?text(input.stateDirection?.shotDescription??input.sequence.description):'');
+   const head=[...(names?[{label:'Visible subjects',value:names,required:true}]:[]),...(state?[{label:'Current visual state',value:state,required:true}]:[])];
+   const framingLabels=new Set(['Shot framing','Framing','Camera angle','Perspective','Visual focus','Shot composition','Subject placement']);
+   const styleLabels=new Set(['Rendering style','Color palette','Lighting style','Shading technique','Texture preferences','Contrast','Composition preferences','Camera aesthetic','Character design rules','Environment design rules','Visual restrictions','Visual theme','Style guidance']);
+   const rest=original.filter(f=>!(state&&['Current visual state','Complete artwork direction'].includes(f.label)&&f.value===state)&&!(names&&f.label==='Visible subjects'&&f.value===names));
+   fragments=[...head,...rest.filter(f=>framingLabels.has(f.label)),...rest.filter(f=>!framingLabels.has(f.label)&&!styleLabels.has(f.label)),...rest.filter(f=>styleLabels.has(f.label))];
+ }
  const cap=3800,wordCap=300,selected=[],omissions=[],seen=new Set();let n=0,w=0;
  const keyOf=f=>legacyBudget?f.value.toLowerCase():f.label+'\0'+f.value.toLowerCase();
  const unique=fragments.filter((f,i)=>fragments.findIndex(x=>keyOf(x)===keyOf(f))===i).map(f=>legacyBudget?f:{...f,required:fragments.some(x=>keyOf(x)===keyOf(f)&&x.required)});
- const estimated=unique.map(f=>f.label+': '+f.value).join(', ');
+ const format=f=>compact&&f.label==='Composition'?'Single finished full-frame cinematic shot, not a reference sheet':compact&&f.label==='Continuity'?(f.value.startsWith('Preserve unaffected')?'Preserve unaffected identity, camera perspective and location; honor authored appearance changes.':'Preserve identity, established clothing, camera perspective, location and unaffected details; current state only.'):f.label+': '+f.value;
+ const estimated=unique.map(format).join(', ');
  // Preserve existing order when everything fits. Under pressure reserve room
  // for every essential category before optional prose; never cut fragments.
  const pressure=!legacyBudget&&(estimated.length>cap||words(estimated)>wordCap);
@@ -106,7 +118,7 @@ export function compileFullFrameVisual(input){
  for(const f of order){
    const key=keyOf(f);
    if(seen.has(key))continue;seen.add(key);
-   const value=f.label+': '+f.value,chars=value.length+(selected.length?2:0),count=words(value);
+   const value=format(f),chars=value.length+(selected.length?2:0),count=words(value);
    if(n+chars>cap||w+count>wordCap){omissions.push({field:f.label,required:f.required,reason:'Complete fragment exceeds remaining prompt budget'});continue;}
    selected.push(value);kept.add(keyOf(f));n+=chars;w+=count;
  }
@@ -116,8 +128,8 @@ export function compileFullFrameVisual(input){
    if(size+cost>cap){omissions.push({field:'Negative guidance',required:false,reason:'Complete negative fragment exceeds remaining prompt budget'});continue;}
    negative.push(value);size+=cost;
  }
- return {positive:(pressure?unique.filter(f=>kept.has(keyOf(f))).map(f=>f.label+': '+f.value):selected).join(', '),negative:negative.join(', '),compiler:{
-   version:legacyBudget?6:9,overrides,styleRegistryVersion:renderingStyleRegistryVersion,styleGuidance:technique?.positive??renderingStyle,negativeStyleGuidance:technique?.negative??'',
+ return {positive:(pressure?unique.filter(f=>kept.has(keyOf(f))).map(format):selected).join(', '),negative:negative.join(', '),compiler:{
+   version:legacyBudget?6:previousBudget?9:10,overrides,styleRegistryVersion:renderingStyleRegistryVersion,styleGuidance:technique?.positive??renderingStyle,negativeStyleGuidance:technique?.negative??'',
    wordBudget:wordCap,conditioning:'Complete visual fragments; actual checkpoint tokenizer usage is unknown.',omissions,
    requiredOmissions:omissions.filter(o=>o.required).map(o=>o.field),
    visibleText:visibleText||null,textConflict,textLimitation:visibleText?'Exact text is requested but its legibility is not verified by the image model. Inspect the result; no perspective-tracked overlay is implemented.':null,
@@ -143,12 +155,12 @@ export function leadWithSubject(positive,fragments=[]){
  const rank=label=>{const i=leading.indexOf(label);return i<0?leading.length:i;};
  return parts.map(([part,label])=>({part,at:positive.indexOf(part),rank:rank(label)})).sort((a,b)=>a.rank-b.rank||a.at-b.at).map(x=>x.part).join(', ');
 }
-export function formatCheckpointPrompt(positive,{model,renderingStyle,explicit=false,fragments}={}){
+export function formatCheckpointPrompt(positive,{model,renderingStyle,explicit=false,prioritizeSubject=false,fragments}={}){
  const tags='masterpiece, best quality';
  if(explicit)return {positive,strategy:'Explicit user prompt; no checkpoint formatting applied'};
  positive=leadWithSubject(positive,fragments);
  if(model==='animagine'&&renderingStyle==='Anime'){
-   const tagged=positive.startsWith(tags)?positive:tags+', '+positive;
+   const tagged=positive.startsWith(tags)||positive.endsWith(tags)?positive:prioritizeSubject?positive+', '+tags:tags+', '+positive;
    return tagged.length<=3800&&words(tagged)<=300?{positive:tagged,strategy:'Animagine XL quality tags and complete visual fragments'}:{positive,strategy:'Animagine XL: optional tags omitted to preserve the prompt budget'};
  }
  return {positive,strategy:model==='sdxl'?'SDXL descriptive visual fragments':'Descriptive fragments; custom checkpoint tokenizer and conventions are unverified'};

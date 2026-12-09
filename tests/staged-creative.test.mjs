@@ -4,7 +4,7 @@ import {compileNarrative,approveNarrative,compileScene,stagedStatus,scriptFinger
 import {configDefault} from '../app/shared/creative.ts';
 const p={title:'Elevator',title_custom:1,premise:'A worker encounters an impossible floor',kind:'Original short story',format:'9:16'};
 const config={...configDefault,duration:187,sceneCount:2,details:{research:'automatic',fields:{'Production plan format':'Sequences'}}};
-const raw={title:'Elevator',logline:'A worker enters an impossible elevator',storyArc:'He discovers the abandoned office and escapes.',script:[{key:'Setup',value:'After work'},{key:'Meaningful ending',value:'He escapes'}],characters:[{name:'Mateo',description:'Young office worker'}],environments:[{name:'Tower',description:'Office tower'}],props:[{name:'Phone',description:'Black smartphone'}],scenes:[{title:'After Hours',seconds:30,beat:'Mateo walks into the elevator',narration:'The shift is over.',dialogue:[{speaker:'Mateo',line:'Ground floor.'}],characters:['Mateo'],environment:'Tower',sourceIds:[]},{title:'Impossible floor',seconds:157,beat:'Mateo discovers the abandoned office and escapes',narration:'',dialogue:[],characters:['Mateo'],environment:'Tower',sourceIds:[]}]};
+const raw={title:'Elevator',logline:'A worker enters an impossible elevator',storyArc:'He discovers the abandoned office and escapes.',script:[{key:'Setup',value:'After work'},{key:'Meaningful ending',value:'He escapes'}],characters:[{name:'Mateo',description:'Young office worker',appearance:{age:'28 years old',hair:'Short black hair',clothing:'White office shirt',physicalDescription:'Lean build, oval face'}}],environments:[{name:'Tower',description:'Office tower'}],props:[{name:'Phone',description:'Black smartphone'}],scenes:[{title:'After Hours',seconds:30,beat:'Mateo walks into the elevator',narration:'The shift is over.',dialogue:[{speaker:'Mateo',line:'Ground floor.'}],characters:['Mateo'],environment:'Tower',sourceIds:[]},{title:'Impossible floor',seconds:157,beat:'Mateo discovers the abandoned office and escapes',narration:'',dialogue:[],characters:['Mateo'],environment:'Tower',sourceIds:[]}]};
 const namespace='fixture';
 function plan(draft,scene){
  const character=draft.characters[0].identity.id,environment=draft.environments[0].identity.id,phone=draft.props[0].id;
@@ -464,4 +464,29 @@ test('a dialogue speaker outside a one-character shot resolves to that character
  const speech=compiled.scenes[0].production.shots.flatMap(s=>s.sequences).filter(s=>s.kind==='dialogue');
  assert.ok(speech.length>0);
  assert.ok(speech.every(s=>s.subjectId===character),'the lone cast member speaks');
+});
+
+test('staged appearance reaches identity fields and incomplete appearance blocks production review',async()=>{
+ const {inspectProduction}=await import('../app/shared/creative-review.ts');
+ const {compileReferencePrompt}=await import('../app/shared/reference-prompt.ts');
+ const draft=compileNarrative(raw,null,p,config,namespace);
+ assert.deepEqual(draft.characters[0].identity.fields,{Age:'28 years old',Hair:'Short black hair',Clothing:'White office shirt','Physical appearance':'Lean build, oval face'});
+ const ref=compileReferencePrompt({kind:'character',name:'Mateo',fields:draft.characters[0].identity.fields});
+ assert.match(ref.positive,/28 years old/);
+ assert.match(ref.positive,/Short black hair/);
+ const incomplete=structuredClone(draft);delete incomplete.characters[0].identity.fields.Hair;
+ const review=inspectProduction({draft:incomplete,config,kind:p.kind,concept:p.premise,library:[]});
+ assert.ok(review.issues.some(i=>i.severity==='Blocking'&&i.text.includes('complete character appearance')&&i.text.includes('Hair')));
+});
+test('planner rejects placeholder and empty state descriptions, not a valid still lookup key',async()=>{
+ const {invalidArtworkStates}=await import('../app/shared/artwork-planning.ts');
+ const draft=approveNarrative(compileNarrative(raw,null,p,config,namespace),p,config,namespace);
+ const scene=draft.scenes[1];
+ for(const description of ['Static composition','same as previous','']){
+   const input=plan(draft,scene);input.shots[0].states[0].description=description;
+   assert.throws(()=>compileScene(input,draft,scene,p,config,namespace),/visual state|visual-state/);
+ }
+ const next=compileScene(plan(draft,scene),draft,scene,p,config,namespace);
+ assert.equal(next.scenes[1].production.shots[0].sequences[0].stateDirections[0].state,'Static composition');
+ assert.deepEqual(invalidArtworkStates(next),[]);
 });

@@ -18,7 +18,7 @@ export const briefPreset=(kind:'story'|'factual'|'series'):BriefDetails=>({...br
 export const scriptFields=['Setup','Development','Rising tension','Climax','Resolution','Meaningful ending'] as const;
 export const artFields=['Art style','Illustration technique','Color palette','Lighting style','Shading technique','Texture preferences','Contrast','Composition preferences','Camera aesthetic','Character design rules','Environment design rules','Visual complexity','Positive prompt','Negative prompt','Visual restrictions'] as const;
 export const identityFields={
-  character:['Narrative role','Ethnicity and race','Physical appearance','Anatomy and proportions','Facial characteristics','Hair','Clothing','Accessories','Personality','Body language','Default expressions','Required expressions','Required poses','Clothing variations','Animation requirements','Positive prompt','Negative prompt','Appearance restrictions'],
+  character:['Narrative role','Ethnicity and race','Age','Physical appearance','Anatomy and proportions','Facial characteristics','Hair','Clothing','Accessories','Personality','Body language','Default expressions','Required expressions','Required poses','Clothing variations','Animation requirements','Positive prompt','Negative prompt','Appearance restrictions'],
   environment:['Location description','Architecture','Landscape','Atmosphere','Lighting','Color palette','Environmental details','Time of day variations','Weather variations'],
   object:['Materials','Colors','Relative scale','Required variations','Animation requirements'],
 } as const;

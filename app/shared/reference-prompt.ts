@@ -9,7 +9,7 @@ type Part={label:string;value:string};
 export type ReferencePrompt={positive:string;negative:string;omitted:string[];visibleText:boolean;compiler:{version:string;wordBudget:number}};
 
 const fieldOrder:Record<string,string[]>={
-  character:['Ethnicity and race','Clothing','Hair','Physical appearance','Facial characteristics','Accessories','Anatomy and proportions'],
+  character:['Ethnicity and race','Age','Clothing','Hair','Physical appearance','Facial characteristics','Accessories','Anatomy and proportions'],
   background:['Architecture','Location description','Environmental details','Lighting','Color palette','Landscape','Atmosphere'],
   // Relative scale describes handling (held, on a desk), which draws hands and furniture into a reference.
   object:['Materials','Colors'],

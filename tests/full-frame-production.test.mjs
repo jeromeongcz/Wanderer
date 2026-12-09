@@ -112,7 +112,7 @@ test('full-frame requirements include shot identities and avoid duplicate action
     assert.match(asset.prompt,/wide framing/);
     assert.match(asset.prompt,/Slow push in/);
     assert.doesNotMatch(asset.prompt,/\bno people\b|environment only|environment establishing layer/);
-    assert.match(asset.prompt,/complete full-frame/);
+    assert.match(asset.prompt,/full-frame cinematic/);
   }
 });
 

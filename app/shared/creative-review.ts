@@ -1,3 +1,4 @@
+import {missingAppearance,invalidArtworkStates} from './artwork-planning.ts';
 import {safeBackground} from './scene-plan-repair.ts';
 import {poseRepairId} from './pose-timing-repair.ts';
 import {proposeLocalRepairs} from './local-plan-repair.ts';
@@ -101,6 +102,13 @@ export function inspectProduction(input:Inputs){
     if(meta)ids.add(meta.id);
     if(!item.description.trim())block('identity-description','creative','identity','Describe '+item.name+' before approving.',undefined,undefined,JSON.stringify([meta?.id,item.name]));
     if(meta?.referenceIds.some(x=>!available.has(x)))add('Unverified','identity','A selected reference for '+item.name+' is unavailable; resolve it before artwork generation.');
+  }
+  if(draft.stagedPlanning){
+    for(const character of draft.characters){
+      const missing=missingAppearance(character.identity?.fields);
+      if(missing.length)block('character-appearance','creative','identity',character.name+': complete character appearance — '+missing.join(', ')+'.',undefined,undefined,character.identity?.id??character.name);
+    }
+    for(const issue of invalidArtworkStates(draft))block('visual-state-description','creative','scenes',issue.message,issue.sceneId,issue.shotId,issue.sequenceId+':'+issue.index);
   }
   if(draft.artDirection?.referenceIds.some(x=>!available.has(x)))add('Unverified','identity','A selected style reference is unavailable; resolve it before artwork generation.');
   const refSources=new Set(config.sources.filter(x=>x.verified).map(x=>x.id));

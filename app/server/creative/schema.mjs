@@ -44,6 +44,10 @@ export function settingsInput(value){
   if(g.referenceStrength!==undefined&&!['standard','stronger'].includes(g.referenceStrength))throw bad('Invalid generation preference referenceStrength');
   integer(g.maxRetries,0,2,'generation retries');integer(g.seed,0,2**32-1,'generation seed');
   if(g.checkpoint!==null)string(g.checkpoint,240,'checkpoint');
+  if(g.referenceConditioning!=null){
+    const r=object(g.referenceConditioning);
+    if(Object.keys(r).some(k=>!['weight','startAt','endAt'].includes(k))||!Number.isFinite(r.weight)||r.weight<.05||r.weight>1||!Number.isFinite(r.startAt)||!Number.isFinite(r.endAt)||r.startAt<0||r.endAt>1||r.startAt>=r.endAt)throw bad('Reference conditioning needs weight 0.05–1 and sampling start/end between 0 and 1, with end after start.');
+  }
   const result={generation:visual.generation,...(visual.requiresStyleConfirmation?{}:{renderingStyle:visual.renderingStyle}),visualTheme:string(visual.visualTheme,300,'visual theme',true),
     ...(v.details!==undefined?{details:briefInput(v.details)}:{}),
     genre:[...new Set(list(v.genre,3,'genres',g=>choice(g,genres,'genre'),1))],
