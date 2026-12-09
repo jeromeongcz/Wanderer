@@ -1924,3 +1924,8 @@ button .ai-spark{flex:none;margin-right:6px;vertical-align:-2px}
 .version-item .artwork-thumbnail{width:100%;max-width:none;aspect-ratio:3/4;max-height:none;margin:0}
 .version-item small{color:var(--muted)}
 .version-item>button{width:100%;justify-content:center;min-height:40px;white-space:normal}
+/* Phones: the step bar sits in the page flow, so it never covers the rows above it. */
+@media(max-width:700px){.plan-bar.step-bar{position:static;margin:14px 0 0;backdrop-filter:none;box-shadow:0 6px 18px rgba(0,0,0,.3)}}
+/* Download links: a 24 px tall hit area (WCAG 2.2 target size). */
+.download-link{display:inline-flex;align-items:center;min-height:24px;padding:4px 0}
+
