@@ -218,9 +218,11 @@ test('required references send the user directly to review without losing shot s
     await dialog.getByRole('textbox',{name:/^Positive prompt/}).waitFor();
     assert.equal(mock.state.submissions,0);
     await dialog.getByRole('button',{name:'Confirm generation'}).click();
-    const approve=workspace.getByRole('button',{name:'Approve this reference',exact:true});
-    await approve.waitFor();
-    await workspace.getByRole('button',{name:'Approve this reference',exact:true}).first().waitFor();
+    // Candidates are listed in the reference version history popup.
+    const history=workspace.getByRole('button',{name:/Reference version history/}).first();
+    await history.waitFor();await history.click();
+    await page.getByRole('dialog',{name:/reference version history/}).getByRole('button',{name:'Approve this reference',exact:true}).first().waitFor();
+    await page.keyboard.press('Escape');await page.getByRole('dialog',{name:/reference version history/}).waitFor({state:'hidden'});
     await counts.getByText('0 missing references',{exact:true}).waitFor();
     const noMissing=panel.getByRole('button',{name:'Generate missing references',exact:true});
     await noMissing.click();
@@ -228,7 +230,8 @@ test('required references send the user directly to review without losing shot s
     assert.equal(await panel.getByRole('button',{name:'References',exact:true}).getAttribute('aria-pressed'),'true');
     assert.equal(mock.state.submissions,1);
     assert.equal(await blockedGenerate.isDisabled(),true);
-    await approve.click();
+    await history.click();
+    await page.getByRole('dialog',{name:/reference version history/}).getByRole('button',{name:'Approve this reference',exact:true}).first().click();
     await panel.getByText('References ready for '+setup.shot.title,{exact:true}).waitFor();
     await blockedGenerate.and(page.locator(':enabled')).waitFor();
     assert.equal(await panel.getByLabel('Shot',{exact:true}).inputValue(),setup.shot.id);
