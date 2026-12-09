@@ -208,7 +208,7 @@ test('required references send the user directly to review without losing shot s
     assert.equal(await panel.getByRole('button',{name:'References',exact:true}).getAttribute('aria-pressed'),'true');
     assert.equal(mock.state.submissions,0,'opening review must not start image generation');
     const workspace=panel.getByRole('region',{name:'Reference review'});
-    const bulk=panel.getByRole('button',{name:'Generate missing required references (1)',exact:true});
+    const bulk=panel.getByRole('button',{name:'Generate 1 missing required reference',exact:true});
     await workspace.getByRole('button',{name:'Generate reference candidate',exact:true}).click();
     await (await generationDialog(page)).getByRole('button',{name:'Cancel',exact:true}).click();
     assert.equal(mock.state.submissions,0);
