@@ -41,7 +41,7 @@ async function harness(t,{nodes=true,styleTransfer=false,style='Photorealistic',
   }else if(path.startsWith('/api/jobs/')){
    const id=path.split('/')[3],j=jobs.get(id);
    if(path.endsWith('/cancel')){if(j)j.state='cancelled';return Response.json({cancelled:true});}
-   if(!j)return Response.json({error:'Job not found'}, {status:404});data={status:hold?'in_progress':j.state};
+   if(!j)return Response.json({error:'Job not found'}, {status:404});data={status:j.state==='cancelled'?'cancelled':hold?'in_progress':j.state};
   }else if(path.startsWith('/history/')){
    const id=path.split('/').at(-1),j=jobs.get(id);data={[id]:{outputs:{7:{images:[{filename:id+'.png',type:'temp'}]}}}};
   }else if(path==='/view'){
@@ -674,6 +674,30 @@ test('human visual review binds to an exact candidate and current directions wit
  const next=await h.sequences.generate(h.id,{...scope,replace:true,confirm:true});await wait(()=>h.job(next.id).state!=='running');
  const newer=h.sequences.inspect(h.id).assets.find(a=>a.fingerprint===row.fingerprint).candidates.find(c=>c.id!==candidate.id);
  assert.equal(newer.visualReview,null);assert.notEqual(newer.visualReviewBasis,candidate.visualReviewBasis);
+});
+
+test('approving prepared artwork never overwrites a recorded visual rejection; it needs an explicit acknowledgement',async t=>{
+ const {visualReviewCriteria}=await import('../app/shared/visual-review.ts');
+ const h=await harness(t,{modify:d=>{const s=d.scenes[0].production.shots[0].sequences.find(s=>s.kind==='background');s.fullFrame=true;s.alpha=false;}});
+ const row=h.sequences.inspect(h.id).assets.find(a=>a.fullFrame),scope=row.uses[0];
+ const job=await h.sequences.generate(h.id,scope);await wait(()=>h.job(job.id).state!=='running');
+ const candidate=h.sequences.inspect(h.id).assets.find(a=>a.fingerprint===row.fingerprint).candidates[0];
+ const prepared=h.sequences.prepare(h.id,{fingerprint:row.fingerprint,candidateId:candidate.id});await wait(()=>h.job(prepared.id).state!=='running');
+ const checks=Object.fromEntries(visualReviewCriteria.map(c=>[c.id,c.id==='state'?'issue':c.optional?'not-applicable':'pass']));
+ const request={candidateId:candidate.id,fingerprint:row.fingerprint,basis:candidate.visualReviewBasis,checks,notes:'Wrong pose',confirm:true};
+ assert.equal(h.sequences.saveVisualReview(h.id,request).visualReview.status,'needs-correction');
+ // Bulk and single approval both refuse; the rejection stays exactly as it was recorded.
+ assert.throws(()=>h.sequences.approveFrames(h.id,{}),/needs? correction/);
+ assert.throws(()=>h.sequences.approveFrames(h.id,{fingerprint:row.fingerprint,candidateId:candidate.id}),/Acknowledge/);
+ const kept=h.sequences.inspect(h.id).assets.find(a=>a.fingerprint===row.fingerprint).candidates[0].visualReview;
+ assert.equal(kept.status,'needs-correction');assert.equal(kept.notes,'Wrong pose');
+ assert.equal(h.sequences.inspect(h.id).assets.find(a=>a.fingerprint===row.fingerprint).binding,null,'nothing was approved');
+ // An explicit acknowledgement lets approval proceed, and the original findings stay on the accepted record.
+ h.sequences.saveVisualReview(h.id,{...request,acknowledge:true,reviewedAt:kept.reviewedAt,overrideReason:'Intentional for this beat'});
+ h.sequences.approveFrames(h.id,{fingerprint:row.fingerprint,candidateId:candidate.id});
+ const accepted=h.sequences.inspect(h.id).assets.find(a=>a.fingerprint===row.fingerprint).candidates[0].visualReview;
+ assert.equal(accepted.status,'accepted');
+ assert.equal(accepted.acknowledgedIssue?.status,'needs-correction');assert.equal(accepted.acknowledgedIssue?.notes,'Wrong pose');assert.equal(accepted.acknowledgedIssue?.override?.reason,'Intentional for this beat');
 });
 
 test('an object a shot uses is a required reference and appears in the generate set',async t=>{
