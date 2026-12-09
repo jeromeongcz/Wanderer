@@ -322,13 +322,15 @@ export function SequenceProduction({project,scenes,assets,jobs,savedImagesKey,re
   const referenceReadiness=(sheet?.referenceReadiness??[]).filter(r=>r.frames.some(key=>scopeFrames.has(key)));
   const referenceCounts=Object.fromEntries((['missing','outdated','review','failed','approved'] as const).map(stage=>[stage,referenceReadiness.filter(r=>r.stage===stage).length]));
   const generateReferenceCount=referenceReadiness.filter(r=>['missing','outdated','failed'].includes(r.stage)).length;
+  const generateObjectCount=referenceReadiness.filter(r=>r.kind==='object'&&['missing','outdated','failed'].includes(r.stage)).length;
+  const objectReferenceCount=referenceReadiness.filter(r=>r.kind==='object').length;
   const refLabel={'review':'Needs approval','missing':'Needs an image','outdated':'Needs an updated image',failed:'Failed: retry or replace',approved:'Approved'};
-  function generateMissingReferences(mode:'missing'|'updated'|'all'|'regenerate'='missing'){
-    const selected=referenceReadiness.filter(r=>mode==='regenerate'?true:mode==='updated'?r.stage==='outdated':mode==='all'?['missing','outdated','failed'].includes(r.stage):r.stage==='missing');
+  function generateMissingReferences(mode:'missing'|'updated'|'all'|'regenerate'|'objects'|'regenerateObjects'='missing'){
+    const selected=referenceReadiness.filter(r=>mode==='regenerate'?true:mode==='updated'?r.stage==='outdated':mode==='objects'?r.kind==='object'&&['missing','outdated','failed'].includes(r.stage):mode==='regenerateObjects'?r.kind==='object':mode==='all'?['missing','outdated','failed'].includes(r.stage):r.stage==='missing');
     const count=selected.length;
     if(busy)return;
     if(!count){setError('');setStatus('No missing references in this selection. Existing drafts and approved references were kept.');return;}
-    void act('Finding required references','/production-assets',{...scope,referencesOnly:true,referenceMode:mode,referenceKeys:selected.map(r=>r.key)});
+    void act('Finding required references','/production-assets',{...scope,referencesOnly:true,referenceMode:mode==='objects'?'all':mode==='regenerateObjects'?'regenerate':mode,referenceKeys:selected.map(r=>r.key)});
   }
   const overBudget=sheet?.budget!=null&&readyMissing>0&&sheet.assets.length-sheet.summary.missing+readyMissing>sheet.budget;
   const scopeHelp=!online?'Reconnect to Wanderer to generate artwork.':active?(active.imagegen?'Images are generating. New requests wait their turn in the queue.':'A local production job is running.'):overBudget?'This selection exceeds the saved image budget. Select a smaller scope or update the budget in Creative Studio.':
@@ -478,6 +480,8 @@ export function SequenceProduction({project,scenes,assets,jobs,savedImagesKey,re
           <div className="reference-generation-options">
             <button type="button" disabled={queueBusy} aria-label={referenceCounts.missing?`Generate missing references (${referenceCounts.missing})`:"Generate missing references"} onClick={()=>generateMissingReferences()}>Generate Missing ({referenceCounts.missing})</button>
             <button type="button" disabled={queueBusy||!referenceCounts.outdated} onClick={()=>generateMissingReferences('updated')}>Generate Updated ({referenceCounts.outdated})</button>
+            <button type="button" disabled={queueBusy||!generateObjectCount} onClick={()=>generateMissingReferences('objects')}>Generate all ({generateObjectCount}) Objects</button>
+            <button type="button" disabled={queueBusy||!objectReferenceCount} onClick={()=>generateMissingReferences('regenerateObjects')}>Regenerate all ({objectReferenceCount}) Objects</button>
           </div>
         </div>
         </div>
