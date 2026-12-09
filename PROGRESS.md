@@ -1047,3 +1047,9 @@ Shot planning no longer throws away a whole AI answer for a fixable slip. A repa
 - Dialogue speakers follow the approved script. When a line matches the approved wording, its speaker is set to the approved speaker, so a mistyped speaker ID no longer causes a "dialogue mismatch".
 - Recovering a saved response with these errors uses Reuse compatible saved response. No AI request is needed.
 - Test: "a mistyped internal ID is corrected…" in `tests/staged-creative.test.mjs` (34/34 in that file). It fails without the change. The live project was not changed.
+
+## Shot warnings shown in Scene & Shot Planning with resolve options — December 9, 2026
+
+- Warnings for scenes and shots (for example, animation readiness and missing motion) now appear in Scene & Shot Planning, above the scene outline, separate from blockers. They say they do not block approval.
+- Resolve options: "Preview safe local fixes · No AI" for warnings that have a local fix, and "Review all shot repairs · AI" for the rest, which uses the existing bulk review and approval. Each warning also has its own repair button and a "Show shot" link.
+- Typecheck passes. Not yet checked in the running app.

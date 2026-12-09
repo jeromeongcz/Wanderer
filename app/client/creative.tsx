@@ -286,8 +286,12 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
   const shotPending=pending.filter(c=>shotSequenceIds.has(c.sequenceId)&&!shotResultIds.has(c.sequenceId));
   const shotSkipped=(viewRepair?.attempt?.skipped??[]).filter(c=>shotSequenceIds.has(c.sequenceId));
   const scopedBackground=sceneRepair?.kind==='background'&&backgroundProposal?.shotId===repairShot?.id&&backgroundProposal?.version===seenVersion?backgroundProposal:null;
+  // Shot warnings do not block approval, but they are fixed in the same place as blockers.
+  const sceneWarnings=report?.issues.filter(x=>x.severity==='Warning'&&x.area==='scenes')??[];
+  const hasLocalWarnings=sceneWarnings.some(x=>x.repairability==='local');
   const hasBackgroundBlocks=sceneBlocks.some(item=>item.repair==='background');
-  const hasMotionBlocks=sceneBlocks.some(item=>item.repair==='motion');
+  const hasMotionBlocks=sceneBlocks.some(item=>item.repair==='motion')||sceneWarnings.some(item=>item.repair==='motion');
+  const hasWarningRepairs=sceneWarnings.some(item=>item.repair);
   const bulkBackground=backgroundProposal?.version===seenVersion&&!backgroundProposal.shotId?backgroundProposal:null;
   const testedRepairIds=new Set([...allResults.map(r=>r.sequenceId),...skipped.keys()]);
   const freshMotion=(viewRepair?.candidates??[]).filter(q=>q.sequences.every(seq=>!testedRepairIds.has(seq.id)));
@@ -783,6 +787,28 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
               </div>
             </li>;
           })}</ul></div>}
+      {draft&&sceneWarnings.length>0&&<div className="ready-block scene-warnings" role="status"><h4><AlertTriangle size={15}/> {sceneWarnings.length} shot {sceneWarnings.length===1?'warning':'warnings'} · not blocking approval</h4>
+        <div className="inline ready-issue-actions" aria-label="Shot warning repairs">
+          {repairVisible&&hasLocalWarnings&&<button type="button" disabled={repairUnavailable} onClick={()=>void previewTimingRepair('motion')}>Preview safe local fixes · No AI</button>}
+          {repairVisible&&hasWarningRepairs&&<button type="button" disabled={repairUnavailable} onClick={e=>void openBulkRepair('repair',e.currentTarget)}><Wrench size={14}/> Review all shot repairs · AI</button>}
+        </div>
+        <ul className="scene-block-list">{sceneWarnings.map((issue,i)=>{
+          const at=draft.scenes.findIndex(s=>s.production?.id===issue.sceneId);
+          const scene=draft.scenes[at];
+          const shotIndex=scene?.production?.shots.findIndex(s=>s.id===issue.shotId)??-1;
+          const shot=scene?.production?.shots[shotIndex];
+          return <li key={i} className="scene-block-row">
+            <div className="scene-block-row-main">
+              {at>=0&&<span className="scene-block-location">Scene {at+1}{shotIndex>=0?' · Shot '+(shotIndex+1):''}</span>}
+              <strong>{shot?.title??scene?.title??'Scene planning'}</strong>
+              <ul><li>{issue.text}</li></ul>
+            </div>
+            <div className="inline ready-issue-actions">
+              {at>=0&&<button type="button" onClick={()=>{setSelected(at);setChange('');showShot(issue.shotId);}}>{issue.shotId?'Show shot':'Show scene'} <ArrowRight size={14}/></button>}
+              {repairVisible&&issue.shotId&&issue.repair&&<button type="button" disabled={repairUnavailable} onClick={e=>openRepair(issue.repair!,issue.shotId!,e.currentTarget)}>{issue.repair==='motion'?'Generate motion repair with AI':'Generate background repair with AI'}</button>}
+            </div>
+          </li>;
+        })}</ul></div>}
       {!draft?needDraft:staging&&!staging.scenes[selected]?.planned&&!draft.scenes[selected]?.production?.shots.some(q=>q.sequences?.some(seq=>seq.fullFrame&&seq.kind==='background'))?<div className="form"><h3>Script scene outline</h3><div className="scene-picker" role="group" aria-label="Script scenes">{staging.scenes.map((item,i)=><button type="button" key={item.id} aria-pressed={i===selected} onClick={()=>setSelected(i)}><strong>{item.title}</strong><small>{item.planned?'Planned':'Awaiting shot planning'}</small></button>)}</div><p>{draft.scenes[selected]?.beat}</p><small>Technical shot editing is available after this scene has been planned.</small></div>:<>
         {tab==='scenes'&&bulkRepair&&<ShotRepairDialog title={bulkRepair==='repair'?'Check repairs across all shots':'Review usable repairs'} label={bulkTitle} close={closeBulkRepair}>
           {error&&<p className="error" role="alert">{error}</p>}
