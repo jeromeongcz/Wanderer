@@ -1871,3 +1871,9 @@ button .ai-spark{flex:none;margin-right:6px;vertical-align:-2px}
 .state-toggle>p{margin:4px 0 0;line-height:1.5;overflow-wrap:anywhere}
 
 .ai-assessment .asset-state{margin:0;line-height:1.5;overflow-wrap:anywhere}
+/* Selection card: actions on the left, overview on the right. */
+.selection-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(230px,280px);gap:16px;align-items:start;min-width:0}
+.selection-main{min-width:0;display:grid;gap:12px}
+.selection-overview{display:grid;gap:10px;align-content:start;min-width:0;padding:12px;border:1px solid var(--border);border-radius:14px;background:var(--surface-top)}
+.selection-overview .reference-selection-counts{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+@media(max-width:820px){.selection-layout{grid-template-columns:minmax(0,1fr)}}
