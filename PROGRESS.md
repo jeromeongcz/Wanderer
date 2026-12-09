@@ -1022,3 +1022,9 @@ Shot planning no longer throws away a whole AI answer for a fixable slip. A repa
 ## Pending scene confirmation is highlighted — December 9, 2026
 
 - When the selected scene's saved plan needs confirmation, its "Keep existing scene artwork requirements" block opens with a warning border and a "Needs attention" badge. Presentation only; no change to validation or confirmation.
+
+## Scenes & Shots panel redesign and save-before-action — December 9, 2026
+
+- Scene planning actions no longer wait for a manual Save Scene Draft. Each action saves pending brief and draft edits first (no AI), then runs on the saved version. Invalid draft JSON stops the action with a message.
+- Panel regrouped: a status row (planned count, pending confirmation), "Check saved plans · no AI" actions, and "Generate with AI" actions. The primary button changes with state: confirm when scenes are pending, otherwise generate missing scenes.
+- Typecheck passes; staged planning tests 31/31. Not yet checked in the running app.

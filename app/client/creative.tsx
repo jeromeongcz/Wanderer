@@ -555,13 +555,33 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
     if(editJson!==null){try{result=JSON.parse(editJson);}catch{setError('Fix the draft JSON before saving.');return;}}
     void send('draft','Validating and saving draft',{version:seenVersion,draft:result});
   }
+  // Runs a saved-state action. Pending brief or draft edits are saved first (no AI), so the action never runs on stale work.
+  const saveThenRun=(label:string,action:string,extra:Record<string,unknown>,updates=true)=>{
+    void (async()=>{
+      setBusy('Saving pending edits');setError('');setFeedback('');
+      let version=seenVersion;
+      try{
+        if(configDirty){const saved=await request<Creative>(`/projects/${project.id}/creative/config`,{version,config});reset(saved);version=saved.version;}
+        if(draftDirty){
+          let result:Draft|string=draft as Draft;
+          if(editJson!==null){try{result=JSON.parse(editJson);}catch{throw new Error('Fix the draft JSON before running this action.');}}
+          const saved=await request<Creative>(`/projects/${project.id}/creative/draft`,{version,draft:result});reset(saved);version=saved.version;
+        }
+        setBusy(label);
+        const response=await request<Creative & {confirmation?:ScenePlanConfirmation}>(`/projects/${project.id}/creative/${action}`,{...extra,version});
+        if(updates)reset(response);
+        setFeedback(action==='confirm-scene-plans'?scenePlanConfirmationNote(response.confirmation):action==='generate'?'Creative job started. See progress and Jobs.':'Saved.');
+      }catch(e){setError(e instanceof Error?e.message:'Creative Studio action failed.');}
+      finally{setBusy('');refresh();}
+    })();
+  };
   const saveDraftOff=disabled||locked||stale||configDirty||!draftDirty;
   const needDraft=<p className="muted">No script yet. Generate a creative plan in Research & Ideas or start a manual draft there.</p>;
-  const planningOff=disabled||locked||stale||configDirty||draftDirty||dirtyNotes||!scriptLocked||!scenePlanningRoute||limits.includes(scenePlanningRoute.provider)||config.mode==='Manual';
-  const planningReason=locked?'Unlock the approved plan to make changes.':!scriptLocked?'Approve the script first.':stale?'Reload the saved version first.':configDirty||draftDirty||dirtyNotes?'Save pending changes first.':!scenePlanningRoute?'Choose an AI route in AI settings.':limits.includes(scenePlanningRoute.provider)?'The selected provider is paused after a usage limit.':config.mode==='Manual'?'Manual mode does not dispatch AI requests.':disabled?'Another operation is active or the server is unavailable.':'';
-  const planSceneBatch=(all:boolean)=>{const ids=staging?.scenes.filter(x=>all||!x.planned).map(x=>x.id)??[];if(!ids.length)return;const label=all?'Generate All Scenes':'Generate Missing Scenes';confirmAi(scenePlanningRoute,all?'Generate all scenes & shots?':'Generate missing scenes & shots?',[`${ids.length} separate AI scene request${ids.length===1?'':'s'} will run sequentially.`,...(all&&plannedCount?['Already planned scenes will be regenerated; prior draft versions and media are retained, but changed artwork requirements may need review.']:[]),'Each completed scene is saved before the next request. If one fails, generation stops; use Generate Missing Scenes to resume missing work. No automatic retry.'],label,()=>void send('generate',all?'Planning all scenes':'Planning missing scenes',{version:seenVersion,stage:'scene-shots',sceneIds:ids,sceneBatch:all?'all':'missing',force:true},false));};
-  const reuseScene=(id:string)=>void send('generate','Checking compatible saved scene response',{version:seenVersion,stage:'scene-shots',sceneId:id,reuseSaved:true},false);
-  const planScene=(id:string)=>confirmAi(scenePlanningRoute,'Generate scenes & shots?',['Plans only the selected approved narrative scene.','Preserves the script and other saved scene plans.','Locally compiles full-frame sequences, state IDs and motion intentions. No separate technical action request.'],'Generate Scenes & Shots',()=>void send('generate','Planning selected scene',{version:seenVersion,stage:'scene-shots',sceneId:id,force:true},false));
+  const planningOff=disabled||locked||stale||dirtyNotes||!scriptLocked||!scenePlanningRoute||limits.includes(scenePlanningRoute.provider)||config.mode==='Manual';
+  const planningReason=locked?'Unlock the approved plan to make changes.':!scriptLocked?'Approve the script first.':stale?'Reload the saved version first.':dirtyNotes?'Save pending changes first.':!scenePlanningRoute?'Choose an AI route in AI settings.':limits.includes(scenePlanningRoute.provider)?'The selected provider is paused after a usage limit.':config.mode==='Manual'?'Manual mode does not dispatch AI requests.':disabled?'Another operation is active or the server is unavailable.':'';
+  const planSceneBatch=(all:boolean)=>{const ids=staging?.scenes.filter(x=>all||!x.planned).map(x=>x.id)??[];if(!ids.length)return;const label=all?'Generate All Scenes':'Generate Missing Scenes';confirmAi(scenePlanningRoute,all?'Generate all scenes & shots?':'Generate missing scenes & shots?',[`${ids.length} separate AI scene request${ids.length===1?'':'s'} will run sequentially.`,...(all&&plannedCount?['Already planned scenes will be regenerated; prior draft versions and media are retained, but changed artwork requirements may need review.']:[]),'Each completed scene is saved before the next request. If one fails, generation stops; use Generate Missing Scenes to resume missing work. No automatic retry.'],label,()=>saveThenRun(all?'Planning all scenes':'Planning missing scenes','generate',{stage:'scene-shots',sceneIds:ids,sceneBatch:all?'all':'missing',force:true},false));};
+  const reuseScene=(id:string)=>saveThenRun('Checking compatible saved scene response','generate',{stage:'scene-shots',sceneId:id,reuseSaved:true},false);
+  const planScene=(id:string)=>confirmAi(scenePlanningRoute,'Generate scenes & shots?',['Plans only the selected approved narrative scene.','Preserves the script and other saved scene plans.','Locally compiles full-frame sequences, state IDs and motion intentions. No separate technical action request.'],'Generate Scenes & Shots',()=>saveThenRun('Planning selected scene','generate',{stage:'scene-shots',sceneId:id,force:true},false));
   const total=draft?.scenes.reduce((n,s)=>n+s.seconds,0)??0;
   const missingSeconds=config.duration-total;
   const missingSceneCapacity=config.sceneCount?config.sceneCount-(draft?.scenes.length??0):24-(draft?.scenes.length??0);
@@ -716,7 +736,28 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
 
     </div>
     <div hidden={tab!=='scenes'} className="form">
-      {staging&&draft&&<div className="panel form"><div className="line"><div><h3>Generate Scenes &amp; Shots</h3><p className="muted">{plannedCount} of {staging.scenes.length} scenes planned · {showRoute(scenePlanningRoute)}</p></div><button type="button" onClick={openAI}>AI settings</button></div>{!scriptLocked?<p>Approve the current script in Script Writing first.</p>:<><progress aria-label="Scenes planned" max={staging.scenes.length} value={plannedCount}/>{planningOff&&planningReason&&<p className="muted" role="status">{planningReason}</p>}<div className="inline"><button type="button" className="primary" disabled={planningOff||!staging.scenes.length} onClick={()=>planSceneBatch(true)}><AiMark/>Generate All Scenes</button><button type="button" disabled={planningOff||!staging.scenes.some(x=>!x.planned)} onClick={()=>planSceneBatch(false)}><AiMark/>Generate Missing Scenes</button><button type="button" disabled={planningOff||!staging.scenes[selected]} onClick={()=>{const next=staging.scenes[selected];if(next)planScene(next.id);}}><AiMark/>Generate Selected Scene</button></div>{pendingScenePlans>0&&<div className="inline"><small className="muted">{pendingScenePlans} saved scene plan{pendingScenePlans===1?'':'s'} need{pendingScenePlans===1?'s':''} confirmation after changes elsewhere.</small><button type="button" disabled={disabled||locked||stale||configDirty||draftDirty||dirtyNotes} onClick={()=>void send('confirm-scene-plans','Confirming saved scene plans',{version:seenVersion,confirm:true})}>Confirm all valid saved scenes · No AI</button></div>}{staging.scenes[selected]&&!staging.scenes[selected].planned&&draft.scenes[selected]?.production?.shots.every(q=>q.sequences?.some(seq=>seq.fullFrame&&seq.kind==='background'))&&<details className="soft-details scene-attention" open><summary>Keep existing scene artwork requirements <span className="attention-badge">Needs attention</span></summary><p>Inspect the saved production and updated visual identity or brief before confirming. This validates the existing shot structure and speech without calling AI; it does not certify image quality.</p><button type="button" disabled={disabled||locked||stale||configDirty||draftDirty||dirtyNotes} onClick={()=>{const item=staging.scenes[selected];if(item)void send('confirm-scene-plan','Confirming existing shot plan',{version:seenVersion,sceneId:item.id,confirm:true});}}>Confirm existing scene plan</button></details>}<button type="button" disabled={disabled||locked||stale||configDirty||draftDirty||dirtyNotes||!scriptLocked||!scenePlanningRoute||!staging.scenes[selected]||config.mode==='Manual'} onClick={()=>{const item=staging.scenes[selected];if(item)reuseScene(item.id);}}>Reuse compatible saved response · no AI</button><small>One bounded AI request per scene. Successful scenes remain saved if a later scene fails.</small></>}</div>}
+      {staging&&draft&&<section className="panel form scene-plan-panel"><div className="line"><div><h3>Scenes &amp; Shots</h3><p className="muted">{showRoute(scenePlanningRoute)}</p></div><button type="button" onClick={openAI}>AI settings</button></div>{!scriptLocked?<p>Approve the current script in Script Writing first.</p>:<>
+  <div className="plan-status" role="status"><span className="chip">{plannedCount} of {staging.scenes.length} planned</span>{pendingScenePlans>0&&<span className="chip attention-badge">{pendingScenePlans} need confirmation</span>}</div>
+  <progress aria-label="Scenes planned" max={staging.scenes.length} value={plannedCount}/>
+  {planningOff&&planningReason&&<p className="muted" role="status">{planningReason}</p>}
+  <div className="plan-group">
+    <h4>Check saved plans · no AI</h4>
+    <div className="inline">
+      <button type="button" className={pendingScenePlans>0?'primary':undefined} disabled={disabled||locked||stale||dirtyNotes||!pendingScenePlans} onClick={()=>saveThenRun('Confirming saved scene plans','confirm-scene-plans',{confirm:true})}>Confirm all valid saved scenes</button>
+      <button type="button" disabled={planningOff||!staging.scenes[selected]} onClick={()=>{const item=staging.scenes[selected];if(item)reuseScene(item.id);}}>Reuse saved response for selected scene</button>
+    </div>
+  </div>
+  <div className="plan-group">
+    <h4>Generate with AI · one bounded request per scene</h4>
+    <div className="inline">
+      <button type="button" className={pendingScenePlans>0?undefined:'primary'} disabled={planningOff||!staging.scenes.some(x=>!x.planned)} onClick={()=>planSceneBatch(false)}><AiMark/>Generate missing scenes</button>
+      <button type="button" disabled={planningOff||!staging.scenes.length} onClick={()=>planSceneBatch(true)}><AiMark/>Regenerate all scenes</button>
+      <button type="button" disabled={planningOff||!staging.scenes[selected]} onClick={()=>{const next=staging.scenes[selected];if(next)planScene(next.id);}}><AiMark/>Generate selected scene</button>
+    </div>
+    <small className="muted">Pending brief and draft edits are saved first, so no separate Save step is needed. Successful scenes remain saved if a later scene fails.</small>
+  </div>
+  {staging.scenes[selected]&&!staging.scenes[selected].planned&&draft.scenes[selected]?.production?.shots.every(q=>q.sequences?.some(seq=>seq.fullFrame&&seq.kind==='background'))&&<details className="soft-details scene-attention" open><summary>Keep existing scene artwork requirements <span className="attention-badge">Needs attention</span></summary><p>Inspect the saved production and updated visual identity or brief before confirming. This validates the existing shot structure and speech without calling AI; it does not certify image quality.</p><button type="button" disabled={disabled||locked||stale||dirtyNotes} onClick={()=>{const item=staging.scenes[selected];if(item)saveThenRun('Confirming existing shot plan','confirm-scene-plan',{sceneId:item.id,confirm:true});}}>Confirm existing scene plan</button></details>}
+</>}</section>}
         {sceneBlocks.length>0&&draft&&<div className="ready-block scene-blocks" role="alert"><h4><OctagonAlert size={15}/> {sceneBlocks.length} blocking {sceneBlocks.length===1?'issue':'issues'} in scene planning</h4>
           {repairVisible&&(hasBackgroundBlocks||hasMotionBlocks)&&<div className="inline ready-issue-actions" aria-label="Bulk repairs">
             <button type="button" disabled={repairUnavailable} onClick={e=>void openBulkRepair('repair',e.currentTarget)}><Wrench size={14}/> Repair all</button>
@@ -984,7 +1025,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
         ?<button type="button" className="plan-bar-save" disabled={disabled||stale} onClick={()=>void send('unlock','Unlocking draft',{version:seenVersion})}>Unlock draft for editing</button>
         :<button type="button" className="primary approve-button plan-bar-approve" disabled={disabled||stale||configDirty||draftDirty||!persisted.draft||!!blocked||stagePending||(fact&&!confirmed)}
           onClick={()=>void send('approve','Approving plan',{version:seenVersion,confirmSources:confirmed})}><Check size={16}/> Approve plan</button>)}
-      {tab==='review'&&draft&&!locked&&pendingScenePlans>0&&<button type="button" className="plan-bar-save" disabled={disabled||stale||configDirty||draftDirty} title="Re-checks saved scene plans locally. Scenes that still fail are listed; nothing is regenerated or approved." onClick={()=>void send('confirm-scene-plans','Confirming saved scene plans',{version:seenVersion,confirm:true})}>Confirm all valid saved scenes · No AI</button>}
+      {tab==='review'&&draft&&!locked&&pendingScenePlans>0&&<button type="button" className="plan-bar-save" disabled={disabled||stale} title="Re-checks saved scene plans locally. Scenes that still fail are listed; nothing is regenerated or approved." onClick={()=>saveThenRun('Confirming saved scene plans','confirm-scene-plans',{confirm:true})}>Confirm all valid saved scenes · No AI</button>}
       {tab==='review'&&draft&&!locked&&<button type="button" className="primary plan-bar-forward" disabled={disabled||stale||configDirty||draftDirty||!persisted.draft||!!blocked||stagePending||(fact&&!confirmed)}
         onClick={()=>void send('approve','Approving plan',{version:seenVersion,confirmSources:confirmed,continue:true})}>Approve &amp; Continue to Visuals</button>}
       {tab==='research'&&<>
