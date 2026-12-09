@@ -92,7 +92,7 @@ export function ReferenceWorkspace({projectId,rows,focusIds=[],results,onChange,
     const candidateCard=(c:(typeof results)[number],canApprove:boolean)=><div className="reference-candidate" key={c.id}>
       <ArtworkThumbnail className={c.meta.alpha?'checker':''} frame={{key:c.id,src:media(c.id),title:r.name+' reference candidate',note:'Saved reference candidate',alpha:!!c.meta.alpha}}/>
       <small>Candidate · seed {c.meta.seed}</small>
-      {!owner&&c.meta.positive&&<button type="button" disabled={generateBusy||!!work||queuedPictures.has(r.id)} onClick={()=>{const {seed,positive,negative,model,quality,width,height,steps,cfg,sampler,scheduler}=c.meta;setAsking({id:r.id,corrections:{[r.id]:{seed,positive,negative,model,quality,width,height,steps,cfg,sampler,scheduler}}});}}>Reuse settings</button>}
+      {!owner&&c.meta.positive&&<button type="button" disabled={generateBusy||!!work||queuedPictures.has(r.id)} onClick={()=>{const {seed,positive,negative,model,quality,width,height,steps,cfg,sampler,scheduler}=c.meta;setAsking({id:r.id,corrections:{[r.id]:{seed,positive,negative,model,quality,width,height,steps,cfg,sampler,scheduler}}});}}>Regenerate with these settings</button>}
       {c.meta.flags?.map((flag,i)=><small key={i}>{flag}</small>)}
       <div className="inline">
         {canApprove&&!owner&&<button className="primary" type="button" disabled={busy||!!work} onClick={()=>void act('Approving reference','/asset-list/'+r.id+'/approve',{resultId:c.id})}>Approve this reference</button>}
