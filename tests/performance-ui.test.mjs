@@ -29,17 +29,22 @@ test('unusable samples are ignored: no quality, no model, or a time of one secon
   assert.equal(est.seconds,40);
 });
 
-test('a burst of change events becomes one reload after the quiet moment',async()=>{
+test('a burst runs at once and then once more after the window, never once per event',async()=>{
   let calls=0;
   const burst=coalesce(()=>calls++,40);
   for(let i=0;i<20;i++)burst.call();
-  assert.equal(calls,0,'nothing runs during the burst');
+  assert.equal(calls,1,'an isolated first change is applied immediately');
   await new Promise(r=>setTimeout(r,120));
-  assert.equal(calls,1,'exactly one reload after the burst');
-  burst.call();
+  assert.equal(calls,2,'the rest of the burst collapses into one trailing reload');
+});
+
+test('a cancelled trailing reload never runs',async()=>{
+  let calls=0;
+  const burst=coalesce(()=>calls++,40);
+  burst.call();burst.call();
   burst.cancel();
   await new Promise(r=>setTimeout(r,120));
-  assert.equal(calls,1,'a cancelled reload never runs');
+  assert.equal(calls,1,'only the immediate run happened');
 });
 
 test('a steady stream of events still reloads during the stream, never starved',async()=>{

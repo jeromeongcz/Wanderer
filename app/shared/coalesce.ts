@@ -1,5 +1,7 @@
-/** Runs `run` at most once per `ms` window. The first call in a quiet moment schedules the run; later calls inside the window join it. A steady stream of events therefore still gets a reload every `ms`, instead of being starved by a debounce that restarts on each event. */
+/** Leading-edge throttle: the first call runs at once, so an isolated change is as fresh as before. Calls inside the following `ms` window collapse into one trailing run, so a burst or steady stream cannot flood the client. */
 export function coalesce(run:()=>void,ms:number){
- let timer:ReturnType<typeof setTimeout>|undefined;
- return {call(){if(timer!==undefined)return;timer=setTimeout(()=>{timer=undefined;run();},ms);},cancel(){clearTimeout(timer);timer=undefined;}};
+ let timer:ReturnType<typeof setTimeout>|undefined,pending=false;
+ const flush=()=>{timer=undefined;if(pending){pending=false;call();}};
+ function call(){if(timer===undefined){run();timer=setTimeout(flush,ms);}else pending=true;}
+ return {call,cancel(){clearTimeout(timer);timer=undefined;pending=false;}};
 }
