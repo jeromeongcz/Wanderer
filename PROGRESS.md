@@ -1,3 +1,22 @@
+## Reference generation, review and history (2026-12-09) — branch feature/reference-workspace
+
+Implements the reference plan: scoped batches, thumbnails on the cards, separate draft review and history.
+
+- **Generate all missing (N)** sits above the scope selector. It covers every kind in the current scope, skips drafts and current approved references, and shows "No missing references." with a Review drafts shortcut when a draft is the next step. The button stays rendered and disabled at zero.
+- **Scope selector** Required · Environments · Objects · Characters. The single action names the kind and its count. Regenerate all and Update outdated references are under More actions.
+- **Confirm before running.** Choosing a batch lists the exact reference names, the image count, the local time estimate and "No LLM tokens". Start sends the same stored keys as the count. The existing prompt-inspection dialog still follows before anything queues.
+- **Outside the batch.** Visible references outside the chosen scope are named in a line under the action.
+- **Thumbnails on the cards.** The approved image is shown; otherwise the newest eligible draft (Draft · Needs approval); otherwise an outdated or invalid image labelled as such, with no approval action.
+- **Review draft (N)** opens the candidates with their thumbnails, Approve this reference, Regenerate with these settings and the optional AI review. Opening it does not call AI.
+- **Version history (N)** appears only when approved versions exist. Identity settings is centered without changing its width.
+- Selection logic is in `app/shared/reference-batch.ts`; tests in `tests/reference-batch.test.mjs` (7 tests). Browser tests updated in `tests/browser-sequence-controls.mjs` (15 pass).
+
+Not verified here:
+- The iPhone-width check with Ben and Claire's real projects. It needs the Mac and their data. The browser suite checks the layout at 390px and 1280px with fixture data only.
+- The two steps before generation (this confirmation, then the existing prompt inspection) are kept deliberately; they are not merged into one step.
+
+Verification: full suite 487 tests, 486 pass, 0 fail, 1 skipped; typecheck passes; browser.mjs and browser-sequence-controls.mjs pass with the sandbox Chromium.
+
 ## Performance and workload estimates (2026-12-09) — branch feature/performance-ui (Phase 5)
 
 Phase 5 of the visual generation review, started from `main` (7e85aac).

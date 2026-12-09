@@ -1910,6 +1910,10 @@ button .ai-spark{flex:none;margin-right:6px;vertical-align:-2px}
 .reference-workflow-banner>.artwork-review{flex:1 1 100%;min-width:0}
 /* Popups: AI review, Generation Evidence and the earlier-versions picker. */
 .popup-toggle{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-height:40px;text-align:left}
+.popup-toggle.is-centered{justify-content:center;text-align:center}
+.reference-main-image{margin:0;display:grid;gap:6px;justify-items:start}
+.reference-main-image figcaption{font-size:.85em}
+
 .version-picker{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;max-height:60vh;overflow:auto;padding:2px}
 .version-pick{position:relative;display:grid;gap:6px;padding:6px;border:1px solid var(--border);border-radius:12px;cursor:pointer;min-width:0}
 .version-pick.is-picked{border-color:var(--accent)}
