@@ -82,10 +82,11 @@ export function createArtworkReview({store,media,creative,sequences,requirements
       found.push({key:'frame:'+asset.fingerprint,kind:'frame',name:shot.title,sceneId:use.sceneId,sceneTitle:shot.sceneTitle,sceneNumber:scenes.indexOf(use.sceneId)+1,
         frame:asset.frame??0,use,resultId:picture?.id??asset.binding?.original_id??null,
         // The fingerprint already changes whenever the shot's direction changes.
-        basis:asset.fingerprint,extra:visible.map(v=>v.asset),
+        basis:asset.fingerprint,extra:visible.map(v=>v.asset),refs:visible,
         asked:{direction:asset.prompt??'',prompt:picture?.meta?.positive??'',negative:picture?.meta?.negative??''},
-        prompt:()=>framePrompt({direction:asset.prompt,generationPrompt:picture?.meta?.positive??'',excluded:picture?.meta?.negative??'',mustShow:(context?.identities??[]).map(i=>i.name),framing:context?.framing??'',focus:context?.focus??'',
-          references:visible.map((v,i)=>({picture:i+2,name:v.name,kind:v.kind}))})});
+        // Takes only the references actually sent, so their picture numbers match the images.
+        prompt:refs=>framePrompt({direction:asset.prompt,generationPrompt:picture?.meta?.positive??'',excluded:picture?.meta?.negative??'',mustShow:(context?.identities??[]).map(i=>i.name),framing:context?.framing??'',focus:context?.focus??'',
+          references:refs.map((v,i)=>({picture:i+2,name:v.name,kind:v.kind}))})});
     }
     return found;
   }
@@ -103,7 +104,7 @@ export function createArtworkReview({store,media,creative,sequences,requirements
   }
 
   function list(projectId){
-    return {route:creative.reviewRoute(),items:targets(projectId).map(({prompt,extra,basis,...t})=>({...t,review:saved(projectId,{...t,basis})}))};
+    return {route:creative.reviewRoute(),items:targets(projectId).map(({prompt,extra,refs,basis,...t})=>({...t,review:saved(projectId,{...t,basis})}))};
   }
 
   function picture(projectId,id){
@@ -127,14 +128,21 @@ export function createArtworkReview({store,media,creative,sequences,requirements
       scope==='one'?t.key===key:
       (scope==='all'||scope==='references'&&t.kind==='reference'||scope==='scene'&&t.sceneId===sceneId)&&(r=>!r||r.outdated)(saved(projectId,t))));
     if(pick&&chosen[0]?.resultId!==pick.resultId)throw error(409,'That picture version is no longer here. Refresh and try again.');
-    const work=chosen.map(t=>({...t,pictures:[t.resultId,...t.extra].map(id=>picture(projectId,id))})).filter(t=>t.pictures[0]);
-    if(!work.length)throw error(409,'There is no picture here that still needs a review.');
+    // A picture that is missing or over the size limit is not sent. Its references keep their own numbers in the prompt.
+    let skipped=0;
+    const work=chosen.flatMap(t=>{
+      const pictures=[t.resultId,...t.extra].map(id=>picture(projectId,id));
+      if(!pictures[0]){skipped++;return [];}
+      const refs=(t.refs??[]).map((r,i)=>({r,picture:pictures[i+1]})).filter(x=>{if(!x.picture)skipped++;return x.picture;});
+      return [{...t,refs:refs.map(x=>x.r),pictures:[pictures[0],...refs.map(x=>x.picture)]}];
+    });
+    if(!work.length)throw error(409,skipped?'The pictures here are missing or over 5 MB, so they cannot be reviewed.':'There is no picture here that still needs a review.');
     const counts={usable:0,redo:0};
     return creative.runReview(projectId,{route,total:work.length,confirmLimit:body.confirmLimit===true,
-      summary:unreadable=>`${counts.usable} usable, ${counts.redo} to redo${unreadable?`, ${unreadable} answers could not be read`:''}.`,
+      summary:unreadable=>`${counts.usable} usable, ${counts.redo} to redo${unreadable?`, ${unreadable} answers could not be read`:''}${skipped?`, ${skipped} picture${skipped===1?'':'s'} not sent (missing or over 5 MB)`:''}.`,
       step:async(i,ask)=>{
         const t=work[i];
-        const review=readReview(await ask(t.prompt(),reviewSchema,t.pictures.filter(Boolean)));
+        const review=readReview(await ask(t.prompt(t.refs),reviewSchema,t.pictures));
         if(!review)return false;
         run('INSERT OR REPLACE INTO artwork_reviews (project_id,subject,result_id,basis,verdict,reasons,prompt,negative,route,created,detail) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
           projectId,t.key,t.resultId,t.basis,review.verdict,JSON.stringify(review.reasons),review.prompt,review.negative,JSON.stringify(route),Date.now(),JSON.stringify(review.detail));

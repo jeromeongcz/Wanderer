@@ -1151,7 +1151,8 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     if(!r)throw err(404,'This image is not the scene picture.');
     const meta=JSON.parse(r.meta);
     tx(()=>{
-      const prev=meta.previousAssetId&&get('SELECT id FROM assets WHERE id=?',meta.previousAssetId)?meta.previousAssetId:null;
+      // A picture discarded since it was replaced must not come back as the scene picture.
+      const prev=meta.previousAssetId&&get('SELECT id FROM assets WHERE id=?',meta.previousAssetId)&&!get("SELECT id FROM imagegen_results WHERE id=? AND state='discarded'",meta.previousAssetId)?meta.previousAssetId:null;
       if(get('SELECT id FROM scenes WHERE id=? AND asset_id=?',r.scene_id,r.id))run('UPDATE scenes SET asset_id=? WHERE id=?',prev,r.scene_id);
       if(prev)run("UPDATE imagegen_results SET state='used' WHERE id=? AND state='candidate'",prev);
       run("UPDATE imagegen_results SET state='candidate' WHERE id=?",r.id);

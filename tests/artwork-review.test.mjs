@@ -25,16 +25,17 @@ async function harness(t,{answer=()=>usable,chosen=route,catalog=[{id:'model-a',
   for(const id of ['ref','one','two']){await writeFile(join(media,id),'png');store.run('INSERT INTO assets (id,project_id,name,mime,bytes,created) VALUES (?,?,?,?,?,?)',id,project,id,'image/png',3,1);}
   const frame=(fingerprint,sceneId,shotId,resultId)=>({fingerprint,frame:0,prompt:'direction '+fingerprint,uses:[{sceneId,shotId}],candidates:resultId?[{id:resultId}]:[],binding:null,
     visualContext:{framing:'Close',focus:'Bell',identities:[{name:'Bell',kind:'object'}]}});
-  const world={assets:[frame('f1','s1','a','one'),frame('f2','s2','b','two'),frame('f3','s2','b',null)],description:'A blue bell'};
+  // Extra requirements and candidates can be added by a test; the Bell reference is always there.
+  const world={assets:[frame('f1','s1','a','one'),frame('f2','s2','b','two'),frame('f3','s2','b',null)],description:'A blue bell',requirements:[],candidates:[]};
   const review=createArtworkReview({store,media,creative,publish(){},
     sequences:{inspect:()=>({shots:[{id:'a',title:'Shot A',sceneId:'s1',sceneTitle:'One'},{id:'b',title:'Shot B',sceneId:'s2',sceneTitle:'Two'}],assets:world.assets})},
-    requirements:{list:()=>[{id:'r1',project_id:project,kind:'object',name:'Bell',description:world.description,identityRevision:'v1',chosen_asset_id:'ref',referenceStatus:'approved',referenceStale:false}]},
-    imagegen:{referenceResults:()=>[{id:'ref',requirement_id:'r1',meta:{identityRevision:'v1'}}]}});
+    requirements:{list:()=>[{id:'r1',project_id:project,kind:'object',name:'Bell',description:world.description,identityRevision:'v1',chosen_asset_id:'ref',referenceStatus:'approved',referenceStale:false},...world.requirements]},
+    imagegen:{referenceResults:()=>[{id:'ref',requirement_id:'r1',meta:{identityRevision:'v1'}},...world.candidates]}});
   const job=id=>store.get('SELECT * FROM creative_jobs WHERE id=?',id);
   const finished=async id=>{while(job(id).state==='running')await new Promise(r=>setTimeout(r,5));return job(id);};
   const start=body=>review.start(project,{route:chosen,confirm:true,...body});
   const verdicts=()=>Object.fromEntries(review.list(project).items.map(i=>[i.key,i.review&&(i.review.outdated?'outdated':i.review.verdict)]));
-  return {store,review,project,sent,world,job,finished,start,verdicts,creative};
+  return {store,review,project,media,sent,world,job,finished,start,verdicts,creative};
 }
 
 test('each scope reviews only its own unreviewed pictures, with the shot’s references attached',async t=>{
@@ -114,4 +115,22 @@ test('nothing is sent without confirmation, a matching route or a picture-capabl
   assert.match((await blind.finished(blind.start({scope:'all'}).id)).detail,/cannot look at pictures/);
   assert.equal(h.sent.length+router.sent.length+blind.sent.length,0);
   await assert.rejects(createProviders({getKey:()=>'k'})['OpenRouter Free'].generate({model:'x/y:free',reasoning:'default'},'p',{},null,undefined,[{path:'x'}]),/cannot review pictures/);
+});
+
+test('a reference that cannot be sent is left out of the prompt, so the others keep their picture numbers',async t=>{
+  const h=await harness(t,{answer:()=>redo});
+  // Bell's reference is over the size limit, so it is not sent. Kael's reference is then the second picture.
+  h.store.run('UPDATE assets SET bytes=? WHERE id=?',6*1024*1024,'ref');
+  h.world.requirements.push({id:'r2',project_id:h.project,kind:'character',name:'Kael',description:'A young adventurer',identityRevision:'v1',chosen_asset_id:'ref2',referenceStatus:'approved',referenceStale:false});
+  h.world.candidates.push({id:'ref2',requirement_id:'r2',meta:{identityRevision:'v1'}});
+  h.world.assets[0].visualContext.identities.push({name:'Kael',kind:'character'});
+  h.store.run('INSERT INTO assets (id,project_id,name,mime,bytes,created) VALUES (?,?,?,?,?,?)','ref2',h.project,'ref2','image/png',3,1);
+  await writeFile(join(h.media,'ref2'),'png');
+  const job=await h.finished(h.start({scope:'one',key:'frame:f1'}).id);
+  assert.equal(job.state,'completed');
+  assert.equal(h.sent.length,1);
+  assert.deepEqual(h.sent[0].images.map(i=>i.path.split('/').pop()),['one','ref2'],'the frame and the reference that was sent');
+  assert.match(h.sent[0].prompt,/"picture":2,"name":"Kael"/,'Kael is picture 2, as he is in the images');
+  assert.doesNotMatch(h.sent[0].prompt,/"name":"Bell","kind":"object"/,'the unsent reference is not listed');
+  assert.match(job.detail,/1 picture not sent \(missing or over 5 MB\)/);
 });

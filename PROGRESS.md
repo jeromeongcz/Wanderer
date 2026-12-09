@@ -1,3 +1,12 @@
+## Image generation and regeneration review fixes (2026-12-09) — targeted tests pass
+
+Branch `claude/nice-ptolemy-fmdidd`. Fixes from the code review of image generation and regenerations; no change to generation, queueing or budgets.
+
+- Taking a picture out of use no longer restores a previous picture that was discarded in the meantime (`app/server/imagegen/engine.mjs`, `unuse`). Regression test in `tests/imagegen-assets.test.mjs`; confirmed failing before the fix.
+- AI review keeps each reference's picture number matched to the images actually sent. A reference that is missing or over 5 MB is left out of the prompt, and the review summary reports how many pictures were not sent (`app/server/creative/artwork-review.mjs`). Regression test in `tests/artwork-review.test.mjs`; confirmed failing before the fix.
+- Renamed "Regenerate Artwork" to "View artwork results" in the review bar; it opens the results list and regenerates nothing (`app/client/artwork-review.tsx`).
+- Verification: `tests/artwork-review.test.mjs` and `tests/imagegen-assets.test.mjs` (25 pass), the wider imagegen/artwork/image-queue/reference set (71 pass), `npm run typecheck` (clean). Not run: the full suite and any live ComfyUI or AI provider check; no images or reviews were generated.
+
 ## Generated artwork improvements (2026-12-09) — implementation candidate, review gate open
 
 Branch `feature/generated-artwork-improvements`, base main `1f2d85b`. Items 1–4 only; rejected-picture reasons unchanged.

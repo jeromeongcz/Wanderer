@@ -241,6 +241,20 @@ test('an image used as the scene picture can be taken out again, restoring the p
   assert.equal((await f.post(`/imagegen/results/${two.id}/unuse`)).status,404,'only the current picture can be removed');
 });
 
+test('taking a picture out of use never restores a previous picture that was discarded',async t=>{
+  const mock=await mockComfy();t.after(()=>mock.close());
+  const f=await app(t,{mock});const {id,scenes}=await project(f);await f.post(`/projects/${id}/asset-list/sync`);
+  const b=await generateReferences(f,id,{scope:'selected',requirementIds:[byKey(await reqs(f,id),'background:temple').id],count:2,confirm:true});
+  await until(async()=>(await job(f,b.body.id))?.state==='completed');
+  const [one,two]=(await f.state()).imagegen.results.filter(r=>r.project_id===id);
+  const picture=async()=>(await f.state()).scenes.find(s=>s.id===scenes[0].id).asset_id;
+  await f.post(`/imagegen/results/${one.id}/use`);await f.post(`/imagegen/results/${two.id}/use`);
+  assert.equal((await f.post(`/imagegen/results/${one.id}/discard`)).status,200,'the replaced picture can be discarded');
+  assert.equal((await f.post(`/imagegen/results/${two.id}/unuse`)).status,200);
+  assert.equal(await picture(),null,'no picture is restored, because the previous one is discarded');
+  assert.deepEqual((await f.state()).imagegen.results.map(r=>r.id),[two.id],'the discarded picture stays out of the list');
+});
+
 test('a soft grey gradient backdrop is removed, and a subject touching the bottom edge is kept',()=>{
   const size=96,rgba=Buffer.alloc(size*size*4);
   for(let y=0;y<size;y++)for(let x=0;x<size;x++){

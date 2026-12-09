@@ -198,7 +198,7 @@ export function ArtworkReview({projectId,scene,jobs,busy,generateBusy,pending,ve
     </div>
     <div className="artwork-review-bar" role="group" aria-label="Results">
       {showLabels&&<span className="artwork-review-bar-label">Results</span>}
-      {only!=='references'&&<button type="button" disabled={!reviewedArtwork.length} onClick={()=>setViewing('artworks')}>Regenerate Artwork ({reviewedArtwork.length})</button>}
+      {only!=='references'&&<button type="button" disabled={!reviewedArtwork.length} onClick={()=>setViewing('artworks')}>View artwork results ({reviewedArtwork.length})</button>}
       {only!=='frames'&&!scene&&<button type="button" disabled={!reviewedReferences.length} onClick={()=>setViewing('references')}>Review References ({reviewedReferences.length})</button>}
     </div>
     <div className="artwork-review-bar" role="group" aria-label="Regenerate Redo">
