@@ -1905,3 +1905,8 @@ button .ai-spark{flex:none;margin-right:6px;vertical-align:-2px}
 .scene-assets-batch .artwork-review-inline>button,.scene-assets-batch .artwork-review-inline .artwork-review-bar>button{min-height:40px}
 /* References review rows sit under the banner text, full width. */
 .reference-workflow-banner>.artwork-review{flex:1 1 100%;min-width:0}
+/* References review: one horizontal row under the banner text, no row labels. */
+.artwork-review-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
+.artwork-review-row .artwork-review-bar{display:contents}
+.artwork-review-row .checkline{margin-left:auto;order:9}
+.reference-workflow-banner>.artwork-review-row{flex:1 1 100%}
