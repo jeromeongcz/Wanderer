@@ -1872,6 +1872,26 @@ button .ai-spark{flex:none;margin-right:6px;vertical-align:-2px}
 .state-toggle>p{margin:4px 0 0;line-height:1.5;overflow-wrap:anywhere}
 
 .ai-assessment .asset-state{margin:0;line-height:1.5;overflow-wrap:anywhere}
+/* Selection card: actions on the left, overview on the right. */
+.selection-layout{display:grid;grid-template-columns:minmax(200px,240px) minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start;min-width:0}
+.selection-column{min-width:0;display:grid;gap:12px;align-content:start}
+.selection-main{min-width:0;display:grid;gap:12px}
+.selection-overview{display:grid;gap:10px;align-content:start;min-width:0;padding:12px;border:1px solid var(--border);border-radius:14px;background:var(--surface-top)}
+.selection-overview .reference-selection-counts{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+@media(max-width:900px){.selection-layout{grid-template-columns:minmax(0,1fr)}}
+/* Overview heading: left-aligned, lined up with the tiles beneath it. */
+.selection-overview .selection-head{display:grid;grid-template-columns:minmax(0,1fr);justify-items:start;text-align:left;gap:6px;padding:0 2px}
+.selection-overview .selection-head>div{min-width:0;text-align:left}
+.selection-overview .selection-head h3{margin:0}
+/* Selection card title row spans the card; the overview is the first of three columns. */
+.reference-selection-card>.selection-head{margin-bottom:12px}
+.selection-overview .reference-selection-counts{grid-template-columns:1fr 1fr}
+/* Reference buttons stack in their own column. */
+.selection-references .reference-selection-actions{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+.selection-references .reference-selection-actions h4{grid-column:auto}
+.selection-references .reference-selection-actions>button{width:100%;justify-content:center;white-space:normal;min-height:40px}
+.selection-references .reference-selection-actions .reference-generation-options{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+.selection-references .reference-generation-options>button{width:100%;justify-content:center;white-space:normal;min-height:40px}
 /* Reference card header: the status badge stays top right, beside the role and name. */
 .reference-review-card header{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 8px}
 .reference-review-card header>div{display:contents}

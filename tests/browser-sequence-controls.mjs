@@ -119,7 +119,8 @@ for(const viewport of [{width:1280,height:900},{width:390,height:844}]){
       const generateAll=card.getByRole('button',{name:'Generate missing artwork',exact:true});
       const references=card.getByRole('button',{name:/^Generate missing references/});
       const [refBox,artBox]=await Promise.all([references.boundingBox(),generateAll.boundingBox()]);
-      assert.ok(refBox&&artBox&&refBox.y+refBox.height<=artBox.y);
+      // Desktop: references and artwork are side-by-side columns. Phones stack them, references first.
+      assert.ok(refBox&&artBox&&(viewport.width>900?refBox.x+refBox.width<=artBox.x:refBox.y+refBox.height<=artBox.y));
       await generateAll.click();
       const allDialog=await generationDialog(page);
       await allDialog.getByText(/2 missing artwork images/).waitFor();
