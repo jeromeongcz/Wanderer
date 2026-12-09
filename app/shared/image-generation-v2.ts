@@ -141,6 +141,18 @@ export function timedPose(value:string,index:number,count:number,start:number,en
   const m=/^\s*(\d+(?:\.\d+)?)\s*s?\s*[-:—]\s*(.+)$/.exec(value);
   return {pose:m?.[2]??value,time:m?Math.max(start,Math.min(end,Number(m[1]))):start+(end-start)*index/Math.max(1,count)};
 }
+/** Time for the images still missing. Measured averages are kept per model and quality, because a Draft frame and a High frame take very different times. Fewer than three recorded images in a group is not enough to trust its average, so the planning fallback applies. */
+export function estimateGeneration(samples:{model?:string|null;quality?:string|null;seconds?:number|null}[],missing:number,fallbackSeconds=180){
+ const groups=new Map<string,number[]>();
+ for(const s of samples){
+  if(!s.model||!s.quality||!Number.isFinite(s.seconds)||(s.seconds as number)<=1)continue;
+  const key=s.model+':'+s.quality;groups.set(key,[...(groups.get(key)??[]),s.seconds as number]);
+ }
+ const best=[...groups].filter(([,v])=>v.length>=3).sort((a,b)=>b[1].length-a[1].length||a[0].localeCompare(b[0]))[0];
+ if(!best)return {perImageSeconds:fallbackSeconds,seconds:Math.round(missing*fallbackSeconds),measured:false,sampleCount:0,basis:'planning fallback (fewer than 3 recorded images per model and quality)'};
+ const [key,values]=best,mean=values.reduce((a,b)=>a+b,0)/values.length;
+ return {perImageSeconds:mean,seconds:Math.round(missing*mean),measured:true,sampleCount:values.length,basis:key.replace(':',' · ')+' mean of '+values.length+' recorded images'};
+}
 export function workload(images:number,minutes:number){if(!Number.isInteger(images)||images<1||images>120||!Number.isFinite(minutes)||minutes<.5||minutes>15)throw new Error('Choose 1–120 images and 0.5–15 measured minutes per image.');return Math.round(images*minutes*60);}
 
 /** Explicit shot-relative pose times remain independent of video FPS. Reject invalid / unsorted keyframes. */

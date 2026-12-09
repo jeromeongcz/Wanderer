@@ -1,3 +1,17 @@
+## Performance and workload estimates (2026-12-09) — branch feature/performance-ui (Phase 5)
+
+Phase 5 of the visual generation review, started from `main` (7e85aac).
+
+- Workload estimate: the sequence summary used one average across every model and quality, so a Draft timing and a High timing were mixed. `estimateGeneration` (shared) now measures each model and quality group separately. It needs at least three recorded images in a group, and reports whether the estimate is measured and what it is based on. Otherwise it uses the planning fallback and says so. The summary field `measured` replaces the string comparison the client used.
+- Reloads: the client reloaded the full `/api/state` on every server change event, and a batch sends many. `coalesce` (shared) is a leading-edge throttle: the first change reloads at once, and changes inside the next 250 ms window collapse into one trailing reload. Two earlier versions were reverted. A debounce never reloaded under a steady progress stream. A trailing-only throttle delayed the first reload, so an approval could be sent with a stale plan version and be rejected ("This plan changed in another action"). Control: untouched main passed 5 of 5 browser runs; the trailing-only version failed 2 of 5; the leading-edge version passed 5 of 5.
+- Tests: `tests/performance-ui.test.mjs` (6 tests). They cover per-group measurement, the fallback label, unusable samples, one reload per burst, and reloads during a continuous stream.
+
+Not done:
+- The state payload itself is still whole (every project and up to 300 results on each reload). Shrinking it needs a per-section endpoint and was not started.
+- The asset-list estimate in `assets.mjs` still uses the fixed fallback, because the production path never passes it a measured time.
+
+Verification: full suite 461 tests, 460 pass, 0 fail, 1 skipped. Typecheck passes. No live generation was run.
+
 ## Asset lifecycle: visual status beside technical approval, restorable discards (2026-12-09) — branch feature/asset-lifecycle (Phase 4)
 
 Phase 4 of the visual generation review, started from `main` (7e85aac).
