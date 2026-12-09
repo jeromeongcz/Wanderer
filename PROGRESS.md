@@ -5,29 +5,12 @@ Objects a shot uses (`objectIds`) were created as optional references, so "Gener
 - An object a shot uses is now a required reference. It is listed, can be generated, and full-frame artwork that uses it waits for its approved reference, like characters and environments. An object only visible in a shot stays optional (`app/server/sequence/production.mjs`, `requiredReferences`).
 - Behaviour change: existing full-frame artwork that uses an object now needs that object's reference approved first. Full-frame artwork for shots that use no objects is unchanged.
 - Regression test: `an object a shot uses is a required reference and appears in the generate set` (fails without the fix).
-- Reference tools: "Generate all (N) Objects" generates missing, outdated or failed object references; "Regenerate all (N) Objects" regenerates every object reference. Both are in the References section (`app/client/sequence-production.tsx`).
+- Reference tools: "Generate all (N) Objects" generates missing, outdated or failed object references; "Regenerate all (N) Objects" regenerates every object reference. "Generate Missing Objects (N)" generates only object references with no picture yet. The existing "Generate Missing" button is now "Generate Missing References (N)". Both are in the References section (`app/client/sequence-production.tsx`).
 - Test fixtures: the harness in `tests/image-generation-v2.test.mjs` and `tests/helpers/sequence-control-fixture.mjs` now clear shot object references by default, so unrelated tests stay on object-free drafts. Pass `objects:true` to keep them.
 
-Verification: `npm run typecheck` passes. Full suite (`node --test tests/*.test.mjs`): 465 tests, 464 pass, 0 fail, 1 skipped.
+Verification: `npm run typecheck` passes. Full suite (`node --test tests/*.test.mjs`): 457 tests, 456 pass, 0 fail, 1 skipped.
 
 Not verified: a real Lantern-style prop in the Mac mini app. This change is based on main; the Phase 1 generation reliability work (PR #101) is not included.
-
-## Generation reliability: cancellation, reference dispatch, selection and approval (2026-12-09) — branch feature/generation-reliability
-
-Phase 1 of the visual generation review. Each P1 was reproduced by a failing regression test before its fix.
-
-- **Cancellation holds the heavy-job lock until ComfyUI stops.** A cancelled or interrupted job whose ComfyUI prompt has not reached a terminal state hands the lock to a watcher (`imagegen_unresolved` table, `heavy-lock.mjs` `transfer`). The watcher releases it once ComfyUI reports completed, failed, cancelled or unknown. If ComfyUI stays unreachable for `unresolvedMs` (default 2 minutes), the lock is released with a visible notice. A restart re-attaches to any unresolved cancellation. A new generation meanwhile gets `409 busy`. The client's `cancel()` is no longer trusted alone: the engine checks the job's own state.
-- **Reference recipes are validated before each dispatch.** A queued reference is refused only when its own prompt, identity revision or picture dependencies differ from what was queued. The failure is per item (`stale_recipe`, not retried). Unrelated edits do not stop the batch. Corrections made during inspection are exempt.
-- **Reference selection.** Explicit selection already came first. Within one identity, the current approved version now beats older compatible versions; the ID is only the final tie-break. Between different identities, shot relevance still decides.
-- **Approval never overwrites a recorded rejection.** Bulk approval skips a `needs-correction` picture without an acknowledgement and reports the count (`needsAcknowledgement`). A single approval refuses it. An acknowledged rejection keeps its original findings as `acknowledgedIssue` on the accepted record.
-
-Tests: `tests/generation-reliability.test.mjs` (7 tests), plus a regression in `tests/image-generation-v2.test.mjs`. Fixtures: the mock ComfyUI gained `ignoreCancel`, the fake ComfyUI in `image-generation-v2` reports cancelled jobs as cancelled, and `app()` accepts client options.
-
-Verification: targeted suites pass (generation-reliability, imagegen, reference-generation, image-generation-v2, full-frame-production, sequence-production, artwork-lifecycle, approval-acceptance: 99 tests); `npm run typecheck` passes. Full suite (`node --test tests/*.test.mjs`): 464 tests, 463 pass, 0 fail, 1 skipped.
-
-Not verified: live ComfyUI behaviour on the Mac mini, and the Mac mini build from this branch. Phase 0 scene 5 recovery is blocked: no computer folder is attached to this session.
-
-Remaining limitations: an unreachable ComfyUI releases the lock after two minutes even though its state is unknown. The UI copy for the new 409 messages has not been reviewed in the browser.
 
 ## Scene & shot planning: staged scene compile repairs the main-reference slip (2026-12-09) — targeted tests pass
 
