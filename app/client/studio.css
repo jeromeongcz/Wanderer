@@ -1832,3 +1832,23 @@ button .ai-spark{flex:none;margin-right:6px;vertical-align:-2px}
 .sequence-production-panel .artwork-review>.inline>.regenerate-suggestion:disabled{opacity:.5}
 .regenerate-dialog fieldset{margin:0 0 10px;min-width:0}
 .regenerate-dialog .artwork-results-body>button.primary{width:100%;min-height:44px}
+/* One card layout for every artwork and reference grid: the picture fills the card, actions line up along the bottom. */
+.sequence-production-panel :is(.scene-assets-grid,.reference-review-grid){align-items:stretch}
+.sequence-production-panel .scene-assets-grid .frame-card,.sequence-production-panel .reference-review-card{display:flex;flex-direction:column}
+.sequence-production-panel .frame-grid .frame-thumb{aspect-ratio:16/10;max-height:none;flex:none}
+.sequence-production-panel .scene-assets-grid .scene-asset-actions{flex:1;flex-direction:column;flex-wrap:nowrap;align-items:stretch}
+.sequence-production-panel .scene-assets-grid .scene-asset-actions>*{flex:none}
+.sequence-production-panel .scene-assets-grid .scene-asset-actions>button:first-of-type{margin-top:auto}
+.sequence-production-panel .reference-review-card .artwork-thumbnail{width:100%;max-width:none;aspect-ratio:16/10;margin:.4rem 0 0;background:color-mix(in srgb,var(--fg) 7%,transparent)}
+.sequence-production-panel .reference-review-card .artwork-thumbnail img{height:100%;max-height:none;margin:0}
+.sequence-production-panel .reference-review-card>details:not(.soft-details){border:0;border-radius:0;background:none;box-shadow:none;padding:0}
+.sequence-production-panel .reference-review-card>details:not(.soft-details)>summary{min-height:32px;padding:4px 0}
+.sequence-production-panel .reference-review-card>.inline{margin-top:auto}
+.sequence-production-panel .reference-review-card .inline>button,.sequence-production-panel .reference-review-card>details.soft-details{flex:1;width:100%;justify-content:center}
+.sequence-production-panel .reference-review-card>details.soft-details{flex:none}
+.sequence-production-panel .seq-frames .frame-card:not(:has(>.soft-details[open]))>.frame-actions{margin-top:auto}
+.sequence-production-panel .seq-frames .frame-grid .frame-card:not(:has(>.soft-details[open])){display:flex;flex-direction:column}
+.sequence-production-panel .frame-version-copy{display:flex;flex-direction:column;align-items:stretch}
+.sequence-production-panel .frame-version-copy>button:last-of-type{margin-top:auto}
+.sequence-production-panel .seq-frames .frame-grid{align-items:stretch}
+.sequence-production-panel .seq-frames .frame-actions>button{width:100%;justify-content:center}
