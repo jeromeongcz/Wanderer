@@ -1913,3 +1913,8 @@ button .ai-spark{flex:none;margin-right:6px;vertical-align:-2px}
 .version-pick input{position:absolute;top:10px;left:10px;margin:0}
 .version-pick img{width:100%;aspect-ratio:16/10;object-fit:contain;background:var(--bg);border-radius:8px}
 .version-pick small{color:var(--muted);overflow-wrap:anywhere}
+/* References review: one horizontal row under the banner text, no row labels. */
+.artwork-review-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
+.artwork-review-row .artwork-review-bar{display:contents}
+.artwork-review-row .checkline{margin-left:auto;order:9}
+.reference-workflow-banner>.artwork-review-row{flex:1 1 100%}

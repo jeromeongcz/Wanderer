@@ -143,11 +143,12 @@ export function AiAssessment({saved,item,busy,generateBusy,pending,inspector,con
 }
 
 /** AI advice on generated pictures. Approval and generation stay with the user. */
-export function ArtworkReview({projectId,scene,jobs,busy,generateBusy,pending,version,batchLines,onBatchRedo,frameInspector,toolbarOnly=false,only,inline=false}:{projectId:string;scene:string;jobs:Job[];busy:boolean;generateBusy:boolean;pending:Map<string,string>;version:unknown;batchLines:(count:number)=>string[];onBatchRedo:(prompts:Prompts)=>void;toolbarOnly?:boolean;only?:'frames'|'references';inline?:boolean;frameInspector:(item:ReviewItem,suggestion:{positive:string;negative?:string},done:()=>void)=>ReactNode}){
+export function ArtworkReview({projectId,scene,jobs,busy,generateBusy,pending,version,batchLines,onBatchRedo,frameInspector,toolbarOnly=false,only,inline=false,labels=true}:{projectId:string;scene:string;jobs:Job[];busy:boolean;generateBusy:boolean;pending:Map<string,string>;version:unknown;batchLines:(count:number)=>string[];onBatchRedo:(prompts:Prompts)=>void;toolbarOnly?:boolean;only?:'frames'|'references';inline?:boolean;labels?:boolean;frameInspector:(item:ReviewItem,suggestion:{positive:string;negative?:string},done:()=>void)=>ReactNode}){
   const [data,setData]=useState<{route:Route|null;items:ReviewItem[]}|null>(null);
   const [error,setError]=useState(''),[asking,setAsking]=useState<Ask|null>(null),[starting,setStarting]=useState(false);
   // Scene Assets shows these buttons inline in its batch row, so the row labels and the checkbox are left out there.
   const bare=inline&&only==='frames';
+  const showLabels=labels&&!bare;
   const [onlyRedo,setOnlyRedo]=useState(false),[regenerate,setRegenerate]=useState(''),[viewing,setViewing]=useState('');
   const [batch,setBatch]=useState<''|'artworks'|'references'>('');
   const job=jobs.filter(j=>j.project_id===projectId&&j.process==='review').sort((a,b)=>b.created-a.created)[0];
@@ -183,25 +184,25 @@ export function ArtworkReview({projectId,scene,jobs,busy,generateBusy,pending,ve
   const idle=!busy&&!running&&!starting&&!!data.route;
   const button=(label:string,ask:Ask,primary=false)=><button type="button" className={primary?'primary':''} disabled={!idle||!ask.count} onClick={()=>setAsking(ask)}><AiMark/>{label} ({ask.count})</button>;
 
-  return <section className={inline?'artwork-review artwork-review-inline':toolbarOnly?'artwork-review artwork-review-bars':'artwork-review'} aria-label="AI review">
+  return <section className={inline?'artwork-review artwork-review-inline':!labels?'artwork-review artwork-review-row':toolbarOnly?'artwork-review artwork-review-bars':'artwork-review'} aria-label="AI review">
     {!toolbarOnly&&<div><h3>Review Artworks</h3>
       <p className="muted">AI says which pictures are usable and why. It never approves, discards or generates anything.</p>
       <p className="muted">{data.route?`Quality review uses ${data.route.provider} · ${data.route.model}.`:'Choose a default AI or a Quality review override in AI settings first.'}</p>
       <p><strong>{tally(shown)}</strong></p></div>}
     <div className="artwork-review-bar" role="group" aria-label="Review">
-      {!bare&&<span className="artwork-review-bar-label">Review</span>}
+      {showLabels&&<span className="artwork-review-bar-label">Review</span>}
       {only!=='references'&&(scene?button('Review this scene',{scope:'scene',sceneId:scene,count:frames.filter(waiting).length},true)
         :button('Review all artworks',{scope:'all',count:shown.filter(waiting).length},true))}
       {only!=='frames'&&!scene&&button('Review references',{scope:'references',count:references.filter(waiting).length})}
       {!bare&&<label className="checkline"><input type="checkbox" checked={onlyRedo} onChange={e=>setOnlyRedo(e.target.checked)}/>Show only Redo</label>}
     </div>
     <div className="artwork-review-bar" role="group" aria-label="Results">
-      {!bare&&<span className="artwork-review-bar-label">Results</span>}
-      {only!=='references'&&<button type="button" disabled={!reviewedArtwork.length} onClick={()=>setViewing('artworks')}>Artwork ({reviewedArtwork.length})</button>}
-      {only!=='frames'&&!scene&&<button type="button" disabled={!reviewedReferences.length} onClick={()=>setViewing('references')}>References ({reviewedReferences.length})</button>}
+      {showLabels&&<span className="artwork-review-bar-label">Results</span>}
+      {only!=='references'&&<button type="button" disabled={!reviewedArtwork.length} onClick={()=>setViewing('artworks')}>Regenerate Artwork ({reviewedArtwork.length})</button>}
+      {only!=='frames'&&!scene&&<button type="button" disabled={!reviewedReferences.length} onClick={()=>setViewing('references')}>Review References ({reviewedReferences.length})</button>}
     </div>
     <div className="artwork-review-bar" role="group" aria-label="Regenerate Redo">
-      {!bare&&<span className="artwork-review-bar-label">Redo</span>}
+      {showLabels&&<span className="artwork-review-bar-label">Redo</span>}
       {only!=='references'&&<button type="button" className="regenerate-suggestion" disabled={generateBusy||!redoArtwork.length} aria-haspopup="dialog" onClick={()=>setBatch('artworks')}>Regenerate Redo artwork ({redoArtwork.length})</button>}
       {only!=='frames'&&!scene&&<button type="button" className="regenerate-suggestion" disabled={generateBusy||!redoReferences.length} aria-haspopup="dialog" onClick={()=>setBatch('references')}>Regenerate Redo references ({redoReferences.length})</button>}
     </div>
