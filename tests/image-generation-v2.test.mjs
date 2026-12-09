@@ -637,7 +637,12 @@ test('optional opening-frame gate permits only openings until exact artwork appr
 });
 
 test('full-frame generation policy does not depend on action vocabulary',()=>{
- const defaults=chooseFullFrameMethod({previous:true});assert.equal(defaults.method,'image-to-image');assert.equal(defaults.denoise,.68);
+ // An unspecified change does not inherit the previous frame: it is an independent composition at denoise 1, keeping its references.
+ const defaults=chooseFullFrameMethod({previous:true});assert.equal(defaults.method,'text-to-image');assert.equal(defaults.denoise,1);
+ assert.equal(chooseFullFrameMethod({previous:true,reference:true}).method,'reference-to-image');
+ assert.equal(chooseFullFrameMethod({previous:true,sourceExplicit:true}).method,'image-to-image','a user-selected source is inherited');
+ assert.equal(chooseFullFrameMethod({previous:true,sourceExplicit:true}).denoise,.68,'the unchanged preset for an unspecified change');
+ assert.equal(chooseFullFrameMethod({previous:true,continuity:false,change:'subtle'}).method,'text-to-image','continuity off stops automatic inheritance');
  assert.equal(chooseFullFrameMethod({previous:true,change:'structural'}).denoise,.75);
  assert.equal(chooseFullFrameMethod({previous:true,change:'subtle'}).denoise,.4);
  assert.equal(chooseFullFrameMethod({previous:true,reference:true,change:'new-composition'}).method,'reference-to-image');
@@ -645,15 +650,27 @@ test('full-frame generation policy does not depend on action vocabulary',()=>{
  assert.equal(chooseFullFrameMethod({previous:false}).denoise,1);
 });
 test('saved generation metadata contains confirmed finalized workflow and resolved source',async t=>{
- const h=await harness(t,{modify:d=>{const s=d.scenes[0].production.shots[0].sequences.find(s=>s.kind==='background');s.fullFrame=true;s.method='frames';s.poses=['0s - A sealed aperture','1s - The aperture uncovers a prism'];s.frameHint=2;s.alpha=false;}});
+ const h=await harness(t,{modify:d=>{const s=d.scenes[0].production.shots[0].sequences.find(s=>s.kind==='background');s.fullFrame=true;s.method='frames';s.poses=['0s - A sealed aperture','1s - The aperture uncovers a prism'];s.frameHint=2;s.alpha=false;s.stateDirections=[{state:'The aperture uncovers a prism',change:'subtle',preserve:'Keep the sealed frame and the aperture position'}];}});
  const seq=h.draft.scenes[0].production.shots[0].sequences.find(s=>s.fullFrame);
  const job=await h.sequences.generate(h.id,{sequenceId:seq.id,confirm:true});
  await wait(()=>h.job(job.id).state!=='running');assert.equal(h.job(job.id).state,'completed',h.job(job.id).detail);
  const results=h.imagegen.results().filter(r=>r.job_id===job.id);
  assert.equal(results.length,2);
  for(const result of results){assert.equal(result.meta.dispatchEvidence,'confirmed');assert.deepEqual(result.meta.dispatchedWorkflow,h.submissions.find(s=>s.prompt_id===result.meta.promptId).prompt);}
- const dependent=results.find(r=>r.meta.source?.provisional);assert.ok(dependent);assert.equal(dependent.meta.dispatchedWorkflow[5].inputs.denoise,.68);
+ const dependent=results.find(r=>r.meta.source?.provisional);assert.ok(dependent);assert.equal(dependent.meta.dispatchedWorkflow[5].inputs.denoise,.4,'only a classified subtle change inherits the preceding frame');
  assert.equal(dependent.meta.compositionReference.asset,dependent.meta.source.asset);
+});
+
+test('an unspecified visual change never inherits the preceding frame at dispatch',async t=>{
+ const h=await harness(t,{modify:d=>{const s=d.scenes[0].production.shots[0].sequences.find(s=>s.kind==='background');s.fullFrame=true;s.method='frames';s.poses=['0s - A sealed aperture','1s - The aperture uncovers a prism'];s.frameHint=2;s.alpha=false;}});
+ const seq=h.draft.scenes[0].production.shots[0].sequences.find(s=>s.fullFrame);
+ const job=await h.sequences.generate(h.id,{sequenceId:seq.id,confirm:true});
+ await wait(()=>h.job(job.id).state!=='running');assert.equal(h.job(job.id).state,'completed',h.job(job.id).detail);
+ const results=h.imagegen.results().filter(r=>r.job_id===job.id);
+ assert.equal(results.length,2);
+ const denoiseOf=wf=>Object.values(wf).find(n=>n?.inputs?.denoise!==undefined)?.inputs.denoise;
+ assert.equal(results.some(r=>r.meta.source?.provisional),false,'no frame is chained to the previous picture');
+ for(const r of results){assert.equal(denoiseOf(r.meta.dispatchedWorkflow),1,'independent composition');assert.equal(r.meta.compositionReference,null);}
 });
 
 test('human visual review binds to an exact candidate and current directions without approving artwork',async t=>{
