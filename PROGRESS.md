@@ -928,3 +928,5 @@ On `fix/codex-plan-error-details`, AI plan validation now reconciles speaker nam
 - The dispatched shot prompt now starts with what the picture shows; the wording is the same. Saved artwork is still matched on the compiled order, so nothing becomes outdated. A failed image job saved before this change must be started again rather than retried.
 - New project setting "Reference influence on shots": Standard (unchanged) or Stronger.
 - Tests: 419 passed, 1 platform skip; typecheck passed. No AI planning or ComfyUI generation was run, so whether any of this improves pictures is unverified. The new setting was not checked in a browser.
+
+Scene Assets, References and Frame details cards share the review grid's layout: the picture fills the card and the actions line up along the bottom (CSS only; checked at desktop and phone width on a copy of a project).
