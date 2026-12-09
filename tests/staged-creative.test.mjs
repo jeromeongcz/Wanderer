@@ -61,6 +61,32 @@ test('compact scene rejects incomplete durations, incorrect nesting, invalid vis
  assert.equal(stagedStatus(draft,p,config).scenes[0].planned,false);
 });
 
+test('compact scene repairs lossless slips instead of rejecting the batch, and says what changed',()=>{
+ const draft=approveNarrative(compileNarrative(raw,null,p,config,namespace),p,config,namespace);
+ const scene=draft.scenes[0],valid=plan(draft,scene);
+ // A state shows a registered prop that the shot's own list left out: the prop joins the shot.
+ const missingProp=structuredClone(valid);missingProp.shots[0].objectIds=[];
+ const notes=[];
+ const repaired=compileScene(missingProp,draft,scene,p,config,namespace,notes);
+ assert.equal(repaired.scenes[0].production.shots[0].objectIds.length,1);
+ assert.match(notes.join(' '),/added .* to the shot's props/);
+ // A small miss in the shot lengths is rebalanced to the exact scene length.
+ const long=structuredClone(valid);long.shots.at(-1).seconds+=1;
+ const longNotes=[];
+ const rebalanced=compileScene(long,draft,scene,p,config,namespace,longNotes);
+ assert.equal(rebalanced.scenes[0].production.shots.reduce((n,s)=>n+s.seconds,0),scene.seconds);
+ assert.match(longNotes.join(' '),/Rebalanced in proportion/);
+ // A big miss is still an error: that would mean inventing or dropping content.
+ const far=structuredClone(valid);far.shots[0].seconds+=scene.seconds;
+ assert.throws(()=>compileScene(far,draft,scene,p,config,namespace),/exactly cover/);
+ // Real problems are all reported together, not one per retry.
+ const bad=structuredClone(valid);bad.shots[0].states[0].visibleSubjectIds.push('invented');bad.shots[1].states[0].visibleSubjectIds.push('imaginary');
+ assert.throws(()=>compileScene(bad,draft,scene,p,config,namespace),/2 problems to fix/);
+ // Nothing is changed when nothing needs fixing.
+ const clean=[];compileScene(valid,draft,scene,p,config,namespace,clean);
+ assert.deepEqual(clean,[]);
+});
+
 
 test('legacy recovery reports nested full-frame compositions and missing 157 seconds before action timing repair',()=>{
  const fixture={scenes:[{title:'After Hours',seconds:30,production:{shots:[{title:'Leaving the floor',seconds:8,sequences:[8,8,7,7].map((end,i)=>({name:['Corridor composition','Elevator entry composition','Elevator display composition','Impossible floor reveal'][i],kind:'background',fullFrame:true,start:0,end}))}]}}]};

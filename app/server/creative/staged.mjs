@@ -5,6 +5,7 @@ import {createHash} from 'node:crypto';
 import {CreativeError} from './providers.mjs';
 import {decodePlan,validatePlan} from './schema.mjs';
 import {guardVisual} from './production.mjs';
+import {repairShotPlan} from './auto-repair.mjs';
 import {artFields,scriptFields,shotFields,cameraMoves,identityFields,briefGroups} from '../../shared/creative-v2.ts';
 import {visualChangeMagnitudes,staticVisualState,fullFrameDescriptionMax} from '../../shared/sequences.ts';
 
@@ -157,15 +158,19 @@ export function reviewExistingScene(draft,scene,p,config,namespace){
  // Review is a receipt for the current authored scene, not a rewrite.
  return {...draft,stagedPlanning:{...draft.stagedPlanning,planned:{...draft.stagedPlanning.planned,[scene.production.id]:sceneBasis(draft,scene,p,config)}}};
 }
-export function compileScene(result,draft,scene,p,config,namespace){
- const raw=decodePlan(result),shots=list(raw?.shots,24,'scene shots').map(s=>s&&typeof s==='object'&&Array.isArray(s.dialogue)&&Array.isArray(s.characterIds)?{...s,dialogue:s.dialogue.map(d=>d&&typeof d==='object'?{...d,speakerId:speakerFor(d.speakerId,s.characterIds)}:d)}:s);
+export function compileScene(result,draft,scene,p,config,namespace,notes=[]){
+ const raw=decodePlan(result);let shots=list(raw?.shots,24,'scene shots').map(s=>s&&typeof s==='object'&&Array.isArray(s.dialogue)&&Array.isArray(s.characterIds)?{...s,dialogue:s.dialogue.map(d=>d&&typeof d==='object'?{...d,speakerId:speakerFor(d.speakerId,s.characterIds)}:d)}:s);
  if(!stagedStatus(draft,p,config)?.scriptApproved)fail('Approve the current narrative before compiling shots.');
  if(shots.some(s=>!s||typeof s!=='object'||Array.isArray(s)))fail('Invalid shot record.');
  if(shots.some(s=>s.sequences!==undefined||s.actions!==undefined||s.production!==undefined||s.shots!==undefined))fail('Return compact independent shot records; do not nest complete production sequences or shots inside a shot.');
- if(!shots.length||shots.some(s=>!Number.isSafeInteger(s.seconds)||s.seconds<1)||shots.reduce((n,s)=>n+s.seconds,0)!==scene.seconds)fail('Shot lengths must exactly cover the approved scene duration. No missing story content was invented.');
  const env=draft.environments.find(x=>x.name===scene.environment)?.identity?.id;
  const chars=draft.characters.filter(x=>scene.characters.includes(x.name)).map(x=>x.identity.id);
  const props=(draft.props??[]).map(x=>x.id);
+ // Fix what can be fixed without inventing anything (cast lists, durations, state times), and say what changed.
+ const names=new Map([...draft.characters.map(x=>[x.identity.id,x.name]),...(draft.props??[]).map(x=>[x.id,x.name])]);
+ const repaired=repairShotPlan(shots,{sceneSeconds:scene.seconds,characterIds:chars,propIds:props,nameOf:id=>names.get(id)??id});
+ shots=repaired.shots;notes.push(...repaired.notes);
+ if(!shots.length||shots.some(s=>!Number.isSafeInteger(s.seconds)||s.seconds<1)||shots.reduce((n,s)=>n+s.seconds,0)!==scene.seconds)fail('Shot lengths must exactly cover the approved scene duration. No missing story content was invented.');
  const localId=scene.production.id;
  const oldShots=scene.production.shots??[];
  const narration=shots.map(s=>compactText(s.narration,500,'shot narration',true)).filter(Boolean).join(' ');
@@ -173,7 +178,8 @@ export function compileScene(result,draft,scene,p,config,namespace){
  const dialogue=shots.flatMap(s=>list(s.dialogue,12,'shot dialogue').map(x=>[speakerFor(x.speakerId,list(s.characterIds,12,'shot cast')),exactSpeech(compactText(x.line,500,'dialogue'))]));
  const expected=scene.dialogue.map(x=>[draft.characters.find(c=>c.name===x.speaker)?.identity.id,exactSpeech(x.line)]);
  if(JSON.stringify(dialogue)!==JSON.stringify(expected))fail('Shot dialogue must preserve the approved scene script verbatim and in order.');
- const compiled=shots.map((s,index)=>{
+ const problems=[];
+ const compiled=shots.map((s,index)=>{try{
    const shotId=oldShots[index]?.title===s.title?oldShots[index].id:id(localId,'shot',index,s.title);
    const seqId=id(shotId,'complete-shot');
    const states=list(s.states,24,'visual states');
@@ -202,7 +208,8 @@ export function compileScene(result,draft,scene,p,config,namespace){
    // Camera instructions are retained as creative direction; do not invent an
    // executable camera path or claim support for a real 3D movement.
    return {id:shotId,title:s.title,seconds:s.seconds,fields,characterIds,objectIds,camera:s.camera,dialogue:s.dialogue,motions:[],assets:[],reuseIds:[],style:{},sequences:[sequence,...cuesFor(s,shotId,characterIds)],motionIntents};
- });
+ }catch(e){if(e instanceof CreativeError){problems.push(e.message);return null;}throw e;}});
+ if(problems.length)fail(problems.length===1?problems[0]:problems.length+' problems to fix: '+problems.map((m,i)=>(i+1)+') '+m).join(' '));
  const production={id:localId,objective:raw.objective,emotion:raw.emotion,style:raw.style,shots:compiled};
  const replacement={...scene,shot:'See planned shots',art:'See planned shots',motion:'See ordered visual states',transition:scene.transition||'Cut',audio:'See shot audio direction',production};
  // Validate only the replaced scene with its own exact duration contract.
