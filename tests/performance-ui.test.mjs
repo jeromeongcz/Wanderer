@@ -41,3 +41,12 @@ test('a burst of change events becomes one reload after the quiet moment',async(
   await new Promise(r=>setTimeout(r,120));
   assert.equal(calls,1,'a cancelled reload never runs');
 });
+
+test('a steady stream of events still reloads during the stream, never starved',async()=>{
+  let calls=0;
+  const burst=coalesce(()=>calls++,40);
+  const stop=Date.now()+220;
+  while(Date.now()<stop){burst.call();await new Promise(r=>setTimeout(r,8));}
+  await new Promise(r=>setTimeout(r,60));
+  assert.ok(calls>=3,'reloads keep happening while events arrive, got '+calls);
+});

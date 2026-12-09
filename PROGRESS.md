@@ -3,8 +3,8 @@
 Phase 5 of the visual generation review, started from `main` (7e85aac).
 
 - Workload estimate: the sequence summary used one average across every model and quality, so a Draft timing and a High timing were mixed. `estimateGeneration` (shared) now measures each model and quality group separately. It needs at least three recorded images in a group, and reports whether the estimate is measured and what it is based on. Otherwise it uses the planning fallback and says so. The summary field `measured` replaces the string comparison the client used.
-- Reloads: the client reloaded the full `/api/state` on every server change event, and a batch sends many. `coalesce` (shared) now collapses a burst into one reload after 250 ms of quiet.
-- Tests: `tests/performance-ui.test.mjs` (4 tests). They cover per-group measurement, the fallback label, unusable samples, and one reload per burst.
+- Reloads: the client reloaded the full `/api/state` on every server change event, and a batch sends many. `coalesce` (shared) runs at most one reload per 250 ms window. A debounce was tried first and reverted: under a steady stream of progress events it never reloaded, and the browser suite caught it ("Plan approved" never appeared).
+- Tests: `tests/performance-ui.test.mjs` (5 tests). They cover per-group measurement, the fallback label, unusable samples, one reload per burst, and reloads during a continuous stream.
 
 Not done:
 - The state payload itself is still whole (every project and up to 300 results on each reload). Shrinking it needs a per-section endpoint and was not started.
