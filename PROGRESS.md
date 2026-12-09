@@ -1058,3 +1058,8 @@ Shot planning no longer throws away a whole AI answer for a fixable slip. A repa
 
 - The shot warnings panel in Scene & Shot Planning now has an **Approve all** button, next to the bulk review. The review popup refers to it, but it was missing when there were no blockers. It opens the same bulk approval flow as blockers and approves only usable proposals. Nothing is regenerated.
 - Typecheck passes. Not yet checked in the running app.
+
+## Shot warnings: approve button beside review, with count — December 9, 2026
+
+- The shot warnings panel shows **Approve N usable repairs** next to **Review all shot repairs · AI**. N is the number of saved usable motion proposals plus reviewed background changes. It uses the same approval as the bulk review and approves nothing else. The button is hidden when nothing is usable.
+- Replaces the earlier unlabelled Approve all. Typecheck passes. Not yet checked in the running app.

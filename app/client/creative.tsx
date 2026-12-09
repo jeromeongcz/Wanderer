@@ -293,6 +293,8 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
   const hasMotionBlocks=sceneBlocks.some(item=>item.repair==='motion')||sceneWarnings.some(item=>item.repair==='motion');
   const hasWarningRepairs=sceneWarnings.some(item=>item.repair);
   const bulkBackground=backgroundProposal?.version===seenVersion&&!backgroundProposal.shotId?backgroundProposal:null;
+  // Usable proposals waiting for approval: the saved motion results plus any reviewed background changes.
+  const approvableRepairs=pending.length+(bulkBackground?.changes.length??0);
   const testedRepairIds=new Set([...allResults.map(r=>r.sequenceId),...skipped.keys()]);
   const freshMotion=(viewRepair?.candidates??[]).filter(q=>q.sequences.every(seq=>!testedRepairIds.has(seq.id)));
   const motionBatch=freshMotion.slice(0,9);
@@ -791,7 +793,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
         <div className="inline ready-issue-actions" aria-label="Shot warning repairs">
           {repairVisible&&hasLocalWarnings&&<button type="button" disabled={repairUnavailable} onClick={()=>void previewTimingRepair('motion')}>Preview safe local fixes · No AI</button>}
           {repairVisible&&hasWarningRepairs&&<button type="button" disabled={repairUnavailable} onClick={e=>void openBulkRepair('repair',e.currentTarget)}><Wrench size={14}/> Review all shot repairs · AI</button>}
-          {repairVisible&&hasWarningRepairs&&<button type="button" disabled={repairUnavailable} onClick={e=>void openBulkRepair('approve',e.currentTarget)}>Approve all</button>}
+          {repairVisible&&approvableRepairs>0&&<button type="button" className="primary" disabled={repairUnavailable} onClick={()=>void approveBulkRepairs()}>Approve {approvableRepairs} usable {approvableRepairs===1?'repair':'repairs'}</button>}
         </div>
         <ul className="scene-block-list">{sceneWarnings.map((issue,i)=>{
           const at=draft.scenes.findIndex(s=>s.production?.id===issue.sceneId);
