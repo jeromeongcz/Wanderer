@@ -704,7 +704,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     const job=randomUUID(),sceneId=items[0].candidate.sceneId;
     // Preparing is local resizing, not ComfyUI generation, so it runs alongside image jobs.
     // It still waits for a video render, another preparation, and any other job in this scene.
-    if(lock.holder()?.kind==='export'||get("SELECT id FROM jobs WHERE state='running' AND name='Prepare sequence artwork'")||get("SELECT id FROM jobs j WHERE j.scene_id=? AND j.state='running' AND j.id NOT IN (SELECT job_id FROM imagegen_jobs)",sceneId))
+    if(lock.holder()?.kind==='export'||get("SELECT r.job_id FROM sequence_job_requests r JOIN jobs j ON j.id=r.job_id WHERE r.kind='prepare' AND j.state='running'")||get("SELECT id FROM jobs j WHERE j.scene_id=? AND j.state='running' AND j.id NOT IN (SELECT job_id FROM imagegen_jobs)",sceneId))
       throw err(409,'Wait for the current media job to finish.');
     try{
       tx(()=>{run('INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?,?,?)',job,sceneId,'Prepare sequence artwork','running','Checking images',0,items.length,Date.now(),Date.now(),null);

@@ -183,14 +183,15 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
   const savedReviews=useSavedReviews(project.id,jobs,view==='Visuals'&&!reviewOnly);
   const [preview,setPreview]=useState<Preview|null>(null),[upload,setUpload]=useState<{done:number;total:number}|null>(null);
   const sceneIds=new Set(scenes.map(s=>s.id));
-  const relevant=jobs.filter(j=>(j.project_id===project.id||!!j.scene_id&&sceneIds.has(j.scene_id))&&/Sequence visuals|Prepare sequence|Analyze sequence|Local image/.test(j.name));
+  // Image jobs and sequence preparation or analysis, by stored kind rather than label.
+  const relevant=jobs.filter(j=>(j.project_id===project.id||!!j.scene_id&&sceneIds.has(j.scene_id))&&(j.imagegen||j.sequence_operation==='prepare'||j.sequence_operation==='landmarks'));
   const active=relevant.find(j=>j.state==='running');
   const current=relevant[0];
   const preparing=preparingJob?jobs.find(j=>j.id===preparingJob.id):undefined;
   useEffect(()=>{
     if(preparing&&preparing.state!=='queued'&&preparing.state!=='running')setPreparingJob(null);
   },[preparing]);
-  const activePreparation=active?.name.startsWith('Prepare sequence artwork')?active:undefined;
+  const activePreparation=active?.sequence_operation==='prepare'?active:undefined;
   const activeArtworkJob=preparing?.state==='running'?preparing:activePreparation;
   const waitingForPreparation=!!preparingJob&&(!preparing||preparing.state==='queued');
   const artworkLabel=artworkAction||referenceAction||(activeArtworkJob?'Preparing artwork for approval':waitingForPreparation?preparingJob.label:'');
