@@ -54,13 +54,13 @@ function ScopedImageInspector({base,scope,assets,references,busy,onGenerate,init
     {item?.continuityDecision&&<small>{item.continuityDecision.reason}</small>}
     <label>Optional local pose guide<select value={String(options.poseAssetId??'')} onChange={e=>field('poseAssetId',e.target.value)}><option value="">None</option>{assets.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
     <label>Denoise<input type="number" min={.01} max={1} step={.01} value={String(options.denoise??item?.denoise??'')} onChange={e=>field('denoise',e.target.value===''?'':Number(e.target.value))}/></label>
-    <button type="button" disabled={!current||!item} onClick={()=>{if(item)onGenerate({...options,seed:item.seed,inspectionReceipt:item.inspectionReceipt});}}>Generate corrected candidate</button>
+    <button type="button" disabled={busy||!current||!item} onClick={()=>{if(item)onGenerate({...options,seed:item.seed,inspectionReceipt:item.inspectionReceipt});}}>Generate corrected candidate</button>
     <small>Re-inspect after changing settings. The server rejects a changed inspected recipe instead of silently substituting its inputs. Approved artwork and older versions are retained.</small>
   </fieldset>
   {error&&<p role="alert" className="error">{error}</p>}
  </details>;
 }
-export function ReferenceWorkspace({projectId,rows,focusIds=[],results,onChange,busy,generateBusy,onWorkChange}:{projectId:string;rows:ImageGenRequirement[];focusIds?:string[];results:{id:string;requirement_id?:string|null;meta:{seed:number;positive?:string;negative?:string;model?:string;quality?:string;width?:number;height?:number;steps?:number;cfg?:number;sampler?:string;scheduler?:string;label:string;flags:string[];alpha?:boolean;matteMethod?:string;identityRevision?:string;inspection?:{blocking?:string[]}}}[];onChange:()=>Promise<void>;busy:boolean;generateBusy:boolean;onWorkChange?:(label:string)=>void}){
+export function ReferenceWorkspace({projectId,rows,focusIds=[],results,onChange,busy,generateBusy,pending:queuedPictures,onWorkChange}:{projectId:string;rows:ImageGenRequirement[];focusIds?:string[];results:{id:string;requirement_id?:string|null;meta:{seed:number;positive?:string;negative?:string;model?:string;quality?:string;width?:number;height?:number;steps?:number;cfg?:number;sampler?:string;scheduler?:string;label:string;flags:string[];alpha?:boolean;matteMethod?:string;identityRevision?:string;inspection?:{blocking?:string[]}}}[];onChange:()=>Promise<void>;busy:boolean;generateBusy:boolean;pending:Map<string,string>;onWorkChange?:(label:string)=>void}){
  const [work,setWork]=useState(''),[error,setError]=useState(''),[note,setNote]=useState('');
  const barLabel=/^(Approving|Restoring approved)/.test(work)?work:'';
  useEffect(()=>{onWorkChange?.(barLabel);},[barLabel,onWorkChange]);
@@ -89,7 +89,7 @@ export function ReferenceWorkspace({projectId,rows,focusIds=[],results,onChange,
     const candidateCard=(c:(typeof results)[number],canApprove:boolean)=><div className="reference-candidate" key={c.id}>
       <ArtworkThumbnail className={c.meta.alpha?'checker':''} frame={{key:c.id,src:media(c.id),title:r.name+' reference candidate',note:'Saved reference candidate',alpha:!!c.meta.alpha}}/>
       <small>Candidate · seed {c.meta.seed}</small>
-      {!owner&&c.meta.positive&&<button type="button" disabled={generateBusy||!!work} onClick={()=>{const {seed,positive,negative,model,quality,width,height,steps,cfg,sampler,scheduler}=c.meta;setAsking({id:r.id,corrections:{[r.id]:{seed,positive,negative,model,quality,width,height,steps,cfg,sampler,scheduler}}});}}>Reuse settings</button>}
+      {!owner&&c.meta.positive&&<button type="button" disabled={generateBusy||!!work||queuedPictures.has(r.id)} onClick={()=>{const {seed,positive,negative,model,quality,width,height,steps,cfg,sampler,scheduler}=c.meta;setAsking({id:r.id,corrections:{[r.id]:{seed,positive,negative,model,quality,width,height,steps,cfg,sampler,scheduler}}});}}>Reuse settings</button>}
       {c.meta.flags?.map((flag,i)=><small key={i}>{flag}</small>)}
       <div className="inline">
         {canApprove&&!owner&&<button className="primary" type="button" disabled={busy||!!work} onClick={()=>void act('Approving reference','/asset-list/'+r.id+'/approve',{resultId:c.id})}>Approve this reference</button>}
@@ -101,7 +101,7 @@ export function ReferenceWorkspace({projectId,rows,focusIds=[],results,onChange,
       {current.chosen_asset_id&&<details open={ready&&!pending.length}><summary>{ready?'Approved reference':'Earlier approved reference'}</summary>
         <ArtworkThumbnail className="checker" frame={{key:current.chosen_asset_id,src:media(current.chosen_asset_id),title:current.name+' approved reference',note:ready?'Approved reference':'Earlier approved reference',alpha:true}}/>
       </details>}
-      {!owner&&<div className="inline"><button type="button" className={!ready&&!pending.length?'primary':undefined} disabled={generateBusy||!!work} onClick={()=>setAsking({id:r.id})}>{pending.length||ready?'Generate another reference':'Generate reference candidate'}</button></div>}
+      {!owner&&<div className="inline"><button type="button" className={!ready&&!pending.length?'primary':undefined} disabled={generateBusy||!!work||queuedPictures.has(r.id)} onClick={()=>setAsking({id:r.id})}>{queuedPictures.get(r.id)??(pending.length||ready?'Generate another reference':'Generate reference candidate')}</button></div>}
       {!!pending.length&&<div className="reference-candidate-list"><small>Ready to review</small>
         {pending.slice(0,1).map(c=>candidateCard(c,true))}
         {pending.length>1&&<details><summary>More candidates ({pending.length-1})</summary>{pending.slice(1).map(c=>candidateCard(c,true))}</details>}

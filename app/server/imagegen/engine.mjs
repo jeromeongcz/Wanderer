@@ -787,6 +787,21 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       if(!started){lock.release(row.job_id);if(!closing){void pump();exporter?.kick?.();}}
     }
   }
+  /** The pictures each running or waiting job has yet to make, so their buttons can be locked. */
+  function pendingTargets(projectId=null){
+    const found=new Map();
+    for(const row of all("SELECT g.job_id,g.request FROM imagegen_jobs g JOIN jobs j ON j.id=g.job_id JOIN scenes s ON s.id=j.scene_id WHERE j.state IN ('running','queued') AND (? IS NULL OR s.project_id=?)",projectId,projectId)){
+      const tasks=new Map(all('SELECT task_index,state FROM imagegen_image_tasks WHERE job_id=?',row.job_id).map(t=>[t.task_index,t.state]));
+      const targets=[];let index=0;
+      for(const item of JSON.parse(row.request).items??[]){
+        const count=item.count??1,key=item.requirementId??item.sequenceKey;
+        if(key&&Array.from({length:count},(_,c)=>tasks.get(index+c)).some(state=>!['completed','failed','blocked'].includes(state)))targets.push(key);
+        index+=count;
+      }
+      found.set(row.job_id,targets);
+    }
+    return found;
+  }
   const retryableJobs=()=>new Set(all(`SELECT DISTINCT r.job_id FROM imagegen_jobs r JOIN jobs j ON j.id=r.job_id
     JOIN imagegen_image_tasks t ON t.job_id=r.job_id AND t.state!='completed' LEFT JOIN imagegen_job_retries u ON u.parent_id=r.job_id
     WHERE u.parent_id IS NULL AND j.state IN ('failed','interrupted','cancelled','completed') AND json_extract(r.request,'$.signature') IS NOT NULL`).map(x=>x.job_id));
@@ -837,6 +852,10 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       }
     }
     const sceneId=items[0].sceneId;
+    // One picture is never in line twice, whichever tab or device asked. Checked and inserted without an await between.
+    const inLine=new Set([...pendingTargets(projectId).values()].flat());
+    const repeated=items.find(i=>inLine.has(i.requirementId??i.sequenceKey));
+    if(repeated)throw err(409,(repeated.name?repeated.name+' is':'This picture is')+' already generating or waiting in the queue. Wait for it, or cancel it in Jobs.','duplicate');
     const queued=!!(liveImageJob('running')||liveImageJob('queued'));
     if(queued&&get("SELECT COUNT(*) AS n FROM imagegen_jobs g JOIN jobs j ON j.id=g.job_id WHERE j.state='queued'").n>=waitingLimit)
       throw err(409,waitingLimit+' image jobs are already waiting. Cancel one or let them finish first.','queue_full');
@@ -1237,7 +1256,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     run("UPDATE imagegen_results SET state='discarded' WHERE id=?",r.id);
     publish();return {id:r.id};
   }
-  return {generationRevision,referenceCompatibility,resolveFrameReference,requirements,status,manageModel,deleteCheckpoint,saveSettings,settings,prompt,generate,generateSequences,inspectSequences,segmentFrame,batch,planBatch,recover,use,unuse,discard,removeBackground,editCutout,results,referenceResults,stateResults,jobIds,retryJob,retryableJobs,
+  return {pendingTargets,generationRevision,referenceCompatibility,resolveFrameReference,requirements,status,manageModel,deleteCheckpoint,saveSettings,settings,prompt,generate,generateSequences,inspectSequences,segmentFrame,batch,planBatch,recover,use,unuse,discard,removeBackground,editCutout,results,referenceResults,stateResults,jobIds,retryJob,retryableJobs,
     cancel(id){
       const t=active.get(id);
       if(t){t.controller.abort(err(409,'Cancelled.','cancelled'));return true;}
