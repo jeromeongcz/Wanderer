@@ -1877,3 +1877,7 @@ button .ai-spark{flex:none;margin-right:6px;vertical-align:-2px}
 .selection-overview{display:grid;gap:10px;align-content:start;min-width:0;padding:12px;border:1px solid var(--border);border-radius:14px;background:var(--surface-top)}
 .selection-overview .reference-selection-counts{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 @media(max-width:820px){.selection-layout{grid-template-columns:minmax(0,1fr)}}
+/* Overview heading: left-aligned, lined up with the tiles beneath it. */
+.selection-overview .selection-head{display:grid;grid-template-columns:minmax(0,1fr);justify-items:start;text-align:left;gap:6px;padding:0 2px}
+.selection-overview .selection-head>div{min-width:0;text-align:left}
+.selection-overview .selection-head h3{margin:0}
