@@ -59,6 +59,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     CREATE TABLE IF NOT EXISTS imagegen_job_retries (parent_id TEXT PRIMARY KEY, retry_id TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS imagegen_image_tasks (job_id TEXT NOT NULL, task_index INTEGER NOT NULL, state TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, result_id TEXT, error TEXT, PRIMARY KEY(job_id,task_index));
     CREATE TABLE IF NOT EXISTS imagegen_dispatch_evidence (prompt_id TEXT PRIMARY KEY,job_id TEXT NOT NULL,task_index INTEGER NOT NULL,workflow TEXT NOT NULL,created INTEGER NOT NULL,accepted INTEGER);
+    CREATE TABLE IF NOT EXISTS imagegen_unresolved (job_id TEXT PRIMARY KEY, prompt_id TEXT NOT NULL, since INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS imagegen_results (
       id TEXT PRIMARY KEY REFERENCES assets(id), job_id TEXT NOT NULL, scene_id TEXT NOT NULL, project_id TEXT NOT NULL,
       state TEXT NOT NULL, meta TEXT NOT NULL, created INTEGER NOT NULL
@@ -70,6 +71,8 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
   if(!all('PRAGMA table_info(imagegen_image_tasks)').some(c=>c.name==='reseeds'))store.exec('ALTER TABLE imagegen_image_tasks ADD COLUMN reseeds INTEGER NOT NULL DEFAULT 0; UPDATE imagegen_image_tasks SET reseeds=attempts');
   const active=new Map();
   let closing=false;
+  // How long an unknown ComfyUI outcome may hold the heavy-job lock before Wanderer gives it back, with a notice.
+  const unresolvedMs=clientOptions.unresolvedMs??120_000;
   const jobIds=()=>new Set(all('SELECT job_id FROM imagegen_jobs').map(x=>x.job_id));
   const settings=()=>{
     const stored=get('SELECT data FROM imagegen_settings WHERE id=1');
@@ -248,7 +251,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
           const enabled=identity.kind==='character'?prefs.characterConsistency:identity.kind==='background'?prefs.environmentConsistency:true;
           return (ids.length?ids:[null]).map(id=>{
             const suitability=referenceCompatibility(projectId,id,identity.kind,renderingStyle);
-            return {id:id??identity.kind+':'+identity.name,name:identity.name,kind:identity.kind,identityId:identity.id,enabled:(context.primaryConditioningId?identity.id===context.primaryConditioningId:enabled&&(!guided||primaryId===identity.id)),
+            return {id:id??identity.kind+':'+identity.name,name:identity.name,kind:identity.kind,identityId:identity.id,current:!!id&&id===current?.library_id,enabled:(context.primaryConditioningId?identity.id===context.primaryConditioningId:enabled&&(!guided||primaryId===identity.id)),
               available:suitability.ok,unavailableReason:suitability.reason};
           });
         });
@@ -526,7 +529,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
   }
   // Failures of one image (a bad render, a rejected workflow) are recorded on that asset and the batch carries on.
   // Losing the connection, cancelling or shutting down always stops the whole batch.
-  const itemFailure=e=>e instanceof ImageError||(e instanceof ImageGenError&&['failed','no_image','bad_image','job_lost','image_gone','rejected'].includes(e.code));
+  const itemFailure=e=>e instanceof ImageError||(e instanceof ImageGenError&&['failed','no_image','bad_image','job_lost','image_gone','rejected','stale_recipe'].includes(e.code));
 
   async function runJob(job,req,{resume=null,comfy=client(),version='unknown'}={}){
     const controller=new AbortController(),task={controller,promise:null,promptId:null};
@@ -607,6 +610,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
                 const workflow=buildWorkflow({checkpoint:item.checkpoint,positive:item.positive,negative:item.negative,width:item.width,height:item.height,
                   seed,steps:item.steps,cfg:item.cfg,sampler:item.sampler,scheduler:item.scheduler,reference,pose,source,denoise:item.denoise??1,verifiedCheckpoint:item.verifiedCheckpoint});
                 assertDispatchCurrent(req,item);
+                assertRequirementCurrent(item);
                 setProgress(job,total,offset,`${label} · queued in ComfyUI`);
                 run('INSERT INTO imagegen_dispatch_evidence VALUES (?,?,?,?,?,NULL)',promptId,job,i,JSON.stringify(workflow),Date.now());
                 await submitSafely({comfy,workflow,promptId,clientId,signal:controller.signal});
@@ -630,7 +634,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
             publishNow(); // The finished draft is available before the next image starts.
           }catch(e){
             if(!itemFailure(e)||controller.signal.aborted||closing)throw e;
-            if(attempt<(item.maxRetries??0)){
+            if(attempt<(item.maxRetries??0)&&e.code!=='stale_recipe'){
               // A lost job or image is repeated as it was. Only a rejected picture gets another seed.
               const reseed=!item.seedFixed&&(e.code==='bad_image'||e instanceof ImageError)?1:0;
               run("UPDATE imagegen_image_tasks SET state='retry',attempts=attempts+1,reseeds=reseeds+?,error=? WHERE job_id=? AND task_index=?",reseed,e.message,job,i);
@@ -657,9 +661,16 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         let detail=stopped?(saved?`Cancelled. ${saved} image${saved===1?'':'s'} already saved ${saved===1?'was':'were'} kept.`:'Cancelled. Nothing was changed.'):
           e instanceof ImageGenError||e instanceof ImageError?e.message:`Image generation failed unexpectedly (${String(e?.message??e).slice(0,140)}). Nothing was replaced.`;
         if(!stopped&&!(e instanceof ImageGenError||e instanceof ImageError))console.error('[imagegen] unexpected failure:',e);
-        if(stopped&&task.promptId){
-          const r=await comfy.cancel(task.promptId).catch(()=>({confirmed:false}));
-          if(!r.confirmed)detail='Cancelled in Wanderer, but ComfyUI may still be finishing this image. Cancel it in ComfyUI if needed.';
+        if(task.promptId){
+          if(stopped)await comfy.cancel(task.promptId).catch(()=>{});
+          // The heavy-job lock is handed to a watcher until ComfyUI reports a terminal state; released below only when none is pending.
+          if(await comfyStillWorking(comfy,task.promptId)){
+            if(lock.transfer(job,'cancel:'+job)){
+              run('INSERT OR REPLACE INTO imagegen_unresolved (job_id,prompt_id,since) VALUES (?,?,?)',job,task.promptId,Date.now());
+              void watchUnresolved(job,task.promptId);
+            }
+            detail=(stopped?'Cancelled in Wanderer. ':'Stopped in Wanderer. ')+'ComfyUI may still be finishing this image, so Wanderer keeps the image lock until it stops.';
+          }
         }
         const state=stopped||e?.code==='cancelled'?'cancelled':e?.code==='unreachable'?'interrupted':'failed';
         tx(()=>{
@@ -702,6 +713,42 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     }
   }
 
+  /** True unless ComfyUI has reported a terminal state. An unreachable ComfyUI is unknown, so it counts as still working. */
+  async function comfyStillWorking(comfy,promptId){
+    try{const s=await comfy.job(promptId);return !(s===null||['completed','failed','cancelled'].includes(s));}
+    catch{return true;}
+  }
+  /** Holds the heavy-job lock for a cancelled ComfyUI job until it stops; gives it back after `unresolvedMs` of ComfyUI being unreachable. */
+  async function watchUnresolved(job,promptId){
+    const owner='cancel:'+job,nap=ms=>new Promise(ok=>setTimeout(ok,ms));
+    let unreachableSince=null,nextCancel=0;
+    const finish=(reason)=>{
+      tx(()=>{
+        run('DELETE FROM imagegen_unresolved WHERE job_id=?',job);
+        if(reason==='unreachable')run('UPDATE jobs SET detail=detail||? WHERE id=?',` ComfyUI could not be reached within ${Math.round(unresolvedMs/1000)} seconds, so Wanderer released the image lock. Check ComfyUI before starting another job.`,job);
+        else run('UPDATE jobs SET detail=detail||? WHERE id=?',' ComfyUI has now stopped.',job);
+      });
+      if(reason==='unreachable')notice(job,'ComfyUI could not be reached','Wanderer released the image lock. Check ComfyUI before starting another image or video job.');
+      lock.release(owner);publish();void pump();exporter?.kick?.();
+    };
+    for(;;){
+      if(closing)return; // shutting down: the row stays, and recover() watches it again after the restart
+      lock.beat(owner);
+      let state;
+      try{
+        state=await client({timeoutMs:recoverTimeoutMs}).job(promptId);
+        unreachableSince=null;
+      }catch{
+        unreachableSince??=Date.now();
+        if(Date.now()-unreachableSince>=unresolvedMs)return finish('unreachable');
+        await nap(1000);continue;
+      }
+      if(state===null||['completed','failed','cancelled'].includes(state))return finish('stopped');
+      if(Date.now()>=nextCancel){nextCancel=Date.now()+15_000;await client({timeoutMs:recoverTimeoutMs}).cancel(promptId).catch(()=>{});}
+      await nap(1000);
+    }
+  }
+
   /** Common start for one image or a whole batch: checks ComfyUI and the models, takes the heavy-job lock, records the job and runs it. */
   const signatureOf=projectId=>{
     const project=get('SELECT format FROM projects WHERE id=?',projectId);
@@ -732,6 +779,17 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     const libraries=libraryIds.map(id=>[id,get('SELECT asset_id,approved FROM library_entries WHERE id=?',id)??null,requirements?.staleLibrary(projectId,id)??false]);
     return createHash('sha256').update(JSON.stringify([project,plan,settings(),libraries,bindings,reviews])).digest('hex');
   };
+  /** A queued reference is submitted only while its own prompt, identity and picture dependencies are unchanged. Unrelated edits never block it. */
+  function assertRequirementCurrent(item){
+    if(!item.requirementId)return;
+    const r=requirements?.one(item.requirementId);
+    const project=projectOf(item.sceneId).project;
+    const built=r?requirementPrompt(r,item.model,project):null;
+    const changed=!r||r.identityRevision!==item.identityRevision||(!item.positiveExplicit&&built.positive!==item.positive)||(!item.negativeExplicit&&built.negative!==item.negative);
+    const missing=[item.reference?.asset,item.reference?.styleReference?.asset,item.pose?.asset].filter(Boolean)
+      .some(a=>!get('SELECT id FROM assets WHERE id=?',a)||get("SELECT id FROM imagegen_results WHERE id=? AND state='discarded'",a));
+    if(changed||missing)throw err(409,'This reference changed after it was queued. Its saved pictures are kept; generate it again from the current instructions.','stale_recipe');
+  }
   function assertDispatchCurrent(req,item){
     if(!req.dispatchRevision||!item.sequenceKey)return;
     const projectId=projectOf(item.sceneId).project.id;
@@ -1105,6 +1163,9 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
   /** Restart recovery: reattach to a job ComfyUI is still running (or already finished); otherwise mark it interrupted. */
   async function recover(){
     lock.releaseKind('imagegen');lock.releaseKind('image-matte');
+    for(const {job_id,prompt_id} of all('SELECT job_id,prompt_id FROM imagegen_unresolved')){
+      if(lock.acquire('imagegen','cancel:'+job_id))void watchUnresolved(job_id,prompt_id);
+    }
     // Waiting jobs never start by themselves after a restart.
     for(const {job_id} of all("SELECT g.job_id FROM imagegen_jobs g JOIN jobs j ON j.id=g.job_id WHERE j.state='queued'"))
       endWaiting(job_id,'interrupted','Interrupted','Wanderer restarted before this waiting job began. Nothing was generated; retry it from Jobs.','Image generation interrupted');

@@ -17,6 +17,35 @@ Not done:
 
 Verification: full suite 462 tests, 461 pass, 0 fail, 1 skipped. Typecheck passes. No live generation was run.
 
+## Prompt generation: honest checkpoint ordering (2026-12-09) — branch feature/prompt-generation (Phase 2)
+
+Phase 2 of the visual generation review, started from `main` (7e85aac).
+
+- The checkpoint formatter's subject-first reorder can silently do nothing (it needs every fragment to appear labeled in the prompt). The recorded strategy claimed the same thing either way. It now records `(subject first)` or `(compiler order kept)`. The dispatched prompt is unchanged, so saved artwork and fingerprints stay compatible.
+- Regression tests: `tests/prompt-generation.test.mjs` (2 tests; the strategy assertion fails before the change).
+
+Deliberately deferred, not done:
+- Role-aware rendering-style guidance: its effect on artwork is unverified, and the project forbids marking that complete without live comparisons (Phase 6).
+- Tokenizer-aware diagnostics: no local tokenizer is installed, and the project avoids new dependencies without justification.
+
+Verification: 61 prompt, artwork-direction and image-generation-v2 tests pass. Full suite: 459 tests, 458 pass, 0 fail, 1 skipped.
+
+## Generation reliability: cancellation, reference dispatch, selection and approval (2026-12-09) — branch feature/generation-reliability
+
+Phase 1 of the visual generation review. Each P1 was reproduced by a failing regression test before its fix.
+
+- **Cancellation holds the heavy-job lock until ComfyUI stops.** A cancelled or interrupted job whose ComfyUI prompt has not reached a terminal state hands the lock to a watcher (`imagegen_unresolved` table, `heavy-lock.mjs` `transfer`). The watcher releases it once ComfyUI reports completed, failed, cancelled or unknown. If ComfyUI stays unreachable for `unresolvedMs` (default 2 minutes), the lock is released with a visible notice. A restart re-attaches to any unresolved cancellation. A new generation meanwhile gets `409 busy`. The client's `cancel()` is no longer trusted alone: the engine checks the job's own state.
+- **Reference recipes are validated before each dispatch.** A queued reference is refused only when its own prompt, identity revision or picture dependencies differ from what was queued. The failure is per item (`stale_recipe`, not retried). Unrelated edits do not stop the batch. Corrections made during inspection are exempt.
+- **Reference selection.** Explicit selection already came first. Within one identity, the current approved version now beats older compatible versions; the ID is only the final tie-break. Between different identities, shot relevance still decides.
+- **Approval never overwrites a recorded rejection.** Bulk approval skips a `needs-correction` picture without an acknowledgement and reports the count (`needsAcknowledgement`). A single approval refuses it. An acknowledged rejection keeps its original findings as `acknowledgedIssue` on the accepted record.
+
+Tests: `tests/generation-reliability.test.mjs` (7 tests), plus a regression in `tests/image-generation-v2.test.mjs`. Fixtures: the mock ComfyUI gained `ignoreCancel`, the fake ComfyUI in `image-generation-v2` reports cancelled jobs as cancelled, and `app()` accepts client options.
+
+Verification: targeted suites pass (generation-reliability, imagegen, reference-generation, image-generation-v2, full-frame-production, sequence-production, artwork-lifecycle, approval-acceptance: 99 tests); `npm run typecheck` passes. Full suite (`node --test tests/*.test.mjs`): 464 tests, 463 pass, 0 fail, 1 skipped.
+
+Not verified: live ComfyUI behaviour on the Mac mini, and the Mac mini build from this branch. Phase 0 scene 5 recovery is blocked: no computer folder is attached to this session.
+
+Remaining limitations: an unreachable ComfyUI releases the lock after two minutes even though its state is unknown. The UI copy for the new 409 messages has not been reviewed in the browser.
 ## Required objects in reference generation (2026-12-09) — branch feature/required-objects-only
 
 Objects a shot uses (`objectIds`) were created as optional references, so "Generate All Required References" and the readiness check skipped them. A full-frame artwork using such an object was generated without an approved picture of it.

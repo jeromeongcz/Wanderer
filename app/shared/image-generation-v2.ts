@@ -79,7 +79,7 @@ export function compileImagePrompt({subject='',fields={},identityCues=[],environ
   const previousNegative=compact([clean(negative),common,single],100);
   return {positive:pos,negative:neg,previousPositive,previousNegative,compiler:{version:role?5:4,styleRegistryVersion:renderingStyleRegistryVersion,styleGuidance:technique?.positive??style,negativeStyleGuidance:technique?.negative??'',wordBudget:budget,conditioning:'Word budget is conservative; exact checkpoint tokenizer usage is unavailable.'}};
 }
-export function selectShotReference(candidates:{id:string;name:string;kind:string;enabled:boolean;available:boolean}[],framing='',focus=''){
+export function selectShotReference(candidates:{id:string;name:string;kind:string;enabled:boolean;available:boolean;current?:boolean}[],framing='',focus=''){
   const text=framing.toLowerCase();
   const scored=candidates.map(c=>{
     const named=!!c.name&&text.includes(c.name.toLowerCase());
@@ -88,7 +88,8 @@ export function selectShotReference(candidates:{id:string;name:string;kind:strin
     return {...c,score:(named?100:0)+(focus?40:0)+(c.kind==='character'?10:c.kind==='object'?5:0)};
   });
   const target=focus.trim().toLowerCase(),matches=(c:typeof scored[number])=>!!target&&(target===c.name.toLowerCase()||target===c.kind||target==='environment'&&c.kind==='background');
-  const eligible=scored.filter(c=>c.enabled&&c.available).sort((a,b)=>Number(matches(b))-Number(matches(a))||b.score-a.score||a.id.localeCompare(b.id));
+  // Shot relevance decides between identities. Within one identity, the current approved version beats older compatible ones; the id only breaks what remains.
+  const eligible=scored.filter(c=>c.enabled&&c.available).sort((a,b)=>Number(matches(b))-Number(matches(a))||b.score-a.score||Number(!!b.current)-Number(!!a.current)||a.id.localeCompare(b.id));
   const selected=eligible[0];
   return {selectedId:selected?.id??null,limitation:'The current workflow conditions one identity image; other visible identities remain textual guidance.',
     references:scored.map(c=>({id:c.id,name:c.name,kind:c.kind,selected:c.id===selected?.id,
