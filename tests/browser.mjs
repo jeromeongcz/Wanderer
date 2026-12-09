@@ -137,6 +137,25 @@ try {
   assert.equal(historyCheck.applied.count,1);
   assert.equal(historyCheck.after.total,2);
   assert.ok(historyCheck.after.items.every(x=>x.state==='failed'));
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+    writeText:async text=>{window.__copiedResponse=text;},
+  }}));
+  await page.getByRole('button',{name:/^Jobs \(/}).click();
+  await page.getByRole('button',{name:/^AI response history · Forest at Dusk$/}).click();
+  const responseDialog=page.getByRole('dialog',{name:'AI response history'});
+  const savedResponse=responseDialog.getByText('scene-shots · response 2',{exact:true}).locator('..');
+  await savedResponse.getByRole('button',{name:'View original response'}).click();
+  assert.equal(await savedResponse.getByLabel('Original response').inputValue(),historyCheck.detail.result);
+  await savedResponse.getByRole('button',{name:'Copy JSON'}).click();
+  await savedResponse.getByRole('status').getByText('Copied to clipboard.').waitFor();
+  assert.equal(await page.evaluate(()=>window.__copiedResponse),historyCheck.detail.result);
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+    writeText:async()=>{throw Error('Clipboard denied');},
+  }}));
+  await savedResponse.getByRole('button',{name:'Copy JSON'}).click();
+  await savedResponse.getByRole('status').getByText('Could not copy. Select and copy the response below.').waitFor();
+  assert.equal(providerRequests,3,'copying a saved response must not call AI');
+  await responseDialog.getByRole('button',{name:'Close',exact:true}).last().click();
   const recovered=await page.evaluate(async id=>{
     const post=async(path,body)=>{
       const res=await fetch('/api/jobs/'+id+'/'+path,{method:'POST',headers:{'content-type':'application/json','x-wanderer':'1'},body:JSON.stringify(body)});

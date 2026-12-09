@@ -7,7 +7,7 @@ The earlier AI-only repair (`repair.mjs`) never ran on the staged scene path: `c
 - Verification: 106 tests pass across staged-creative, full-frame-production, auto-repair, creative-v2, sequence-production, id-references and artwork-direction; 10-story smoke test passes 10/10.
 - Not repaired: a state whose subject overrides name a non-visible identity still refuses; the production validator's silent proportional length rescale and the missing complete-shot rule are unchanged (see the fault-injection report).
 
-## Scene & shot planning: primary identity slip repaired (2026-12-09) — targeted tests pass, not committed
+## Scene & shot planning: primary identity slip repaired (2026-12-09) — targeted tests pass, committed d750829
 
 Reported: "Primary conditioning identity must be visible in this state." made a complete-shot draft fail with "Draft not saved". An AI state named a registered primary identity that its own visible-subject list did not include.
 
@@ -16,6 +16,10 @@ Reported: "Primary conditioning identity must be visible in this state." made a 
 - Regression test in `tests/full-frame-production.test.mjs`; confirmed failing with the exact reported message before the fix.
 - Not repaired: a state whose subject overrides name a non-visible identity fails the separate "distinct visible registered identities" check and would still block a draft.
 - Verification: 105 tests pass across full-frame, auto-repair, creative-v2, staged-creative, sequence-production, id-references and artwork-direction. Not run: live provider planning.
+
+## Copy saved AI response JSON (2026-12-09)
+
+AI Response History can copy the selected saved response exactly as displayed. Clipboard denial leaves the selectable response available. The isolated browser check verified exact copying, denial feedback and no extra provider requests; typecheck passed.
 
 ## Image generation and regeneration review fixes (2026-12-09) — targeted tests pass
 
