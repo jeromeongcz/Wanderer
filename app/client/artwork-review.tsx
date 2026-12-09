@@ -28,7 +28,9 @@ const checkText={missed:['bad','Missing'],partly:['neutral','Partly'],met:['good
 const order={missed:0,partly:1,met:2};
 
 /** The saved review answers, in full, with the picture beside what was asked for. */
-function ResultsDialog({title,items,blocked,onRegenerate,onClose}:{title:string;items:ReviewItem[];blocked:boolean;onRegenerate:(key:string)=>void;onClose:()=>void}){
+const targetOf=(item:{key:string;kind:string;requirementId?:string})=>item.kind==='reference'?item.requirementId!:item.key.slice('frame:'.length);
+
+function ResultsDialog({title,items,blocked,pending,onRegenerate,onClose}:{title:string;items:ReviewItem[];blocked:boolean;pending:Map<string,string>;onRegenerate:(key:string)=>void;onClose:()=>void}){
   const ref=useRef<HTMLDialogElement>(null);
   useEffect(()=>{const el=ref.current;el?.showModal();return()=>el?.close();},[]);
   const sorted=[...items].sort((a,b)=>Number(a.review?.verdict==='usable')-Number(b.review?.verdict==='usable'));
@@ -50,7 +52,7 @@ function ResultsDialog({title,items,blocked,onRegenerate,onClose}:{title:string;
           {item.asked.prompt&&<p><b>Prompt used:</b> {item.asked.prompt}</p>}
           {item.asked.negative&&<p className="muted">Excluded: {item.asked.negative}</p>}</details>}
         {review.verdict==='redo'&&<details><summary>Suggested prompt</summary><p>{review.prompt}</p>{review.negative&&<p className="muted">Exclude: {review.negative}</p>}</details>}
-        {review.verdict==='redo'&&<button type="button" className="regenerate-suggestion" disabled={blocked} onClick={()=>onRegenerate(item.key)}>Regenerate with suggestion</button>}
+        {review.verdict==='redo'&&<button type="button" className="regenerate-suggestion" disabled={blocked||pending.has(targetOf(item))} onClick={()=>onRegenerate(item.key)}>{pending.get(targetOf(item))??'Regenerate with suggestion'}</button>}
       </article>;
     })}</div>
   </dialog>;
@@ -78,7 +80,7 @@ function BatchRedoDialog({items,lines,blocked,onClose,onConfirm}:{items:ReviewIt
     {items.map(item=>{const key=fingerprintOf(item);return <fieldset className="form" key={key}><legend>{labelOf(item)}</legend>
       <label>Positive prompt<textarea rows={4} maxLength={4000} value={prompts[key]!.positive} onChange={e=>edit(key,'positive',e.target.value)}/></label>
       <label>Negative prompt<textarea rows={2} maxLength={4000} value={prompts[key]!.negative} onChange={e=>edit(key,'negative',e.target.value)}/></label></fieldset>;})}
-    <button type="button" className="primary" disabled={blocked||!complete} onClick={()=>onConfirm(Object.fromEntries(Object.entries(prompts).map(([key,p])=>[key,{positive:p.positive,...(p.negative.trim()?{negative:p.negative}:{})}])))}>Confirm generation</button>
+    <button type="button" className="primary" disabled={blocked||!complete} onClick={()=>onConfirm(Object.fromEntries(items.map(i=>[fingerprintOf(i),prompts[fingerprintOf(i)]!] as const).map(([key,p])=>[key,{positive:p.positive,...(p.negative.trim()?{negative:p.negative}:{})}])))}>Confirm generation</button>
   </RegenerateDialog>;
 }
 
@@ -101,13 +103,13 @@ export function useSavedReviews(projectId:string,jobs:Job[],enabled:boolean){
 }
 
 /** The AI review of one saved picture version, where the picture is. Nothing is sent without the confirmation. */
-export function AiAssessment({saved,item,busy,generateBusy,inspector}:{saved:ReturnType<typeof useSavedReviews>;item:Omit<ReviewItem,'review'>&{resultId:string};busy:boolean;generateBusy:boolean;inspector:(suggestion:{positive:string;negative?:string},done:()=>void)=>ReactNode}){
+export function AiAssessment({saved,item,busy,generateBusy,pending,inspector}:{saved:ReturnType<typeof useSavedReviews>;item:Omit<ReviewItem,'review'>&{resultId:string};busy:boolean;generateBusy:boolean;pending?:string;inspector:(suggestion:{positive:string;negative?:string},done:()=>void)=>ReactNode}){
   const [confirming,setConfirming]=useState(false),[viewing,setViewing]=useState(false),[regenerate,setRegenerate]=useState(false);
   const [error,setError]=useState(''),[starting,setStarting]=useState(false);
   const route=saved.data?.route??null;
   const review=saved.data?.reviews.find(r=>r.key===item.key&&r.resultId===item.resultId)?.review??null;
   const followed=review?.followedPrompt&&followedText[review.followedPrompt];
-  const blocked=busy||saved.running,regenerateBlocked=generateBusy||saved.running;
+  const blocked=busy||saved.running,regenerateBlocked=generateBusy||saved.running||!!pending;
   async function send(){
     setConfirming(false);setStarting(true);setError('');
     try{await request('/projects/'+saved.projectId+'/artwork-review',{scope:'one',key:item.key,resultId:item.resultId,route,confirm:true});}
@@ -118,7 +120,7 @@ export function AiAssessment({saved,item,busy,generateBusy,inspector}:{saved:Ret
     <div className="ai-assessment-body">
     {followed&&<p className="artwork-results-pills"><span className={'pill '+followed[0]}>{followed[1]}</span></p>}
     {review&&(review.summary?<p>{review.summary}</p>:!!review.reasons.length&&<ul>{review.reasons.map((r,i)=><li key={i}>{r}</li>)}</ul>)}
-    {review?.verdict==='redo'&&<button type="button" className="regenerate-suggestion" disabled={regenerateBlocked} aria-haspopup="dialog" onClick={()=>setRegenerate(true)}>Regenerate with suggestion</button>}
+    {review?.verdict==='redo'&&<button type="button" className="regenerate-suggestion" disabled={regenerateBlocked} aria-haspopup="dialog" onClick={()=>setRegenerate(true)}>{pending??'Regenerate with suggestion'}</button>}
     <div className="inline">
       {review&&<button type="button" onClick={()=>setViewing(true)}>View result</button>}
       <button type="button" disabled={blocked||starting||!route} onClick={()=>setConfirming(true)}><AiMark/>{review?'Re-review':'Review with AI'}</button>
@@ -130,14 +132,14 @@ export function AiAssessment({saved,item,busy,generateBusy,inspector}:{saved:Ret
     </div></details>
     {regenerate&&review?.verdict==='redo'&&<RegenerateDialog title={labelOf({...item,review})} onClose={()=>setRegenerate(false)}>
       {inspector({positive:review.prompt,...(review.negative?{negative:review.negative}:{})},()=>setRegenerate(false))}</RegenerateDialog>}
-    {viewing&&review&&createPortal(<ResultsDialog title="Review result" items={[{...item,review}]} blocked={regenerateBlocked} onClose={()=>setViewing(false)}
+    {viewing&&review&&createPortal(<ResultsDialog title="Review result" items={[{...item,review}]} blocked={regenerateBlocked} pending={new Map(pending?[[targetOf(item),pending]]:[])} onClose={()=>setViewing(false)}
       onRegenerate={()=>{setViewing(false);setRegenerate(true);}}/>,document.body)}
     {confirming&&route&&createPortal(<ComputeConfirmDialog ai title="Send this picture for review?" confirm="Send for review" lines={reviewConfirmLines(1,route)} onCancel={()=>setConfirming(false)} onConfirm={()=>void send()}/>,document.body)}
   </section>;
 }
 
 /** AI advice on generated pictures. Approval and generation stay with the user. */
-export function ArtworkReview({projectId,scene,jobs,busy,generateBusy,version,batchLines,onBatchRedo,frameInspector}:{projectId:string;scene:string;jobs:Job[];busy:boolean;generateBusy:boolean;version:unknown;batchLines:(count:number)=>string[];onBatchRedo:(prompts:Prompts)=>void;frameInspector:(item:ReviewItem,suggestion:{positive:string;negative?:string},done:()=>void)=>ReactNode}){
+export function ArtworkReview({projectId,scene,jobs,busy,generateBusy,pending,version,batchLines,onBatchRedo,frameInspector}:{projectId:string;scene:string;jobs:Job[];busy:boolean;generateBusy:boolean;pending:Map<string,string>;version:unknown;batchLines:(count:number)=>string[];onBatchRedo:(prompts:Prompts)=>void;frameInspector:(item:ReviewItem,suggestion:{positive:string;negative?:string},done:()=>void)=>ReactNode}){
   const [data,setData]=useState<{route:Route|null;items:ReviewItem[]}|null>(null);
   const [error,setError]=useState(''),[asking,setAsking]=useState<Ask|null>(null),[starting,setStarting]=useState(false);
   const [onlyRedo,setOnlyRedo]=useState(false),[regenerate,setRegenerate]=useState(''),[viewing,setViewing]=useState('');
@@ -165,7 +167,8 @@ export function ArtworkReview({projectId,scene,jobs,busy,generateBusy,version,ba
     ...[...new Set(frames.map(f=>f.sceneId!))].map(id=>{const own=frames.filter(f=>f.sceneId===id);return [id,`Scene ${own[0]!.sceneNumber}: ${own[0]!.sceneTitle}`,own] as [string,string,ReviewItem[]];})];
   const reviewed=shown.filter(i=>i.review);
   const redoing=(i:ReviewItem)=>!!i.review&&!i.review.outdated&&i.review.verdict==='redo';
-  const redoArtwork=frames.filter(redoing),redoReferences=references.filter(redoing);
+  // Pictures already generating or waiting are left out of a batch.
+  const redoArtwork=frames.filter(i=>redoing(i)&&!pending.has(targetOf(i))),redoReferences=references.filter(i=>redoing(i)&&!pending.has(targetOf(i)));
   const redoPrompts=Object.fromEntries(redoReferences.map(i=>[i.requirementId!,{positive:i.review!.prompt,...(i.review!.negative?{negative:i.review!.negative}:{})}]));
   const reviewedArtwork=reviewed.filter(i=>i.kind==='frame'),reviewedReferences=reviewed.filter(i=>i.kind==='reference');
   const viewed=viewing==='artworks'?reviewedArtwork:viewing==='references'?reviewedReferences:reviewed.filter(i=>i.key===viewing);
@@ -207,7 +210,7 @@ export function ArtworkReview({projectId,scene,jobs,busy,generateBusy,version,ba
             {!!review?.reasons.length&&<ul>{review.reasons.map((r,i)=><li key={i}>{r}</li>)}</ul>}
             {review?.verdict==='redo'&&<details><summary>Suggested prompt</summary><p>{review.prompt}</p>{review.negative&&<p className="muted">Exclude: {review.negative}</p>}</details>}
             <div className="artwork-review-actions">
-            {review?.verdict==='redo'&&<button type="button" className="regenerate-suggestion" disabled={generateBusy||running} aria-haspopup="dialog" onClick={()=>setRegenerate(item.key)}>Regenerate with suggestion</button>}
+            {review?.verdict==='redo'&&<button type="button" className="regenerate-suggestion" disabled={generateBusy||running||pending.has(targetOf(item))} aria-haspopup="dialog" onClick={()=>setRegenerate(item.key)}>{pending.get(targetOf(item))??'Regenerate with suggestion'}</button>}
               {item.resultId&&<button type="button" disabled={!idle} onClick={()=>setAsking({scope:'one',key:item.key,count:1})}><AiMark/>{review?'Review again':'Review'}</button>}
               {review&&<button type="button" onClick={()=>setViewing(item.key)}>View result</button>}
             </div>
@@ -223,7 +226,7 @@ export function ArtworkReview({projectId,scene,jobs,busy,generateBusy,version,ba
       onConfirm={prompts=>{setBatch('');onBatchRedo(prompts);}}/>}
     {batch==='references'&&!!redoReferences.length&&<ReferenceInspectDialog projectId={projectId} requirementIds={redoReferences.map(i=>i.requirementId!)} corrections={redoPrompts} onCancel={()=>setBatch('')}
       onGenerate={inspectionId=>{setBatch('');void request('/projects/'+projectId+'/imagegen/batch',{inspectionId,confirm:true}).catch(e=>setError((e as Error).message));}}/>}
-    {viewing&&!!viewed.length&&<ResultsDialog title={viewing==='artworks'?'Review Artwork Result':viewing==='references'?'Review References Result':'Review result'} items={viewed} blocked={generateBusy||running} onRegenerate={openRegenerate} onClose={()=>setViewing('')}/>}
+    {viewing&&!!viewed.length&&<ResultsDialog title={viewing==='artworks'?'Review Artwork Result':viewing==='references'?'Review References Result':'Review result'} items={viewed} blocked={generateBusy||running} pending={pending} onRegenerate={openRegenerate} onClose={()=>setViewing('')}/>}
     {asking&&data.route&&<ComputeConfirmDialog ai title="Send pictures for review?" confirm="Send for review" onCancel={()=>setAsking(null)} onConfirm={()=>void send(asking)}
       lines={reviewConfirmLines(asking.count,data.route)}/>}
   </section>;
