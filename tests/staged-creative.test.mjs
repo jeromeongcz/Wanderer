@@ -577,3 +577,17 @@ test('batch confirmation re-checks every changed saved scene without AI, lists t
  assert.equal(after.scenes[1].planned,false);
  assert.equal(after.complete,false);
 });
+
+test('a stray period the model puts inside approved narration is removed without rejecting the scene, and the approved words stay unchanged',()=>{
+ const draft=approveNarrative(compileNarrative(raw,null,p,config,namespace),p,config,namespace);
+ const scene=draft.scenes[0];
+ const result=plan(draft,scene);
+ result.shots[0].narration='The shift is.';result.shots[1].narration='over.';
+ const compiled=compileScene(result,draft,scene,p,config,namespace);
+ const shots=compiled.scenes[0].production.shots;
+ assert.equal(shots[0].fields.Narration,'The shift is');
+ assert.equal(shots[1].fields.Narration,'over.');
+ // Words that are really missing or changed still refuse the scene.
+ const changed=plan(draft,scene);changed.shots[0].narration='The shift is over.';changed.shots[1].narration='It is done.';
+ assert.throws(()=>compileScene(changed,draft,scene,p,config,namespace),/verbatim/);
+});

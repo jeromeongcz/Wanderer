@@ -1028,3 +1028,9 @@ Shot planning no longer throws away a whole AI answer for a fixable slip. A repa
 - Scene planning actions no longer wait for a manual Save Scene Draft. Each action saves pending brief and draft edits first (no AI), then runs on the saved version. Invalid draft JSON stops the action with a message.
 - Panel regrouped: a status row (planned count, pending confirmation), "Check saved plans · no AI" actions, and "Generate with AI" actions. The primary button changes with state: confirm when scenes are pending, otherwise generate missing scenes.
 - Typecheck passes; staged planning tests 31/31. Not yet checked in the running app.
+
+## Stray punctuation in approved narration is repaired locally — December 9, 2026
+
+- A shot-narration mismatch that differs only by punctuation the model inserted (for example "pills." before "and keeps…") is corrected during compile, without an AI request. The approved words must still match in order; any missing or changed word still rejects the scene with "must preserve the approved scene script verbatim". A note records the correction.
+- Applies to saved responses through Reuse compatible saved response, so a rejected response of this kind can be reused after restart without another request.
+- Regression test in `tests/staged-creative.test.mjs` (32/32 in that file). The live project on the Mac mini was not changed.

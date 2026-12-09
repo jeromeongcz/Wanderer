@@ -182,6 +182,27 @@ export function confirmSavedScenePlans(draft,p,config,namespace){
  }
  return {draft:next,confirmed,needsAttention};
 }
+// Removes only punctuation the model inserted into approved narration, when every approved word is still present in order.
+// Returns the corrected shot texts, or null when anything else differs.
+function removeStrayPunctuation(texts,approvedRaw){
+ const approved=exactSpeech(approvedRaw??'');
+ const pieces=texts.map(t=>exactSpeech(t??''));
+ const chars=[],owners=[];
+ pieces.forEach((piece,idx)=>{if(!piece)return;if(chars.length){chars.push(' ');owners.push(null);}for(let li=0;li<piece.length;li++){chars.push(piece[li]);owners.push([idx,li]);}});
+ const joined=chars.join('');
+ const drop=new Set();let j=0;
+ for(let i=0;i<joined.length;i++){
+  if(joined[i]===approved[j]){j++;continue;}
+  if(owners[i]&&/[.,;:!?]/.test(joined[i])){drop.add(i);continue;}
+  return null;
+ }
+ if(j!==approved.length||!drop.size)return null;
+ const kept=pieces.map(()=>'');
+ owners.forEach((owner,i)=>{if(owner&&!drop.has(i))kept[owner[0]]+=joined[i];});
+ const cleaned=kept.map(x=>exactSpeech(x));
+ if(exactSpeech(cleaned.filter(Boolean).join(' '))!==approved)return null;
+ return texts.map((t,idx)=>pieces[idx]?cleaned[idx]:t);
+}
 export function compileScene(result,draft,scene,p,config,namespace,notes=[]){
  const raw=decodePlan(result);let shots=list(raw?.shots,24,'scene shots').map(s=>s&&typeof s==='object'&&Array.isArray(s.dialogue)&&Array.isArray(s.characterIds)?{...s,dialogue:s.dialogue.map(d=>d&&typeof d==='object'?{...d,speakerId:speakerFor(d.speakerId,s.characterIds)}:d)}:s);
  if(!stagedStatus(draft,p,config)?.scriptApproved)fail('Approve the current narrative before compiling shots.');
@@ -197,8 +218,13 @@ export function compileScene(result,draft,scene,p,config,namespace,notes=[]){
  if(!shots.length||shots.some(s=>!Number.isSafeInteger(s.seconds)||s.seconds<1)||shots.reduce((n,s)=>n+s.seconds,0)!==scene.seconds)fail('Shot lengths must exactly cover the approved scene duration. No missing story content was invented.');
  const localId=scene.production.id;
  const oldShots=scene.production.shots??[];
- const narration=shots.map(s=>compactText(s.narration,500,'shot narration',true)).filter(Boolean).join(' ');
- if(exactSpeech(narration)!==exactSpeech(scene.narration))fail('Shot narration must preserve the approved scene script verbatim.');
+ let narrationTexts=shots.map(s=>compactText(s.narration,500,'shot narration',true));
+ if(exactSpeech(narrationTexts.filter(Boolean).join(' '))!==exactSpeech(scene.narration)){
+  const fixed=removeStrayPunctuation(narrationTexts,scene.narration);
+  if(fixed){narrationTexts=fixed;shots=shots.map((s,i)=>({...s,narration:fixed[i]}));notes.push(scene.title+': removed punctuation the model added inside approved narration; the approved words are unchanged.');}
+ }
+ if(exactSpeech(narrationTexts.filter(Boolean).join(' '))!==exactSpeech(scene.narration))fail('Shot narration must preserve the approved scene script verbatim.');
+ const narration=narrationTexts.filter(Boolean).join(' ');
  const dialogue=shots.flatMap(s=>list(s.dialogue,12,'shot dialogue').map(x=>[speakerFor(x.speakerId,list(s.characterIds,12,'shot cast')),exactSpeech(compactText(x.line,500,'dialogue'))]));
  const expected=scene.dialogue.map(x=>[draft.characters.find(c=>c.name===x.speaker)?.identity.id,exactSpeech(x.line)]);
  if(JSON.stringify(dialogue)!==JSON.stringify(expected))fail('Shot dialogue must preserve the approved scene script verbatim and in order.');
