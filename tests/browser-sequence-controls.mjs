@@ -117,7 +117,7 @@ for(const viewport of [{width:1280,height:900},{width:390,height:844}]){
       const panel=page.getByRole('region',{name:'Automatic sequence production'});
       const card=panel.getByRole('region',{name:'Generate artwork for selection'});
       const generateAll=card.getByRole('button',{name:'Generate missing artwork',exact:true});
-      const references=card.getByRole('button',{name:/^Generate all missing/});
+      const references=card.getByRole('button',{name:/^Generate all (\d+ )?missing references/});
       const [refBox,artBox]=await Promise.all([references.boundingBox(),generateAll.boundingBox()]);
       // Desktop: references and artwork are side-by-side columns. Phones stack them, references first.
       assert.ok(refBox&&artBox&&(viewport.width>900?refBox.x+refBox.width<=artBox.x:refBox.y+refBox.height<=artBox.y));
@@ -236,7 +236,7 @@ test('required references send the user directly to review without losing shot s
     await counts.getByText('0 missing references',{exact:true}).waitFor();
     // With nothing missing, the batch button is replaced by a status; approval stays the next step.
     await panel.getByRole('status').filter({hasText:'No missing references.'}).waitFor();
-    assert.equal(await panel.getByRole('button',{name:/^Generate all missing/}).isDisabled(),true);
+    assert.equal(await panel.getByRole('button',{name:/^Generate all (\d+ )?missing references/}).isDisabled(),true);
     assert.equal(await panel.getByRole('button',{name:'References',exact:true}).getAttribute('aria-pressed'),'true');
     assert.equal(mock.state.submissions,1);
     assert.equal(await blockedGenerate.isDisabled(),true);

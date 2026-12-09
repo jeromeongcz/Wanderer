@@ -1,3 +1,16 @@
+## Reference scope follow-up: counts match the cards (2026-12-09) — branch feature/reference-scope
+
+Fixes the mismatch where the scope showed "0 missing" while the cards listed references that needed images.
+
+- With nothing selected (project scope) the counts and the batch come from every project reference, the same list the cards show. Shared identities are not batch items. Scene and shot scopes keep the shot-required list and name the references outside it.
+- Confirmed batches go through the card path: `ReferenceInspectDialog` with the reference IDs, then `/projects/:id/imagegen/batch` with the inspection ID. The old `referenceKeys` route through `/production-assets` could not reach references outside shot requirements.
+- `act` treats `/projects/…` paths as absolute, as it already did for `/imagegen/` and `/jobs/`.
+- The browser test regex now matches the current "Generate all N missing references" label (PR #108 changed it; that suite was not run before merge).
+
+Not verified here: a project-scope browser case with an environment reference that no shot requires. Run it on the Mac with Ben and Claire's project, and confirm the batch count equals the number of missing cards.
+
+Verification: typecheck passes; `tests/reference-batch.test.mjs` 7 pass; `tests/browser-sequence-controls.mjs` 15 pass (sandbox Chromium, after `npm run build`).
+
 ## Reference generation, review and history (2026-12-09) — branch feature/reference-workspace
 
 Implements the reference plan: scoped batches, thumbnails on the cards, separate draft review and history.

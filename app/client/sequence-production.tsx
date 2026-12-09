@@ -176,6 +176,7 @@ export function SequenceProduction({project,scenes,assets,jobs,savedImagesKey,re
   const [inspecting,setInspecting]=useState<{requirementIds:string[];params:Record<string,unknown>}|null>(null);
   const [refKind,setRefKind]=useState<ReferenceScope>('required');
   const [refBatch,setRefBatch]=useState<ReturnType<typeof referenceBatch>|null>(null);
+  const [referenceInspect,setReferenceInspect]=useState<string[]|null>(null);
   const [lettering,setLettering]=useState<{fingerprint:string;source:string;boxes?:TextBox[];wording:string;title:string}|null>(null);
   // Frames given their own model keep it for single and batch generation.
   const [frameModels,setFrameModels]=useRemembered<Record<string,'sdxl'|'animagine'>>(project.id+'.frameModels',{},
@@ -326,22 +327,27 @@ export function SequenceProduction({project,scenes,assets,jobs,savedImagesKey,re
   const referenceReadiness=(sheet?.referenceReadiness??[]).filter(r=>r.frames.some(key=>scopeFrames.has(key)));
   const referenceCounts=Object.fromEntries((['missing','outdated','review','failed','approved'] as const).map(stage=>[stage,referenceReadiness.filter(r=>r.stage===stage).length]));
   // Scoped reference batches: Generate all missing covers every kind; the selector narrows the single action and More actions.
-  const allCounts=batchCounts(referenceReadiness,'required'),scopedCounts=batchCounts(referenceReadiness,refKind);
+  // With nothing selected, the batch covers every project reference, the same list the cards show. Otherwise it covers what the selected shots require.
+  // Shared identities are approved on their owner's card, so they are not batch items.
+  const projectReferenceRows=(sheet?.references??[]).filter(r=>!r.identity_source).map(r=>({key:r.id,kind:r.kind,name:r.name,stage:r.referenceStatus??'missing'}));
+  const sceneReferenceRows=referenceReadiness.flatMap(r=>r.id?[{key:r.id,kind:r.kind,name:r.name,stage:r.stage}]:[]);
+  const batchRows=scopeKind==='project'?projectReferenceRows:sceneReferenceRows;
+  const allCounts=batchCounts(batchRows,'required'),scopedCounts=batchCounts(batchRows,refKind);
   const referenceKindLabel={required:'required',background:'environment',character:'character',object:'object'} as const;
   const referenceScopeName={required:'Required',background:'Environments',object:'Objects',character:'Characters'} as const;
-  const outsideBatch=referencesOutsideScope(sheet?.references??[],referenceReadiness,refKind);
+  const outsideBatch=scopeKind==='project'?[]:referencesOutsideScope(sheet?.references??[],sceneReferenceRows,refKind);
   const refLabel={'review':'Needs approval','missing':'Needs an image','outdated':'Needs an updated image',failed:'Failed: retry or replace',approved:'Approved'};
   // Choosing a batch only records its exact keys. Nothing runs until the user starts it.
   function askBatch(mode:ReferenceBatchMode,scope:ReferenceScope=refKind){
     if(busy)return;
-    const batch=referenceBatch(referenceReadiness,scope,mode);
+    const batch=referenceBatch(batchRows,scope,mode);
     if(!batch.count){setError('');setStatus('No missing references in this selection. Existing drafts and approved references were kept.');return;}
     setRefBatch(batch);
   }
+  // Confirmed batch: the same prompt inspection and generation path the reference cards use, so any project reference can run.
   function startBatch(batch:NonNullable<typeof refBatch>){
     setRefBatch(null);
-    const referenceMode=batch.mode==='outdated'?'updated':batch.mode;
-    void act('Finding required references','/production-assets',{...scope,referencesOnly:true,referenceMode,referenceKeys:batch.keys});
+    setReferenceInspect(batch.keys);
   }
   function showDraftCards(){
     setReferenceFocus((sheet?.references??[]).filter(r=>r.referenceStatus==='review').map(r=>r.id));
@@ -378,7 +384,7 @@ export function SequenceProduction({project,scenes,assets,jobs,savedImagesKey,re
     try{
       if(previewMode)setPreview(await request<Preview>(base+path,params));
       else{
-        const result=await request<{message?:string;referenceIds?:string[];id?:string;needsInspection?:boolean;requirementIds?:string[]}>(path.startsWith('/imagegen/')||path.startsWith('/jobs/')?path:base+path,params);
+        const result=await request<{message?:string;referenceIds?:string[];id?:string;needsInspection?:boolean;requirementIds?:string[]}>(path.startsWith('/imagegen/')||path.startsWith('/jobs/')||path.startsWith('/projects/')?path:base+path,params);
         if((path==='/prepare'||path.endsWith('/sequence-retry'))&&result.id)setPreparingJob({id:result.id,label:name});
         setPreview(null);
         if(result.needsInspection&&result.requirementIds){setInspecting({requirementIds:result.requirementIds,params:params as Record<string,unknown>});return;}
@@ -893,6 +899,7 @@ export function SequenceProduction({project,scenes,assets,jobs,savedImagesKey,re
     })()}
     {lettering&&<TextOverlayDialog projectId={project.id} {...lettering} onCancel={()=>setLettering(null)}
       onSaved={()=>{setLettering(null);setStatus('Picture with text saved as a new version. Prepare and approve it before use.');void reload().then(refresh).catch(e=>setError(e.message));}}/>}
+    {referenceInspect&&<ReferenceInspectDialog projectId={project.id} requirementIds={referenceInspect} onCancel={()=>setReferenceInspect(null)} onGenerate={inspectionId=>{setReferenceInspect(null);void act('Generating references','/projects/'+project.id+'/imagegen/batch',{inspectionId,confirm:true});}}/>}
     {inspecting&&<ReferenceInspectDialog projectId={project.id} requirementIds={inspecting.requirementIds} onCancel={()=>setInspecting(null)}
       onGenerate={inspectionId=>{const {params}=inspecting;setInspecting(null);void act('Generating references','/production-assets',{...params,inspectionId,confirm:true});}}/>}
     {asking&&<ComputeConfirmDialog title={asking.title} lines={asking.lines} confirm={asking.confirm} onCancel={()=>setAsking(null)} onConfirm={()=>{const run=asking.run;setAsking(null);run();}}/>}
