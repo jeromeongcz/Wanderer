@@ -1854,3 +1854,10 @@ button .ai-spark{flex:none;margin-right:6px;vertical-align:-2px}
 .sequence-production-panel .seq-frames .frame-actions>button{width:100%;justify-content:center}
 .sequence-production-panel .reference-workspace.form{max-width:none}
 .sequence-production-panel .reference-review-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr))}
+/* Review Artworks header: three labelled rows (Review, Results, Redo). */
+.artwork-review-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
+.artwork-review-bar-label{flex:0 0 74px;font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
+.artwork-review-bar>button{min-height:40px}
+.artwork-review-bar .checkline{margin-left:auto}
+@media(max-width:600px){.artwork-review-bar-label{flex-basis:100%}.artwork-review-bar>button{flex:1 1 100%;justify-content:center}.artwork-review-bar .checkline{margin-left:0}}
+

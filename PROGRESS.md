@@ -934,3 +934,5 @@ Scene Assets, References and Frame details cards share the review grid's layout:
 Image queue: while an image job runs, further requests (single frame and reference Generate/Regenerate, and Regenerate Redo) wait their turn, up to 20, first in first out. A waiting job can be cancelled, is not generated if its direction, references or image settings changed, and does not start by itself after a restart. Bulk generate buttons stay locked while images run. Tested with a fake ComfyUI only; not yet run on the real one.
 
 A picture already generating or waiting cannot be queued again: its buttons show Generating… or Waiting in queue, and the server refuses a repeat from any tab or device.
+
+AI review and image generation are separate lanes: a running image job no longer disables Review, and a running review no longer disables Generate or Regenerate. Review Artworks header is split into Review, Results and Redo rows. Checked in a browser with a fake ComfyUI holding one image.
