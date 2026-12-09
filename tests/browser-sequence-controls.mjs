@@ -117,7 +117,7 @@ for(const viewport of [{width:1280,height:900},{width:390,height:844}]){
       const panel=page.getByRole('region',{name:'Automatic sequence production'});
       const card=panel.getByRole('region',{name:'Generate artwork for selection'});
       const generateAll=card.getByRole('button',{name:'Generate missing artwork',exact:true});
-      const references=card.getByRole('button',{name:/^Generate missing references/});
+      const references=card.getByRole('button',{name:/^Generate all missing/});
       const [refBox,artBox]=await Promise.all([references.boundingBox(),generateAll.boundingBox()]);
       // Desktop: references and artwork are side-by-side columns. Phones stack them, references first.
       assert.ok(refBox&&artBox&&(viewport.width>900?refBox.x+refBox.width<=artBox.x:refBox.y+refBox.height<=artBox.y));
@@ -208,30 +208,40 @@ test('required references send the user directly to review without losing shot s
     assert.equal(await panel.getByRole('button',{name:'References',exact:true}).getAttribute('aria-pressed'),'true');
     assert.equal(mock.state.submissions,0,'opening review must not start image generation');
     const workspace=panel.getByRole('region',{name:'Reference review'});
-    const bulk=panel.getByRole('button',{name:'Generate missing references (1)',exact:true});
+    const bulk=panel.getByRole('button',{name:'Generate missing required references (1)',exact:true});
     await workspace.getByRole('button',{name:'Generate reference candidate',exact:true}).click();
     await (await generationDialog(page)).getByRole('button',{name:'Cancel',exact:true}).click();
     assert.equal(mock.state.submissions,0);
+    // Nothing approved yet: no version history is offered, only candidates.
+    assert.equal(await workspace.getByRole('button',{name:/^Version history/}).count(),0);
     await bulk.click();
+    // The batch is confirmed before anything runs: names, count, local time and no tokens.
+    const batchConfirm=panel.getByRole('region',{name:'Confirm reference batch'});
+    await batchConfirm.getByText('1 image.',{exact:false}).waitFor();
+    await batchConfirm.getByText('No LLM tokens',{exact:false}).waitFor();
+    assert.equal(mock.state.submissions,0,'confirming the batch must not start image generation');
+    await batchConfirm.getByRole('button',{name:'Start 1 reference image',exact:true}).click();
     const dialog=await generationDialog(page);
     await dialog.getByText(/1 reference image\./).waitFor();
     await dialog.getByRole('textbox',{name:/^Positive prompt/}).waitFor();
     assert.equal(mock.state.submissions,0);
     await dialog.getByRole('button',{name:'Confirm generation'}).click();
-    // Candidates are listed in the reference version history popup.
-    const history=workspace.getByRole('button',{name:/Reference version history/}).first();
-    await history.waitFor();await history.click();
-    await page.getByRole('dialog',{name:/reference version history/}).getByRole('button',{name:'Approve this reference',exact:true}).first().waitFor();
-    await page.keyboard.press('Escape');await page.getByRole('dialog',{name:/reference version history/}).waitFor({state:'hidden'});
+    // New candidates are drafts, reviewed from Review draft (N) rather than version history.
+    const history=workspace.getByRole('button',{name:/^Review draft/}).first();
+    await history.waitFor();
+    await workspace.getByText('Draft · Needs approval',{exact:true}).first().waitFor();
+    await history.click();
+    await page.getByRole('dialog',{name:/review draft/}).getByRole('button',{name:'Approve this reference',exact:true}).first().waitFor();
+    await page.keyboard.press('Escape');await page.getByRole('dialog',{name:/review draft/}).waitFor({state:'hidden'});
     await counts.getByText('0 missing references',{exact:true}).waitFor();
-    const noMissing=panel.getByRole('button',{name:'Generate missing references',exact:true});
-    await noMissing.click();
-    await panel.getByRole('status').filter({hasText:'No missing references in this selection.'}).waitFor();
+    // With nothing missing, the batch button is replaced by a status; approval stays the next step.
+    await panel.getByRole('status').filter({hasText:'No missing references.'}).waitFor();
+    assert.equal(await panel.getByRole('button',{name:/^Generate all missing/}).isDisabled(),true);
     assert.equal(await panel.getByRole('button',{name:'References',exact:true}).getAttribute('aria-pressed'),'true');
     assert.equal(mock.state.submissions,1);
     assert.equal(await blockedGenerate.isDisabled(),true);
     await history.click();
-    await page.getByRole('dialog',{name:/reference version history/}).getByRole('button',{name:'Approve this reference',exact:true}).first().click();
+    await page.getByRole('dialog',{name:/review draft/}).getByRole('button',{name:'Approve this reference',exact:true}).first().click();
     await panel.getByText('References ready for '+setup.shot.title,{exact:true}).waitFor();
     await blockedGenerate.and(page.locator(':enabled')).waitFor();
     assert.equal(await panel.getByLabel('Shot',{exact:true}).inputValue(),setup.shot.id);

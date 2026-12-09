@@ -69,7 +69,7 @@ export function ReferenceWorkspace({projectId,rows,focusIds=[],results,onChange,
  useEffect(()=>()=>onWorkChange?.(''),[onWorkChange]);
  async function act(name:string,path:string,body:unknown){setWork(name);setError('');setNote('');try{const done=await request<{queued?:boolean;message?:string}>(path,body);await onChange();if(done?.queued)setNote(done.message??'');}catch(e){setError((e as Error).message);}finally{setWork('');}}
  const [asking,setAsking]=useState<{id:string;corrections?:PromptCorrections}|null>(null);
- const [popup,setPopup]=useState<{id:string;kind:'identity'|'pending'|'older'|'versions'}|null>(null);
+ const [popup,setPopup]=useState<{id:string;kind:'identity'|'review'|'older'|'versions'}|null>(null);
  const visible=rows.filter(r=>!focusIds.length||focusIds.includes(r.id));
  const media=(id:string)=>'/api/assets/'+encodeURIComponent(id);
  const labels={background:'Environment',character:'Character',object:'Object'};
@@ -102,22 +102,29 @@ export function ReferenceWorkspace({projectId,rows,focusIds=[],results,onChange,
         inspector={(suggestion,done)=><ReferenceInspectDialog projectId={projectId} requirementIds={[r.id]} corrections={{[r.id]:suggestion}} onCancel={done}
           onGenerate={inspectionId=>{done();void act('Generating reference','/projects/'+projectId+'/imagegen/batch',{inspectionId,confirm:true});}}/>}/>
     </div>;
+    // Main thumbnail: the approved image; otherwise the newest eligible draft (needs approval); otherwise an outdated or invalid image with no approval action.
+    const mainImage=current.chosen_asset_id?{id:current.chosen_asset_id,label:ready?'Approved':'Earlier approved',tone:ready?'good':'neutral',alpha:true}
+      :pending[0]?{id:pending[0].id,label:'Draft · Needs approval',tone:'neutral',alpha:!!pending[0].meta.alpha}
+      :earlier[0]?{id:earlier[0].id,label:'Outdated or invalid · no approval',tone:'warn',alpha:!!earlier[0].meta.alpha}:null;
     return <article className="reference-review-card" key={r.id}>
       <header><div><small>{labels[r.kind]}</small><h4>{r.name}</h4></div><span className={'pill '+(ready?'good':'neutral')}>{stage}</span></header>
       <p>{owner?'Shares '+owner.name+'’s reference. Changes are approved on '+owner.name+'’s card.':ready?'This approved image can be reused wherever this identity appears.':pending.length?'Review the candidate below, then approve the version you want to use.':r.referenceStale?'The plan’s appearance changed. Keep the old image in history and choose a current reference.':'Create a reference candidate before generating artwork that uses this identity.'}</p>
-      {current.chosen_asset_id&&<details open={ready}><summary>{ready?'Approved reference':'Earlier approved reference'}</summary>
-        <ArtworkThumbnail className="checker" frame={{key:current.chosen_asset_id,src:media(current.chosen_asset_id),title:current.name+' approved reference',note:ready?'Approved reference':'Earlier approved reference',alpha:true}}/>
-      </details>}
+      {mainImage?<figure className="reference-main-image">
+        <ArtworkThumbnail className={mainImage.alpha?'checker':''} frame={{key:mainImage.id,src:media(mainImage.id),title:current.name+' · '+mainImage.label,note:mainImage.label,alpha:mainImage.alpha}}/>
+        <figcaption><span className={'pill '+mainImage.tone}>{mainImage.label}</span></figcaption>
+      </figure>:<p className="muted reference-no-image">No image yet.</p>}
+      {!!pending.length&&<button type="button" className="primary" aria-haspopup="dialog" onClick={()=>setPopup({id:r.id,kind:'review'})}>{pending.length===1?'Review draft (1)':'Review drafts ('+pending.length+')'}</button>}
       {!owner&&<div className="inline"><button type="button" className={!ready&&!pending.length?'primary':undefined} disabled={generateBusy||!!work||queuedPictures.has(r.id)} onClick={()=>setAsking({id:r.id})}>{queuedPictures.get(r.id)??(pending.length||ready?'Generate another reference':'Generate reference candidate')}</button></div>}
-        {(!!r.versions?.length||!!pending.length)&&<button type="button" aria-haspopup="dialog" onClick={()=>setPopup({id:r.id,kind:'versions'})}>Reference version history ({r.versions?.length??0})</button>}
-      <button type="button" className="popup-toggle" aria-haspopup="dialog" onClick={()=>setPopup({id:r.id,kind:'identity'})}>Identity settings</button>
+      {!!r.versions?.length&&<button type="button" aria-haspopup="dialog" onClick={()=>setPopup({id:r.id,kind:'versions'})}>Version history ({r.versions.length})</button>}
+      <button type="button" className="popup-toggle is-centered" aria-haspopup="dialog" onClick={()=>setPopup({id:r.id,kind:'identity'})}>Identity settings</button>
       {popup?.id===r.id&&popup.kind==='identity'&&<Popup title={r.name+' · identity settings and history'} onClose={()=>setPopup(null)}>
         {r.description&&<p>{r.description}</p>}
         <label>Share physical identity with<select disabled={busy||!!work} value={r.identity_source??''} onChange={e=>void act('Saving shared identity','/asset-list/'+r.id+'/update',{identitySource:e.target.value||null})}><option value="">Own identity</option>{rows.filter(x=>x.id!==r.id&&x.kind===r.kind&&!x.identity_source).map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
         {!!earlier.length&&<button type="button" aria-haspopup="dialog" onClick={()=>setPopup({id:r.id,kind:'older'})}>Older or invalid candidates ({earlier.length})</button>}
       </Popup>}
         {popup?.id===r.id&&popup.kind==='older'&&<Popup title={r.name+' · older or invalid candidates'} onClose={()=>setPopup(null)}>{earlier.map(c=>candidateCard(c,false))}</Popup>}
-        {popup?.id===r.id&&popup.kind==='versions'&&<Popup title={r.name+' · reference version history'} onClose={()=>setPopup(null)}><div className="pending-candidates"><h4>Candidates</h4>{pending.map(c=>candidateCard(c,true))}</div><div className="version-history">{(r.versions??[]).map(v=><div className="version-item" key={v.version}><ArtworkThumbnail frame={{key:v.asset_id,src:media(v.asset_id),title:r.name+' reference version '+v.version,note:'Saved reference version',alpha:false}}/><small>v{v.version} · seed {v.metadata.seed}</small><button type="button" disabled={busy||!!work||!!owner||r.chosen_asset_id===v.asset_id&&!r.referenceStale} onClick={()=>void act('Restoring approved reference','/asset-list/'+r.id+'/approve',{resultId:v.asset_id,confirmCurrentIdentity:r.referenceStale===true})}>{r.referenceStale?'Confirm this version matches the current identity':'Restore this reference'}</button></div>)}</div></Popup>}
+        {popup?.id===r.id&&popup.kind==='review'&&<Popup title={r.name+' · review draft'} onClose={()=>setPopup(null)}><div className="pending-candidates">{pending.map(c=>candidateCard(c,true))}</div></Popup>}
+        {popup?.id===r.id&&popup.kind==='versions'&&<Popup title={r.name+' · version history'} onClose={()=>setPopup(null)}><div className="version-history">{(r.versions??[]).map(v=><div className="version-item" key={v.version}><ArtworkThumbnail frame={{key:v.asset_id,src:media(v.asset_id),title:r.name+' reference version '+v.version,note:'Saved reference version',alpha:false}}/><small>v{v.version} · seed {v.metadata.seed}</small><button type="button" disabled={busy||!!work||!!owner||r.chosen_asset_id===v.asset_id&&!r.referenceStale} onClick={()=>void act('Restoring approved reference','/asset-list/'+r.id+'/approve',{resultId:v.asset_id,confirmCurrentIdentity:r.referenceStale===true})}>{r.referenceStale?'Confirm this version matches the current identity':'Restore this reference'}</button></div>)}</div></Popup>}
     </article>;
   })}</div>
   {asking&&<ReferenceInspectDialog projectId={projectId} requirementIds={[asking.id]} corrections={asking.corrections} onCancel={()=>setAsking(null)}

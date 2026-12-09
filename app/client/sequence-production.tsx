@@ -14,6 +14,8 @@ import {createPortal} from 'react-dom';
 import {oneOf,useRemembered} from './remember.ts';
 import {FrameViewer,ArtworkThumbnail} from './frame-viewer.tsx';
 import {ComputeConfirmDialog,localImageEstimate,localImageUsage,localImageWork} from './ai-confirm.tsx';
+import {referenceBatch,referenceCounts as batchCounts,referencesOutsideScope} from '../shared/reference-batch.ts';
+import type {ReferenceScope,ReferenceBatchMode} from '../shared/reference-batch.ts';
 import type {FrameShot} from './frame-viewer.tsx';
 import {ChevronDown,CircleCheck,CircleAlert,Clapperboard,Film,Image as ImageIcon,Images,Maximize2,Wand2,RefreshCw,BookOpen,Clock3} from 'lucide-react';
 import {useEffect,useRef,useState} from 'react';
@@ -172,6 +174,8 @@ export function SequenceProduction({project,scenes,assets,jobs,savedImagesKey,re
   const [preparingJob,setPreparingJob]=useState<{id:string;label:string}|null>(null);
   const [asking,setAsking]=useState<{title:string;lines:string[];confirm:string;run:()=>void}|null>(null);
   const [inspecting,setInspecting]=useState<{requirementIds:string[];params:Record<string,unknown>}|null>(null);
+  const [refKind,setRefKind]=useState<ReferenceScope>('required');
+  const [refBatch,setRefBatch]=useState<ReturnType<typeof referenceBatch>|null>(null);
   const [lettering,setLettering]=useState<{fingerprint:string;source:string;boxes?:TextBox[];wording:string;title:string}|null>(null);
   // Frames given their own model keep it for single and batch generation.
   const [frameModels,setFrameModels]=useRemembered<Record<string,'sdxl'|'animagine'>>(project.id+'.frameModels',{},
@@ -321,17 +325,26 @@ export function SequenceProduction({project,scenes,assets,jobs,savedImagesKey,re
   const missingReferences=(sheet?.missingReferences??[]).filter(r=>r.frames.some(key=>scopeFrames.has(key)));
   const referenceReadiness=(sheet?.referenceReadiness??[]).filter(r=>r.frames.some(key=>scopeFrames.has(key)));
   const referenceCounts=Object.fromEntries((['missing','outdated','review','failed','approved'] as const).map(stage=>[stage,referenceReadiness.filter(r=>r.stage===stage).length]));
-  const generateReferenceCount=referenceReadiness.filter(r=>['missing','outdated','failed'].includes(r.stage)).length;
-  const generateObjectCount=referenceReadiness.filter(r=>r.kind==='object'&&['missing','outdated','failed'].includes(r.stage)).length;
-  const objectReferenceCount=referenceReadiness.filter(r=>r.kind==='object').length;
-  const missingObjectCount=referenceReadiness.filter(r=>r.kind==='object'&&r.stage==='missing').length;
+  // Scoped reference batches: Generate all missing covers every kind; the selector narrows the single action and More actions.
+  const allCounts=batchCounts(referenceReadiness,'required'),scopedCounts=batchCounts(referenceReadiness,refKind);
+  const referenceKindLabel={required:'required',background:'environment',character:'character',object:'object'} as const;
+  const outsideBatch=referencesOutsideScope(sheet?.references??[],referenceReadiness,refKind);
   const refLabel={'review':'Needs approval','missing':'Needs an image','outdated':'Needs an updated image',failed:'Failed: retry or replace',approved:'Approved'};
-  function generateMissingReferences(mode:'missing'|'updated'|'all'|'regenerate'|'objects'|'regenerateObjects'|'missingObjects'='missing'){
-    const selected=referenceReadiness.filter(r=>mode==='regenerate'?true:mode==='updated'?r.stage==='outdated':mode==='objects'?r.kind==='object'&&['missing','outdated','failed'].includes(r.stage):mode==='regenerateObjects'?r.kind==='object':mode==='missingObjects'?r.kind==='object'&&r.stage==='missing':mode==='all'?['missing','outdated','failed'].includes(r.stage):r.stage==='missing');
-    const count=selected.length;
+  // Choosing a batch only records its exact keys. Nothing runs until the user starts it.
+  function askBatch(mode:ReferenceBatchMode,scope:ReferenceScope=refKind){
     if(busy)return;
-    if(!count){setError('');setStatus('No missing references in this selection. Existing drafts and approved references were kept.');return;}
-    void act('Finding required references','/production-assets',{...scope,referencesOnly:true,referenceMode:mode==='objects'?'all':mode==='regenerateObjects'?'regenerate':mode==='missingObjects'?'missing':mode,referenceKeys:selected.map(r=>r.key)});
+    const batch=referenceBatch(referenceReadiness,scope,mode);
+    if(!batch.count){setError('');setStatus('No missing references in this selection. Existing drafts and approved references were kept.');return;}
+    setRefBatch(batch);
+  }
+  function startBatch(batch:NonNullable<typeof refBatch>){
+    setRefBatch(null);
+    const referenceMode=batch.mode==='outdated'?'updated':batch.mode;
+    void act('Finding required references','/production-assets',{...scope,referencesOnly:true,referenceMode,referenceKeys:batch.keys});
+  }
+  function showDraftCards(){
+    setReferenceFocus((sheet?.references??[]).filter(r=>r.referenceStatus==='review').map(r=>r.id));
+    setTab('References');
   }
   const overBudget=sheet?.budget!=null&&readyMissing>0&&sheet.assets.length-sheet.summary.missing+readyMissing>sheet.budget;
   const scopeHelp=!online?'Reconnect to Wanderer to generate artwork.':active?(active.imagegen?'Images are generating. New requests wait their turn in the queue.':'A local production job is running.'):overBudget?'This selection exceeds the saved image budget. Select a smaller scope or update the budget in Creative Studio.':
@@ -476,15 +489,29 @@ export function SequenceProduction({project,scenes,assets,jobs,savedImagesKey,re
           {!!refNeeds.length&&overBudget&&<small>{scopeHelp}</small>}
         <div className="selection-step reference-selection-actions" role="group" aria-label="Reference tools">
           <h4>References</h4>
-          <button type="button" className="reference-generate-all" disabled={queueBusy||!generateReferenceCount} onClick={()=>generateMissingReferences('all')}>Generate All Required References ({generateReferenceCount})</button>
-          <button type="button" disabled={queueBusy||!referenceReadiness.length} onClick={()=>generateMissingReferences('regenerate')}>Regenerate All References ({referenceReadiness.length})</button>
-          <div className="reference-generation-options">
-            <button type="button" disabled={queueBusy} aria-label={referenceCounts.missing?`Generate missing references (${referenceCounts.missing})`:"Generate missing references"} onClick={()=>generateMissingReferences()}>Generate Missing References ({referenceCounts.missing})</button>
-            <button type="button" disabled={queueBusy||!referenceCounts.outdated} onClick={()=>generateMissingReferences('updated')}>Generate Updated ({referenceCounts.outdated})</button>
-            <button type="button" disabled={queueBusy||!missingObjectCount} onClick={()=>generateMissingReferences('missingObjects')}>Generate Missing Objects ({missingObjectCount})</button>
-            <button type="button" disabled={queueBusy||!generateObjectCount} onClick={()=>generateMissingReferences('objects')}>Generate all ({generateObjectCount}) Objects</button>
-            <button type="button" disabled={queueBusy||!objectReferenceCount} onClick={()=>generateMissingReferences('regenerateObjects')}>Regenerate all ({objectReferenceCount}) Objects</button>
+          <p className="muted">Batch covers {scopeTitle}.</p>
+          <button type="button" className="reference-generate-all" disabled={queueBusy||!allCounts.missing} onClick={()=>askBatch('missing','required')}>Generate all missing ({allCounts.missing})</button>
+          {!allCounts.missing&&<p role="status">No missing references.{allCounts.drafts>0&&' Approval is the next step.'}</p>}
+          {!allCounts.missing&&!!allCounts.drafts&&<button type="button" onClick={showDraftCards}>Review drafts ({allCounts.drafts})</button>}
+          <div className="reference-scope" role="group" aria-label="Reference scope">
+            {(['required','background','object','character'] as const).map(kind=><button key={kind} type="button" aria-pressed={refKind===kind} disabled={queueBusy} onClick={()=>{setRefKind(kind);setRefBatch(null);}}>{kind==='required'?'Required':kind==='background'?'Environments':kind==='object'?'Objects':'Characters'}</button>)}
           </div>
+          <button type="button" className="primary" disabled={queueBusy||!scopedCounts.missing} onClick={()=>askBatch('missing')}>Generate missing {referenceKindLabel[refKind]} references ({scopedCounts.missing})</button>
+          {!!outsideBatch.length&&<p className="muted">{outsideBatch.length} {outsideBatch.length===1?'reference shown':'references shown'} {outsideBatch.length===1?'is':'are'} outside this batch: {outsideBatch.map(r=>r.name).join(', ')}.</p>}
+          {refBatch&&<section className="form reference-batch-confirm" role="region" aria-label="Confirm reference batch">
+            <h4>{refBatch.mode==='regenerate'?'Regenerate':refBatch.mode==='outdated'?'Update outdated':'Generate missing'} {referenceKindLabel[refBatch.scope]} references?</h4>
+            <ul>{refBatch.names.map(name=><li key={name}>{name}</li>)}</ul>
+            <p>{refBatch.count} {refBatch.count===1?'image':'images'}. {localImageEstimate(refBatch.count,measuredTime?refBatch.count*perImage:null)} No LLM tokens: this uses your local image generator only.</p>
+            <div className="inline">
+              <button type="button" className="primary" disabled={queueBusy} onClick={()=>startBatch(refBatch)}>Start {refBatch.count} {refBatch.count===1?'reference image':'reference images'}</button>
+              <button type="button" onClick={()=>setRefBatch(null)}>Cancel</button>
+            </div>
+          </section>}
+          <details className="reference-more-actions">
+            <summary>More actions</summary>
+            <button type="button" disabled={queueBusy||!scopedCounts.all} onClick={()=>askBatch('regenerate')}>Regenerate all {referenceKindLabel[refKind]} references ({scopedCounts.all})</button>
+            <button type="button" disabled={queueBusy||!scopedCounts.outdated} onClick={()=>askBatch('outdated')}>Update outdated references ({scopedCounts.outdated})</button>
+          </details>
         </div>
         </div>
         <div className="selection-column selection-artwork-column" aria-label="Artwork">
