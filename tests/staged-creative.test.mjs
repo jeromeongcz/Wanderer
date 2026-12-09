@@ -530,3 +530,16 @@ test('planner rejects placeholder and empty state descriptions, not a valid stil
  assert.equal(next.scenes[1].production.shots[0].sequences[0].stateDirections[0].state,'Static composition');
  assert.deepEqual(invalidArtworkStates(next),[]);
 });
+
+test('narrative asks every character for an explicit Age, and a missing Age blocks review by name',async()=>{
+ const {appearanceFields,narrativePrompt}=await import('../app/server/creative/staged.mjs');
+ const {inspectProduction}=await import('../app/shared/creative-review.ts');
+ assert.ok(appearanceFields.includes('Age'));
+ const fieldKeys=narrativeSchema.properties.characters.items.properties.fields.items.properties.key.enum;
+ assert.ok(fieldKeys.includes('Age'));
+ assert.match(narrativePrompt(p,config,null,null),/Age \(a concrete range such as 'early 30s', never blank\)/);
+ const draft=compileNarrative(raw,null,p,config,namespace);
+ const noAge=structuredClone(draft);delete noAge.characters[0].identity.fields.Age;
+ const review=inspectProduction({draft:noAge,config,kind:p.kind,concept:p.premise,library:[]});
+ assert.ok(review.issues.some(i=>i.severity==='Blocking'&&i.text.includes('complete character appearance')&&i.text.includes('Age')));
+});
