@@ -14,6 +14,19 @@ Verification: targeted suites pass (generation-reliability, imagegen, reference-
 Not verified: live ComfyUI behaviour on the Mac mini, and the Mac mini build from this branch. Phase 0 scene 5 recovery is blocked: no computer folder is attached to this session.
 
 Remaining limitations: an unreachable ComfyUI releases the lock after two minutes even though its state is unknown. The UI copy for the new 409 messages has not been reviewed in the browser.
+## Required objects in reference generation (2026-12-09) — branch feature/required-objects-only
+
+Objects a shot uses (`objectIds`) were created as optional references, so "Generate All Required References" and the readiness check skipped them. A full-frame artwork using such an object was generated without an approved picture of it.
+
+- An object a shot uses is now a required reference. It is listed, can be generated, and full-frame artwork that uses it waits for its approved reference, like characters and environments. An object only visible in a shot stays optional (`app/server/sequence/production.mjs`, `requiredReferences`).
+- Behaviour change: existing full-frame artwork that uses an object now needs that object's reference approved first. Full-frame artwork for shots that use no objects is unchanged.
+- Regression test: `an object a shot uses is a required reference and appears in the generate set` (fails without the fix).
+- Reference tools: "Generate all (N) Objects" generates missing, outdated or failed object references; "Regenerate all (N) Objects" regenerates every object reference. "Generate Missing Objects (N)" generates only object references with no picture yet. The existing "Generate Missing" button is now "Generate Missing References (N)". Both are in the References section (`app/client/sequence-production.tsx`).
+- Test fixtures: the harness in `tests/image-generation-v2.test.mjs` and `tests/helpers/sequence-control-fixture.mjs` now clear shot object references by default, so unrelated tests stay on object-free drafts. Pass `objects:true` to keep them.
+
+Verification: `npm run typecheck` passes. Full suite (`node --test tests/*.test.mjs`): 457 tests, 456 pass, 0 fail, 1 skipped.
+
+Not verified: a real Lantern-style prop in the Mac mini app. This change is based on main; the Phase 1 generation reliability work (PR #101) is not included.
 
 ## Scene & shot planning: staged scene compile repairs the main-reference slip (2026-12-09) — targeted tests pass
 
