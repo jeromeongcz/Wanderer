@@ -998,3 +998,9 @@ Shot planning no longer throws away a whole AI answer for a fixable slip. A repa
 
 - Character cards in Visual Identity now show a red "Needs Age, …" pill in the collapsed summary when Review & Approval would block on that character. Previously the only signal was the review blocker, and Age sat inside a collapsed card.
 - Fields and saving are unchanged. Typecheck passes; no browser run on the Mac mini was done from this container.
+
+## Blocking issues shown in their own tab — December 9, 2026
+
+- Script Writing and Visual Identity now show their blocking issues at the top of the tab, each with a "How to resolve" line. Scene & Shot Planning's blocker panel moved above the scene outline, so it also appears when an unplanned scene is selected. Review & Approval still lists everything.
+- New `app/client/creative-blockers.tsx` (`TabBlockers`). Resolution text is keyed by blocking code.
+- Typecheck passes. Not yet checked in the running app.
