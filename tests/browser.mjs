@@ -78,8 +78,8 @@ try {
   await page.getByRole('button',{name:'Approve Script',exact:true}).click();
   await page.getByRole('tab',{name:/Visual Identity/}).and(page.locator('[aria-selected="true"]')).waitFor();
   await page.getByRole('tab',{name:/Scene & Shot Planning/}).click();
-  const next=page.getByRole('button',{name:'Generate Missing Scenes',exact:true});
-  const allScenes=page.getByRole('button',{name:'Generate All Scenes',exact:true});
+  const next=page.getByRole('button',{name:'Generate missing scenes',exact:true});
+  const allScenes=page.getByRole('button',{name:'Regenerate all scenes',exact:true});
   await allScenes.waitFor();
   assert.equal(await page.getByRole('button',{name:'Generate next missing scene',exact:true}).count(),0);
   await next.waitFor();
@@ -172,7 +172,7 @@ try {
   assert.equal(recovered.staging.complete,true);
   assert.deepEqual(recovered.draft.scenes[0],creative.draft.scenes[0]);
   assert.equal(providerRequests,3,'recovery must not call the AI provider');
-  await page.getByRole('heading',{name:'Generate Scenes & Shots',exact:true}).locator('..').getByText('2 of 2 scenes planned').waitFor();
+  await page.locator('.scene-plan-panel').getByText('2 of 2 planned',{exact:true}).waitFor();
   const progression=page.locator('[aria-label="Full-frame visual progression"]:visible');
   await progression.waitFor();
   await progression.getByLabel('Complete composition').waitFor();
@@ -186,7 +186,7 @@ try {
   },job.project_id);
   assert.equal(reuse.cached,true);
   assert.equal(providerRequests,3,'compatible staged cache reuse must not dispatch another provider request');
-  await page.getByRole('heading',{name:'Generate Scenes & Shots',exact:true}).locator('..').getByText('2 of 2 scenes planned').waitFor();
+  await page.locator('.scene-plan-panel').getByText('2 of 2 planned',{exact:true}).waitFor();
   await review.click();
   await page.getByText('Project production estimates & totals',{exact:true}).click();
   await page.getByRole('region',{name:'Production readiness'}).getByText('30s · 2 scenes · 2 shots',{exact:true}).waitFor();
