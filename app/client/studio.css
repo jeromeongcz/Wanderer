@@ -1833,7 +1833,8 @@ button .ai-spark{flex:none;margin-right:6px;vertical-align:-2px}
 .regenerate-dialog fieldset{margin:0 0 10px;min-width:0}
 .regenerate-dialog .artwork-results-body>button.primary{width:100%;min-height:44px}
 /* One card layout for every artwork and reference grid: the picture fills the card, actions line up along the bottom. */
-.sequence-production-panel :is(.scene-assets-grid,.reference-review-grid){align-items:stretch}
+.sequence-production-panel .scene-assets-grid{align-items:stretch}
+.sequence-production-panel .reference-review-grid{align-items:start}
 .sequence-production-panel .scene-assets-grid .frame-card,.sequence-production-panel .reference-review-card{display:flex;flex-direction:column}
 .sequence-production-panel .frame-grid .frame-thumb{aspect-ratio:16/10;max-height:none;flex:none}
 .sequence-production-panel .scene-assets-grid .scene-asset-actions{flex:1;flex-direction:column;flex-wrap:nowrap;align-items:stretch}
