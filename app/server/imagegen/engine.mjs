@@ -627,6 +627,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
             const resultId=await saveImage({job,item,seed,promptId,bytes,seconds:(Date.now()-started)/1000,version});
             run("UPDATE imagegen_image_tasks SET state='completed',result_id=?,error=NULL WHERE job_id=? AND task_index=?",resultId,job,i);
             saved++;
+            publishNow(); // The finished draft is available before the next image starts.
           }catch(e){
             if(!itemFailure(e)||controller.signal.aborted||closing)throw e;
             if(attempt<(item.maxRetries??0)){

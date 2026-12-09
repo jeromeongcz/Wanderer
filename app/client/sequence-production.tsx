@@ -150,7 +150,7 @@ function SequencePlayer({data,format}:{data:Preview;format:string}){
   </section>;
 }
 
-export function SequenceProduction({project,scenes,assets,jobs,refresh,online,openImageSettings,reviewOnly=false,statsSlot,onWorkChange}:{project:Project;scenes:Scene[];assets:Asset[];jobs:Job[];refresh:()=>void;online:boolean;openImageSettings?:()=>void;reviewOnly?:boolean;statsSlot?:HTMLElement|null;onWorkChange?:(work:Work)=>void}){
+export function SequenceProduction({project,scenes,assets,jobs,savedImagesKey,refresh,online,openImageSettings,reviewOnly=false,statsSlot,onWorkChange}:{project:Project;scenes:Scene[];assets:Asset[];jobs:Job[];savedImagesKey:string;refresh:()=>void;online:boolean;openImageSettings?:()=>void;reviewOnly?:boolean;statsSlot?:HTMLElement|null;onWorkChange?:(work:Work)=>void}){
   const base='/projects/'+project.id+'/sequences';
   const [timelineDirty,setTimelineDirty]=useState(false);
   const operation=useRef(false);
@@ -201,11 +201,12 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
   useEffect(()=>{onWorkChange?.(artworkLabel?{label:artworkLabel,value:artworkValue}:null);},[artworkLabel,artworkValue,onWorkChange]);
   useEffect(()=>()=>onWorkChange?.(null),[onWorkChange]);
   const jobsKey=[...relevant.slice(0,4),...relevant.slice(4).filter(j=>j.state==='running'||j.state==='queued')].map(j=>[j.id,j.state]).join('|');
+  // Reload for newly saved drafts, not on every sampling step of a running job.
   useEffect(()=>{
     let live=true;
     request<Sheet>(base).then(x=>{if(live)setSheet(x);}).catch(e=>{if(live)setError(e.message);});
     return ()=>{live=false;};
-  },[base,jobsKey]);
+  },[base,jobsKey,savedImagesKey]);
   const reload=async()=>{setSheet(await request<Sheet>(base));setHistory({});};
   const fps=sheet?.selectedFps??30;
   useEffect(()=>{const changed=()=>{void reload().then(()=>setPreview(null)).catch(e=>setError(e.message));};window.addEventListener('wanderer-output-rate-change',changed);return()=>window.removeEventListener('wanderer-output-rate-change',changed);},[base]);
@@ -517,6 +518,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
           <span className="frame-shelf-icon"><Images size={20} aria-hidden="true"/></span>
           <div><h3>Scene Assets</h3><p className="muted">{scopeTitle} · {shownAssets.length} {shownAssets.length===1?'image':'images'}</p></div>
         </header>
+        {active?.imagegen&&<small className="muted">Finished images appear here as drafts while the rest of the batch runs.</small>}
         <div className="scene-assets-toolbar">
           <div className="segments" role="group" aria-label="Asset status">
             {(['all','approved','draft','prepare','review','correction','outdated','redo'] as const).map(state=><button type="button" key={state} aria-pressed={assetStatus===state} onClick={()=>{setAssetStatus(state);setViewing('');}}>

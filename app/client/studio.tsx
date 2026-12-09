@@ -290,6 +290,7 @@ export function Studio() {
   const running=state.jobs.filter(j=>j.state==='running');
   const work=workOf(pending,running);
   const projectJobs=state.jobs.filter(j=>j.project_id===project?.id||scenes.some(s=>s.id===j.scene_id));
+  const savedImagesKey=state.imagegen.results.filter(result=>result.project_id===project?.id).map(result=>result.id).sort().join('|');
   const activeAI=running.find(j=>j.route);
   const activeRoute=activeAI?.route;
   // With no AI request running, the chip describes the local work instead of the saved AI model, which isn't being used.
@@ -490,10 +491,10 @@ export function Studio() {
         </div>}
         {project.step>=1&&!legacyArchived&&<>
           {project.step===1&&<div className="production seq-layout">
-            <SequenceProduction key={project.id} project={project} scenes={scenes} assets={state.assets} jobs={state.jobs} refresh={()=>refresh.current()} online={online} openImageSettings={()=>{goto('Settings');setSetting('images');}} statsSlot={statsSlot} onWorkChange={setSequenceWork}/>
+            <SequenceProduction key={project.id} project={project} scenes={scenes} assets={state.assets} jobs={state.jobs} savedImagesKey={savedImagesKey} refresh={()=>refresh.current()} online={online} openImageSettings={()=>{goto('Settings');setSetting('images');}} statsSlot={statsSlot} onWorkChange={setSequenceWork}/>
             <div className="production-side"><div ref={setStatsSlot}/>{queuePanel}</div>
           </div>}
-          {project.step===2&&<SequenceProduction key={project.id+':compose'} reviewOnly onWorkChange={setSequenceWork} project={project} scenes={scenes} assets={state.assets} jobs={state.jobs} refresh={()=>refresh.current()} online={online}/>}
+          {project.step===2&&<SequenceProduction key={project.id+':compose'} reviewOnly onWorkChange={setSequenceWork} project={project} scenes={scenes} assets={state.assets} jobs={state.jobs} savedImagesKey={savedImagesKey} refresh={()=>refresh.current()} online={online}/>}
           {project.step>=2&&<ExportPanel key={project.id+':'+project.step} project={project} scenes={scenes} exports={state.exports}
             globalBusy={!online} refresh={()=>refresh.current()} timelineVersion={state.timelines[project.id]?.version} previewOnly={project.step===2} sequenceProduction onWorkChange={setSequenceWork}/>}
           {project.step===3&&<PublishKitPanel key={project.id} project={project} scenes={scenes} assets={state.assets} saved={state.publish[project.id]}

@@ -567,3 +567,33 @@ test('phone approval records the visual check for that exact version and never s
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),390);
  }finally{await browser.close();}
 });
+
+
+test('finished artwork appears in the mobile gallery before the batch completes',async t=>{
+  const mock=await mockComfy();t.after(()=>mock.close());
+  mock.hold(2);
+  const f=await app(t,{mock}),setup=await sequenceControlFixture(f,{prepare:false});
+  const browser=await chromium.launch({executablePath:process.env.WANDERER_BROWSER,args:['--no-sandbox','--disable-dev-shm-usage']});
+  try{
+    const page=await browser.newPage({viewport:{width:390,height:844}});
+    await page.goto(f.url()+'/#project='+setup.id,{waitUntil:'domcontentloaded'});
+    const gallery=page.getByRole('region',{name:'Scene Assets gallery'});
+    const cards=gallery.locator('.scene-assets-grid .frame-card');
+    await gallery.getByText(/No saved artwork/).waitFor();
+    await gallery.getByRole('button',{name:'Drafts',exact:true}).click();
+    const started=await f.post(setup.scope+'/production-assets',{confirm:true});
+    assert.equal(started.status,202,JSON.stringify(started.body));
+    await until(()=>!!mock.state.gate,'second image never reached its hold',15000);
+    await cards.first().waitFor();
+    assert.equal(await cards.count(),1);
+    const image=cards.first().locator('img');
+    await image.scrollIntoViewIfNeeded();
+    await until(()=>image.evaluate(el=>el.complete&&el.naturalWidth>0),'completed draft thumbnail did not load');
+    assert.equal((await job(f,started.body.id)).state,'running');
+    mock.release();
+    await until(async()=>(await job(f,started.body.id))?.state==='completed','batch did not finish',15000);
+    await cards.nth(1).waitFor();
+    assert.equal(await cards.count(),2);
+    assert.equal(await gallery.getByRole('button',{name:'Drafts',exact:true}).getAttribute('aria-pressed'),'true');
+  }finally{mock.release();await browser.close();}
+});
