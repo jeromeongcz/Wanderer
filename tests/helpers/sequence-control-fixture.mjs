@@ -4,11 +4,13 @@ import {forestPlan} from '../../benchmarks/sequence-v3/plan.mjs';
 import {encodePng} from '../../app/server/imagegen/matte.mjs';
 import {until,job} from './imagegen-fixtures.mjs';
 
-export async function sequenceControlFixture(f,{prepare=true,reference=false,budget,character=false,fullFrame=false}={}){
+export async function sequenceControlFixture(f,{prepare=true,reference=false,budget,character=false,fullFrame=false,objects=false}={}){
   const result=await f.post('/projects',{title:'Sequence controls',kind:'Folklore',format:'16:9',premise:'A quiet forest.'});
   assert.equal(result.status,201);
   const base='/projects/'+result.body.id,draft=forestPlan();
   draft.scenes[0].narration='';
+  // Objects a shot uses are required references; these fixtures test other things and keep shots object-free unless asked.
+  if(!objects)for(const q of draft.scenes[0].production.shots)q.objectIds=[];
   for(const q of draft.scenes[0].production.shots){
     q.fields.Narration='';
     const background=q.sequences.find(s=>s.kind==='background'),camera=q.sequences.find(s=>s.kind==='camera');
