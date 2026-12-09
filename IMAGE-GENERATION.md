@@ -59,7 +59,7 @@ Defaults (initial presets, configurable, not guaranteed optimal): SDXL 25 steps,
 - **Rights:** each draft carries the note "Generated locally with <model>. Check the model license before publishing."
 
 ## Known limitations
-- **Slow on a 16 GB Apple Silicon Mac.** Expect minutes per image (see the measured results in PROGRESS.md). Images are generated one at a time. Switching between SDXL and Animagine reloads about 7 GB.
+- **Slow on a 16 GB Apple Silicon Mac.** Expect minutes per image (see the measured results in PROGRESS.md). Images are generated one at a time; a request made while one is running waits its turn (up to 20, cancel from Jobs). Switching between SDXL and Animagine reloads about 7 GB.
 - **No transparency.** Characters are generated on a plain background and flagged "Has a background (not transparent)". There is no background-removal tool yet, so they cannot be layered cleanly.
 - **No character consistency.** There are no reference-image tools, so the same character will drift between images. Image sequences and animation frames are not supported by this milestone.
 - Animagine reads short tag lists; Wanderer converts plan text into tags, but results need review and prompt editing.

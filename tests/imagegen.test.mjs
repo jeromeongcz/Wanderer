@@ -93,7 +93,11 @@ test('generates one image: real progress, a validated draft saved with its setti
   assert.equal(started.status,202);
   const mid=await until(async()=>{const j=await job(f,started.body.id);return j?.stage.includes('step 4 of 25')&&j;},'progress never reached step 4');
   assert.equal(mid.state,'running');assert.equal(mid.total,25);assert.equal(mid.done,4);
-  assert.equal((await f.post(`/scenes/${scene}/imagegen/generate`,request)).status,409,'only one image at a time');
+  const waiting=await f.post(`/scenes/${scene}/imagegen/generate`,request);
+  assert.equal(waiting.body.queued,true,'only one image at a time: the second waits');
+  assert.equal((await job(f,waiting.body.id)).state,'queued');
+  assert.equal((await f.post(`/jobs/${waiting.body.id}/cancel`,{})).status,202);
+  assert.equal((await job(f,waiting.body.id)).state,'cancelled');
   mock.release();
   const done=await until(async()=>{const j=await job(f,started.body.id);return j?.state==='completed'&&j;},'job never completed');
   assert.equal(done.done,25);
@@ -165,7 +169,11 @@ test('after a restart Wanderer reattaches to a job ComfyUI is still running and 
   await f.restart();
   const resumed=await job(f,r.body.id);
   assert.equal(resumed.state,'running','the job is reattached, not marked interrupted');
-  assert.equal((await f.post(`/scenes/${scene}/imagegen/generate`,request)).status,409,'the lock is held again');
+  const waiting=await f.post(`/scenes/${scene}/imagegen/generate`,request);
+  assert.equal(waiting.body.queued,true,'only one image at a time: the second waits');
+  assert.equal((await job(f,waiting.body.id)).state,'queued');
+  assert.equal((await f.post(`/jobs/${waiting.body.id}/cancel`,{})).status,202);
+  assert.equal((await job(f,waiting.body.id)).state,'cancelled');
   mock.release();
   const done=await until(async()=>{const j=await job(f,r.body.id);return j?.state==='completed'&&j;},'reattached job never completed');
   assert.equal(done.state,'completed');assert.equal(mock.state.submissions,1);

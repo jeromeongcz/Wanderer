@@ -134,7 +134,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     projects: all('SELECT * FROM projects ORDER BY updated DESC'),
     scenes: timeline.allScenes(),
     assets: all('SELECT * FROM assets ORDER BY created DESC'),
-    jobs: [...jobs,...exp.jobs,...all('SELECT j.*,r.kind AS sequence_operation,i.job_id AS scene_import FROM jobs j LEFT JOIN sequence_job_requests r ON r.job_id=j.id LEFT JOIN scene_import_jobs i ON i.job_id=j.id ORDER BY j.created DESC LIMIT 150').map(j=>({...j,imageRetry:genRetries.has(j.id),sequenceRetry:!!j.sequence_operation,importRetry:!!j.scene_import,localArtwork:artIds.has(j.id)||soundIds.has(j.id)||genIds.has(j.id)}))].sort((a,b)=>b.created-a.created),
+    jobs: [...jobs,...exp.jobs,...all('SELECT j.*,r.kind AS sequence_operation,i.job_id AS scene_import FROM jobs j LEFT JOIN sequence_job_requests r ON r.job_id=j.id LEFT JOIN scene_import_jobs i ON i.job_id=j.id ORDER BY j.created DESC LIMIT 150').map(j=>({...j,imageRetry:genRetries.has(j.id),sequenceRetry:!!j.sequence_operation,importRetry:!!j.scene_import,localArtwork:artIds.has(j.id)||soundIds.has(j.id)||genIds.has(j.id),imagegen:genIds.has(j.id)}))].sort((a,b)=>b.created-a.created),
     notices: [...notices,...exp.notices,...all('SELECT * FROM notices ORDER BY created DESC LIMIT 100')].sort((a,b)=>b.created-a.created),
     unread: unread+exp.unread+get('SELECT count(*) AS count FROM notices WHERE seen=0').count,
   });};
@@ -302,7 +302,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
         if(!columns.includes('project_id')||!columns.includes('state'))return false;
         return !!get(`SELECT 1 FROM "${table.replaceAll('\"','\"\"')}" WHERE project_id=? AND state IN ('running','queued','paused') LIMIT 1`,id);
       });
-      if(activeProjectJob||get("SELECT id FROM jobs WHERE state='running' AND scene_id IN (SELECT id FROM scenes WHERE project_id=?) LIMIT 1",id))throw new Fault(409,'Wait for active project jobs to finish before deleting this project.');
+      if(activeProjectJob||get("SELECT id FROM jobs WHERE state IN ('running','queued') AND scene_id IN (SELECT id FROM scenes WHERE project_id=?) LIMIT 1",id))throw new Fault(409,'Wait for active project jobs to finish before deleting this project.');
       const references=new Map(tables.map(table=>[table,all('PRAGMA foreign_key_list("'+table.replaceAll('"','""')+'")')]));
       tx(()=>{
         store.exec('PRAGMA defer_foreign_keys=ON');

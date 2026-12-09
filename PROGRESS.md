@@ -930,3 +930,5 @@ On `fix/codex-plan-error-details`, AI plan validation now reconciles speaker nam
 - Tests: 419 passed, 1 platform skip; typecheck passed. No AI planning or ComfyUI generation was run, so whether any of this improves pictures is unverified. The new setting was not checked in a browser.
 
 Scene Assets, References and Frame details cards share the review grid's layout: the picture fills the card and the actions line up along the bottom (CSS only; checked at desktop and phone width on a copy of a project).
+
+Image queue: while an image job runs, further requests (single frame and reference Generate/Regenerate, and Regenerate Redo) wait their turn, up to 20, first in first out. A waiting job can be cancelled, is not generated if its direction, references or image settings changed, and does not start by itself after a restart. Bulk generate buttons stay locked while images run. Tested with a fake ComfyUI only; not yet run on the real one.

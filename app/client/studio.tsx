@@ -364,7 +364,7 @@ export function Studio() {
 
   const queuePanel=project?<>
               <section className="panel queue">
-                <div className="line"><h2>Job Queue <small>({projectJobs.filter(j=>j.state==='running').length} active)</small></h2><button className="text-button" onClick={()=>{setFocusedJob('');setDialog('jobs');}}>View all <ChevronRight size={15}/></button></div>
+                <div className="line"><h2>Job Queue <small>({projectJobs.filter(j=>j.state==='running').length} active{projectJobs.some(j=>j.state==='queued')?` · ${projectJobs.filter(j=>j.state==='queued').length} waiting`:''})</small></h2><button className="text-button" onClick={()=>{setFocusedJob('');setDialog('jobs');}}>View all <ChevronRight size={15}/></button></div>
                 <button type="button" className="text-button" onClick={()=>setResponseHistory(project)}>AI response history</button>
                 {projectJobs.length?jobRows(projectJobs.slice(0,3)):<p className="muted">No jobs yet. Imported previews will appear here.</p>}
               </section>
@@ -504,7 +504,7 @@ export function Studio() {
 
       {dialog==='jobs'&&<Dropdown title="Job Queue" close={closeDrop} kind="jobs">
         <div className="activity-drop-toolbar">
-          <small>{running.length} active{pendingNative?' · '+pendingNative+' queued or paused':''}</small>
+          <small>{running.length} active{state.jobs.some(j=>j.imagegen&&j.state==='queued')?' · '+state.jobs.filter(j=>j.imagegen&&j.state==='queued').length+' images waiting':''}{pendingNative?' · '+pendingNative+' queued or paused':''}</small>
           <label>Filter <select aria-label="Filter job state" value={jobFilter} onChange={e=>setJobFilter(e.target.value)}>
             {['all','running','queued','paused','completed','failed','interrupted','cancelled','limit'].map(s=><option key={s} value={s}>{s.charAt(0).toUpperCase()+s.slice(1)}</option>)}
           </select></label>

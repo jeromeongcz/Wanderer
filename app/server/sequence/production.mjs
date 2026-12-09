@@ -373,9 +373,11 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       let index=0;
       for(const item of JSON.parse(row.request).items??[]){
         const count=Number.isSafeInteger(item.count)&&item.count>0?item.count:1;
-        if(item.sequenceKey&&!states.has(item.sequenceKey)){
+        if(item.sequenceKey){
           const state=tasks.get(index);
-          states.set(item.sequenceKey,row.state==='running'&&state!=='completed'&&state!=='failed'?'generating':state==='failed'||row.state==='failed'&&state!=='completed'?'failed':null);
+          // A running or waiting job outranks an older or newer finished one.
+          if(['running','queued'].includes(row.state)&&state!=='completed'&&state!=='failed')states.set(item.sequenceKey,'generating');
+          else if(!states.has(item.sequenceKey))states.set(item.sequenceKey,state==='failed'||row.state==='failed'&&state!=='completed'?'failed':null);
         }
         index+=count;
       }
@@ -538,8 +540,8 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     if(requirementId&&!selected.some(s=>s.actions?.length))throw err(404,'Action requirement scope not found.');
   }
   function checkGenerationBudget(loaded,count){
-    const {plan,budget}=loaded;
-    if(count+plan.assets.filter(x=>!lifecycle(loaded,x).needsGeneration).length>budget)
+    const {project,plan,budget}=loaded,pending=imageOperations(project.id);
+    if(count+plan.assets.filter(x=>!lifecycle(loaded,x).needsGeneration||pending.get(x.fingerprint)==='generating').length>budget)
       throw err(409,'This generation would exceed the saved image budget. Use a smaller scope or increase the budget in Creative Studio.');
   }
   function generationPrerequisites(id,loaded,frames,body={}){
@@ -563,7 +565,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     checkGenerationScope(loaded,body);
     const {sceneId,shotId,subjectId,sequenceId,actionId,requirementId,actionFrame,frame}=body;
     const selected=generationScope(loaded.plan,{sceneId,shotId,subjectId,sequenceId,actionId,requirementId,actionFrame,frame,missingOnly:body.referencesOnly!==true})
-      .filter(a=>body.referencesOnly===true||lifecycle(loaded,a).needsGeneration);
+      .filter(a=>body.referencesOnly===true||lifecycle(loaded,a).needsGeneration&&imageOperations(id).get(a.fingerprint)!=='generating');
     const gate=body.referencesOnly===true?{ready:selected,waiting:[]}:generationPrerequisites(id,loaded,selected,body);
     const scoped=gate.ready;
     if(!scoped.length&&gate.waiting.length)return {awaitingOpeningApproval:true,deferred:gate.waiting.length,message:'Prepare and approve the opening frame before generating its remaining states.'};
@@ -626,13 +628,17 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     if(redo&&!inspectOnly&&!confirm)throw err(409,'Confirm before making new versions.');
     const selectable=generationScope(plan,{sceneId,shotId,subjectId,sequenceId,actionId,requirementId,actionFrame,frame,missingOnly:!redo});
     const selected=selectable.filter(x=>(!corrections||Object.hasOwn(corrections,x.fingerprint))&&(inspectOnly||redo&&frame!==undefined||(redo?lifecycle(loaded,x).hasArtwork:lifecycle(loaded,x).needsGeneration)));
+    // "Generate missing" must not add a second copy of a frame already running or waiting.
+    const pending=imageOperations(id);
+    if(!redo&&!inspectOnly&&selected.length&&selected.every(x=>pending.get(x.fingerprint)==='generating'))throw err(409,'These frames are already being generated or waiting their turn.','busy');
+    if(!redo&&!inspectOnly)selected.splice(0,selected.length,...selected.filter(x=>pending.get(x.fingerprint)!=='generating'));
     if(corrections&&selected.length!==Object.keys(corrections).length)throw err(409,'Some of these pictures changed. Refresh the review and try again.');
     const gate=generationPrerequisites(id,loaded,selected,body??{});
     const rows=inspectOnly?selected:gate.ready;
     if(!inspectOnly&&gate.needs.length&&!gate.bypass)throw err(409,'Approve a compatible current reference before generating this selection: '+gate.needs.map(r=>r.name).join(', ')+'. Review required references first.');
     if(!inspectOnly&&!rows.length&&gate.waiting.length)throw err(409,'Prepare and approve the opening frame before generating its remaining states.');
     if(redo&&!rows.length)throw err(409,'No frames with an image match this selection.');
-    const newCount=rows.filter(x=>lifecycle(loaded,x).needsGeneration).length;
+    const newCount=rows.filter(x=>lifecycle(loaded,x).needsGeneration&&pending.get(x.fingerprint)!=='generating').length;
     if(!inspectOnly)checkGenerationBudget(loaded,newCount);
     const queuedKeys=new Set(rows.map(x=>x.fingerprint));
     const generationRows=rows.map(x=>{
