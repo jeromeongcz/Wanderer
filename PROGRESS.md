@@ -1018,3 +1018,7 @@ Shot planning no longer throws away a whole AI answer for a fixable slip. A repa
 - Shown on the Scene & Shot Planning tab, beside the generate actions, and in the Review & Approval plan bar, whenever a saved scene is pending.
 - Approval still refuses until every scene is confirmed (`approve` requires a complete staging state).
 - Logic in `confirmSavedScenePlans` (`app/server/creative/staged.mjs`). Tests in `tests/staged-creative.test.mjs` (31/31): one scene confirmed, one reported with its reason, plan not complete. Typecheck passes. The HTTP action is not covered by a test.
+
+## Pending scene confirmation is highlighted — December 9, 2026
+
+- When the selected scene's saved plan needs confirmation, its "Keep existing scene artwork requirements" block opens with a warning border and a "Needs attention" badge. Presentation only; no change to validation or confirmation.
