@@ -329,7 +329,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
     void act('Finding required references','/production-assets',{...scope,referencesOnly:true,referenceMode:mode,referenceKeys:selected.map(r=>r.key)});
   }
   const overBudget=sheet?.budget!=null&&readyMissing>0&&sheet.assets.length-sheet.summary.missing+readyMissing>sheet.budget;
-  const scopeHelp=!online?'Reconnect to Wanderer to generate artwork.':active?'A local production job is running.':overBudget?'This selection exceeds the saved image budget. Select a smaller scope or update the budget in Creative Studio.':
+  const scopeHelp=!online?'Reconnect to Wanderer to generate artwork.':active?(active.imagegen?'Images are generating. New requests wait their turn in the queue.':'A local production job is running.'):overBudget?'This selection exceeds the saved image budget. Select a smaller scope or update the budget in Creative Studio.':
     !rows.length?'No images are required for this selection. Motion and audio sequences do not generate still artwork.':
     missing?missing+' missing '+(missing===1?'image':'images')+'. Already generated or approved artwork is kept.':
     unprepared||prepared?'No missing images. Prepare or review your existing artwork.':'All artwork in this selection is approved.';
@@ -342,7 +342,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
   const hereMinutes=Math.ceil(missing*perImage/60);
   const where=sequence?'this sequence':shot?'this shot':scene?'this scene':'the whole project';
   const timeText=missing?`About ${hereMinutes} min for ${where}`:rows.length?`Nothing left to generate in ${where}`:`No frames in ${where}`;
-  const canGenerate=!busy&&!!readyMissing&&!overBudget&&!refNeeds.length;
+  const canGenerate=!queueBusy&&!!readyMissing&&!overBudget&&!refNeeds.length;
   const pictures:FrameShot[]=rows.flatMap(row=>{
     const shown=row.candidates.find(c=>isApprovedVersion(row,c))??row.candidates.find(currentCandidate)??row.candidates[0];
     const use=row.uses.find(u=>(!scene||u.sceneId===scene)&&(!shot||u.shotId===shot)&&(!sequence||u.sequenceId===sequence));
@@ -471,11 +471,11 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
           {!!refNeeds.length&&overBudget&&<small>{scopeHelp}</small>}
         <div className="selection-step reference-selection-actions" role="group" aria-label="Reference tools">
           <h4>References</h4>
-          <button type="button" className="reference-generate-all" disabled={busy||!generateReferenceCount} onClick={()=>generateMissingReferences('all')}>Generate All Required References ({generateReferenceCount})</button>
-          <button type="button" disabled={busy||!referenceReadiness.length} onClick={()=>generateMissingReferences('regenerate')}>Regenerate All References ({referenceReadiness.length})</button>
+          <button type="button" className="reference-generate-all" disabled={queueBusy||!generateReferenceCount} onClick={()=>generateMissingReferences('all')}>Generate All Required References ({generateReferenceCount})</button>
+          <button type="button" disabled={queueBusy||!referenceReadiness.length} onClick={()=>generateMissingReferences('regenerate')}>Regenerate All References ({referenceReadiness.length})</button>
           <div className="reference-generation-options">
-            <button type="button" disabled={busy} aria-label={referenceCounts.missing?`Generate missing references (${referenceCounts.missing})`:"Generate missing references"} onClick={()=>generateMissingReferences()}>Generate Missing ({referenceCounts.missing})</button>
-            <button type="button" disabled={busy||!referenceCounts.outdated} onClick={()=>generateMissingReferences('updated')}>Generate Updated ({referenceCounts.outdated})</button>
+            <button type="button" disabled={queueBusy} aria-label={referenceCounts.missing?`Generate missing references (${referenceCounts.missing})`:"Generate missing references"} onClick={()=>generateMissingReferences()}>Generate Missing ({referenceCounts.missing})</button>
+            <button type="button" disabled={queueBusy||!referenceCounts.outdated} onClick={()=>generateMissingReferences('updated')}>Generate Updated ({referenceCounts.outdated})</button>
           </div>
         </div>
         </div>
