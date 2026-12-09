@@ -1833,7 +1833,8 @@ button .ai-spark{flex:none;margin-right:6px;vertical-align:-2px}
 .regenerate-dialog fieldset{margin:0 0 10px;min-width:0}
 .regenerate-dialog .artwork-results-body>button.primary{width:100%;min-height:44px}
 /* One card layout for every artwork and reference grid: the picture fills the card, actions line up along the bottom. */
-.sequence-production-panel :is(.scene-assets-grid,.reference-review-grid){align-items:stretch}
+.sequence-production-panel .scene-assets-grid{align-items:stretch}
+.sequence-production-panel .reference-review-grid{align-items:start}
 .sequence-production-panel .scene-assets-grid .frame-card,.sequence-production-panel .reference-review-card{display:flex;flex-direction:column}
 .sequence-production-panel .frame-grid .frame-thumb{aspect-ratio:16/10;max-height:none;flex:none}
 .sequence-production-panel .scene-assets-grid .scene-asset-actions{flex:1;flex-direction:column;flex-wrap:nowrap;align-items:stretch}
@@ -1891,3 +1892,10 @@ button .ai-spark{flex:none;margin-right:6px;vertical-align:-2px}
 .selection-references .reference-selection-actions>button{width:100%;justify-content:center;white-space:normal;min-height:40px}
 .selection-references .reference-selection-actions .reference-generation-options{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
 .selection-references .reference-generation-options>button{width:100%;justify-content:center;white-space:normal;min-height:40px}
+/* Reference card header: the status badge stays top right, beside the role and name. */
+.reference-review-card header{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 8px}
+.reference-review-card header>div{display:contents}
+.reference-review-card header>div>small{grid-column:1;grid-row:1;min-width:0}
+.reference-review-card header>.pill{grid-column:2;grid-row:1;white-space:nowrap}
+.reference-review-card header>div>h4{grid-column:1/-1;grid-row:2;margin:0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
