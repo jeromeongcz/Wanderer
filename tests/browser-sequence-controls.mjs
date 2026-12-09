@@ -513,7 +513,7 @@ test('model settings refresh, persist role defaults and require confirmation on 
   }finally{await browser.close();}
 });
 
-test('phone visual assessment is version-specific and never approves artwork or starts generation',async t=>{
+test('phone approval records the visual check for that exact version and never starts generation',async t=>{
  const {visualReviewCriteria}=await import('../app/shared/visual-review.ts');
  const mock=await mockComfy();t.after(()=>mock.close());
  const f=await app(t,{mock}),setup=await sequenceControlFixture(f,{prepare:false,fullFrame:true});
@@ -538,26 +538,21 @@ test('phone visual assessment is version-specific and never approves artwork or 
   assert.equal(await viewer.locator('.big-frame img').evaluate(img=>img.naturalWidth),32);
   assert.ok(await viewer.evaluate(el=>el.getBoundingClientRect().width<=innerWidth&&el.getBoundingClientRect().height<=innerHeight));
   await viewer.getByRole('button',{name:'Close',exact:true}).click();await viewer.waitFor({state:'hidden'});
-  const assessment=card.locator('.ai-assessment');
-  await assessment.locator('summary').click();
-  const decision=card.getByRole('group',{name:'Your decision'});
-  const decide=async name=>{
-    const response=page.waitForResponse(r=>r.url().endsWith(setup.scope+'/visual-review')&&r.request().method()==='POST');
-    await decision.getByRole('button',{name,exact:true}).click();assert.equal((await response).status(),200);
-  };
-  await decision.getByText('Not decided').waitFor();
-  await decide('Reject picture');
-  await assessment.locator('summary').getByText('Rejected by you').waitFor();
-  const saved=(await f.get(setup.scope)).body.assets.find(a=>a.fingerprint===row.fingerprint);
-  assert.equal(saved.binding,null);assert.equal(saved.candidates[0].visualReview.status,'needs-correction');
-  await gallery.getByRole('button',{name:'Needs correction',exact:true}).click();await card.waitFor();
-  await gallery.getByRole('button',{name:'Needs review',exact:true}).click();await card.waitFor({state:'hidden'});
-  await gallery.getByRole('button',{name:'All',exact:true}).click();await card.waitFor();
-  if(!await decision.isVisible())await assessment.locator('summary').click();
-  await decide('Accept picture');
-  await assessment.locator('summary').getByText('Accepted by you').waitFor();
+  // Approve is the one acceptance: it approves this exact picture and records that its visual checks passed.
+  const prepare=card.getByRole('button',{name:'Prepare for approval',exact:true});
+  if(await prepare.count()){
+    const prepared=page.waitForResponse(r=>r.url().endsWith(setup.scope+'/prepare')&&r.request().method()==='POST');
+    await prepare.click();assert.equal((await prepared).status(),202);
+  }
+  const approve=card.getByRole('button',{name:'Approve',exact:true});
+  await approve.waitFor({timeout:30000});
+  const response=page.waitForResponse(r=>r.url().endsWith(setup.scope+'/approve-frames')&&r.request().method()==='POST');
+  await approve.click();
+  const confirm=page.getByRole('dialog').getByRole('button',{name:/Approve artwork/});
+  if(await confirm.count())await confirm.click();
+  assert.equal((await response).status(),200);
   const accepted=(await f.get(setup.scope)).body.assets.find(a=>a.fingerprint===row.fingerprint);
-  assert.equal(accepted.binding,null,'accepting is not approving the prepared version');
+  assert.notEqual(accepted.binding,null,'approving binds the picture in use');
   assert.equal(accepted.candidates[0].visualReview.status,'accepted');
   await page.setViewportSize({width:320,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),320);
   await page.setViewportSize({width:390,height:844});
