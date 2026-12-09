@@ -27,7 +27,7 @@ function frame(text){
   return Buffer.concat([head,data]);
 }
 export async function mockComfy({checkpoints=['sd_xl_base_1.0.safetensors','animagine-xl-3.1.safetensors'],badImage=false,matte=false}={}){
-  const state={jobs:new Map(),calls:[],hold:false,gate:null,sockets:new Map(),allSockets:new Set(),submissions:0,failNumbers:new Set(),dropNextSubmit:false,historyLag:0,badImage,makeImage:null};
+  const state={jobs:new Map(),calls:[],hold:false,holdFrom:1,gate:null,sockets:new Map(),allSockets:new Set(),submissions:0,failNumbers:new Set(),dropNextSubmit:false,historyLag:0,badImage,makeImage:null};
   const release=()=>{state.hold=false;state.gate?.();state.gate=null;};
   async function simulate(job){
     job.status='in_progress';
@@ -36,7 +36,7 @@ export async function mockComfy({checkpoints=['sd_xl_base_1.0.safetensors','anim
     const {steps,width,height}={steps:job.workflow[5].inputs.steps,width:job.workflow[4].inputs.width,height:job.workflow[4].inputs.height};
     for(let step=1;step<=steps;step++){
       if(job.cancelled)return;
-      if(state.hold&&step===5)await new Promise(ok=>{state.gate=ok;});
+      if(state.hold&&job.number>=state.holdFrom&&step===5)await new Promise(ok=>{state.gate=ok;});
       if(job.cancelled)return;
       state.sockets.get(job.clientId)?.write(frame(JSON.stringify({type:'progress',data:{value:step,max:steps,prompt_id:job.id}})));
       await sleep(3);
@@ -93,7 +93,7 @@ export async function mockComfy({checkpoints=['sd_xl_base_1.0.safetensors','anim
   });
   await new Promise(ok=>server.listen(0,'127.0.0.1',ok));
   const url=`http://127.0.0.1:${server.address().port}`;
-  return {url,state,release,hold(){state.hold=true;},
+  return {url,state,release,hold(from=1){state.holdFrom=from;state.hold=true;},
     close:async()=>{for(const s of state.allSockets)s.destroy();server.closeAllConnections();await new Promise(ok=>server.close(ok));}};
 }
 

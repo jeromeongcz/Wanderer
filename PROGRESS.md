@@ -1073,3 +1073,8 @@ Shot planning no longer throws away a whole AI answer for a fixable slip. A repa
 
 - Saved motion proposals were loaded only on Review & Approval or when a repair view was open, so **Approve N usable repairs** appeared on Scene & Shot Planning only after opening the bulk review. The read-only saved-results load now also runs on Scene & Shot Planning, and re-runs when the repair job finishes. No AI request is sent.
 - Typecheck passes. Not yet checked in the running app.
+
+## Show completed artwork during generation — December 9, 2026
+
+- Scene Assets refreshes when Wanderer saves a new image, even if the batch is still running. Results show as drafts under the existing filters; sampling steps do not refetch the gallery.
+- Typecheck, production build, and a 390px Chrome test with simulated ComfyUI passed. The test loaded the first thumbnail while the second image was held, then verified both drafts without a refresh. No live generation or deployment was performed.
