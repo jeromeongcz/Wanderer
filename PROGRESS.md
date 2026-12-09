@@ -1,3 +1,22 @@
+## Reference consistency: inheritance policy and guards (2026-12-09) — branch feature/reference-consistency (Phase 3)
+
+Phase 3 of the visual generation review, started from `main` (7e85aac).
+
+Decision (user-approved): the previous frame's pixels are inherited only when the visual change is explicitly `subtle` or `structural` (with frame continuity on), or when the user explicitly selects a source image.
+
+- Unspecified or unknown changes now generate an independent full-frame composition at denoise 1.0, keeping approved identity and style references (`reference-to-image`, or `text-to-image` when no reference applies). Before, an unknown change inherited the previous frame at denoise 0.68.
+- Denoise presets are unchanged: subtle 0.40, structural 0.75, user-selected source with unspecified change 0.68. No preset changes without comparative evidence.
+- Existing artwork, approvals and generation history are preserved. The method is not part of the plan fingerprint, and each saved candidate keeps its own recorded `continuityDecision`. The policy applies to future generation and regeneration; an inspection made before the change is invalidated (its receipt includes the method), so it must be inspected again.
+- Tests: `tests/reference-consistency.test.mjs` (4 guards). `tests/image-generation-v2.test.mjs`: the unit default is updated to the new policy; the subtle-chain dispatch test uses an explicit subtle classification (denoise 0.40); a new dispatch test shows an unspecified change does not chain and dispatches at denoise 1 with no source. That dispatch test fails on the previous policy.
+
+Live artistic validation (separate, NOT authorized and NOT run): compare the same shot under unknown, subtle and structural changes, with and without the previous frame, on approved references. Check identity and style drift, composition, and whether unknown-change frames now read as independent compositions. Only comparative evidence may change any denoise preset.
+
+Not done:
+- The legacy non-full-frame path (`chooseGenerationMethod`) still inherits for unspecified changes at denoise 0.32. Its policy is left unchanged here; it needs its own decision.
+- Subject-focused reference crops: not implemented.
+
+Verification: full suite 462 tests, 461 pass, 0 fail, 1 skipped. Typecheck passes. No live generation was run.
+
 ## Prompt generation: honest checkpoint ordering (2026-12-09) — branch feature/prompt-generation (Phase 2)
 
 Phase 2 of the visual generation review, started from `main` (7e85aac).
