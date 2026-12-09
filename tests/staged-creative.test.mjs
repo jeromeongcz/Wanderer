@@ -615,3 +615,23 @@ test('narration and dialogue are restored to approved wording across shots when 
  compiled=compileScene(spoken,draft,scene,p,config,namespace);
  assert.equal(JSON.stringify(compiled.scenes[0].production.shots[1]).includes('Ground floor.'),true);
 });
+
+test('a mistyped internal ID is corrected to the one registered ID it matches, and the approved script decides who speaks each line',()=>{
+ const rawTwo=structuredClone(raw);
+ rawTwo.characters.push({name:'Owen',description:'Friend',appearance:{age:'30s',hair:'Brown hair',clothing:'Grey coat',physicalDescription:'Tall, calm'}});
+ rawTwo.scenes[0].characters=['Mateo','Owen'];
+ rawTwo.scenes[0].dialogue=[{speaker:'Owen',line:'I won’t follow it.'}];
+ const draft=approveNarrative(compileNarrative(rawTwo,null,p,config,namespace),p,config,namespace);
+ const scene=draft.scenes[0];
+ const mateo=draft.characters.find(c=>c.name==='Mateo').identity.id,owen=draft.characters.find(c=>c.name==='Owen').identity.id;
+ const typo=id=>id.slice(0,-1)+(id.endsWith('a')?'b':'a');
+ const result=plan(draft,scene);
+ result.shots[0].narration='The shift is over.';
+ result.shots[1].characterIds=[mateo,typo(owen)];
+ result.shots[1].dialogue=[{speakerId:typo(owen),line:'I won’t follow it.'}];
+ const compiled=compileScene(result,draft,scene,p,config,namespace);
+ const shot=compiled.scenes[0].production.shots[1];
+ assert.deepEqual(shot.characterIds,[mateo,owen]);
+ assert.ok(JSON.stringify(shot.dialogue).includes(owen));
+ assert.ok(JSON.stringify(shot.dialogue).includes('I won’t follow it.'));
+});

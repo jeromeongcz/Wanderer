@@ -208,6 +208,18 @@ function reconcileApprovedText(texts,approvedRaw){
  if(exactSpeech(cleaned.filter(Boolean).join(' '))!==approved)return null;
  return cleaned;
 }
+// Levenshtein distance for short internal IDs.
+function editDistance(a,b){
+ let prev=Array.from({length:b.length+1},(_,k)=>k);
+ for(let i=1;i<=a.length;i++){const cur=[i];for(let j=1;j<=b.length;j++)cur[j]=Math.min(prev[j]+1,cur[j-1]+1,prev[j-1]+(a[i-1]===b[j-1]?0:1));prev=cur;}
+ return prev[b.length];
+}
+// Codex sometimes mistypes an internal ID by a character or two. Correct it only when exactly one registered ID is that close.
+const correctId=(id,registry)=>{
+ if(typeof id!=='string'||registry.includes(id))return id;
+ const near=registry.filter(r=>editDistance(id,r)<=3);
+ return near.length===1?near[0]:id;
+};
 export function compileScene(result,draft,scene,p,config,namespace,notes=[]){
  const raw=decodePlan(result);let shots=list(raw?.shots,24,'scene shots').map(s=>s&&typeof s==='object'&&Array.isArray(s.dialogue)&&Array.isArray(s.characterIds)?{...s,dialogue:s.dialogue.map(d=>d&&typeof d==='object'?{...d,speakerId:speakerFor(d.speakerId,s.characterIds)}:d)}:s);
  if(!stagedStatus(draft,p,config)?.scriptApproved)fail('Approve the current narrative before compiling shots.');
@@ -218,6 +230,15 @@ export function compileScene(result,draft,scene,p,config,namespace,notes=[]){
  const props=(draft.props??[]).map(x=>x.id);
  // Fix what can be fixed without inventing anything (cast lists, durations, state times), and say what changed.
  const names=new Map([...draft.characters.map(x=>[x.identity.id,x.name]),...(draft.props??[]).map(x=>[x.id,x.name])]);
+ const registry=[...chars,...props,env].filter(Boolean);
+ shots=shots.map(s=>({...s,
+  characterIds:Array.isArray(s.characterIds)?s.characterIds.map(x=>correctId(x,chars)):s.characterIds,
+  objectIds:Array.isArray(s.objectIds)?s.objectIds.map(x=>correctId(x,props)):s.objectIds,
+  states:Array.isArray(s.states)?s.states.map(st=>st&&typeof st==='object'?{...st,
+   ...(Array.isArray(st.visibleSubjectIds)?{visibleSubjectIds:st.visibleSubjectIds.map(x=>correctId(x,registry))}:{}),
+   ...(typeof st.primaryConditioningId==='string'?{primaryConditioningId:correctId(st.primaryConditioningId,registry)}:{}),
+   ...(Array.isArray(st.subjectStates)?{subjectStates:st.subjectStates.map(x=>x&&typeof x==='object'?{...x,identityId:correctId(x.identityId,registry)}:x)}:{})}:st):s.states,
+ }));
  const repaired=repairShotPlan(shots,{sceneSeconds:scene.seconds,characterIds:chars,propIds:props,nameOf:id=>names.get(id)??id});
  shots=repaired.shots;notes.push(...repaired.notes);
  if(!shots.length||shots.some(s=>!Number.isSafeInteger(s.seconds)||s.seconds<1)||shots.reduce((n,s)=>n+s.seconds,0)!==scene.seconds)fail('Shot lengths must exactly cover the approved scene duration. No missing story content was invented.');
@@ -232,10 +253,18 @@ export function compileScene(result,draft,scene,p,config,namespace,notes=[]){
  const narration=narrationTexts.filter(Boolean).join(' ');
  const expected=scene.dialogue.map(x=>[draft.characters.find(c=>c.name===x.speaker)?.identity.id,exactSpeech(x.line)]);
  const spoken=shots.flatMap((s,si)=>list(s.dialogue,12,'shot dialogue').map((x,di)=>({si,di,speaker:speakerFor(x.speakerId,list(s.characterIds,12,'shot cast')),text:exactSpeech(compactText(x.line,500,'dialogue'))})));
- if(spoken.length===expected.length&&spoken.every((l,k)=>l.speaker===expected[k][0])){
+ if(spoken.length===expected.length){
+  // The approved script names the speaker and wording of each line, so a mistyped speaker ID is replaced by the approved speaker.
   const fixes=new Map();
-  spoken.forEach((l,k)=>{if(l.text===expected[k][1])return;const fixed=reconcileApprovedText([l.text],expected[k][1]);if(fixed)fixes.set(l.si+':'+l.di,fixed[0]);});
-  if(fixes.size){shots=shots.map((s,si)=>Array.isArray(s.dialogue)?{...s,dialogue:s.dialogue.map((d,di)=>fixes.has(si+':'+di)?{...d,line:fixes.get(si+':'+di)}:d)}:s);notes.push(scene.title+': restored approved dialogue wording and punctuation; no words were changed.');}
+  spoken.forEach((l,k)=>{
+   const [speakerId,approvedLine]=expected[k];
+   if(!speakerId)return;
+   const line=l.text===approvedLine?l.text:reconcileApprovedText([l.text],approvedLine)?.[0];
+   if(line===undefined||line===null)return;
+   if(line===l.text&&l.speaker===speakerId)return;
+   fixes.set(l.si+':'+l.di,{line,speakerId});
+  });
+  if(fixes.size){shots=shots.map((s,si)=>Array.isArray(s.dialogue)?{...s,dialogue:s.dialogue.map((d,di)=>fixes.has(si+':'+di)?{...d,...fixes.get(si+':'+di)}:d)}:s);notes.push(scene.title+': restored approved dialogue speakers and wording; no words were changed.');}
  }
  const dialogue=shots.flatMap(s=>list(s.dialogue,12,'shot dialogue').map(x=>[speakerFor(x.speakerId,list(s.characterIds,12,'shot cast')),exactSpeech(compactText(x.line,500,'dialogue'))]));
  if(JSON.stringify(dialogue)!==JSON.stringify(expected))fail('Shot dialogue must preserve the approved scene script verbatim and in order.');

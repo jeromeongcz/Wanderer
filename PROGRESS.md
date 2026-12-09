@@ -1040,3 +1040,10 @@ Shot planning no longer throws away a whole AI answer for a fixable slip. A repa
 - Narration and dialogue that differ from the approved script only in capitalization, quote or dash style, spacing or punctuation are rebuilt from the approved text during compile, without AI. Any missing, added or changed word still refuses the scene with the existing verbatim message. Notes record each correction.
 - The scene planning prompt now asks Codex to copy approved wording character for character and to split only at shot boundaries. The frozen legacy prompt that recognises saved receipts is unchanged, so existing saved responses stay reusable.
 - Tests in `tests/staged-creative.test.mjs` (33/33 in that file): case, spacing, quotes, stray and missing punctuation, dialogue, and the unchanged rejection for changed wording. The live project on the Mac mini was not changed.
+
+## Mistyped internal IDs corrected and approved speakers restored — December 9, 2026
+
+- A shot's character, object, visible-subject, main-reference or subject-state ID that is one to three characters away from exactly one registered ID is corrected during compile. Ambiguous or unrelated IDs are unchanged and still refused.
+- Dialogue speakers follow the approved script. When a line matches the approved wording, its speaker is set to the approved speaker, so a mistyped speaker ID no longer causes a "dialogue mismatch".
+- Recovering a saved response with these errors uses Reuse compatible saved response. No AI request is needed.
+- Test: "a mistyped internal ID is corrected…" in `tests/staged-creative.test.mjs` (34/34 in that file). It fails without the change. The live project was not changed.
