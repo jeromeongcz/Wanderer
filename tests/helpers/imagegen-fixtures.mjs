@@ -27,7 +27,7 @@ function frame(text){
   return Buffer.concat([head,data]);
 }
 export async function mockComfy({checkpoints=['sd_xl_base_1.0.safetensors','animagine-xl-3.1.safetensors'],badImage=false,matte=false}={}){
-  const state={jobs:new Map(),calls:[],hold:false,holdFrom:1,gate:null,sockets:new Map(),allSockets:new Set(),submissions:0,failNumbers:new Set(),dropNextSubmit:false,historyLag:0,badImage,makeImage:null};
+  const state={jobs:new Map(),calls:[],hold:false,ignoreCancel:false,holdFrom:1,gate:null,sockets:new Map(),allSockets:new Set(),submissions:0,failNumbers:new Set(),dropNextSubmit:false,historyLag:0,badImage,makeImage:null};
   const release=()=>{state.hold=false;state.gate?.();state.gate=null;};
   async function simulate(job){
     job.status='in_progress';
@@ -67,7 +67,7 @@ export async function mockComfy({checkpoints=['sd_xl_base_1.0.safetensors','anim
     const jobMatch=/^\/api\/jobs\/([^/]+)(\/cancel)?$/.exec(path);
     if(jobMatch){
       const job=state.jobs.get(jobMatch[1]);
-      if(jobMatch[2]){state.calls.push(['cancel',jobMatch[1]]);if(job&&job.status!=='completed'){job.cancelled=true;job.status='cancelled';release();return send(res,200,{cancelled:true});}return send(res,200,{cancelled:false});}
+      if(jobMatch[2]){state.calls.push(['cancel',jobMatch[1]]);if(state.ignoreCancel)return send(res,200,{cancelled:false});if(job&&job.status!=='completed'){job.cancelled=true;job.status='cancelled';release();return send(res,200,{cancelled:true});}return send(res,200,{cancelled:false});}
       if(!job)return send(res,404,{error:'Job not found'});
       return send(res,200,{id:job.id,status:job.status});
     }
@@ -97,15 +97,15 @@ export async function mockComfy({checkpoints=['sd_xl_base_1.0.safetensors','anim
     close:async()=>{for(const s of state.allSockets)s.destroy();server.closeAllConnections();await new Promise(ok=>server.close(ok));}};
 }
 
-export async function app(t,{mock,dir:given}={}){
+export async function app(t,{mock,dir:given,clientOptions={}}={}){
   const dir=given??await mkdtemp(join(tmpdir(),'wanderer-imagegen-'));
-  let server=await start({port:0,dir,imagegenClient:{pollMs:30}});
+  let server=await start({port:0,dir,imagegenClient:{pollMs:30,...clientOptions}});
   const api=()=>`http://127.0.0.1:${server.port}/api`;
   t.after(async()=>{await server?.close();if(!given)await rm(dir,{recursive:true,force:true});});
   const post=async(path,body)=>{const r=await fetch(api()+path,{method:'POST',headers:{'x-wanderer':'1','content-type':'application/json'},body:JSON.stringify(body??{})});return {status:r.status,body:await r.json()};};
   const state=()=>fetch(api()+'/state').then(r=>r.json());
   const f={dir,post,state,url:()=>api().slice(0,-4),file:path=>fetch(api()+path).then(async r=>{assert.equal(r.status,200);return Buffer.from(await r.arrayBuffer());}),get:path=>fetch(api()+path).then(async r=>({status:r.status,body:await r.json()})),
-    stop:async()=>{await server.close();server=null;},restart:async()=>{server=await start({port:0,dir,imagegenClient:{pollMs:30}});}};
+    stop:async()=>{await server.close();server=null;},restart:async()=>{server=await start({port:0,dir,imagegenClient:{pollMs:30,...clientOptions}});}};
   if(mock)await post('/imagegen/settings',{url:mock.url});
   return f;
 }

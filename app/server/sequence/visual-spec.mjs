@@ -158,10 +158,11 @@ export function leadWithSubject(positive,fragments=[]){
 export function formatCheckpointPrompt(positive,{model,renderingStyle,explicit=false,prioritizeSubject=false,fragments}={}){
  const tags='masterpiece, best quality';
  if(explicit)return {positive,strategy:'Explicit user prompt; no checkpoint formatting applied'};
- positive=leadWithSubject(positive,fragments);
+ const led=leadWithSubject(positive,fragments),order=led!==positive?'subject first':'compiler order kept';
+ positive=led;
  if(model==='animagine'&&renderingStyle==='Anime'){
    const tagged=positive.startsWith(tags)||positive.endsWith(tags)?positive:prioritizeSubject?positive+', '+tags:tags+', '+positive;
-   return tagged.length<=3800&&words(tagged)<=300?{positive:tagged,strategy:'Animagine XL quality tags and complete visual fragments'}:{positive,strategy:'Animagine XL: optional tags omitted to preserve the prompt budget'};
+   return tagged.length<=3800&&words(tagged)<=300?{positive:tagged,strategy:`Animagine XL quality tags and complete visual fragments (${order})`}:{positive,strategy:`Animagine XL: optional tags omitted to preserve the prompt budget (${order})`};
  }
- return {positive,strategy:model==='sdxl'?'SDXL descriptive visual fragments':'Descriptive fragments; custom checkpoint tokenizer and conventions are unverified'};
+ return {positive,strategy:(model==='sdxl'?'SDXL descriptive visual fragments':'Descriptive fragments; custom checkpoint tokenizer and conventions are unverified')+` (${order})`};
 }

@@ -79,7 +79,7 @@ export function compileImagePrompt({subject='',fields={},identityCues=[],environ
   const previousNegative=compact([clean(negative),common,single],100);
   return {positive:pos,negative:neg,previousPositive,previousNegative,compiler:{version:role?5:4,styleRegistryVersion:renderingStyleRegistryVersion,styleGuidance:technique?.positive??style,negativeStyleGuidance:technique?.negative??'',wordBudget:budget,conditioning:'Word budget is conservative; exact checkpoint tokenizer usage is unavailable.'}};
 }
-export function selectShotReference(candidates:{id:string;name:string;kind:string;enabled:boolean;available:boolean}[],framing='',focus=''){
+export function selectShotReference(candidates:{id:string;name:string;kind:string;enabled:boolean;available:boolean;current?:boolean}[],framing='',focus=''){
   const text=framing.toLowerCase();
   const scored=candidates.map(c=>{
     const named=!!c.name&&text.includes(c.name.toLowerCase());
@@ -88,7 +88,8 @@ export function selectShotReference(candidates:{id:string;name:string;kind:strin
     return {...c,score:(named?100:0)+(focus?40:0)+(c.kind==='character'?10:c.kind==='object'?5:0)};
   });
   const target=focus.trim().toLowerCase(),matches=(c:typeof scored[number])=>!!target&&(target===c.name.toLowerCase()||target===c.kind||target==='environment'&&c.kind==='background');
-  const eligible=scored.filter(c=>c.enabled&&c.available).sort((a,b)=>Number(matches(b))-Number(matches(a))||b.score-a.score||a.id.localeCompare(b.id));
+  // Shot relevance decides between identities. Within one identity, the current approved version beats older compatible ones; the id only breaks what remains.
+  const eligible=scored.filter(c=>c.enabled&&c.available).sort((a,b)=>Number(matches(b))-Number(matches(a))||b.score-a.score||Number(!!b.current)-Number(!!a.current)||a.id.localeCompare(b.id));
   const selected=eligible[0];
   return {selectedId:selected?.id??null,limitation:'The current workflow conditions one identity image; other visible identities remain textual guidance.',
     references:scored.map(c=>({id:c.id,name:c.name,kind:c.kind,selected:c.id===selected?.id,
@@ -125,15 +126,15 @@ export function chooseGenerationMethod({previous=false,reference=false,pose=fals
   if(previous&&continuity&&!/wide|close.?up|perspective|walk|run|turn around|new shot/i.test(change))return {method:/expression|eyes|smile|frown/i.test(change)?'expression-guided':'image-to-image',denoise:.32};
   return {method:reference?'reference-to-image':'text-to-image',denoise:1};
 }
-/** For a complete shot, change intent is explicit or unknown, not inferred from action keywords.
- * Defaults are conservative uncalibrated settings; only visual review confirms them. */
+/** For a complete shot, the previous frame's pixels are inherited only when the change is explicitly subtle or structural (with continuity on), or when the user selected a source image. Unknown or unspecified changes generate an independent composition at denoise 1; approved identity and style references still guide it. Denoise presets are uncalibrated; change them only with comparative evidence. */
 export function chooseFullFrameMethod({previous=false,reference=false,pose=false,mask=false,continuity=true,change='unknown',sourceExplicit=false}:{previous?:boolean;reference?:boolean;pose?:boolean;mask?:boolean;continuity?:boolean;change?:string;sourceExplicit?:boolean}){
  if(mask)return {method:'inpainting',denoise:.45,reason:'Explicit regional correction mask'};
  if(pose)return {method:'pose-guided',denoise:1,reason:'Explicit supported pose guidance'};
- if(previous&&(continuity||sourceExplicit)&&change!=='new-composition'){
+ if(previous&&change!=='new-composition'&&(sourceExplicit||continuity&&(change==='subtle'||change==='structural'))){
    const denoise=change==='subtle'?.4:change==='structural'?.75:.68;
-   return {method:'image-to-image',denoise,reason:change==='unknown'?'Unspecified change magnitude: allow meaningful structural change; review the resulting state.':'Authored '+change+' change; retain source composition while permitting change.'};
+   return {method:'image-to-image',denoise,reason:sourceExplicit?'User-selected source image: retain its composition while permitting '+(change==='unknown'?'unspecified':change)+' change.':'Authored '+change+' change: retain the preceding frame composition while permitting change.'};
  }
+ if(previous&&change==='unknown')return {method:reference?'reference-to-image':'text-to-image',denoise:1,reason:'No subtle or structural change was classified, so the preceding frame is not inherited. The independent composition keeps approved identity and style references.'};
  return {method:reference?'reference-to-image':'text-to-image',denoise:1,reason:change==='new-composition'?'New composition requested: do not inherit preceding pixels.':'Independent complete-shot composition.'};
 }
 export function timedPose(value:string,index:number,count:number,start:number,end:number){

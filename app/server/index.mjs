@@ -582,8 +582,8 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     }
     if(method==='POST'&&idRoute('imagegen/results','/(edit-cutout|remove-background|refine-cutout)').test(p))
       throw new Fault(410,'Wanderer no longer makes cutouts. Saved artwork is unchanged.');
-    match=idRoute('imagegen/results','/(use|unuse|discard)').exec(p);
-    if(method==='POST'&&match)return reply(res,200,match[2]==='use'?imagegen.use(match[1]):match[2]==='unuse'?imagegen.unuse(match[1]):imagegen.discard(match[1]));
+    match=idRoute('imagegen/results','/(use|unuse|discard|restore)').exec(p);
+    if(method==='POST'&&match)return reply(res,200,match[2]==='use'?imagegen.use(match[1]):match[2]==='unuse'?imagegen.unuse(match[1]):match[2]==='restore'?imagegen.restore(match[1]):imagegen.discard(match[1]));
     match=idRoute('jobs','/image-retry').exec(p);
     if(method==='POST'&&match)return reply(res,202,await imagegen.retryJob(match[1]));
     match=idRoute('jobs','/sequence-retry').exec(p);
