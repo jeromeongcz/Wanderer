@@ -667,7 +667,8 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         });
       }finally{
         clearInterval(beat);
-        if(!closing){lock.release(job);active.delete(job);publish();exporter?.kick?.();}
+        // The next waiting image job takes the lock before a queued video export can.
+        if(!closing){lock.release(job);active.delete(job);publish();void pump();exporter?.kick?.();}
       }
     })();
     return task.promise;
@@ -739,6 +740,53 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         throw err(409,'A saved generation dependency is no longer available. Inspect the remaining artwork and start a current request.','recipe_changed');
     }
   }
+  // One image job runs at a time; later requests wait their turn, first in, first out.
+  const waitingLimit=20;
+  const liveImageJob=state=>get(`SELECT g.job_id,g.request FROM imagegen_jobs g JOIN jobs j ON j.id=g.job_id WHERE j.state=? ORDER BY j.created,j.rowid LIMIT 1`,state);
+  // Only what this job was built from: other approvals and finished drafts must not cancel it.
+  const waitingRevision=(projectId,items)=>createHash('sha256').update(JSON.stringify([dispatchRevision(projectId,items),
+    items.filter(i=>i.requirementId).map(i=>[get('SELECT description,prompt,negative,identity_source FROM asset_requirements WHERE id=?',i.requirementId)??null,requirements?.one(i.requirementId).identityRevision??null]),
+    items.flatMap(i=>[i.source?.asset,i.source?.mask,i.reference?.asset,i.reference?.styleReference?.asset,i.pose?.asset].filter(Boolean))
+      .map(asset=>!!get('SELECT id FROM assets WHERE id=?',asset)&&!get("SELECT id FROM imagegen_results WHERE id=? AND state='discarded'",asset))])).digest('hex');
+  function endWaiting(id,state,stage,detail,title){
+    tx(()=>{
+      run('UPDATE jobs SET state=?,stage=?,detail=?,updated=? WHERE id=?',state,stage,detail,Date.now(),id);
+      if(title)notice(id,title,detail);
+    });
+    publish();
+  }
+  let pumping=false,pumpTimer=null;
+  async function pump(){
+    if(closing||pumping||liveImageJob('running'))return;
+    const row=liveImageJob('queued');
+    if(!row)return;
+    // Something else heavy holds the Mac (a render, preparation): look again shortly.
+    if(!lock.acquire('imagegen',row.job_id)){clearTimeout(pumpTimer);pumpTimer=setTimeout(()=>void pump(),2000);pumpTimer.unref();return;}
+    pumping=true;
+    let started=false;
+    try{
+      const request=JSON.parse(row.request),comfy=client();
+      let health=null;
+      try{health=await comfy.health();}catch{}
+      if(closing||get('SELECT state FROM jobs WHERE id=?',row.job_id)?.state!=='queued')return;
+      let current=false;
+      try{current=request.queuedRevision===waitingRevision(projectOf(request.items[0].sceneId).project.id,request.items);}catch{}
+      if(!current)endWaiting(row.job_id,'failed','Not generated','The direction, references or image settings changed while this was waiting. Nothing was generated; start it again.','Waiting image not generated');
+      else if(!health)endWaiting(row.job_id,'interrupted','Connection lost','ComfyUI was not reachable when this job reached the front of the line. Retry it from Jobs.','Image generation interrupted');
+      else{
+        const now=Date.now();
+        run("UPDATE jobs SET state='running',stage='Starting ComfyUI job',created=?,updated=? WHERE id=?",now,now,row.job_id);
+        started=true;publish();
+        void runJob(row.job_id,request,{comfy,version:health.version});
+      }
+    }catch(e){
+      console.error('[imagegen] could not start a waiting job:',e);
+      endWaiting(row.job_id,'failed','Not generated','This waiting job could not be started. Start it again.','Waiting image not generated');
+    }finally{
+      pumping=false;
+      if(!started){lock.release(row.job_id);if(!closing){void pump();exporter?.kick?.();}}
+    }
+  }
   const retryableJobs=()=>new Set(all(`SELECT DISTINCT r.job_id FROM imagegen_jobs r JOIN jobs j ON j.id=r.job_id
     JOIN imagegen_image_tasks t ON t.job_id=r.job_id AND t.state!='completed' LEFT JOIN imagegen_job_retries u ON u.parent_id=r.job_id
     WHERE u.parent_id IS NULL AND j.state IN ('failed','interrupted','cancelled','completed') AND json_extract(r.request,'$.signature') IS NOT NULL`).map(x=>x.job_id));
@@ -788,20 +836,21 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
         if(item.sequenceKey)emitted.add(item.sequenceKey);
       }
     }
-    if(get("SELECT job_id FROM imagegen_jobs j JOIN jobs x ON x.id=j.job_id WHERE x.state='running'"))
-      throw err(409,'Images are already being generated. Wait for them to finish or cancel.','busy');
     const sceneId=items[0].sceneId;
-    if(get("SELECT id FROM jobs WHERE scene_id=? AND state='running'",sceneId))throw err(409,'This scene already has an active media job.','busy');
+    const queued=!!(liveImageJob('running')||liveImageJob('queued'));
+    if(queued&&get("SELECT COUNT(*) AS n FROM imagegen_jobs g JOIN jobs j ON j.id=g.job_id WHERE j.state='queued'").n>=waitingLimit)
+      throw err(409,waitingLimit+' image jobs are already waiting. Cancel one or let them finish first.','queue_full');
+    if(!queued&&get("SELECT id FROM jobs WHERE scene_id=? AND state='running'",sceneId))throw err(409,'This scene already has an active media job.','busy');
     const job=randomUUID();
-    if(!lock.acquire('imagegen',job)){
+    if(!queued&&!lock.acquire('imagegen',job)){
       const who=lock.holder();
       throw err(409,who?.kind==='export'?'A video render is running. Image generation waits so the Mac is not overloaded.':'Another heavy job is running. Try again when it finishes.','busy');
     }
     const total=items.reduce((n,i)=>n+i.count*i.steps,0);
-    const request={items,signature:signatureOf(projectId),...(items.some(i=>i.sequenceKey)?{dispatchRevisionVersion:2,dispatchRevision:dispatchRevision(projectId,items)}:{})};
+    const request={items,signature:signatureOf(projectId),queuedRevision:waitingRevision(projectId,items),...(items.some(i=>i.sequenceKey)?{dispatchRevisionVersion:2,dispatchRevision:dispatchRevision(projectId,items)}:{})};
     try{
       tx(()=>{
-        run('INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?,?,?)',job,sceneId,name,'running','Starting ComfyUI job',0,total,Date.now(),Date.now(),null);
+        run('INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?,?,?)',job,sceneId,name,queued?'queued':'running',queued?'Waiting for its turn':'Starting ComfyUI job',0,total,Date.now(),Date.now(),null);
         run('INSERT INTO imagegen_jobs VALUES (?,?,0,NULL,?)',job,JSON.stringify(request),randomUUID());
         if(retry)run('INSERT INTO imagegen_job_retries VALUES (?,?)',retry.parent,job);
         const count=items.reduce((n,i)=>n+i.count,0);
@@ -812,6 +861,7 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
       });
     }catch(e){lock.release(job);throw e;}
     publish();
+    if(queued){void pump();return {id:job,queued:true,message:'Added to the queue. It starts after the images ahead of it.'};}
     void runJob(job,request,{comfy,version:health.version});
     return {id:job};
   }
@@ -1034,6 +1084,9 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
   /** Restart recovery: reattach to a job ComfyUI is still running (or already finished); otherwise mark it interrupted. */
   async function recover(){
     lock.releaseKind('imagegen');lock.releaseKind('image-matte');
+    // Waiting jobs never start by themselves after a restart.
+    for(const {job_id} of all("SELECT g.job_id FROM imagegen_jobs g JOIN jobs j ON j.id=g.job_id WHERE j.state='queued'"))
+      endWaiting(job_id,'interrupted','Interrupted','Wanderer restarted before this waiting job began. Nothing was generated; retry it from Jobs.','Image generation interrupted');
     const rows=all("SELECT j.job_id,j.request,j.current_index,j.prompt_id FROM imagegen_jobs j JOIN jobs x ON x.id=j.job_id WHERE x.state='running'");
     for(const row of rows){
       const interrupt=detail=>tx(()=>{
@@ -1185,7 +1238,12 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     publish();return {id:r.id};
   }
   return {generationRevision,referenceCompatibility,resolveFrameReference,requirements,status,manageModel,deleteCheckpoint,saveSettings,settings,prompt,generate,generateSequences,inspectSequences,segmentFrame,batch,planBatch,recover,use,unuse,discard,removeBackground,editCutout,results,referenceResults,stateResults,jobIds,retryJob,retryableJobs,
-    cancel(id){const t=active.get(id);if(!t)return false;t.controller.abort(err(409,'Cancelled.','cancelled'));return true;},
+    cancel(id){
+      const t=active.get(id);
+      if(t){t.controller.abort(err(409,'Cancelled.','cancelled'));return true;}
+      if(!get("SELECT g.job_id FROM imagegen_jobs g JOIN jobs j ON j.id=g.job_id WHERE g.job_id=? AND j.state='queued'",id))return false;
+      endWaiting(id,'cancelled','Cancelled','Cancelled while waiting. Nothing was generated.');return true;
+    },
     async close(){closing=true;clearTimeout(progressTimer);await installer.close();const tasks=[...active.values()];for(const t of tasks)t.controller.abort();await Promise.allSettled(tasks.map(t=>t.promise));},
   };
 }
