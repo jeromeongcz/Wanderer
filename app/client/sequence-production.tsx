@@ -328,6 +328,7 @@ export function SequenceProduction({project,scenes,assets,jobs,savedImagesKey,re
   // Scoped reference batches: Generate all missing covers every kind; the selector narrows the single action and More actions.
   const allCounts=batchCounts(referenceReadiness,'required'),scopedCounts=batchCounts(referenceReadiness,refKind);
   const referenceKindLabel={required:'required',background:'environment',character:'character',object:'object'} as const;
+  const referenceScopeName={required:'Required',background:'Environments',object:'Objects',character:'Characters'} as const;
   const outsideBatch=referencesOutsideScope(sheet?.references??[],referenceReadiness,refKind);
   const refLabel={'review':'Needs approval','missing':'Needs an image','outdated':'Needs an updated image',failed:'Failed: retry or replace',approved:'Approved'};
   // Choosing a batch only records its exact keys. Nothing runs until the user starts it.
@@ -490,14 +491,15 @@ export function SequenceProduction({project,scenes,assets,jobs,savedImagesKey,re
         <div className="selection-step reference-selection-actions" role="group" aria-label="Reference tools">
           <h4>References</h4>
           <p className="muted">Batch covers {scopeTitle}.</p>
-          <button type="button" className="reference-generate-all" disabled={queueBusy||!allCounts.missing} onClick={()=>askBatch('missing','required')}>Generate all missing ({allCounts.missing})</button>
-          {!allCounts.missing&&<p role="status">No missing references.{allCounts.drafts>0&&' Approval is the next step.'}</p>}
+          <p className="reference-counts">All references: {allCounts.missing} missing · {allCounts.drafts} to review · {allCounts.outdated} outdated · {allCounts.approved} approved</p>
+          <button type="button" className="reference-generate-all" disabled={queueBusy||!allCounts.missing} onClick={()=>askBatch('missing','required')}>{allCounts.missing?`Generate all ${allCounts.missing} missing references`:'Generate all missing references (none missing)'}</button>
+          {!allCounts.missing&&<p role="status">No missing references.{allCounts.drafts>0?` Approve the ${allCounts.drafts} ${allCounts.drafts===1?'draft':'drafts'} next.`:''}</p>}
           {!allCounts.missing&&!!allCounts.drafts&&<button type="button" onClick={showDraftCards}>Review drafts ({allCounts.drafts})</button>}
           <div className="reference-scope" role="group" aria-label="Reference scope">
-            {(['required','background','object','character'] as const).map(kind=><button key={kind} type="button" aria-pressed={refKind===kind} disabled={queueBusy} onClick={()=>{setRefKind(kind);setRefBatch(null);}}>{kind==='required'?'Required':kind==='background'?'Environments':kind==='object'?'Objects':'Characters'}</button>)}
+            {(['required','background','object','character'] as const).map(kind=>{const c=batchCounts(referenceReadiness,kind);return <button key={kind} type="button" className="reference-scope-option" aria-pressed={refKind===kind} disabled={queueBusy} onClick={()=>{setRefKind(kind);setRefBatch(null);}}><strong>{referenceScopeName[kind]}</strong><small>{c.missing} missing · {c.drafts} to review · {c.all} total</small></button>;})}
           </div>
-          <button type="button" className="primary" disabled={queueBusy||!scopedCounts.missing} onClick={()=>askBatch('missing')}>Generate missing {referenceKindLabel[refKind]} references ({scopedCounts.missing})</button>
-          {!!outsideBatch.length&&<p className="muted">{outsideBatch.length} {outsideBatch.length===1?'reference shown':'references shown'} {outsideBatch.length===1?'is':'are'} outside this batch: {outsideBatch.map(r=>r.name).join(', ')}.</p>}
+          <button type="button" className="primary" disabled={queueBusy||!scopedCounts.missing} onClick={()=>askBatch('missing')}>{scopedCounts.missing?`Generate ${scopedCounts.missing} missing ${referenceKindLabel[refKind]} ${scopedCounts.missing===1?'reference':'references'}`:`Nothing missing in ${referenceScopeName[refKind]}`}</button>
+          {!!outsideBatch.length&&<p className="muted">{outsideBatch.length} {outsideBatch.length===1?'reference shown is':'references shown are'} outside this batch: {outsideBatch.map(r=>r.name).join(', ')}.</p>}
           {refBatch&&<section className="form reference-batch-confirm" role="region" aria-label="Confirm reference batch">
             <h4>{refBatch.mode==='regenerate'?'Regenerate':refBatch.mode==='outdated'?'Update outdated':'Generate missing'} {referenceKindLabel[refBatch.scope]} references?</h4>
             <ul>{refBatch.names.map(name=><li key={name}>{name}</li>)}</ul>
