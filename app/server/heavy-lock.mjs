@@ -24,6 +24,8 @@ export function createHeavyLock({store,staleMs=60_000,now=()=>Date.now()}){
     beat(owner){run('UPDATE heavy_lock SET heartbeat=? WHERE id=1 AND owner=?',now(),owner);},
     release(owner){run('DELETE FROM heavy_lock WHERE id=1 AND owner=?',owner);},
     releaseKind(kind){run('DELETE FROM heavy_lock WHERE id=1 AND kind=?',kind);},
+    /** Hand the lock from one owner to another atomically; false when `owner` does not hold it. */
+    transfer(owner,next){return tx(()=>{const row=live();if(!row||row.owner!==owner)return false;run('UPDATE heavy_lock SET owner=?,heartbeat=? WHERE id=1',next,now());return true;});},
     holder(){const row=live();return row?{kind:row.kind,owner:row.owner}:null;},
   };
 }
