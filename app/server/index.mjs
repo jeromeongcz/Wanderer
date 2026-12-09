@@ -24,6 +24,7 @@ import { createHeavyLock } from './heavy-lock.mjs';
 import { createImageGen } from './imagegen/engine.mjs';
 import { createRequirements } from './imagegen/requirements.mjs';
 import { createProviders } from './creative/providers.mjs';
+import { createArtworkReview } from './creative/artwork-review.mjs';
 import { formats, kinds } from '../shared/model.ts';
 
 const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -118,13 +119,14 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
   const requirements=createRequirements({store,publish,artwork});
   const imagegen=createImageGen({store,media,publish,lock:heavyLock,requirements,exporter,clientOptions:imagegenClient});
   sequences=createSequenceProduction({store,creative,imagegen,publish,media,lock:heavyLock,exporter});
+  const artworkReview=createArtworkReview({store,media,creative,sequences,requirements,imagegen,publish});
   store.exec(`CREATE TABLE IF NOT EXISTS scene_import_jobs(job_id TEXT PRIMARY KEY REFERENCES jobs(id));
     INSERT OR IGNORE INTO scene_import_jobs SELECT id FROM jobs WHERE stage IN ('Receiving file','Saving asset','Import failed','Import cancelled','Import interrupted')
       AND id NOT IN (SELECT job_id FROM sound_jobs);`);
   const getJob = id => get('SELECT * FROM jobs WHERE id=?',id);
   const bootstrap = () => {
     const {jobs,notices,unread,...creativeState}=creative.stats();
-    const artIds=artwork.jobIds(), soundIds=sound.jobIds(), genIds=imagegen.jobIds(), genRetries=imagegen.retryableJobs(), exp=exporter.stats();
+    const artIds=artwork.jobIds(), soundIds=sound.jobIds(), genIds=imagegen.jobIds(), genRetries=imagegen.retryableJobs(), genTargets=imagegen.pendingTargets(), exp=exporter.stats();
     return ({
     ...creativeState,
     motion:motion.list(),sound:sound.list(),exports:exp.items,timelines:timeline.list(),publish:publishKits.list(),gates:gates.list(),imagegen:{settings:imagegen.settings(),results:imagegen.stateResults(),requirements:requirements.list()},series:series.listAll(),
@@ -132,7 +134,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     projects: all('SELECT * FROM projects ORDER BY updated DESC'),
     scenes: timeline.allScenes(),
     assets: all('SELECT * FROM assets ORDER BY created DESC'),
-    jobs: [...jobs,...exp.jobs,...all('SELECT j.*,r.kind AS sequence_operation,i.job_id AS scene_import FROM jobs j LEFT JOIN sequence_job_requests r ON r.job_id=j.id LEFT JOIN scene_import_jobs i ON i.job_id=j.id ORDER BY j.created DESC LIMIT 150').map(j=>({...j,imageRetry:genRetries.has(j.id),sequenceRetry:!!j.sequence_operation,importRetry:!!j.scene_import,localArtwork:artIds.has(j.id)||soundIds.has(j.id)||genIds.has(j.id)}))].sort((a,b)=>b.created-a.created),
+    jobs: [...jobs,...exp.jobs,...all('SELECT j.*,r.kind AS sequence_operation,i.job_id AS scene_import FROM jobs j LEFT JOIN sequence_job_requests r ON r.job_id=j.id LEFT JOIN scene_import_jobs i ON i.job_id=j.id ORDER BY j.created DESC LIMIT 150').map(j=>({...j,imageRetry:genRetries.has(j.id),sequenceRetry:!!j.sequence_operation,importRetry:!!j.scene_import,localArtwork:artIds.has(j.id)||soundIds.has(j.id)||genIds.has(j.id),imagegen:genIds.has(j.id),targets:genTargets.get(j.id)}))].sort((a,b)=>b.created-a.created),
     notices: [...notices,...exp.notices,...all('SELECT * FROM notices ORDER BY created DESC LIMIT 100')].sort((a,b)=>b.created-a.created),
     unread: unread+exp.unread+get('SELECT count(*) AS count FROM notices WHERE seen=0').count,
   });};
@@ -300,7 +302,7 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
         if(!columns.includes('project_id')||!columns.includes('state'))return false;
         return !!get(`SELECT 1 FROM "${table.replaceAll('\"','\"\"')}" WHERE project_id=? AND state IN ('running','queued','paused') LIMIT 1`,id);
       });
-      if(activeProjectJob||get("SELECT id FROM jobs WHERE state='running' AND scene_id IN (SELECT id FROM scenes WHERE project_id=?) LIMIT 1",id))throw new Fault(409,'Wait for active project jobs to finish before deleting this project.');
+      if(activeProjectJob||get("SELECT id FROM jobs WHERE state IN ('running','queued') AND scene_id IN (SELECT id FROM scenes WHERE project_id=?) LIMIT 1",id))throw new Fault(409,'Wait for active project jobs to finish before deleting this project.');
       const references=new Map(tables.map(table=>[table,all('PRAGMA foreign_key_list("'+table.replaceAll('"','""')+'")')]));
       tx(()=>{
         store.exec('PRAGMA defer_foreign_keys=ON');
@@ -450,9 +452,12 @@ export async function start({port=4317, dir=join(mainDir,'workspace'), developme
     const seqCompose=idRoute('projects','/sequences/composition').exec(p);
     if(method==='GET'&&seqCompose)return reply(res,200,sequences.composition(seqCompose[1],{fps:url.searchParams.has('fps')?Number(url.searchParams.get('fps')):undefined}));
     if(method==='POST'&&seqCompose)return reply(res,200,sequences.saveComposition(seqCompose[1],await jsonBody(req,160_000)));
+    const reviewRoute=idRoute('projects','/artwork-review').exec(p);
+    if(method==='GET'&&reviewRoute)return reply(res,200,url.searchParams.has('saved')?artworkReview.reviews(reviewRoute[1]):artworkReview.list(reviewRoute[1]));
+    if(method==='POST'&&reviewRoute)return reply(res,202,artworkReview.start(reviewRoute[1],await jsonBody(req,4_000)));
     const seqRoute=idRoute('projects','/sequences').exec(p);
     if(method==='GET'&&seqRoute)return reply(res,200,sequences.inspect(seqRoute[1],{fps:url.searchParams.has('fps')?Number(url.searchParams.get('fps')):undefined}));
-    if(method==='POST'&&seqRoute)return reply(res,202,await sequences.generate(seqRoute[1],await jsonBody(req)));
+    if(method==='POST'&&seqRoute)return reply(res,202,await sequences.generate(seqRoute[1],await jsonBody(req,1_100_000)));
     const seqAction=idRoute('projects','/sequences/(prepare|approve-frames|audio|audio-restore|voice|preview|approve-shots|adjust-motion|attach-layer|landmarks|disable-mouth|inspect-generation|production-assets|output-rate|visual-review)').exec(p);
     if(method==='POST'&&seqAction){
       const body=await jsonBody(req,seqAction[2]==='approve-shots'?104_000:16_384);

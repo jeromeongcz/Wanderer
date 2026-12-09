@@ -70,3 +70,6 @@ On Projects, each card has a three-dot menu with **Edit** (name, content type, a
 When shots have more speech than time, Speech & Timing and the rebalance popup offer **Keep** the current length (approve with warnings) or **Lengthen** the video so every shot fits. Lengthening changes no words, uses no AI, keeps scene plans, and asks for the script to be approved again.
 
 Each applied timing change or plan restore adds a notification saying what changed and that no AI was used. Previews add none.
+
+## AI calls
+Every button that sends something to an AI provider shows the sparkle mark (`AiMark`) and asks for confirmation before sending. Local image generation and local repairs do not carry it.

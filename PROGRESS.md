@@ -9,6 +9,41 @@ Branch `feature/generated-artwork-improvements`, base main `1f2d85b`. Items 1–
 - Added focused staged planning and image-generation tests. The connector-only environment cannot clone the repository (DNS unavailable) and has Node 22 rather than required Node 24; full targeted suite/typecheck not yet executed here. Existing GitHub CI can run after the branch is pushed. Do not mark the phase complete until tests/typecheck pass. No live project, AI planning, image generation, approvals or saved artwork were changed.
 
 Proposed next gate after technical verification and explicit authorization: three representative shots from a disposable copy of Tomorrow's Photograph, one ComfyUI job at a time, fixed checkpoint/seed/size where possible, compare existing vs new prompt and then separately evaluate reference strength. No automatic model download or simultaneous video render. No live test yet.
+## Review grid and card toggle widths (2026-12-09)
+
+Review Artworks cards: pictures fill the card, name and status share a row, buttons sit at the bottom and frames without a picture stay short. Scene asset toggles are all full width. Results open separately for shot pictures (View Review Artwork Result) and references (View Review References Result). Regenerate Redo Artwork and Regenerate Redo References remake every picture marked Redo after the suggested prompts are checked; older versions and approvals are kept. Batch generation is tested with a fake ComfyUI only.
+
+## AI review toggle and regenerate popup (2026-12-09)
+
+The AI review on scene assets is a toggle, closed until opened. Regenerate with suggestion opens the shot prompt check in a popup (Scene Assets and Review Artworks); it closes once generation is confirmed and stays open if the confirmation is cancelled.
+
+## AI review in Scene Assets, and one AI mark (2026-12-09)
+
+Each current scene asset version shows its AI review with View result, Re-review (confirmation first) and Regenerate with suggestion. The manual checklist is now "Your approval check"; approval rules are unchanged. Every button that sends to an AI provider shows a transparent sparkle (see UI-UX.md). Tested with a fake AI.
+
+## Review popup header and regenerate (2026-12-09)
+
+The review results popup keeps its title and close button in place while the results scroll. Each Redo entry has Regenerate with suggestion, which closes the popup and opens the usual prompt check.
+
+## Review results popup (2026-12-09)
+
+Review Artworks has **View results** (scene or all) and **View result** per picture. New reviews say whether the picture followed the prompt and compare each requirement with what is visible; earlier reviews show their reasons only until reviewed again. Regenerate with suggestion sits under the suggested prompt, in blue. The detailed answer has been tested with a fake AI only.
+
+## Selection card redesign (2026-12-09)
+
+The Visuals selection card now has a title row with the estimate, count tiles, separate References and Artwork sections, and highlights whichever artwork action can actually be used. Preflight is a quiet line at the bottom.
+
+## Compact selection card (2026-12-09)
+
+The Visuals selection card has one-line count chips, smaller reference rows (collapsed when more than three need attention) and buttons side by side. It is hidden on Review Artworks, which has its own buttons. Also fixes a browser test left expecting two tabs after Review Artworks.
+
+## Review Artworks (2026-12-09)
+
+Visuals has a third tab, **Review Artworks**: AI looks at the references and shot pictures (one scene or all), answers Usable or Redo with reasons, and suggests a prompt that opens the normal prompt check. It is advice only: nothing is approved, discarded or generated. It uses the Quality review AI route (Codex or Claude Code; OpenRouter Free is refused) and asks before sending anything.
+
+- Verified: fake-AI tests, typecheck, full tests, and the tab at desktop and phone width on a copy of a project with a fake AI.
+- **Not verified:** no real picture has been sent to Codex or Claude, so whether the verdicts are any good is unknown.
+- Known: loading the list takes about 2 seconds on a 6-scene project.
 
 ## Regenerate all references (2026-12-08)
 
@@ -896,3 +931,19 @@ On `fix/codex-plan-error-details`, AI plan validation now reconciles speaker nam
 
 - Object reference prompts now start with the object's name. Before, a description replaced it, so "Blue Bicycle Bell" was prompted as "Nico's bell" and drew a large church-style bell. A name that says portrait or photograph also stops "face" being excluded. Character and location prompts are unchanged; saved identities, approvals and artwork are unaffected.
 - Tests: 414 passed, 1 platform skip; the macOS narrator test failed in the full run and passed alone. Typecheck passed. No ComfyUI generation was run, so whether the new prompts draw better pictures is unverified.
+
+## Artwork direction: appearance, state wording, prompt order, reference influence — December 9, 2026
+
+- New scripts ask for each character's physical appearance, hair and clothing and save them as identity details. Written, approved or locked details are kept. Review shows a note for characters with none; it does not block approval.
+- A scene plan that returns only a still-shot label ("Static composition", "No change") as a state description is refused. Existing plans are unaffected: their stills already carry a full description.
+- The dispatched shot prompt now starts with what the picture shows; the wording is the same. Saved artwork is still matched on the compiled order, so nothing becomes outdated. A failed image job saved before this change must be started again rather than retried.
+- New project setting "Reference influence on shots": Standard (unchanged) or Stronger.
+- Tests: 419 passed, 1 platform skip; typecheck passed. No AI planning or ComfyUI generation was run, so whether any of this improves pictures is unverified. The new setting was not checked in a browser.
+
+Scene Assets, References and Frame details cards share the review grid's layout: the picture fills the card and the actions line up along the bottom (CSS only; checked at desktop and phone width on a copy of a project).
+
+Image queue: while an image job runs, further requests (single frame and reference Generate/Regenerate, and Regenerate Redo) wait their turn, up to 20, first in first out. A waiting job can be cancelled, is not generated if its direction, references or image settings changed, and does not start by itself after a restart. Bulk generate buttons stay locked while images run. Tested with a fake ComfyUI only; not yet run on the real one.
+
+A picture already generating or waiting cannot be queued again: its buttons show Generating… or Waiting in queue, and the server refuses a repeat from any tab or device.
+
+AI review and image generation are separate lanes: a running image job no longer disables Review, and a running review no longer disables Generate or Regenerate. Review Artworks header is split into Review, Results and Redo rows. Checked in a browser with a fake ComfyUI holding one image.

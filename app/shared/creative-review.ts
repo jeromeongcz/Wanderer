@@ -91,6 +91,8 @@ export function inspectProduction(input:Inputs){
   const seconds=draft.scenes.reduce((n,s)=>n+s.seconds,0);
   if(seconds!==config.duration)block('scene-total','review','scenes','Scene timing totals '+seconds+'s; the brief targets '+config.duration+'s.');
   if(!Object.keys(draft.artDirection?.fields??{}).length)add('Warning','identity','Project art direction is empty. Set a baseline to make the shots visually consistent.');
+  const faceless=draft.characters.filter(c=>!['Physical appearance','Hair','Clothing'].some(k=>c.identity?.fields?.[k]?.trim())).map(c=>c.name);
+  if(faceless.length)add('Info','identity','No appearance details for '+faceless.join(', ')+'. Age, hair and clothing keep their pictures consistent.');
   if(!draft.continuity?.trim())add('Info','identity','No explicit continuity rules are saved. Add rules if identities or story details must carry across shots.');
   const available=new Set(library.filter(eligible).map(x=>x.id));
   const ids=new Set<string>();

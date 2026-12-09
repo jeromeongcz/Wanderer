@@ -5,7 +5,7 @@ import type {RenderingStyle} from './rendering-styles.ts';
 export {renderingStyles};
 export type {RenderingStyle};
 export type ReferenceConditioning={weight:number;startAt:number;endAt:number};
-export type GenerationPreferences={checkpoint:string|null;referenceConditioning?:ReferenceConditioning|null;characterConsistency:boolean;environmentConsistency:boolean;frameContinuity:boolean;approveOpeningFrameFirst:boolean;productionMode?:'guided'|'fast';poseGuidance:'auto'|'off';referenceGeneration:'auto'|'manual';quality:'project'|'Draft'|'Cinematic'|'Premium';inspection:boolean;maxRetries:number;seedMode:'auto'|'sequence'|'manual';seed:number};
+export type GenerationPreferences={checkpoint:string|null;referenceConditioning?:ReferenceConditioning|null;characterConsistency:boolean;environmentConsistency:boolean;frameContinuity:boolean;approveOpeningFrameFirst:boolean;productionMode?:'guided'|'fast';poseGuidance:'auto'|'off';referenceGeneration:'auto'|'manual';quality:'project'|'Draft'|'Cinematic'|'Premium';inspection:boolean;maxRetries:number;seedMode:'auto'|'sequence'|'manual';seed:number;referenceStrength?:'standard'|'stronger'};
 export const generationDefaults:GenerationPreferences={checkpoint:null,referenceConditioning:null,characterConsistency:true,environmentConsistency:true,frameContinuity:true,approveOpeningFrameFirst:false,productionMode:'fast',poseGuidance:'auto',referenceGeneration:'auto',quality:'project',inspection:true,maxRetries:1,seedMode:'auto',seed:1};
 type VisualConfig={style?:string;visualTheme?:string;renderingStyle?:string;generation?:Partial<GenerationPreferences>};
 export function migrateVisualConfig(c:VisualConfig,approvedArtDirection?:Record<string,string>){
@@ -105,14 +105,15 @@ export function preferredShotIdentity<T extends {id:string;name:string;kind:stri
 /** A single whole-image adapter cannot isolate physical identity from composition.
  * Restrict automatic influence, not creative intent. Explicit user choices remain
  * available, and these conservative defaults require live artistic acceptance. */
-export function shotReferenceConditioning({kind,weight,explicit=false,hasStyle=false,framing='',override=null}:{kind:string;weight:number;explicit?:boolean;hasStyle?:boolean;framing?:string;override?:ReferenceConditioning|null}){
+export function shotReferenceConditioning({kind,weight,explicit=false,hasStyle=false,framing='',override=null,strength='standard'}:{kind:string;weight:number;explicit?:boolean;hasStyle?:boolean;framing?:string;override?:ReferenceConditioning|null;strength?:'standard'|'stronger'}){
   const purpose=kind==='background'?'environment':kind==='character'?'character-identity':kind==='object'?'object-identity':'identity';
   const closeFocus=kind==='character'&&/\b(?:portrait|face close.up|facial close.up|headshot)\b/i.test(framing);
   const styleOnly=kind==='background'&&!explicit&&!hasStyle;
-  const effective=explicit?weight:kind==='background'?Math.min(weight,.35):kind==='character'?Math.min(weight,closeFocus?.45:.30):Math.min(weight,.35);
   if(override)return {purpose,weight:override.weight,styleOnly,startAt:override.startAt,endAt:override.endAt,reason:'Project reference conditioning override; artistic consistency is unverified.'};
-  return {purpose,weight:effective,styleOnly,startAt:explicit?0:styleOnly?0:.25,endAt:explicit||styleOnly?1:.85,
-    reason:explicit?'Explicit reference selection; whole-image influence remains.':styleOnly?'Location appearance guidance, not a geometry constraint.':'Reduced, delayed whole-image identity conditioning to give the authored composition more influence. Identity isolation is not guaranteed.'};
+  const stronger=strength==='stronger'&&!explicit&&!styleOnly,boost=stronger?.15:0;
+  const effective=explicit?weight:Math.min(weight,boost+(kind==='character'?closeFocus?.45:.30:.35));
+  return {purpose,weight:effective,styleOnly,startAt:explicit?0:styleOnly?0:stronger?.1:.25,endAt:explicit||styleOnly?1:stronger?.9:.85,
+    reason:explicit?'Explicit reference selection; whole-image influence remains.':styleOnly?'Location appearance guidance, not a geometry constraint.':stronger?'Stronger reference influence chosen for this project. It may copy the reference pose or background.':'Reduced, delayed whole-image identity conditioning to give the authored composition more influence. Identity isolation is not guaranteed.'};
 }
 export function chooseGenerationMethod({previous=false,reference=false,pose=false,change='',continuity=true,mask=false}:{previous?:boolean;reference?:boolean;pose?:boolean;change?:string;continuity?:boolean;mask?:boolean}){
   if(mask)return {method:'inpainting',denoise:.45};

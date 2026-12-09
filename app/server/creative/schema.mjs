@@ -41,6 +41,7 @@ export function settingsInput(value){
   const g=visual.generation;
   for(const k of ['characterConsistency','environmentConsistency','frameContinuity','approveOpeningFrameFirst','inspection'])if(typeof g[k]!=='boolean')throw bad('Invalid generation preference '+k);
   for(const [k,allowed] of Object.entries({productionMode:['guided','fast'],poseGuidance:['auto','off'],referenceGeneration:['auto','manual'],quality:['project','Draft','Cinematic','Premium'],seedMode:['auto','sequence','manual']}))if(!allowed.includes(g[k]))throw bad('Invalid generation preference '+k);
+  if(g.referenceStrength!==undefined&&!['standard','stronger'].includes(g.referenceStrength))throw bad('Invalid generation preference referenceStrength');
   integer(g.maxRetries,0,2,'generation retries');integer(g.seed,0,2**32-1,'generation seed');
   if(g.checkpoint!==null)string(g.checkpoint,240,'checkpoint');
   if(g.referenceConditioning!=null){

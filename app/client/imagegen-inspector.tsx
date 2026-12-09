@@ -6,12 +6,12 @@ import {Progress} from './progress.tsx';
 import {ArtworkThumbnail} from './frame-viewer.tsx';
 import type {Asset,ImageGenRequirement} from '../shared/model.ts';
 export type CompiledImage={inspectionReceipt:string;continuityDecision?:{reason:string;change:string;method:string;denoise:number};compiler?:{version:number;requiredOmissions?:string[];omissions?:{field:string;required:boolean;reason:string}[];visibleText?:string|null;textLimitation?:string|null;resolvedSpecification?:{fragments:{label:string;value:string;required:boolean}[];overrides:string[];visibleText:string|null};checkpointStrategy?:string;budgetEvidence?:{checkpoint:string|null;tokenizer:string;positiveCharacters:number;negativeCharacters:number;positiveWords:number;negativeWords:number;automaticCharacterBudget:number;automaticWordBudget:number;overConservativeBudget:boolean}};referenceSelection?:{selectedId:string|null;limitation:string;references:{id:string;name:string;kind:string;selected:boolean;reason:string}[]}|null;positive:string;negative:string;seed:number;width:number;height:number;checkpoint:string;method:string;denoise:number;reference:{asset:string;libraryId?:string;weight?:number;purpose?:string;startAt?:number;endAt?:number;reason?:string;styleReference?:{asset:string;libraryId?:string;weight:number}}|null;source:{asset:string;mask?:string}|null;warnings:string[];routing:string;effectiveSettings?:{style:string;quality:string;poseGuidance:string;seedMode:string;frameContinuity:boolean;identityConsistency:boolean|null;inspection:string;retries:number};steps:number;cfg:number;sampler:string;scheduler:string};
-type InspectorProps={base:string;scope:Record<string,unknown>;assets:Asset[];references:ImageGenRequirement[];busy:boolean;onGenerate:(options:Record<string,unknown>)=>void};
+type InspectorProps={base:string;scope:Record<string,unknown>;assets:Asset[];references:ImageGenRequirement[];busy:boolean;onGenerate:(options:Record<string,unknown>)=>void;initial?:Record<string,unknown>};
 export function ImagePromptInspector(props:InspectorProps){
  return <ScopedImageInspector key={props.base+':'+JSON.stringify(props.scope)} {...props}/>;
 }
-function ScopedImageInspector({base,scope,assets,references,busy,onGenerate}:InspectorProps){
- const [item,setItem]=useState<CompiledImage|null>(null),[options,setOptions]=useState<Record<string,unknown>>({}),[work,setWork]=useState(false),[error,setError]=useState(''),[current,setCurrent]=useState(false);
+function ScopedImageInspector({base,scope,assets,references,busy,onGenerate,initial}:InspectorProps){
+ const [item,setItem]=useState<CompiledImage|null>(null),[options,setOptions]=useState<Record<string,unknown>>(initial??{}),[work,setWork]=useState(false),[error,setError]=useState(''),[current,setCurrent]=useState(false);
  async function inspect(){setWork(true);setCurrent(false);setError('');try{const result=await request<{items:CompiledImage[]}>(base+'/inspect-generation',{...scope,...options});const candidate=result.items[0];if(!candidate||result.items.length!==1)throw new Error('Select exactly one frame to inspect.');setItem(candidate);setCurrent(true);}catch(e){setError((e as Error).message);}finally{setWork(false);}}
  const field=(key:string,value:unknown)=>{
    setCurrent(false);
@@ -20,7 +20,7 @@ function ScopedImageInspector({base,scope,assets,references,busy,onGenerate}:Ins
  const assetName=(id:string)=>assets.find(a=>a.id===id)?.name??id;
  const refName=(ref:{asset:string;libraryId?:string;weight?:number}|null|undefined)=>ref?
    (references.find(r=>r.library_id===ref.libraryId)?.name??assetName(ref.asset))+(ref.weight===undefined?'':' (weight '+ref.weight+')'):'none';
- return <details className="form"><summary>Prompt inspector and targeted correction</summary>
+ return <details className="form" open={!!initial}><summary>Prompt inspector and targeted correction</summary>{initial&&<p className="muted">The suggested prompt is filled in. Inspect the request to check it, then generate.</p>}
   <button type="button" disabled={busy||work} onClick={()=>void inspect()}>Inspect final generation request</button>
   {work&&<Progress label="Compiling and checking installed capabilities"/>}
   <fieldset className="form" disabled={busy||work}>
@@ -54,18 +54,18 @@ function ScopedImageInspector({base,scope,assets,references,busy,onGenerate}:Ins
     {item?.continuityDecision&&<small>{item.continuityDecision.reason}</small>}
     <label>Optional local pose guide<select value={String(options.poseAssetId??'')} onChange={e=>field('poseAssetId',e.target.value)}><option value="">None</option>{assets.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
     <label>Denoise<input type="number" min={.01} max={1} step={.01} value={String(options.denoise??item?.denoise??'')} onChange={e=>field('denoise',e.target.value===''?'':Number(e.target.value))}/></label>
-    <button type="button" disabled={!current||!item} onClick={()=>{if(item)onGenerate({...options,seed:item.seed,inspectionReceipt:item.inspectionReceipt});}}>Generate corrected candidate</button>
+    <button type="button" disabled={busy||!current||!item} onClick={()=>{if(item)onGenerate({...options,seed:item.seed,inspectionReceipt:item.inspectionReceipt});}}>Generate corrected candidate</button>
     <small>Re-inspect after changing settings. The server rejects a changed inspected recipe instead of silently substituting its inputs. Approved artwork and older versions are retained.</small>
   </fieldset>
   {error&&<p role="alert" className="error">{error}</p>}
  </details>;
 }
-export function ReferenceWorkspace({projectId,rows,focusIds=[],results,onChange,busy,onWorkChange}:{projectId:string;rows:ImageGenRequirement[];focusIds?:string[];results:{id:string;requirement_id?:string|null;meta:{seed:number;positive?:string;negative?:string;model?:string;quality?:string;width?:number;height?:number;steps?:number;cfg?:number;sampler?:string;scheduler?:string;label:string;flags:string[];alpha?:boolean;matteMethod?:string;identityRevision?:string;inspection?:{blocking?:string[]}}}[];onChange:()=>Promise<void>;busy:boolean;onWorkChange?:(label:string)=>void}){
- const [work,setWork]=useState(''),[error,setError]=useState('');
+export function ReferenceWorkspace({projectId,rows,focusIds=[],results,onChange,busy,generateBusy,pending:queuedPictures,onWorkChange}:{projectId:string;rows:ImageGenRequirement[];focusIds?:string[];results:{id:string;requirement_id?:string|null;meta:{seed:number;positive?:string;negative?:string;model?:string;quality?:string;width?:number;height?:number;steps?:number;cfg?:number;sampler?:string;scheduler?:string;label:string;flags:string[];alpha?:boolean;matteMethod?:string;identityRevision?:string;inspection?:{blocking?:string[]}}}[];onChange:()=>Promise<void>;busy:boolean;generateBusy:boolean;pending:Map<string,string>;onWorkChange?:(label:string)=>void}){
+ const [work,setWork]=useState(''),[error,setError]=useState(''),[note,setNote]=useState('');
  const barLabel=/^(Approving|Restoring approved)/.test(work)?work:'';
  useEffect(()=>{onWorkChange?.(barLabel);},[barLabel,onWorkChange]);
  useEffect(()=>()=>onWorkChange?.(''),[onWorkChange]);
- async function act(name:string,path:string,body:unknown){setWork(name);setError('');try{await request(path,body);await onChange();}catch(e){setError((e as Error).message);}finally{setWork('');}}
+ async function act(name:string,path:string,body:unknown){setWork(name);setError('');setNote('');try{const done=await request<{queued?:boolean;message?:string}>(path,body);await onChange();if(done?.queued)setNote(done.message??'');}catch(e){setError((e as Error).message);}finally{setWork('');}}
  const [asking,setAsking]=useState<{id:string;corrections?:PromptCorrections}|null>(null);
  const visible=rows.filter(r=>!focusIds.length||focusIds.includes(r.id));
  const media=(id:string)=>'/api/assets/'+encodeURIComponent(id);
@@ -77,6 +77,7 @@ export function ReferenceWorkspace({projectId,rows,focusIds=[],results,onChange,
   </div>
   {work&&(!barLabel||!onWorkChange)&&<Progress label={work}/>} {error&&<p className="error" role="alert">{error}</p>}
   {!visible.length&&<p className="muted">No references are listed yet. Refresh the list to find the identities in your plan.</p>}
+  {note&&<p role="status">{note}</p>}
   <div className="reference-review-grid">{visible.map(r=>{
     const owner=rows.find(x=>x.id===r.identity_source),current=owner??r;
     const variants=results.filter(c=>c.requirement_id===current.id);
@@ -88,7 +89,7 @@ export function ReferenceWorkspace({projectId,rows,focusIds=[],results,onChange,
     const candidateCard=(c:(typeof results)[number],canApprove:boolean)=><div className="reference-candidate" key={c.id}>
       <ArtworkThumbnail className={c.meta.alpha?'checker':''} frame={{key:c.id,src:media(c.id),title:r.name+' reference candidate',note:'Saved reference candidate',alpha:!!c.meta.alpha}}/>
       <small>Candidate · seed {c.meta.seed}</small>
-      {!owner&&c.meta.positive&&<button type="button" disabled={busy||!!work} onClick={()=>{const {seed,positive,negative,model,quality,width,height,steps,cfg,sampler,scheduler}=c.meta;setAsking({id:r.id,corrections:{[r.id]:{seed,positive,negative,model,quality,width,height,steps,cfg,sampler,scheduler}}});}}>Reuse settings</button>}
+      {!owner&&c.meta.positive&&<button type="button" disabled={generateBusy||!!work||queuedPictures.has(r.id)} onClick={()=>{const {seed,positive,negative,model,quality,width,height,steps,cfg,sampler,scheduler}=c.meta;setAsking({id:r.id,corrections:{[r.id]:{seed,positive,negative,model,quality,width,height,steps,cfg,sampler,scheduler}}});}}>Reuse settings</button>}
       {c.meta.flags?.map((flag,i)=><small key={i}>{flag}</small>)}
       <div className="inline">
         {canApprove&&!owner&&<button className="primary" type="button" disabled={busy||!!work} onClick={()=>void act('Approving reference','/asset-list/'+r.id+'/approve',{resultId:c.id})}>Approve this reference</button>}
@@ -100,7 +101,7 @@ export function ReferenceWorkspace({projectId,rows,focusIds=[],results,onChange,
       {current.chosen_asset_id&&<details open={ready&&!pending.length}><summary>{ready?'Approved reference':'Earlier approved reference'}</summary>
         <ArtworkThumbnail className="checker" frame={{key:current.chosen_asset_id,src:media(current.chosen_asset_id),title:current.name+' approved reference',note:ready?'Approved reference':'Earlier approved reference',alpha:true}}/>
       </details>}
-      {!owner&&<div className="inline"><button type="button" className={!ready&&!pending.length?'primary':undefined} disabled={busy||!!work} onClick={()=>setAsking({id:r.id})}>{pending.length||ready?'Generate another reference':'Generate reference candidate'}</button></div>}
+      {!owner&&<div className="inline"><button type="button" className={!ready&&!pending.length?'primary':undefined} disabled={generateBusy||!!work||queuedPictures.has(r.id)} onClick={()=>setAsking({id:r.id})}>{queuedPictures.get(r.id)??(pending.length||ready?'Generate another reference':'Generate reference candidate')}</button></div>}
       {!!pending.length&&<div className="reference-candidate-list"><small>Ready to review</small>
         {pending.slice(0,1).map(c=>candidateCard(c,true))}
         {pending.length>1&&<details><summary>More candidates ({pending.length-1})</summary>{pending.slice(1).map(c=>candidateCard(c,true))}</details>}

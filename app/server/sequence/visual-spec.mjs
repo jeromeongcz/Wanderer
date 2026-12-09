@@ -143,9 +143,22 @@ export function compileFullFrameVisual(input){
 export function promptBudgetEvidence(positive,negative,{checkpoint=null,explicit=false}={}){
  return {checkpoint,tokenizer:'unverified',positiveCharacters:positive.length,negativeCharacters:negative.length,positiveWords:words(positive),negativeWords:words(negative),automaticCharacterBudget:3800,automaticWordBudget:300,explicit,overConservativeBudget:positive.length>3800||words(positive)>300};
 }
-export function formatCheckpointPrompt(positive,{model,renderingStyle,explicit=false,prioritizeSubject=false}={}){
+// What the picture shows, in reading order. Image models weigh the opening words most.
+const leading=['Current visual state','Complete artwork direction','Shot description','Shot composition','State precedence','Visible subjects','Framing','Shot framing','Camera angle','Visual focus','Subject placement','Visible text','Current expression','Elements changing now','Character identity if visible','Object identity if visible','Location appearance'];
+/** Reorders the dispatched prompt only; saved artwork is still matched on the compiled order.
+ * Returns the prompt unchanged unless every part of it is accounted for. */
+export function leadWithSubject(positive,fragments=[]){
+ const parts=[...new Map(fragments.map(f=>[f.label+': '+f.value,f.label]))].filter(([part])=>positive.includes(part));
+ let rest=positive;
+ for(const [part] of [...parts].sort((a,b)=>b[0].length-a[0].length))rest=rest.replace(part,'');
+ if(!parts.length||rest.replace(/(?:, )/g,''))return positive;
+ const rank=label=>{const i=leading.indexOf(label);return i<0?leading.length:i;};
+ return parts.map(([part,label])=>({part,at:positive.indexOf(part),rank:rank(label)})).sort((a,b)=>a.rank-b.rank||a.at-b.at).map(x=>x.part).join(', ');
+}
+export function formatCheckpointPrompt(positive,{model,renderingStyle,explicit=false,prioritizeSubject=false,fragments}={}){
  const tags='masterpiece, best quality';
  if(explicit)return {positive,strategy:'Explicit user prompt; no checkpoint formatting applied'};
+ positive=leadWithSubject(positive,fragments);
  if(model==='animagine'&&renderingStyle==='Anime'){
    const tagged=positive.startsWith(tags)||positive.endsWith(tags)?positive:prioritizeSubject?positive+', '+tags:tags+', '+positive;
    return tagged.length<=3800&&words(tagged)<=300?{positive:tagged,strategy:'Animagine XL quality tags and complete visual fragments'}:{positive,strategy:'Animagine XL: optional tags omitted to preserve the prompt budget'};

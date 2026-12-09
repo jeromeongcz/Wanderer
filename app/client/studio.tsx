@@ -1,6 +1,6 @@
 import {wantsSequences} from '../shared/sequences.ts';
 import {SequenceProduction} from './sequence-production.tsx';
-import { AiConfirmDialog } from './ai-confirm.tsx';
+import { AiConfirmDialog, AiMark } from './ai-confirm.tsx';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, Bell, Check, ChevronRight, CircleAlert, Clapperboard, Film, Folder, House,
@@ -195,7 +195,7 @@ function JobRow({job,scene,project,open,full,cancel,manage}:{job:Job;scene:Scene
         <button className="subtle" onClick={()=>manage('priority')}>Cycle priority ({job.priority??0})</button></div>}
       {full&&job.sequenceRetry&&(['failed','interrupted','cancelled'].includes(job.state)||job.state==='completed'&&!!job.detail)&&<button className="subtle" onClick={()=>manage('sequence-retry')}>Retry saved sequence operation</button>}
       {full&&job.imageRetry&&<button className="subtle" onClick={()=>manage('image-retry')}>Retry unfinished images</button>}
-      {full&&job.creativeRetry&&<button className="subtle" onClick={()=>manage('creative-retry')}>Retry creative request</button>}
+      {full&&job.creativeRetry&&<button className="subtle" onClick={()=>manage('creative-retry')}><AiMark/>Retry creative request</button>}
       {full&&(job.creativeRecoveryReview||job.creativeRecover)&&<button className="subtle" onClick={()=>manage('creative-recover')}>Review saved AI result · no new request</button>}
       {full&&job.creativeRecoveryIssue&&<details><summary>Saved result needs further repair</summary><p style={{whiteSpace:'pre-line',overflowWrap:'anywhere'}}>{job.creativeRecoveryIssue}</p></details>}
       {full&&job.nativeExport&&!!job.saved_plan&&['failed','interrupted','cancelled'].includes(job.state)&&
@@ -364,7 +364,7 @@ export function Studio() {
 
   const queuePanel=project?<>
               <section className="panel queue">
-                <div className="line"><h2>Job Queue <small>({projectJobs.filter(j=>j.state==='running').length} active)</small></h2><button className="text-button" onClick={()=>{setFocusedJob('');setDialog('jobs');}}>View all <ChevronRight size={15}/></button></div>
+                <div className="line"><h2>Job Queue <small>({projectJobs.filter(j=>j.state==='running').length} active{projectJobs.some(j=>j.state==='queued')?` · ${projectJobs.filter(j=>j.state==='queued').length} waiting`:''})</small></h2><button className="text-button" onClick={()=>{setFocusedJob('');setDialog('jobs');}}>View all <ChevronRight size={15}/></button></div>
                 <button type="button" className="text-button" onClick={()=>setResponseHistory(project)}>AI response history</button>
                 {projectJobs.length?jobRows(projectJobs.slice(0,3)):<p className="muted">No jobs yet. Imported previews will appear here.</p>}
               </section>
@@ -504,7 +504,7 @@ export function Studio() {
 
       {dialog==='jobs'&&<Dropdown title="Job Queue" close={closeDrop} kind="jobs">
         <div className="activity-drop-toolbar">
-          <small>{running.length} active{pendingNative?' · '+pendingNative+' queued or paused':''}</small>
+          <small>{running.length} active{state.jobs.some(j=>j.imagegen&&j.state==='queued')?' · '+state.jobs.filter(j=>j.imagegen&&j.state==='queued').length+' images waiting':''}{pendingNative?' · '+pendingNative+' queued or paused':''}</small>
           <label>Filter <select aria-label="Filter job state" value={jobFilter} onChange={e=>setJobFilter(e.target.value)}>
             {['all','running','queued','paused','completed','failed','interrupted','cancelled','limit'].map(s=><option key={s} value={s}>{s.charAt(0).toUpperCase()+s.slice(1)}</option>)}
           </select></label>
