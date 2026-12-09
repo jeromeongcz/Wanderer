@@ -1,3 +1,13 @@
+## Scene & shot planning: primary identity slip repaired (2026-12-09) — targeted tests pass, not committed
+
+Reported: "Primary conditioning identity must be visible in this state." made a complete-shot draft fail with "Draft not saved". An AI state named a registered primary identity that its own visible-subject list did not include.
+
+- Before strict validation, an AI state whose registered primary identity is missing from its visible list now has that identity added to the list (`app/server/creative/repair.mjs`). Saved and hand-written plans keep the blocking rule, and the existing invisible-conditioning conflict in the compiled specification is unchanged.
+- The planning schema now tells the provider that the primary identity must also be listed as visible (`app/server/creative/sequences.mjs`).
+- Regression test in `tests/full-frame-production.test.mjs`; confirmed failing with the exact reported message before the fix.
+- Not repaired: a state whose subject overrides name a non-visible identity fails the separate "distinct visible registered identities" check and would still block a draft.
+- Verification: 105 tests pass across full-frame, auto-repair, creative-v2, staged-creative, sequence-production, id-references and artwork-direction. Not run: live provider planning.
+
 ## Image generation and regeneration review fixes (2026-12-09) — targeted tests pass
 
 Branch `claude/nice-ptolemy-fmdidd`. Fixes from the code review of image generation and regenerations; no change to generation, queueing or budgets.

@@ -390,6 +390,18 @@ test('V5.2 per-subject state overrides replace inherited clothing and preserve u
  assert.throws(()=>validateSequences([{...sequence,stateDirections:[{...sequence.stateDirections[0],visibleSubjectIds:[]}]}],options),/distinct visible registered identities/);
 });
 
+test('an AI state whose primary identity its visible list leaves out keeps that identity as a visible subject; saved plans still refuse it',async()=>{
+ const {validateSequences}=await import('../app/server/creative/sequences.mjs');
+ const {repairShot}=await import('../app/server/creative/repair.mjs');
+ const sequence=fullFrame({stateDirections:[{state:'Static composition',change:'new-composition',preserve:'Same room',visibleSubjectIds:[],primaryConditioningId:'traveler'}]});
+ const shot={id:'shot',title:'Room',seconds:4,fields:{},characterIds:['traveler'],objectIds:[],sequences:[sequence]};
+ const repaired=repairShot(shot,{cast:['traveler'],props:[],environment:''});
+ const [saved]=validateSequences(repaired.sequences,{seconds:4,characters:['traveler'],objects:[],environment:'',ai:true});
+ assert.deepEqual(saved.stateDirections[0].visibleSubjectIds,['traveler']);
+ assert.equal(saved.stateDirections[0].primaryConditioningId,'traveler');
+ assert.throws(()=>validateSequences([sequence],{seconds:4,characters:['traveler'],objects:[],environment:''}),/must be visible in this state/);
+});
+
 test('V5.2 specification reports invisible conditioning as a blocking structured conflict',()=>{
  const sequence=fullFrame({stateDirections:[{state:'Static composition',change:'new-composition',preserve:'Same room',visibleSubjectIds:[],primaryConditioningId:'traveler'}]});
  const draft={characters:[{name:'Traveler',identity:{id:'traveler',fields:{}}}],environments:[],props:[],artDirection:{fields:{}},scenes:[{title:'One',environment:'',production:{id:'scene',shots:[{id:'shot',title:'Room',seconds:4,fields:{},characterIds:['traveler'],objectIds:[],sequences:[sequence]}]}}]};

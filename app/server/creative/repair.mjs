@@ -92,7 +92,14 @@ export function repairShot(raw,{cast=[],props=[],environment='',complete=false,s
       if(a.category==='object'&&props.includes(subjectId))objectIds.add(subjectId);
       return {...scaleAction(a),subjectId};
     }):s.actions;
-    return {...s,subjectId,...(actions===undefined?{}:{actions}),...(s.actionCycle&&typeof s.actionCycle==='object'?{actionCycle:{...s.actionCycle,duration:scaleTime(s.actionCycle.duration),phase:scaleTime(s.actionCycle.phase)}}:{})};
+    // A state that conditions on a registered primary identity, but whose visible list leaves that identity out, is a slip in the list:
+    // the identity is what the state is built around, so it is added to the visible subjects. Other problems stay for the checks.
+    const stateDirections=Array.isArray(s.stateDirections)?s.stateDirections.map(d=>{
+      const primary=d?.primaryConditioningId;
+      if(typeof primary!=='string'||!registered.includes(primary)||!Array.isArray(d.visibleSubjectIds)||d.visibleSubjectIds.includes(primary)||d.visibleSubjectIds.length>=32)return d;
+      return {...d,visibleSubjectIds:[...d.visibleSubjectIds,primary]};
+    }):s.stateDirections;
+    return {...s,subjectId,...(actions===undefined?{}:{actions}),...(Object.hasOwn(s,'stateDirections')?{stateDirections}:{}),...(s.actionCycle&&typeof s.actionCycle==='object'?{actionCycle:{...s.actionCycle,duration:scaleTime(s.actionCycle.duration),phase:scaleTime(s.actionCycle.phase)}}:{})};
   }):raw.sequences;
   // A real character or prop that is referred to but not listed on the shot joins the shot.
   const join=id=>{if(cast.includes(id))characterIds.add(id);else if(props.includes(id))objectIds.add(id);else return false;return true;};
