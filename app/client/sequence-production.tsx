@@ -602,7 +602,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
                 ...(row.uses.length>1?['This artwork is shared. Approval applies to all linked uses.']:[]),
                 'Affected shot approvals and previews may need to be reviewed again.',
               ]});
-            }}>Approve</button>:<button type="button" disabled={busy} onClick={()=>void act('Preparing scene asset','/prepare',{fingerprint:row.fingerprint,candidateId:c.id})}>Prepare for approval</button>)}
+            }}>Approve</button>:<button type="button" disabled={queueBusy||pendingImages.has(row.fingerprint)} onClick={()=>void act('Preparing scene asset','/prepare',{fingerprint:row.fingerprint,candidateId:c.id})}>Prepare for approval</button>)}
             {!!sheet.failedPreparation?.items.some(x=>x.fingerprint===row.fingerprint&&x.candidateId===c.id)&&<button type="button" disabled={busy} onClick={()=>retryPreparation([row.fingerprint])}>Retry this item</button>}
             {firstVisibleVersion.get(row.fingerprint)===key&&canLoadVersions(row)&&
               <button type="button" disabled={busy} onClick={()=>void openVersionPicker(row,'Load earlier versions')}>Load earlier versions</button>}
