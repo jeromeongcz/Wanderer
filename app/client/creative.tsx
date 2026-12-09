@@ -791,6 +791,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
         <div className="inline ready-issue-actions" aria-label="Shot warning repairs">
           {repairVisible&&hasLocalWarnings&&<button type="button" disabled={repairUnavailable} onClick={()=>void previewTimingRepair('motion')}>Preview safe local fixes · No AI</button>}
           {repairVisible&&hasWarningRepairs&&<button type="button" disabled={repairUnavailable} onClick={e=>void openBulkRepair('repair',e.currentTarget)}><Wrench size={14}/> Review all shot repairs · AI</button>}
+          {repairVisible&&hasWarningRepairs&&<button type="button" disabled={repairUnavailable} onClick={e=>void openBulkRepair('approve',e.currentTarget)}>Approve all</button>}
         </div>
         <ul className="scene-block-list">{sceneWarnings.map((issue,i)=>{
           const at=draft.scenes.findIndex(s=>s.production?.id===issue.sceneId);

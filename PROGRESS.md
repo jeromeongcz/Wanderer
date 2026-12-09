@@ -1053,3 +1053,8 @@ Shot planning no longer throws away a whole AI answer for a fixable slip. A repa
 - Warnings for scenes and shots (for example, animation readiness and missing motion) now appear in Scene & Shot Planning, above the scene outline, separate from blockers. They say they do not block approval.
 - Resolve options: "Preview safe local fixes · No AI" for warnings that have a local fix, and "Review all shot repairs · AI" for the rest, which uses the existing bulk review and approval. Each warning also has its own repair button and a "Show shot" link.
 - Typecheck passes. Not yet checked in the running app.
+
+## Approve all for shot warnings — December 9, 2026
+
+- The shot warnings panel in Scene & Shot Planning now has an **Approve all** button, next to the bulk review. The review popup refers to it, but it was missing when there were no blockers. It opens the same bulk approval flow as blockers and approves only usable proposals. Nothing is regenerated.
+- Typecheck passes. Not yet checked in the running app.
