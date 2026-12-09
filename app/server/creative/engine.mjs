@@ -811,13 +811,15 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
     const continued=!stage&&requireSequences&&process==='plan'&&!target&&!sourcesMode&&scene===null&&(c.config.duration>90||c.config.sceneCount>8);
     const key=hash([stage?'creative-staged-v4:'+stage:continued?'creative-production-v3-batches':'creative-production-v2',id,route,prompt]);
     if(expectedFingerprint&&expectedFingerprint!==key)throw error(409,'The brief, provider route or target changed. Start a new request from Creative Studio.');
-    const compileStage=(raw,baseline,selected,project=p)=>stage==='script'?compileNarrative(raw,baseline.draft,project,baseline.config,id):stage==='script-missing'?compileMissingNarrative(raw,baseline.draft,project,baseline.config,id):compileScene(raw,baseline.draft,selected,project,baseline.config,id);
+    // Plain notes about what was fixed automatically in an AI answer; shown to the user with the result.
+    const repairNotes=[];
+    const compileStage=(raw,baseline,selected,project=p)=>stage==='script'?compileNarrative(raw,baseline.draft,project,baseline.config,id):stage==='script-missing'?compileMissingNarrative(raw,baseline.draft,project,baseline.config,id):compileScene(raw,baseline.draft,selected,project,baseline.config,id,repairNotes);
     if(body.reuseSaved===true){
       if(!stage||batchIds&&batchIds.length>1)throw error(400,'Choose a single staged response to reuse.');
       const saved=get('SELECT result FROM creative_stage_cache WHERE key=? AND project_id=? AND stage=?',key,id,stage);
       if(!saved)throw error(404,'No compatible saved response was found. No AI request was sent.');
       const draft=compileStage(saved.result,c,stageScene);
-      tx(()=>persist(id,{...c,draft,version:c.version+1}));publish();return {cached:true};
+      tx(()=>persist(id,{...c,draft,version:c.version+1}));publish();return {cached:true,...(repairNotes.length?{repairs:[...repairNotes]}:{})};
     }
     const cached=get('SELECT result FROM creative_cache WHERE key=?',key);
     if(!stage&&!repair&&!sourcesMode&&cached&&body.force!==true){
@@ -902,7 +904,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
             tx(()=>{persist(id,{...current,draft:proposed,version:expected+1});run('INSERT OR REPLACE INTO creative_stage_cache VALUES (?,?,?,?,?)',fingerprint,id,stage,typeof received==='string'?received:stringify(received),now());run('UPDATE creative_jobs SET result_meta=?,updated=? WHERE id=?',stringify(resultMeta),now(),job);run('DELETE FROM creative_rejected WHERE job=?',job);});
             expected++;received=null;publish();
           }
-          tx(()=>{run("UPDATE creative_jobs SET state='completed',stage='Scene batch saved',result_meta=?,updated=? WHERE id=?",stringify(resultMeta),now(),job);notice(job,'Scene planning batch saved',batchIds.length+' scenes saved independently. Review them before approval.');});
+          tx(()=>{run("UPDATE creative_jobs SET state='completed',stage='Scene batch saved',result_meta=?,detail=?,updated=? WHERE id=?",stringify(resultMeta),repairNotes.length?'Adjusted automatically: '+repairNotes.join(' '):null,now(),job);notice(job,'Scene planning batch saved',batchIds.length+' scenes saved independently. Review them before approval.'+(repairNotes.length?' Adjusted automatically: '+repairNotes.join(' '):''));});
           return;
         }
         const result=continued?await generateLongSequencePlan({generate:request,prompt,config:c.config,signal:controller.signal,progress:update}):
@@ -969,7 +971,7 @@ export function createCreative({store,publish,adapters=createProviders(),seriesC
           run('DELETE FROM creative_rejected WHERE job=?',job);
           if(stage)run('INSERT OR REPLACE INTO creative_stage_cache VALUES (?,?,?,?,?)',key,id,stage,typeof parsed==='string'?parsed:stringify(parsed),now());
           else run('INSERT OR REPLACE INTO creative_cache VALUES (?,?,?)',key,stringify(target?parsed:scene===null?draft:draft.scenes[scene]),now());
-          run("UPDATE creative_jobs SET state='completed',stage='Draft saved',result_meta=?,updated=? WHERE id=?",stringify(resultMeta),now(),job);
+          run("UPDATE creative_jobs SET state='completed',stage='Draft saved',result_meta=?,detail=?,updated=? WHERE id=?",stringify(resultMeta),repairNotes.length?'Adjusted automatically: '+repairNotes.join(' '):null,now(),job);
           notice(job,'Creative draft ready',stage==='script'||stage==='script-missing'?'Script saved. Review and approve it before planning scenes and shots.':stage==='scene-shots'?'Selected scene shot plan saved. Other scenes and the approved script are preserved.':partial?'Recovered a valid legacy script and storyboard. Review and complete the missing V2 production guidance before approval.':recoveredPlanGaps?'Recovered incomplete scene timing or missing shot details from the scene direction. Review affected shots before approval.':'Review the new draft in Creative Studio before approving.');
         });
       }catch(e){

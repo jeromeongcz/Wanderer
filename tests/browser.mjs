@@ -27,7 +27,7 @@ const creativeAdapters={Codex:{catalog:async()=>[{id:'fixture-model',label:'Fixt
     }else if(schema.properties?.shots){
       const brief=JSON.parse(prompt.slice(prompt.lastIndexOf('\n')+1)),s=brief.scene;
       result={objective:s.beat,emotion:'Quiet',style:[],shots:[{title:s.title+' wide',seconds:s.seconds,fields:[{key:'Objective',value:s.beat},{key:'Framing',value:'Wide view'}],characterIds:[],objectIds:[],camera:'Static',narration:s.narration,dialogue:[],states:[{at:0,description:'Complete forest view',change:'new-composition',preserve:'Same forest',visibleSubjectIds:[brief.environment[0].id],focus:'Forest',framing:'Wide view',visibleText:''}],movements:[]}]};
-      if(failSecondSceneOnce&&s.title==='The Whisper'){failSecondSceneOnce=false;result.shots[0].seconds=s.seconds-1;}
+      if(failSecondSceneOnce&&s.title==='The Whisper'){failSecondSceneOnce=false;result.shots[0].seconds=s.seconds-Math.max(3,Math.ceil(s.seconds*0.4));}   // too far off for the automatic repair
     }else if(schema.properties?.replacements){
       const input=JSON.parse(prompt.slice(prompt.lastIndexOf('Return the requested JSON only. ')+'Return the requested JSON only. '.length));
       // Hold the mock job briefly so the browser sees the running-to-completed transition.
@@ -111,7 +111,7 @@ try {
   try{
     const receipts=receiptDb.prepare('SELECT ordinal,result,spec,prompt_hash,schema_hash,result_meta FROM creative_response_receipts WHERE job_id=? ORDER BY ordinal').all(job.id);
     assert.equal(receipts.length,2,'each individual batch answer is durable before validation');
-    assert.deepEqual(receipts.map(x=>JSON.parse(x.result).shots[0].seconds),[15,14]);
+    assert.deepEqual(receipts.map(x=>JSON.parse(x.result).shots[0].seconds),[15,9]);
     assert.ok(receipts.every(x=>x.prompt_hash.length===64&&x.schema_hash.length===64&&JSON.parse(x.result_meta).usage.input===210));
     assert.notEqual(JSON.parse(receipts[0].spec).sceneId,JSON.parse(receipts[1].spec).sceneId);
   }finally{receiptDb.close();}
@@ -132,7 +132,7 @@ try {
     return {history,detail,preview,applied,after};
   },job.project_id);
   assert.equal(historyCheck.history.total,3);
-  assert.equal(JSON.parse(historyCheck.detail.result).shots[0].seconds,14);
+  assert.equal(JSON.parse(historyCheck.detail.result).shots[0].seconds,9);
   assert.equal(historyCheck.preview.count,1);
   assert.equal(historyCheck.applied.count,1);
   assert.equal(historyCheck.after.total,2);
