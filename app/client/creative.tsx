@@ -299,6 +299,8 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
   const freshMotion=(viewRepair?.candidates??[]).filter(q=>q.sequences.every(seq=>!testedRepairIds.has(seq.id)));
   const motionBatch=freshMotion.slice(0,9);
   const rejectedShots=(viewRepair?.candidates??[]).filter(q=>q.sequences.some(s=>skipped.has(s.id)));
+  // Rejected shots can be retried only by an explicit batch of up to 9, never automatically.
+  const retryRejected=rejectedShots.slice(0,9);
   const selectedRepairShots=(viewRepair?.candidates??[]).filter(q=>repairShots.includes(q.id));
   const selectedRejected=selectedRepairShots.filter(q=>rejectedShots.some(r=>r.id===q.id));
   const manualMotion=motionConcerns.filter(i=>i.repairability!=='local'&&(!i.repair||(i.repair==='motion'&&!!viewRepair&&!viewRepair.candidates.some(q=>q.id===i.shotId))));
@@ -452,6 +454,11 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
     const opener=sceneRepairOpener.current;
     sceneRepairOpener.current=null;
     restoreRepairFocus(opener);
+  }
+  function confirmRetryRejected(){
+    const route=viewRepair?.route;
+    if(!route||repairUnavailable||pending.length||!retryRejected.length)return;
+    confirmAi(route,'Retry rejected shots?',[...retryRejected.map(q=>`${q.scene} · ${q.title}`),rejectedShots.length>retryRejected.length?'Only the first 9 rejected shots are included. Retry the rest in a later batch.':'Each shot is one bounded AI request. The retry can be rejected again; your draft is unchanged.'],'Retry rejected shots',()=>void startAiRepair(route,jobId??null,retryRejected.map(q=>q.id)),allResults.length?'The new batch replaces the displayed batch.':undefined);
   }
   function confirmBulkMotion(){
     const route=viewRepair?.route;
@@ -793,6 +800,7 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
         <div className="inline ready-issue-actions" aria-label="Shot warning repairs">
           {repairVisible&&hasLocalWarnings&&<button type="button" disabled={repairUnavailable} onClick={()=>void previewTimingRepair('motion')}>Preview safe local fixes · No AI</button>}
           {repairVisible&&hasWarningRepairs&&<button type="button" disabled={repairUnavailable} onClick={e=>void openBulkRepair('repair',e.currentTarget)}><Wrench size={14}/> Review all shot repairs · AI</button>}
+          {repairVisible&&retryRejected.length>0&&<button type="button" disabled={repairUnavailable||pending.length>0||!viewRepair?.route||repairRouteLimited||config.mode==='Manual'} onClick={confirmRetryRejected}><AiMark/>Retry {retryRejected.length} rejected {retryRejected.length===1?'shot':'shots'} · AI</button>}
           {repairVisible&&approvableRepairs>0&&<button type="button" className="primary" disabled={repairUnavailable} onClick={()=>void approveBulkRepairs()}>Approve {approvableRepairs} usable {approvableRepairs===1?'repair':'repairs'}</button>}
         </div>
         <ul className="scene-block-list">{sceneWarnings.map((issue,i)=>{

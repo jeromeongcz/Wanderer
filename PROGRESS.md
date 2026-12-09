@@ -1063,3 +1063,8 @@ Shot planning no longer throws away a whole AI answer for a fixable slip. A repa
 
 - The shot warnings panel shows **Approve N usable repairs** next to **Review all shot repairs · AI**. N is the number of saved usable motion proposals plus reviewed background changes. It uses the same approval as the bulk review and approves nothing else. The button is hidden when nothing is usable.
 - Replaces the earlier unlabelled Approve all. Typecheck passes. Not yet checked in the running app.
+
+## Explicit retry for rejected shot repairs — December 9, 2026
+
+- The shot warnings panel offers **Retry N rejected shots · AI** (up to 9, as one confirmed batch). It asks for confirmation with the shot list, sends one bounded AI request per shot, and never retries automatically. Disabled while usable proposals are waiting or the route is limited.
+- Typecheck passes. Not yet checked in the running app.
