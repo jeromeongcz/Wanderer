@@ -1,3 +1,16 @@
+## Prompt generation: honest checkpoint ordering (2026-12-09) — branch feature/prompt-generation (Phase 2)
+
+Phase 2 of the visual generation review, started from `main` (7e85aac).
+
+- The checkpoint formatter's subject-first reorder can silently do nothing (it needs every fragment to appear labeled in the prompt). The recorded strategy claimed the same thing either way. It now records `(subject first)` or `(compiler order kept)`. The dispatched prompt is unchanged, so saved artwork and fingerprints stay compatible.
+- Regression tests: `tests/prompt-generation.test.mjs` (2 tests; the strategy assertion fails before the change).
+
+Deliberately deferred, not done:
+- Role-aware rendering-style guidance: its effect on artwork is unverified, and the project forbids marking that complete without live comparisons (Phase 6).
+- Tokenizer-aware diagnostics: no local tokenizer is installed, and the project avoids new dependencies without justification.
+
+Verification: 61 prompt, artwork-direction and image-generation-v2 tests pass. Full suite: 459 tests, 458 pass, 0 fail, 1 skipped.
+
 ## Required objects in reference generation (2026-12-09) — branch feature/required-objects-only
 
 Objects a shot uses (`objectIds`) were created as optional references, so "Generate All Required References" and the readiness check skipped them. A full-frame artwork using such an object was generated without an approved picture of it.
