@@ -1320,7 +1320,14 @@ export function createImageGen({store,media,publish,lock,requirements=null,expor
     run("UPDATE imagegen_results SET state='discarded' WHERE id=?",r.id);
     publish();return {id:r.id};
   }
-  return {pendingTargets,generationRevision,referenceCompatibility,resolveFrameReference,requirements,status,manageModel,deleteCheckpoint,saveSettings,settings,prompt,generate,generateSequences,inspectSequences,segmentFrame,batch,planBatch,recover,use,unuse,discard,removeBackground,editCutout,results,referenceResults,stateResults,jobIds,retryJob,retryableJobs,
+  /** Undo a discard: the image returns to the candidate pool. It never becomes the scene picture or an approved version by itself. */
+  function restore(resultId){
+    const r=get("SELECT * FROM imagegen_results WHERE id=? AND state='discarded'",resultId);
+    if(!r)throw err(404,'Discarded image not found.');
+    run("UPDATE imagegen_results SET state='candidate' WHERE id=?",r.id);
+    publish();return {id:r.id};
+  }
+  return {pendingTargets,generationRevision,referenceCompatibility,resolveFrameReference,requirements,status,manageModel,deleteCheckpoint,saveSettings,settings,prompt,generate,generateSequences,inspectSequences,segmentFrame,batch,planBatch,recover,use,unuse,discard,restore,removeBackground,editCutout,results,referenceResults,stateResults,jobIds,retryJob,retryableJobs,
     cancel(id){
       const t=active.get(id);
       if(t){t.controller.abort(err(409,'Cancelled.','cancelled'));return true;}
