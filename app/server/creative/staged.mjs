@@ -170,6 +170,18 @@ export function reviewExistingScene(draft,scene,p,config,namespace){
  // Review is a receipt for the current authored scene, not a rewrite.
  return {...draft,stagedPlanning:{...draft.stagedPlanning,planned:{...draft.stagedPlanning.planned,[scene.production.id]:sceneBasis(draft,scene,p,config)}}};
 }
+// Confirms every saved scene plan that passes review without AI. Failing scenes are listed and left unchanged; nothing is regenerated or approved.
+export function confirmSavedScenePlans(draft,p,config,namespace){
+ const status=stagedStatus(draft,p,config);
+ if(!status?.scriptApproved)fail('Approve the script before confirming scene plans.');
+ let next=draft;const confirmed=[],needsAttention=[];
+ for(const item of status.scenes){
+  if(item.planned||!item.id)continue;
+  try{next=reviewExistingScene(next,next.scenes.find(s=>s.production?.id===item.id),p,config,namespace);confirmed.push({sceneId:item.id,title:item.title});}
+  catch(e){if(!(e instanceof CreativeError))throw e;needsAttention.push({sceneId:item.id,title:item.title,reason:e.message});}
+ }
+ return {draft:next,confirmed,needsAttention};
+}
 export function compileScene(result,draft,scene,p,config,namespace,notes=[]){
  const raw=decodePlan(result);let shots=list(raw?.shots,24,'scene shots').map(s=>s&&typeof s==='object'&&Array.isArray(s.dialogue)&&Array.isArray(s.characterIds)?{...s,dialogue:s.dialogue.map(d=>d&&typeof d==='object'?{...d,speakerId:speakerFor(d.speakerId,s.characterIds)}:d)}:s);
  if(!stagedStatus(draft,p,config)?.scriptApproved)fail('Approve the current narrative before compiling shots.');

@@ -556,3 +556,24 @@ test('planning fills a blank Age from the appearance text, and an unapproved ide
  const again=compileNarrative(replanned,first,p,config,namespace);
  assert.equal(again.characters[0].identity.fields.Age,'early 30s');
 });
+
+test('batch confirmation re-checks every changed saved scene without AI, lists the ones that still fail, and never approves',async()=>{
+ const {confirmSavedScenePlans,stagedStatus}=await import('../app/server/creative/staged.mjs');
+ let draft=approveNarrative(compileNarrative(raw,null,p,config,namespace),p,config,namespace);
+ for(const scene of [...draft.scenes]){draft=compileScene(plan(draft,scene),draft,scene,p,config,namespace);}
+ assert.ok(stagedStatus(draft,p,config).scenes.every(s=>s.planned));
+ // A changed character reference makes the saved scenes pending, as the age edits did.
+ draft.characters[0].identity.fields.Hair='Long red hair';
+ assert.ok(stagedStatus(draft,p,config).scenes.every(s=>!s.planned));
+ const batch=confirmSavedScenePlans(draft,p,config,namespace);
+ // The first scene passes review and is confirmed; the second is listed with its reason and stays pending.
+ assert.equal(batch.confirmed.length,1);
+ assert.equal(batch.confirmed[0].sceneId,draft.scenes[0].production.id);
+ assert.equal(batch.needsAttention.length,1);
+ assert.equal(batch.needsAttention[0].sceneId,draft.scenes[1].production.id);
+ assert.match(batch.needsAttention[0].reason,/full-frame/);
+ const after=stagedStatus(batch.draft,p,config);
+ assert.equal(after.scenes[0].planned,true);
+ assert.equal(after.scenes[1].planned,false);
+ assert.equal(after.complete,false);
+});

@@ -1011,3 +1011,10 @@ Shot planning no longer throws away a whole AI answer for a fixable slip. A repa
 - If Age is still blank, an age phrase in Physical appearance ("late 30s", "in his 40s", "28 years old") fills it. Approved or locked identities are not changed.
 - Existing drafts are updated only when the narrative is planned again, which sends an AI request. Use the planning action in Script Writing, or enter Age by hand.
 - Regression tests in `tests/staged-creative.test.mjs` (30/30 in that file). The new test fails without the change.
+
+## Batch confirmation of saved scene plans — December 9, 2026
+
+- New action `confirm-scene-plans` (`POST /api/projects/:id/creative/confirm-scene-plans`, body `{version, confirm:true}`). It re-checks each saved scene plan that is no longer confirmed, locally and without AI. Passing scenes are confirmed in one save. Failing scenes are returned with their reason and left unchanged. Nothing is regenerated, and the plan is not approved.
+- Shown on the Scene & Shot Planning tab, beside the generate actions, and in the Review & Approval plan bar, whenever a saved scene is pending.
+- Approval still refuses until every scene is confirmed (`approve` requires a complete staging state).
+- Logic in `confirmSavedScenePlans` (`app/server/creative/staged.mjs`). Tests in `tests/staged-creative.test.mjs` (31/31): one scene confirmed, one reported with its reason, plan not complete. Typecheck passes. The HTTP action is not covered by a test.
