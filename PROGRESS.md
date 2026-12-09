@@ -1004,3 +1004,10 @@ Shot planning no longer throws away a whole AI answer for a fixable slip. A repa
 - Script Writing and Visual Identity now show their blocking issues at the top of the tab, each with a "How to resolve" line. Scene & Shot Planning's blocker panel moved above the scene outline, so it also appears when an unplanned scene is selected. Review & Approval still lists everything.
 - New `app/client/creative-blockers.tsx` (`TabBlockers`). Resolution text is keyed by blocking code.
 - Typecheck passes. Not yet checked in the running app.
+
+## Age filled automatically during planning — December 9, 2026
+
+- Narrative planning now copies the plan's appearance fields (Age, Hair, Clothing, Physical appearance) into an unapproved character identity. Before, the plan's values were discarded when the character already had an identity, so a blank Age stayed blank on replanning.
+- If Age is still blank, an age phrase in Physical appearance ("late 30s", "in his 40s", "28 years old") fills it. Approved or locked identities are not changed.
+- Existing drafts are updated only when the narrative is planned again, which sends an AI request. Use the planning action in Script Writing, or enter Age by hand.
+- Regression tests in `tests/staged-creative.test.mjs` (30/30 in that file). The new test fails without the change.

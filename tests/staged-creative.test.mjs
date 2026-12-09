@@ -543,3 +543,16 @@ test('narrative asks every character for an explicit Age, and a missing Age bloc
  const review=inspectProduction({draft:noAge,config,kind:p.kind,concept:p.premise,library:[]});
  assert.ok(review.issues.some(i=>i.severity==='Blocking'&&i.text.includes('complete character appearance')&&i.text.includes('Age')));
 });
+
+test('planning fills a blank Age from the appearance text, and an unapproved identity takes the new plan’s Age',()=>{
+ const withText=structuredClone(raw);
+ withText.characters=[{name:'Mateo',description:'Young office worker',fields:[{key:'Physical appearance',value:'Adult man in his late 30s, lean build'},{key:'Hair',value:'Short black hair'},{key:'Clothing',value:'White office shirt'}]}];
+ const fresh=compileNarrative(withText,null,p,config,namespace);
+ assert.equal(fresh.characters[0].identity.fields.Age,'late 30s');
+ const first=compileNarrative(raw,null,p,config,namespace);
+ delete first.characters[0].identity.fields.Age;
+ const replanned=structuredClone(raw);
+ replanned.characters[0].fields=[{key:'Age',value:'early 30s'},{key:'Physical appearance',value:'Lean build, oval face'},{key:'Hair',value:'Short black hair'},{key:'Clothing',value:'White office shirt'}];
+ const again=compileNarrative(replanned,first,p,config,namespace);
+ assert.equal(again.characters[0].identity.fields.Age,'early 30s');
+});
