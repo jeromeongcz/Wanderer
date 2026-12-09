@@ -139,7 +139,7 @@ export function AiAssessment({saved,item,busy,generateBusy,pending,inspector}:{s
 }
 
 /** AI advice on generated pictures. Approval and generation stay with the user. */
-export function ArtworkReview({projectId,scene,jobs,busy,generateBusy,pending,version,batchLines,onBatchRedo,frameInspector}:{projectId:string;scene:string;jobs:Job[];busy:boolean;generateBusy:boolean;pending:Map<string,string>;version:unknown;batchLines:(count:number)=>string[];onBatchRedo:(prompts:Prompts)=>void;frameInspector:(item:ReviewItem,suggestion:{positive:string;negative?:string},done:()=>void)=>ReactNode}){
+export function ArtworkReview({projectId,scene,jobs,busy,generateBusy,pending,version,batchLines,onBatchRedo,frameInspector,toolbarOnly=false,only}:{projectId:string;scene:string;jobs:Job[];busy:boolean;generateBusy:boolean;pending:Map<string,string>;version:unknown;batchLines:(count:number)=>string[];onBatchRedo:(prompts:Prompts)=>void;toolbarOnly?:boolean;only?:'frames'|'references';frameInspector:(item:ReviewItem,suggestion:{positive:string;negative?:string},done:()=>void)=>ReactNode}){
   const [data,setData]=useState<{route:Route|null;items:ReviewItem[]}|null>(null);
   const [error,setError]=useState(''),[asking,setAsking]=useState<Ask|null>(null),[starting,setStarting]=useState(false);
   const [onlyRedo,setOnlyRedo]=useState(false),[regenerate,setRegenerate]=useState(''),[viewing,setViewing]=useState('');
@@ -177,33 +177,33 @@ export function ArtworkReview({projectId,scene,jobs,busy,generateBusy,pending,ve
   const idle=!busy&&!running&&!starting&&!!data.route;
   const button=(label:string,ask:Ask,primary=false)=><button type="button" className={primary?'primary':''} disabled={!idle||!ask.count} onClick={()=>setAsking(ask)}><AiMark/>{label} ({ask.count})</button>;
 
-  return <section className="artwork-review" aria-label="Review Artworks">
-    <div><h3>Review Artworks</h3>
+  return <section className={toolbarOnly?'artwork-review artwork-review-inline':'artwork-review'} aria-label="AI review">
+    {!toolbarOnly&&<div><h3>Review Artworks</h3>
       <p className="muted">AI says which pictures are usable and why. It never approves, discards or generates anything.</p>
       <p className="muted">{data.route?`Quality review uses ${data.route.provider} · ${data.route.model}.`:'Choose a default AI or a Quality review override in AI settings first.'}</p>
-      <p><strong>{tally(shown)}</strong></p></div>
+      <p><strong>{tally(shown)}</strong></p></div>}
     <div className="artwork-review-bar" role="group" aria-label="Review">
       <span className="artwork-review-bar-label">Review</span>
-      {scene?button('Review this scene',{scope:'scene',sceneId:scene,count:frames.filter(waiting).length},true)
-        :button('Review all artworks',{scope:'all',count:shown.filter(waiting).length},true)}
-      {!scene&&button('Review references',{scope:'references',count:references.filter(waiting).length})}
+      {only!=='references'&&(scene?button('Review this scene',{scope:'scene',sceneId:scene,count:frames.filter(waiting).length},true)
+        :button('Review all artworks',{scope:'all',count:shown.filter(waiting).length},true))}
+      {only!=='frames'&&!scene&&button('Review references',{scope:'references',count:references.filter(waiting).length})}
       <label className="checkline"><input type="checkbox" checked={onlyRedo} onChange={e=>setOnlyRedo(e.target.checked)}/>Show only Redo</label>
     </div>
     <div className="artwork-review-bar" role="group" aria-label="Results">
       <span className="artwork-review-bar-label">Results</span>
-      <button type="button" disabled={!reviewedArtwork.length} onClick={()=>setViewing('artworks')}>Artwork ({reviewedArtwork.length})</button>
-      {!scene&&<button type="button" disabled={!reviewedReferences.length} onClick={()=>setViewing('references')}>References ({reviewedReferences.length})</button>}
+      {only!=='references'&&<button type="button" disabled={!reviewedArtwork.length} onClick={()=>setViewing('artworks')}>Artwork ({reviewedArtwork.length})</button>}
+      {only!=='frames'&&!scene&&<button type="button" disabled={!reviewedReferences.length} onClick={()=>setViewing('references')}>References ({reviewedReferences.length})</button>}
     </div>
     <div className="artwork-review-bar" role="group" aria-label="Regenerate Redo">
       <span className="artwork-review-bar-label">Redo</span>
-      <button type="button" className="regenerate-suggestion" disabled={generateBusy||!redoArtwork.length} aria-haspopup="dialog" onClick={()=>setBatch('artworks')}>Regenerate Redo artwork ({redoArtwork.length})</button>
-      {!scene&&<button type="button" className="regenerate-suggestion" disabled={generateBusy||!redoReferences.length} aria-haspopup="dialog" onClick={()=>setBatch('references')}>Regenerate Redo references ({redoReferences.length})</button>}
+      {only!=='references'&&<button type="button" className="regenerate-suggestion" disabled={generateBusy||!redoArtwork.length} aria-haspopup="dialog" onClick={()=>setBatch('artworks')}>Regenerate Redo artwork ({redoArtwork.length})</button>}
+      {only!=='frames'&&!scene&&<button type="button" className="regenerate-suggestion" disabled={generateBusy||!redoReferences.length} aria-haspopup="dialog" onClick={()=>setBatch('references')}>Regenerate Redo references ({redoReferences.length})</button>}
     </div>
     {running&&<Progress label={job.stage} done={job.done??undefined} total={job.total??undefined}/>}
     {running&&<button type="button" onClick={()=>void request('/jobs/'+job.id+'/cancel',{}).catch(e=>setError((e as Error).message))}>Cancel review</button>}
     {!running&&job&&job.state!=='completed'&&job.detail&&<p className="warn-text" role="status">{job.detail}</p>}
     {error&&<p role="alert" className="error">{error}</p>}
-    {groups.map(([id,title,items])=>{
+    {!toolbarOnly&&groups.map(([id,title,items])=>{
       const visible=items.filter(i=>!onlyRedo||i.review?.verdict==='redo');
       return <section key={id} aria-label={title}><h4>{title}</h4><small className="muted">{tally(items)}</small>
         {!visible.length&&<p className="muted">Nothing to redo here.</p>}

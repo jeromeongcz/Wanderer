@@ -1860,4 +1860,13 @@ button .ai-spark{flex:none;margin-right:6px;vertical-align:-2px}
 .artwork-review-bar>button{min-height:40px}
 .artwork-review-bar .checkline{margin-left:auto}
 @media(max-width:600px){.artwork-review-bar-label{flex-basis:100%}.artwork-review-bar>button{flex:1 1 100%;justify-content:center}.artwork-review-bar .checkline{margin-left:0}}
+/* Scene asset state text: one line by default, the full text on open. */
+.state-toggle{min-width:0}
+.state-toggle>summary{cursor:pointer;list-style:none;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:2px 0}
+.state-toggle>summary .state-preview{color:inherit}
+.state-toggle>summary::-webkit-details-marker{display:none}
+.state-toggle>summary::after{content:' ▾';color:var(--muted)}
+.state-toggle[open]>summary .state-preview{display:none}
+.state-toggle[open]>summary::after{content:' ▴'}
+.state-toggle>p{margin:4px 0 0;line-height:1.5;overflow-wrap:anywhere}
 
