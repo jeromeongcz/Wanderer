@@ -387,6 +387,9 @@ test('the first history click adds earlier images while full-frame production hi
     await assets.getByRole('button',{name:'Approved',exact:true}).click();
     const card=assets.getByRole('article',{name:/Approved/});
     await card.getByRole('button',{name:'Load earlier versions',exact:true}).click();
+    // Earlier versions open in a popup: choose what to load, then load it.
+    const picker=page.getByRole('dialog',{name:'Load earlier versions',exact:true});
+    await picker.getByRole('button',{name:/^Load selected/}).click();
     await assets.getByRole('article').nth(10).waitFor();
     assert.equal(await assets.getByRole('article').count(),11);
     assert.equal(await assets.getByRole('button',{name:'Load earlier versions',exact:true}).count(),0);

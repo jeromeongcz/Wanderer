@@ -4,6 +4,7 @@ import {ReferenceInspectDialog} from './reference-inspect.tsx';
 import type {PromptCorrections} from './reference-inspect.tsx';
 import {Progress} from './progress.tsx';
 import {AiAssessment,useSavedReviews} from './artwork-review.tsx';
+import {Popup} from './popup.tsx';
 import {ArtworkThumbnail} from './frame-viewer.tsx';
 import type {Asset,ImageGenRequirement} from '../shared/model.ts';
 export type CompiledImage={inspectionReceipt:string;continuityDecision?:{reason:string;change:string;method:string;denoise:number};compiler?:{version:number;requiredOmissions?:string[];omissions?:{field:string;required:boolean;reason:string}[];visibleText?:string|null;textLimitation?:string|null;resolvedSpecification?:{fragments:{label:string;value:string;required:boolean}[];overrides:string[];visibleText:string|null};checkpointStrategy?:string;budgetEvidence?:{checkpoint:string|null;tokenizer:string;positiveCharacters:number;negativeCharacters:number;positiveWords:number;negativeWords:number;automaticCharacterBudget:number;automaticWordBudget:number;overConservativeBudget:boolean}};referenceSelection?:{selectedId:string|null;limitation:string;references:{id:string;name:string;kind:string;selected:boolean;reason:string}[]}|null;positive:string;negative:string;seed:number;width:number;height:number;checkpoint:string;method:string;denoise:number;reference:{asset:string;libraryId?:string;weight?:number;purpose?:string;startAt?:number;endAt?:number;reason?:string;styleReference?:{asset:string;libraryId?:string;weight:number}}|null;source:{asset:string;mask?:string}|null;warnings:string[];routing:string;effectiveSettings?:{style:string;quality:string;poseGuidance:string;seedMode:string;frameContinuity:boolean;identityConsistency:boolean|null;inspection:string;retries:number};steps:number;cfg:number;sampler:string;scheduler:string};
@@ -68,6 +69,7 @@ export function ReferenceWorkspace({projectId,rows,focusIds=[],results,onChange,
  useEffect(()=>()=>onWorkChange?.(''),[onWorkChange]);
  async function act(name:string,path:string,body:unknown){setWork(name);setError('');setNote('');try{const done=await request<{queued?:boolean;message?:string}>(path,body);await onChange();if(done?.queued)setNote(done.message??'');}catch(e){setError((e as Error).message);}finally{setWork('');}}
  const [asking,setAsking]=useState<{id:string;corrections?:PromptCorrections}|null>(null);
+ const [popup,setPopup]=useState<{id:string;kind:'identity'|'pending'|'older'|'versions'}|null>(null);
  const visible=rows.filter(r=>!focusIds.length||focusIds.includes(r.id));
  const media=(id:string)=>'/api/assets/'+encodeURIComponent(id);
  const labels={background:'Environment',character:'Character',object:'Object'};
@@ -109,14 +111,18 @@ export function ReferenceWorkspace({projectId,rows,focusIds=[],results,onChange,
       {!owner&&<div className="inline"><button type="button" className={!ready&&!pending.length?'primary':undefined} disabled={generateBusy||!!work||queuedPictures.has(r.id)} onClick={()=>setAsking({id:r.id})}>{queuedPictures.get(r.id)??(pending.length||ready?'Generate another reference':'Generate reference candidate')}</button></div>}
       {!!pending.length&&<div className="reference-candidate-list"><small>Ready to review</small>
         {pending.slice(0,1).map(c=>candidateCard(c,true))}
-        {pending.length>1&&<details><summary>More candidates ({pending.length-1})</summary>{pending.slice(1).map(c=>candidateCard(c,true))}</details>}
+        {pending.length>1&&<button type="button" aria-haspopup="dialog" onClick={()=>setPopup({id:r.id,kind:'pending'})}>More candidates ({pending.length-1})</button>}
+        {popup?.id===r.id&&popup.kind==='pending'&&<Popup title={r.name+' · more candidates'} onClose={()=>setPopup(null)}>{pending.slice(1).map(c=>candidateCard(c,true))}</Popup>}
       </div>}
-      <details className="soft-details"><summary>Identity settings and history</summary>
+      <button type="button" className="popup-toggle" aria-haspopup="dialog" onClick={()=>setPopup({id:r.id,kind:'identity'})}>Identity settings and history</button>
+      {popup?.id===r.id&&popup.kind==='identity'&&<Popup title={r.name+' · identity settings and history'} onClose={()=>setPopup(null)}>
         {r.description&&<p>{r.description}</p>}
         <label>Share physical identity with<select disabled={busy||!!work} value={r.identity_source??''} onChange={e=>void act('Saving shared identity','/asset-list/'+r.id+'/update',{identitySource:e.target.value||null})}><option value="">Own identity</option>{rows.filter(x=>x.id!==r.id&&x.kind===r.kind&&!x.identity_source).map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
-        {!!earlier.length&&<details><summary>Older or invalid candidates ({earlier.length})</summary>{earlier.map(c=>candidateCard(c,false))}</details>}
-        {!!r.versions?.length&&<details><summary>Reference version history</summary>{r.versions.map(v=><div key={v.version}><ArtworkThumbnail frame={{key:v.asset_id,src:media(v.asset_id),title:r.name+' reference version '+v.version,note:'Saved reference version',alpha:false}}/><small>v{v.version} · seed {v.metadata.seed}</small><button type="button" disabled={busy||!!work||!!owner||r.chosen_asset_id===v.asset_id&&!r.referenceStale} onClick={()=>void act('Restoring approved reference','/asset-list/'+r.id+'/approve',{resultId:v.asset_id,confirmCurrentIdentity:r.referenceStale===true})}>{r.referenceStale?'Confirm this version matches the current identity':'Restore this reference'}</button></div>)}</details>}
-      </details>
+        {!!earlier.length&&<button type="button" aria-haspopup="dialog" onClick={()=>setPopup({id:r.id,kind:'older'})}>Older or invalid candidates ({earlier.length})</button>}
+        {!!r.versions?.length&&<button type="button" aria-haspopup="dialog" onClick={()=>setPopup({id:r.id,kind:'versions'})}>Reference version history ({r.versions.length})</button>}
+      </Popup>}
+        {popup?.id===r.id&&popup.kind==='older'&&<Popup title={r.name+' · older or invalid candidates'} onClose={()=>setPopup(null)}>{earlier.map(c=>candidateCard(c,false))}</Popup>}
+        {popup?.id===r.id&&popup.kind==='versions'&&<Popup title={r.name+' · reference version history'} onClose={()=>setPopup(null)}>{(r.versions??[]).map(v=><div key={v.version}><ArtworkThumbnail frame={{key:v.asset_id,src:media(v.asset_id),title:r.name+' reference version '+v.version,note:'Saved reference version',alpha:false}}/><small>v{v.version} · seed {v.metadata.seed}</small><button type="button" disabled={busy||!!work||!!owner||r.chosen_asset_id===v.asset_id&&!r.referenceStale} onClick={()=>void act('Restoring approved reference','/asset-list/'+r.id+'/approve',{resultId:v.asset_id,confirmCurrentIdentity:r.referenceStale===true})}>{r.referenceStale?'Confirm this version matches the current identity':'Restore this reference'}</button></div>)}</Popup>}
     </article>;
   })}</div>
   {asking&&<ReferenceInspectDialog projectId={projectId} requirementIds={[asking.id]} corrections={asking.corrections} onCancel={()=>setAsking(null)}

@@ -1,13 +1,16 @@
 import {useState} from 'react';
+import {Popup} from './popup.tsx';
 import {visualReviewCriteria} from '../shared/visual-review.ts';
 import type {VisualReview,VisualReviewChoice} from '../shared/visual-review.ts';
 import type {ImageGenResult} from '../shared/model.ts';
 
 type ReviewPayload={basis:string;checks:Record<string,VisualReviewChoice>;notes:string;confirm:true};
 export function RecordedGeneration({meta}:{meta?:ImageGenResult['meta']}){
- const [showGraph,setShowGraph]=useState(false);
+ const [showGraph,setShowGraph]=useState(false),[showEvidence,setShowEvidence]=useState(false);
  if(!meta)return null;
- return <details className="soft-details recorded-generation"><summary>Generation Evidence</summary>
+ return <>
+ <button type="button" className="popup-toggle" aria-haspopup="dialog" onClick={()=>setShowEvidence(true)}>Generation Evidence</button>
+ {showEvidence&&<Popup title="Generation Evidence" onClose={()=>setShowEvidence(false)} className="evidence-popup"><div className="recorded-generation">
  <p>{meta.dispatchEvidence==='confirmed'?'Confirmed dispatched ComfyUI workflow.':'Final dispatched workflow was not recorded for this version.'}</p>
  {meta.checkpoint&&<p>{meta.checkpoint} · {meta.method??'Unknown method'} · seed {meta.seed} · {meta.steps} steps · CFG {meta.cfg} · denoise {meta.denoise??'Unknown'}</p>}
  {meta.continuityDecision&&<p>{meta.continuityDecision.reason}</p>}
@@ -17,5 +20,6 @@ export function RecordedGeneration({meta}:{meta?:ImageGenResult['meta']}){
  <strong>Recorded positive prompt</strong><p>{meta.positive||'Not recorded'}</p>
  <strong>Recorded negative prompt</strong><p>{meta.negative||'None recorded'}</p>
  {meta.dispatchedWorkflow&&<><button type="button" aria-expanded={showGraph} onClick={()=>setShowGraph(s=>!s)}>{showGraph?'Hide':'Show'} exact workflow JSON</button>{showGraph&&<pre>{JSON.stringify(meta.dispatchedWorkflow,null,2)}</pre>}</>}
- </details>;
+ </div></Popup>}
+ </>;
 }

@@ -7,6 +7,7 @@ import {AiMark,ComputeConfirmDialog} from './ai-confirm.tsx';
 import {ArtworkThumbnail} from './frame-viewer.tsx';
 import {ReferenceInspectDialog} from './reference-inspect.tsx';
 import {Progress} from './progress.tsx';
+import {Popup} from './popup.tsx';
 import type {Job} from '../shared/model.ts';
 
 type Route={provider:string;model:string;reasoning:string};
@@ -105,7 +106,7 @@ export function useSavedReviews(projectId:string,jobs:Job[],enabled:boolean){
 /** The AI review of one saved picture version, where the picture is. Nothing is sent without the confirmation. */
 export function AiAssessment({saved,item,busy,generateBusy,pending,inspector,context}:{context?:ReactNode;saved:ReturnType<typeof useSavedReviews>;item:Omit<ReviewItem,'review'>&{resultId:string};busy:boolean;generateBusy:boolean;pending?:string;inspector:(suggestion:{positive:string;negative?:string},done:()=>void)=>ReactNode}){
   const [confirming,setConfirming]=useState(false),[viewing,setViewing]=useState(false),[regenerate,setRegenerate]=useState(false);
-  const [error,setError]=useState(''),[starting,setStarting]=useState(false);
+  const [error,setError]=useState(''),[starting,setStarting]=useState(false),[showAi,setShowAi]=useState(false);
   const route=saved.data?.route??null;
   const review=saved.data?.reviews.find(r=>r.key===item.key&&r.resultId===item.resultId)?.review??null;
   const followed=review?.followedPrompt&&followedText[review.followedPrompt];
@@ -116,21 +117,23 @@ export function AiAssessment({saved,item,busy,generateBusy,pending,inspector,con
     catch(e){setError((e as Error).message);}finally{setStarting(false);}
   }
   return <section className="ai-assessment" aria-label={'AI review of '+labelOf({...item,review})}>
-    <details className="soft-details"><summary>AI review <span className={'pill '+(!review?'neutral':review.verdict==='usable'?'good':'bad')}>{!review?'Not reviewed':review.verdict==='usable'?'Usable':'Redo'}</span></summary>
+    <button type="button" className="popup-toggle" aria-haspopup="dialog" onClick={()=>setShowAi(true)}>AI review <span className={'pill '+(!review?'neutral':review.verdict==='usable'?'good':'bad')}>{!review?'Not reviewed':review.verdict==='usable'?'Usable':'Redo'}</span></button>
+    {showAi&&<Popup title={'AI review · '+labelOf({...item,review})} onClose={()=>setShowAi(false)} className="ai-popup">
     <div className="ai-assessment-body">
     {context}
     {followed&&<p className="artwork-results-pills"><span className={'pill '+followed[0]}>{followed[1]}</span></p>}
     {review&&(review.summary?<p>{review.summary}</p>:!!review.reasons.length&&<ul>{review.reasons.map((r,i)=><li key={i}>{r}</li>)}</ul>)}
-    {review?.verdict==='redo'&&<button type="button" className="regenerate-suggestion" disabled={regenerateBlocked} aria-haspopup="dialog" onClick={()=>setRegenerate(true)}>{pending??'Regenerate with suggestion'}</button>}
+    {review?.verdict==='redo'&&<button type="button" className="regenerate-suggestion" disabled={regenerateBlocked} aria-haspopup="dialog" onClick={()=>{setShowAi(false);setRegenerate(true);}}>{pending??'Regenerate with suggestion'}</button>}
     <div className="inline">
-      {review&&<button type="button" onClick={()=>setViewing(true)}>View result</button>}
+      {review&&<button type="button" onClick={()=>{setShowAi(false);setViewing(true);}}>View result</button>}
       <button type="button" disabled={blocked||starting||!route} onClick={()=>setConfirming(true)}><AiMark/>{review?'Re-review':'Review with AI'}</button>
     </div>
     {saved.data&&!route&&<small className="muted">Choose a default AI or a Quality review override in AI settings first.</small>}
     {saved.running&&<small className="muted" role="status">{saved.job!.stage}</small>}
     {!saved.running&&saved.job&&saved.job.state!=='completed'&&saved.job.detail&&<small className="warn-text">{saved.job.detail}</small>}
     {(error||saved.error)&&<p role="alert" className="error">{error||saved.error}</p>}
-    </div></details>
+    </div>
+    </Popup>}
     {regenerate&&review?.verdict==='redo'&&<RegenerateDialog title={labelOf({...item,review})} onClose={()=>setRegenerate(false)}>
       {inspector({positive:review.prompt,...(review.negative?{negative:review.negative}:{})},()=>setRegenerate(false))}</RegenerateDialog>}
     {viewing&&review&&createPortal(<ResultsDialog title="Review result" items={[{...item,review}]} blocked={regenerateBlocked} pending={new Map(pending?[[targetOf(item),pending]]:[])} onClose={()=>setViewing(false)}
