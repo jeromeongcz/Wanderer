@@ -255,6 +255,21 @@ test('taking a picture out of use never restores a previous picture that was dis
   assert.deepEqual((await f.state()).imagegen.results.map(r=>r.id),[two.id],'the discarded picture stays out of the list');
 });
 
+test('a discarded picture can be restored to the candidates, but never becomes the scene picture by itself',async t=>{
+  const mock=await mockComfy();t.after(()=>mock.close());
+  const f=await app(t,{mock});const {id,scenes}=await project(f);await f.post(`/projects/${id}/asset-list/sync`);
+  const b=await generateReferences(f,id,{scope:'selected',requirementIds:[byKey(await reqs(f,id),'background:temple').id],count:2,confirm:true});
+  await until(async()=>(await job(f,b.body.id))?.state==='completed');
+  const [one,two]=(await f.state()).imagegen.results.filter(r=>r.project_id===id);
+  const picture=async()=>(await f.state()).scenes.find(s=>s.id===scenes[0].id).asset_id;
+  assert.equal((await f.post(`/imagegen/results/${one.id}/discard`)).status,200);
+  assert.deepEqual((await f.state()).imagegen.results.map(r=>r.id),[two.id],'the discarded picture leaves the list');
+  assert.equal((await f.post(`/imagegen/results/${one.id}/restore`)).status,200,'the discard can be undone');
+  assert.deepEqual((await f.state()).imagegen.results.map(r=>r.id).sort(),[one.id,two.id].sort(),'the restored picture is a candidate again');
+  assert.equal(await picture(),null,'restoring does not use the picture as the scene picture');
+  assert.equal((await f.post(`/imagegen/results/${one.id}/restore`)).status,404,'restoring a picture that is not discarded is refused');
+});
+
 test('a soft grey gradient backdrop is removed, and a subject touching the bottom edge is kept',()=>{
   const size=96,rgba=Buffer.alloc(size*size*4);
   for(let y=0;y<size;y++)for(let x=0;x<size;x++){

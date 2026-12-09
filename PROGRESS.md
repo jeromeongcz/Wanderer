@@ -1,3 +1,16 @@
+## Asset lifecycle: visual status beside technical approval, restorable discards (2026-12-09) — branch feature/asset-lifecycle (Phase 4)
+
+Phase 4 of the visual generation review, started from `main` (7e85aac).
+
+- Visual status is now reported on the lifecycle as its own field (`visual`: `not-required`, `pending`, `accepted`, `needs-correction`, `acknowledged`). The shared pill shows `Approved · visual review pending` for approved full-frame artwork that has no assessment. Before, the pill said `Approved` while the version list said the review was pending. Technical approval (`status`) is unchanged.
+- Discarded artwork can be restored with `POST /api/imagegen/results/:id/restore`. It returns to the candidate pool. It never becomes the scene picture or an approved version by itself, and the existing discard protections stay in place.
+- Tests: `tests/artwork-lifecycle.test.mjs` (visual status), `tests/imagegen-assets.test.mjs` (discard then restore, and restore refused for a picture that is not discarded).
+
+Not done:
+- No UI button for discard or restore. Discard was already API-only; the candidate history does not offer either action yet.
+
+Verification: full suite 459 tests, 458 pass, 0 fail, 1 skipped. Typecheck passes. No live generation was run.
+
 ## Required objects in reference generation (2026-12-09) — branch feature/required-objects-only
 
 Objects a shot uses (`objectIds`) were created as optional references, so "Generate All Required References" and the readiness check skipped them. A full-frame artwork using such an object was generated without an approved picture of it.

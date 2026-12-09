@@ -362,7 +362,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     return (loaded.byKey.get(frame.fingerprint)??[]).map(c=>({...c,prepared:loaded.byVersion.get(frame.fingerprint+':'+c.id)??null}));
   }
   function lifecycle(loaded,frame,candidates=artworkCandidates(loaded,frame),operation=null){
-    return resolveArtworkLifecycle({binding:loaded.bindings.get(frame.fingerprint),candidates,referenceOutdated:frame.referenceOutdated,operation});
+    return resolveArtworkLifecycle({binding:loaded.bindings.get(frame.fingerprint),candidates,referenceOutdated:frame.referenceOutdated,operation,visualRequired:frame.fullFrame===true});
   }
   function imageOperations(id){
     const states=new Map();

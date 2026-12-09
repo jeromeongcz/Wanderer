@@ -2,7 +2,7 @@ import {SequenceComposition} from './sequence-composition.tsx';
 import {RecordedGeneration} from './visual-review.tsx';
 import {Popup} from './popup.tsx';
 import type {VisualReview} from '../shared/visual-review.ts';
-import {candidateApproved,currentCandidate,artworkStatusLabels} from '../shared/artwork-lifecycle.ts';
+import {candidateApproved,currentCandidate,artworkStatusText} from '../shared/artwork-lifecycle.ts';
 import type {ArtworkLifecycle} from '../shared/artwork-lifecycle.ts';
 import {ImagePromptInspector,ReferenceWorkspace} from './imagegen-inspector.tsx';
 import {ArtworkReview,AiAssessment,useSavedReviews} from './artwork-review.tsx';
@@ -564,7 +564,7 @@ export function SequenceProduction({project,scenes,assets,jobs,savedImagesKey,re
           <p className="muted">Planned {selectedAction.visualStates?.length??selectedActionStatus?.artworks??0} · Generated {new Set(sheet.assets.flatMap(row=>row.candidates.length?row.uses.filter(use=>use.actionId===selectedAction.id).map(use=>use.actionFrame):[])).size} · Approved {new Set(sheet.assets.flatMap(row=>row.lifecycle.approved?row.uses.filter(use=>use.actionId===selectedAction.id).map(use=>use.actionFrame):[])).size}</p>
           {selectedAction.visualStates?.map((state,index)=>{
             const artwork=sheet.assets.find(row=>row.uses.some(use=>use.actionId===selectedAction.id&&use.actionFrame===index));
-            const status=artwork?artworkStatusLabels[artwork.lifecycle.status]:'Planned';
+            const status=artwork?artworkStatusText(artwork.lifecycle):'Planned';
             const candidate=artwork?.candidates.find(c=>isApprovedVersion(artwork,c))??artwork?.candidates.find(currentCandidate)??artwork?.candidates[0];
             return <div key={state.id} className="soft-details">
               <strong>State {index+1} · {state.at}s</strong><p>{state.description}</p>
@@ -705,7 +705,7 @@ export function SequenceProduction({project,scenes,assets,jobs,savedImagesKey,re
                 {row.visualContext?.state&&<p className="muted">{row.visualContext.stateIndex===0?'Opening':row.visualContext.stateIndex===row.visualContext.stateCount-1?'Final':'Intermediate'} · {row.visualContext.state}</p>}
                 {row.visualContext?.preserve&&<small>Preserve: {row.visualContext.preserve}</small>}
                 <div className="frame-tags">
-                  <span className={'vi-pill '+(state==='approved'?'approved':state==='candidate'?'locked':'')}>{artworkStatusLabels[row.lifecycle.status]}</span>
+                  <span className={'vi-pill '+(state==='approved'?'approved':state==='candidate'?'locked':'')}>{artworkStatusText(row.lifecycle)}</span>
                   {shown&&<small>{modelLabel(shown.model)}</small>}{shown?.visualReviewBasis&&<small>{reviewLabel(shown)}</small>}
                 </div>
               </div>
