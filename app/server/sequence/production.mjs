@@ -13,7 +13,7 @@ import {describeFrame} from './prepare.mjs';
 import {CreativeError} from '../creative/providers.mjs';
 import {generationScope,planAssets,historicalPoseVariants,historicalStatePositions} from './assets.mjs';
 import {openingGate} from './opening-gate.mjs';
-import {validateVisualReview} from '../../shared/visual-review.ts';
+import {validateVisualReview,visualReviewCriteria} from '../../shared/visual-review.ts';
 import {resolveArtworkLifecycle,currentCandidate} from '../../shared/artwork-lifecycle.ts';
 import {recoverArtwork} from './artwork-recovery.mjs';
 
@@ -767,6 +767,14 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
         if(prior&&prior.original_id!==v.original_id)replaced.add(prior.original_id);
         run(`INSERT INTO sequence_frames VALUES (?,?,?,?,?,?) ON CONFLICT(project_id,fingerprint) DO UPDATE SET
           original_id=excluded.original_id,asset_id=excluded.asset_id,updated=excluded.updated,approved=excluded.approved`,id,v.fingerprint,v.original_id,v.asset_id,Date.now(),Date.now());
+        // Approving is your acceptance of this exact picture: the visual record says every required check passed.
+        const frame=plan.assets.find(a=>a.fingerprint===v.fingerprint&&a.fullFrame);
+        if(frame){
+          const required=candidateVisualReview(id,frame,v.original_id).requiredVisualCriteria;
+          const checks=Object.fromEntries(visualReviewCriteria.map(c=>[c.id,c.optional&&!required.includes(c.id)?'not-applicable':'pass']));
+          const review={checks,status:'accepted',basis:visualReviewBasis(frame,v.original_id),notes:'Accepted when approved.',reviewedAt:Date.now()};
+          run('INSERT OR REPLACE INTO sequence_visual_reviews (project_id,fingerprint,candidate_id,basis,review) VALUES (?,?,?,?,?)',id,frame.fingerprint,v.original_id,review.basis,JSON.stringify(review));
+        }
       }
       // Approved descendants conditioned on an earlier frame are stale after
       // that frame is replaced. Keep their versions for inspection and restore.

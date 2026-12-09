@@ -3,6 +3,7 @@ import {request} from './api.ts';
 import {ReferenceInspectDialog} from './reference-inspect.tsx';
 import type {PromptCorrections} from './reference-inspect.tsx';
 import {Progress} from './progress.tsx';
+import {AiAssessment,useSavedReviews} from './artwork-review.tsx';
 import {ArtworkThumbnail} from './frame-viewer.tsx';
 import type {Asset,ImageGenRequirement} from '../shared/model.ts';
 export type CompiledImage={inspectionReceipt:string;continuityDecision?:{reason:string;change:string;method:string;denoise:number};compiler?:{version:number;requiredOmissions?:string[];omissions?:{field:string;required:boolean;reason:string}[];visibleText?:string|null;textLimitation?:string|null;resolvedSpecification?:{fragments:{label:string;value:string;required:boolean}[];overrides:string[];visibleText:string|null};checkpointStrategy?:string;budgetEvidence?:{checkpoint:string|null;tokenizer:string;positiveCharacters:number;negativeCharacters:number;positiveWords:number;negativeWords:number;automaticCharacterBudget:number;automaticWordBudget:number;overConservativeBudget:boolean}};referenceSelection?:{selectedId:string|null;limitation:string;references:{id:string;name:string;kind:string;selected:boolean;reason:string}[]}|null;positive:string;negative:string;seed:number;width:number;height:number;checkpoint:string;method:string;denoise:number;reference:{asset:string;libraryId?:string;weight?:number;purpose?:string;startAt?:number;endAt?:number;reason?:string;styleReference?:{asset:string;libraryId?:string;weight:number}}|null;source:{asset:string;mask?:string}|null;warnings:string[];routing:string;effectiveSettings?:{style:string;quality:string;poseGuidance:string;seedMode:string;frameContinuity:boolean;identityConsistency:boolean|null;inspection:string;retries:number};steps:number;cfg:number;sampler:string;scheduler:string};
@@ -60,7 +61,7 @@ function ScopedImageInspector({base,scope,assets,references,busy,onGenerate,init
   {error&&<p role="alert" className="error">{error}</p>}
  </details>;
 }
-export function ReferenceWorkspace({projectId,rows,focusIds=[],results,onChange,busy,generateBusy,pending:queuedPictures,onWorkChange}:{projectId:string;rows:ImageGenRequirement[];focusIds?:string[];results:{id:string;requirement_id?:string|null;meta:{seed:number;positive?:string;negative?:string;model?:string;quality?:string;width?:number;height?:number;steps?:number;cfg?:number;sampler?:string;scheduler?:string;label:string;flags:string[];alpha?:boolean;matteMethod?:string;identityRevision?:string;inspection?:{blocking?:string[]}}}[];onChange:()=>Promise<void>;busy:boolean;generateBusy:boolean;pending:Map<string,string>;onWorkChange?:(label:string)=>void}){
+export function ReferenceWorkspace({projectId,rows,focusIds=[],results,onChange,busy,generateBusy,reviewBusy=busy,saved,pending:queuedPictures,onWorkChange}:{saved:ReturnType<typeof useSavedReviews>;reviewBusy?:boolean;projectId:string;rows:ImageGenRequirement[];focusIds?:string[];results:{id:string;requirement_id?:string|null;meta:{seed:number;positive?:string;negative?:string;model?:string;quality?:string;width?:number;height?:number;steps?:number;cfg?:number;sampler?:string;scheduler?:string;label:string;flags:string[];alpha?:boolean;matteMethod?:string;identityRevision?:string;inspection?:{blocking?:string[]}}}[];onChange:()=>Promise<void>;busy:boolean;generateBusy:boolean;pending:Map<string,string>;onWorkChange?:(label:string)=>void}){
  const [work,setWork]=useState(''),[error,setError]=useState(''),[note,setNote]=useState('');
  const barLabel=/^(Approving|Restoring approved)/.test(work)?work:'';
  useEffect(()=>{onWorkChange?.(barLabel);},[barLabel,onWorkChange]);
@@ -94,6 +95,10 @@ export function ReferenceWorkspace({projectId,rows,focusIds=[],results,onChange,
       <div className="inline">
         {canApprove&&!owner&&<button className="primary" type="button" disabled={busy||!!work} onClick={()=>void act('Approving reference','/asset-list/'+r.id+'/approve',{resultId:c.id})}>Approve this reference</button>}
       </div>
+      <AiAssessment saved={saved} busy={reviewBusy||!!work} generateBusy={generateBusy||!!work||queuedPictures.has(r.id)}
+        item={{key:'reference:'+r.id,kind:'reference',name:r.name,resultId:c.id,requirementId:r.id,asked:{direction:r.description??'',prompt:c.meta.positive??'',negative:c.meta.negative??''}}}
+        inspector={(suggestion,done)=><ReferenceInspectDialog projectId={projectId} requirementIds={[r.id]} corrections={{[r.id]:suggestion}} onCancel={done}
+          onGenerate={inspectionId=>{done();void act('Generating reference','/projects/'+projectId+'/imagegen/batch',{inspectionId,confirm:true});}}/>}/>
     </div>;
     return <article className="reference-review-card" key={r.id}>
       <header><div><small>{labels[r.kind]}</small><h4>{r.name}</h4></div><span className={'pill '+(ready?'good':'neutral')}>{stage}</span></header>

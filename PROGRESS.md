@@ -949,3 +949,5 @@ A picture already generating or waiting cannot be queued again: its buttons show
 AI review and image generation are separate lanes: a running image job no longer disables Review, and a running review no longer disables Generate or Regenerate. Review Artworks header is split into Review, Results and Redo rows. Checked in a browser with a fake ComfyUI holding one image.
 
 Artwork is one page with no sub-tabs: Scene Assets carries the artwork review toolbar and the shot readiness notes; the separate Review Artworks grid is gone. References stays its own tab and has its own review toolbar. The State text on scene asset cards is a toggle. The nine-item approval checklist is replaced by Accept picture / Reject picture inside the AI review; it saves the same record, so approval rules are unchanged. Prepare for approval is unchanged.
+
+Accept picture / Reject picture is removed. Approve now also records that the picture's visual checks passed, so guided production keeps its acceptance gate; the record lives in the same table as before. Recorded generation evidence is renamed Generation Evidence.

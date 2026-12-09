@@ -103,7 +103,7 @@ export function useSavedReviews(projectId:string,jobs:Job[],enabled:boolean){
 }
 
 /** The AI review of one saved picture version, where the picture is. Nothing is sent without the confirmation. */
-export function AiAssessment({saved,item,busy,generateBusy,pending,inspector,decision,decided,context}:{context?:ReactNode;decision?:ReactNode;decided?:string;saved:ReturnType<typeof useSavedReviews>;item:Omit<ReviewItem,'review'>&{resultId:string};busy:boolean;generateBusy:boolean;pending?:string;inspector:(suggestion:{positive:string;negative?:string},done:()=>void)=>ReactNode}){
+export function AiAssessment({saved,item,busy,generateBusy,pending,inspector,context}:{context?:ReactNode;saved:ReturnType<typeof useSavedReviews>;item:Omit<ReviewItem,'review'>&{resultId:string};busy:boolean;generateBusy:boolean;pending?:string;inspector:(suggestion:{positive:string;negative?:string},done:()=>void)=>ReactNode}){
   const [confirming,setConfirming]=useState(false),[viewing,setViewing]=useState(false),[regenerate,setRegenerate]=useState(false);
   const [error,setError]=useState(''),[starting,setStarting]=useState(false);
   const route=saved.data?.route??null;
@@ -116,7 +116,7 @@ export function AiAssessment({saved,item,busy,generateBusy,pending,inspector,dec
     catch(e){setError((e as Error).message);}finally{setStarting(false);}
   }
   return <section className="ai-assessment" aria-label={'AI review of '+labelOf({...item,review})}>
-    <details className="soft-details"><summary>AI review <span className={'pill '+(!review?'neutral':review.verdict==='usable'?'good':'bad')}>{!review?'Not reviewed':review.verdict==='usable'?'Usable':'Redo'}</span>{decided&&<span className={'pill '+(decided.startsWith('Rejected')?'bad':'good')}>{decided}</span>}</summary>
+    <details className="soft-details"><summary>AI review <span className={'pill '+(!review?'neutral':review.verdict==='usable'?'good':'bad')}>{!review?'Not reviewed':review.verdict==='usable'?'Usable':'Redo'}</span></summary>
     <div className="ai-assessment-body">
     {context}
     {followed&&<p className="artwork-results-pills"><span className={'pill '+followed[0]}>{followed[1]}</span></p>}
@@ -130,7 +130,6 @@ export function AiAssessment({saved,item,busy,generateBusy,pending,inspector,dec
     {saved.running&&<small className="muted" role="status">{saved.job!.stage}</small>}
     {!saved.running&&saved.job&&saved.job.state!=='completed'&&saved.job.detail&&<small className="warn-text">{saved.job.detail}</small>}
     {(error||saved.error)&&<p role="alert" className="error">{error||saved.error}</p>}
-    {decision}
     </div></details>
     {regenerate&&review?.verdict==='redo'&&<RegenerateDialog title={labelOf({...item,review})} onClose={()=>setRegenerate(false)}>
       {inspector({positive:review.prompt,...(review.negative?{negative:review.negative}:{})},()=>setRegenerate(false))}</RegenerateDialog>}
