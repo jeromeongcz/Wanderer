@@ -1872,3 +1872,9 @@ button .ai-spark{flex:none;margin-right:6px;vertical-align:-2px}
 .state-toggle>p{margin:4px 0 0;line-height:1.5;overflow-wrap:anywhere}
 
 .ai-assessment .asset-state{margin:0;line-height:1.5;overflow-wrap:anywhere}
+/* Reference card header: the status badge stays top right, beside the role and name. */
+.reference-review-card header{flex-wrap:nowrap}
+.reference-review-card header>div{min-width:0;flex:1 1 auto}
+.reference-review-card header>div h4{overflow-wrap:anywhere}
+.reference-review-card header>.pill{flex:none;white-space:nowrap;margin-left:auto}
+
