@@ -159,7 +159,7 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
   const [localCheck,setLocalCheck]=useState<{loading:boolean;status?:ImageGenStatus&{localProduction?:{label:string;state:string;reason:string}[]};error?:string}>({loading:false});
   const checkLocal=async()=>{setLocalCheck({loading:true});try{setLocalCheck({loading:false,status:await request<ImageGenStatus&{localProduction?:{label:string;state:string;reason:string}[]}>('/imagegen/status')});}catch(e){setLocalCheck({loading:false,error:e instanceof Error?e.message:'Could not check local generation capabilities.'});}};
   const [assetModel,setAssetModel]=useState('');
-  const [assetStatus,setAssetStatus]=useState<'all'|'draft'|'approved'|'prepare'|'review'|'correction'|'outdated'>('all');
+  const [assetStatus,setAssetStatus]=useState<'all'|'draft'|'approved'|'prepare'|'review'|'correction'|'outdated'|'redo'>('all');
   const [actionId,setActionId]=useState('');
   const [actionFrame,setActionFrame]=useState<''|number>('');
   const [selectedCandidates,setSelectedCandidates]=useState<Record<string,string>>({});
@@ -264,7 +264,8 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
     }));
   }):[];
   const assetModels=[...new Set(['sdxl','animagine',...assetEntries.map(e=>e.candidate.model).filter(Boolean),...(assetModel?[assetModel]:[])])];
-  const statusMatches=(row:Frame,c:Candidate)=>assetStatus==='all'||(assetStatus==='approved'?isApprovedVersion(row,c):assetStatus==='outdated'?(!currentCandidate(c)||row.referenceOutdated):assetStatus==='prepare'?currentCandidate(c)&&!row.referenceOutdated&&!c.prepared:assetStatus==='review'?currentCandidate(c)&&!row.referenceOutdated&&!isApprovedVersion(row,c)&&(!!c.prepared||!!c.visualReviewBasis&&!c.visualReview):assetStatus==='correction'?currentCandidate(c)&&!row.referenceOutdated&&c.visualReview?.status==='needs-correction'&&!c.visualReview.override:!isApprovedVersion(row,c)&&!c.outdated);
+  const redoVersions=new Set((savedReviews.data?.reviews??[]).filter(r=>r.review?.verdict==='redo'&&!r.review.outdated).map(r=>r.key+'|'+r.resultId));
+  const statusMatches=(row:Frame,c:Candidate)=>assetStatus==='all'||(assetStatus==='redo'?redoVersions.has('frame:'+row.fingerprint+'|'+c.id):assetStatus==='approved'?isApprovedVersion(row,c):assetStatus==='outdated'?(!currentCandidate(c)||row.referenceOutdated):assetStatus==='prepare'?currentCandidate(c)&&!row.referenceOutdated&&!c.prepared:assetStatus==='review'?currentCandidate(c)&&!row.referenceOutdated&&!isApprovedVersion(row,c)&&(!!c.prepared||!!c.visualReviewBasis&&!c.visualReview):assetStatus==='correction'?currentCandidate(c)&&!row.referenceOutdated&&c.visualReview?.status==='needs-correction'&&!c.visualReview.override:!isApprovedVersion(row,c)&&!c.outdated);
   const shownAssets=assetEntries.filter(e=>(!assetModel||assetModel===e.candidate.model)&&statusMatches(e.row,e.candidate));
   const selectedAssets=[...new Map(shownAssets.filter(e=>selectedCandidates[e.row.fingerprint]===e.candidate.id).map(e=>[e.row.fingerprint,e])).values()];
   const selectedNeedPreparation=selectedAssets.filter(e=>!e.candidate.prepared&&currentCandidate(e.candidate)&&!e.row.referenceOutdated);
@@ -507,7 +508,15 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
           <span className="frame-shelf-icon"><Images size={20} aria-hidden="true"/></span>
           <div><h3>Scene Assets</h3><p className="muted">{scopeTitle} · {shownAssets.length} {shownAssets.length===1?'image':'images'}</p></div>
         </header>
-        <ArtworkReview projectId={project.id} scene={scene} jobs={jobs} busy={reviewBusy} generateBusy={queueBusy} pending={pendingImages} version={sheet} only="frames" toolbarOnly
+        <div className="scene-assets-toolbar">
+          <div className="segments" role="group" aria-label="Asset status">
+            {(['all','approved','draft','prepare','review','correction','outdated','redo'] as const).map(state=><button type="button" key={state} aria-pressed={assetStatus===state} onClick={()=>{setAssetStatus(state);setViewing('');}}>
+              {({all:'All',approved:'Approved',draft:'Drafts',prepare:'Needs preparation',review:'Needs review',correction:'Needs correction',outdated:'Outdated',redo:'Redo'})[state]}
+            </button>)}
+          </div>
+          <small className="muted">Image model and status filters apply to saved versions. Batch scope actions use the Scene, Shot and Sequence selection above.</small>
+          <div className="inline scene-assets-batch" aria-label="Batch artwork actions">
+            <ArtworkReview projectId={project.id} scene={scene} jobs={jobs} busy={reviewBusy} generateBusy={queueBusy} pending={pendingImages} version={sheet} only="frames" toolbarOnly inline
           batchLines={n=>[`${n} new ${n===1?'version':'versions'}, one per picture marked Redo. Existing drafts and approved artwork are kept.`,artEstimate(n),
             `Image model: ${model?modelLabel(model):'automatic by picture type'}.`,localImageUsage,localImageWork]}
           onBatchRedo={corrections=>{
@@ -515,14 +524,6 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
             void act('Generating sequence visuals','',{corrections,replace:true,confirm:true,...(model?{model}:{}),models:Object.fromEntries(Object.entries(frameModels).filter(([key])=>known.has(key)))});
           }}
           frameInspector={(item,suggestion,done)=>suggestionInspector(item.use!,suggestion,done)}/>
-        <div className="scene-assets-toolbar">
-          <div className="segments" role="group" aria-label="Asset status">
-            {(['all','approved','draft','prepare','review','correction','outdated'] as const).map(state=><button type="button" key={state} aria-pressed={assetStatus===state} onClick={()=>{setAssetStatus(state);setViewing('');}}>
-              {({all:'All',approved:'Approved',draft:'Drafts',prepare:'Needs preparation',review:'Needs review',correction:'Needs correction',outdated:'Outdated'})[state]}
-            </button>)}
-          </div>
-          <small className="muted">Image model and status filters apply to saved versions. Batch scope actions use the Scene, Shot and Sequence selection above.</small>
-          <div className="inline scene-assets-batch" aria-label="Batch artwork actions">
             <button type="button" disabled={busy||!rows.some(a=>a.lifecycle.canPrepare)} onClick={()=>void act('Preparing frames','/prepare',scope)}>Prepare generated frames</button>
             <button type="button" disabled={busy||!withImage} onClick={()=>generate(scope,withImage,true)}><RefreshCw size={15}/> Regenerate {withImage} existing {withImage===1?'frame':'frames'} in selection</button>
             <button type="button" disabled={!selectedNeedPreparation.length||busy} onClick={()=>prepareSelected()}>Prepare selected ({selectedNeedPreparation.length})</button>
@@ -621,9 +622,9 @@ export function SequenceProduction({project,scenes,assets,jobs,refresh,online,op
               <p>{refNeeds.length?'Create or choose the required references below, then approve them. This won’t start artwork generation.':'Use the Generate button above when you’re ready to make artwork.'}</p></div>
             {!!referenceFocus.length&&<button type="button" onClick={()=>setReferenceFocus([])}>Show all references</button>}
             {!referenceFocus.length&&refNeeds.some(r=>r.id)&&<button type="button" onClick={()=>setReferenceFocus(refNeeds.flatMap(r=>r.id?[r.id]:[]))}>Show only required</button>}
-          </div>
             <ArtworkReview projectId={project.id} scene="" jobs={jobs} busy={reviewBusy} generateBusy={queueBusy} pending={pendingImages} version={sheet} only="references" toolbarOnly
               batchLines={()=>[]} onBatchRedo={()=>{}} frameInspector={()=>null}/>
+          </div>
           <ReferenceWorkspace projectId={project.id} rows={sheet.references} focusIds={referenceFocus} results={sheet.referenceCandidates} busy={busy} generateBusy={queueBusy} reviewBusy={reviewBusy} saved={savedReviews} pending={pendingImages} onWorkChange={onWorkChange?setReferenceAction:undefined} onChange={async()=>{setStatus('');await reload();refresh();}}/>
         </>}
         {rows.some(a=>frameModels[a.fingerprint])&&<p className="seq-own">{rows.filter(a=>frameModels[a.fingerprint]).length} frame(s) in this selection have their own model.

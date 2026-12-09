@@ -1899,3 +1899,9 @@ button .ai-spark{flex:none;margin-right:6px;vertical-align:-2px}
 .reference-review-card header>.pill{grid-column:2;grid-row:1;white-space:nowrap}
 .reference-review-card header>div>h4{grid-column:1/-1;grid-row:2;margin:0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
+/* Review buttons inline with the Scene Assets batch actions; the Redo filter replaces the checkbox. */
+.artwork-review-inline{display:contents}
+.artwork-review-inline .artwork-review-bar{display:contents}
+.scene-assets-batch .artwork-review-inline>button,.scene-assets-batch .artwork-review-inline .artwork-review-bar>button{min-height:40px}
+/* References review rows sit under the banner text, full width. */
+.reference-workflow-banner>.artwork-review{flex:1 1 100%;min-width:0}
