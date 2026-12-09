@@ -22,7 +22,7 @@ import {renderingStyleRegistry,renderingStyles,renderingStyleRegistryVersion} fr
 
 function image(w=32,h=32,n=1){const rgba=Buffer.alloc(w*h*4);for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=(y*w+x)*4;rgba[i]=n*20;rgba[i+1]=y%255;rgba[i+2]=x%255;rgba[i+3]=x>w*.25&&x<w*.75&&y>h*.1&&y<h*.9?255:0;}return encodePng({width:w,height:h,rgba});}
 const wait=async(fn)=>{for(let i=0;i<200;i++){const r=fn();if(r)return r;await new Promise(r=>setTimeout(r,5));}assert.fail('Timed out');};
-async function harness(t,{nodes=true,styleTransfer=false,style='Photorealistic',quality='Draft',generation={},checkpoints=['sd_xl_base_1.0.safetensors','animagine-xl-3.1.safetensors'],modify=()=>{}}={}){
+async function harness(t,{nodes=true,styleTransfer=false,style='Photorealistic',quality='Draft',generation={},checkpoints=['sd_xl_base_1.0.safetensors','animagine-xl-3.1.safetensors'],modify=()=>{},objects=false}={}){
  const dir=await mkdtemp(join(tmpdir(),'wanderer-v2-')),media=join(dir,'media');await mkdir(media);
  const store=createStore(join(dir,'db.sqlite')),events=[],jobs=new Map(),submissions=[];
  const publish=()=>events.push(store.all('SELECT stage,state,done,total FROM jobs'));
@@ -57,6 +57,8 @@ async function harness(t,{nodes=true,styleTransfer=false,style='Photorealistic',
  const config={...configDefault,quality,duration:8,renderingStyle:style,generation:{characterConsistency:false,environmentConsistency:false,...generation},details:{research:'disabled',fields:{'Production plan format':'Sequences'}}};
  creative.saveConfig(id,{version:0,config});
  const draft=forestPlan();for(const q of draft.scenes[0].production.shots)q.sequences=q.sequences.filter(s=>['background','character','camera','environment'].includes(s.kind));
+ // Objects a shot uses are required references now; most fixtures test other things and keep the shots object-free.
+ if(!objects)for(const q of draft.scenes[0].production.shots)q.objectIds=[];
  modify(draft);
  const saved=creative.saveDraft(id,{version:1,draft});creative.approve(id,{version:saved.version,continue:true});
  return {id,dir,store,media,fetchImpl,creative,artwork,requirements,imagegen,sequences,lock,events,submissions,draft,fail:n=>{fail=n;},hold:value=>{hold=value;},job:id=>store.get('SELECT * FROM jobs WHERE id=?',id)};
@@ -672,6 +674,14 @@ test('human visual review binds to an exact candidate and current directions wit
  const next=await h.sequences.generate(h.id,{...scope,replace:true,confirm:true});await wait(()=>h.job(next.id).state!=='running');
  const newer=h.sequences.inspect(h.id).assets.find(a=>a.fingerprint===row.fingerprint).candidates.find(c=>c.id!==candidate.id);
  assert.equal(newer.visualReview,null);assert.notEqual(newer.visualReviewBasis,candidate.visualReviewBasis);
+});
+
+test('an object a shot uses is a required reference and appears in the generate set',async t=>{
+ const h=await harness(t,{objects:true,modify:d=>{d.scenes.forEach(sc=>sc.production.shots.forEach(q=>q.sequences?.filter(x=>x.kind==='background').forEach(x=>{x.fullFrame=true;x.alpha=false;})));}});
+ const sheet=h.sequences.inspect(h.id);
+ const lantern=sheet.referenceReadiness.find(r=>r.kind==='object'&&r.name==='Lantern');
+ assert.ok(lantern,'the object used by the shots is listed as a required reference');
+ assert.notEqual(lantern.stage,'approved');
 });
 
 test('composition-first compiler preserves independent visual beats across documentary, anime and cinematic shots',async()=>{

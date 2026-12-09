@@ -497,7 +497,7 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       const dependencies=conditioningGate?(frame.conditioningIdentity?[frame.conditioningIdentity]:[]):frame.fullFrame&&frame.visualContext?.explicitVisibility?frame.visualContext.identities:frame.fullFrame?loaded.draft.scenes.flatMap(scene=>scene.production.shots.filter(shot=>frame.uses.some(use=>use.shotId===shot.id)).flatMap(shot=>[
         ...(prefs.characterConsistency?loaded.draft.characters.filter(c=>shot.characterIds?.includes(c.identity?.id)).map(c=>({kind:'character',name:c.name})):[]),
         ...(prefs.environmentConsistency?[{kind:'background',name:scene.environment}]:[]),
-        ...(loaded.draft.props??[]).filter(p=>shot.objectIds?.includes(p.id)).map(p=>({kind:'object',name:p.name}))
+        ...(loaded.draft.props??[]).filter(p=>shot.objectIds?.includes(p.id)).map(p=>({kind:'object',name:p.name,shotRequired:true}))
       ])):[{kind:requirementKind(frame.role),name:frame.subjectName}];
       // Broad generation/readiness scope includes every normal dependency plus
       // the same explicit conditioning identity that can block the narrow gate.
@@ -506,7 +506,8 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
       if(!dependency.name)continue;
       const kind=dependency.kind,key=kind+':'+dependency.name.trim().toLowerCase(),row=rows.get(key);
       const explicitlyRequired=!!primaryRequired&&frame.visualContext.primaryConditioningId===dependency.id;
-      if(!explicitlyRequired&&(kind==='character'?!prefs.characterConsistency:kind==='background'?!prefs.environmentConsistency:!row?.required))continue;
+      // An object a shot uses is required for its references; an object only visible in a shot stays optional.
+      if(!explicitlyRequired&&(kind==='character'?!prefs.characterConsistency:kind==='background'?!prefs.environmentConsistency:!row?.required&&!dependency.shotRequired))continue;
       const owner=owners.get(row?.identity_source)??row;
       const roster=kind==='character'?loaded.draft.characters:kind==='background'?loaded.draft.environments:loaded.draft.props;
       const identity=roster?.find(x=>x.name===dependency.name),spec=identity?.identity??identity;
