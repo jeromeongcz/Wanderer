@@ -109,6 +109,17 @@ function CreativeRecovery({job,close,done}:{job:Job;close:()=>void;done:()=>void
 }
 type ResponseHistoryPage={items:{id:string;job_id:string;ordinal:number;created:number;bytes:number;process:string;state:string;rejected:boolean;spec?:{stage?:string;sceneId?:string;version?:number};route?:{provider:string;model:string;reasoning:string};result_meta?:{usage?:{input?:number;output?:number;reasoning?:number}}}[];nextOffset:number|null;total:number};
 type RetentionPreview={token:string;count:number;bytes:number};
+function OriginalResponse({raw}:{raw:string}){
+  const [feedback,setFeedback]=useState('');
+  async function copy(){
+    try{await navigator.clipboard.writeText(raw);setFeedback('Copied to clipboard.');}
+    catch{setFeedback('Could not copy. Select and copy the response below.');}
+  }
+  return <>
+    <div className="inline"><button type="button" onClick={()=>void copy()}>Copy JSON</button>{feedback&&<small role="status">{feedback}</small>}</div>
+    <label>Original response<textarea readOnly value={raw} rows={10} style={{width:'100%',fontFamily:'monospace'}}/></label>
+  </>;
+}
 function ResponseHistory({project,close}:{project:Project;close:()=>void}){
   const [page,setPage]=useState<ResponseHistoryPage|null>(null),[offset,setOffset]=useState(0);
   const [raw,setRaw]=useState<string|null>(null),[selected,setSelected]=useState(''),[problem,setProblem]=useState(''),[busy,setBusy]=useState(false);
@@ -134,7 +145,7 @@ function ResponseHistory({project,close}:{project:Project;close:()=>void}){
     <strong>{project.title}</strong><p className="muted">Original provider responses, saved locally. Viewing them does not use AI or change the draft.</p>
     {busy&&<progress aria-label="Loading response history"/>}{problem&&<p role="alert" className="error">{problem}</p>}
     {page&&<><small>{page.total} saved responses · {page.items.length?offset+1:0}–{offset+page.items.length}</small>
-      {page.items.map(item=><div key={item.id} className="panel form"><strong>{item.spec?.stage??item.process} · response {item.ordinal}</strong><small>{date(item.created)} · {item.state} · {Math.ceil(item.bytes/1024)} KB</small><small>{item.route?.provider} · {item.route?.model}{item.rejected?' · recovery candidate retained':''}</small>{item.result_meta?.usage&&<small>Tokens: {item.result_meta.usage.input??'unknown'} input · {item.result_meta.usage.output??'unknown'} output</small>}<button disabled={busy} type="button" onClick={()=>void view(item.id)}>View original response</button>{selected===item.id&&raw!==null&&<label>Original response<textarea readOnly value={raw} rows={10} style={{width:'100%',fontFamily:'monospace'}}/></label>}</div>)}
+      {page.items.map(item=><div key={item.id} className="panel form"><strong>{item.spec?.stage??item.process} · response {item.ordinal}</strong><small>{date(item.created)} · {item.state} · {Math.ceil(item.bytes/1024)} KB</small><small>{item.route?.provider} · {item.route?.model}{item.rejected?' · recovery candidate retained':''}</small>{item.result_meta?.usage&&<small>Tokens: {item.result_meta.usage.input??'unknown'} input · {item.result_meta.usage.output??'unknown'} output</small>}<button disabled={busy} type="button" onClick={()=>void view(item.id)}>View original response</button>{selected===item.id&&raw!==null&&<OriginalResponse raw={raw}/>}</div>)}
       <div className="inline"><button type="button" disabled={busy||offset===0} onClick={()=>void load(Math.max(0,offset-25))}>Previous</button><button type="button" disabled={busy||page.nextOffset===null} onClick={()=>{if(page.nextOffset!==null)void load(page.nextOffset);}}>Next</button></div></>}
     <details><summary>Manage completed response retention</summary><p>Optional cleanup of older completed raw responses only. Failed, interrupted, cancelled and recovery candidates are protected. Drafts, artwork and reusable response cache are not deleted.</p>
       <label>Keep newest completed responses<input type="number" min={0} max={100000} step={1} value={keep} onChange={e=>{setKeep(e.target.value);setPreview(null);}}/></label>

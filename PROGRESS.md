@@ -1,3 +1,7 @@
+## Copy saved AI response JSON (2026-12-09)
+
+AI Response History can copy the selected saved response exactly as displayed. Clipboard denial leaves the selectable response available. The isolated browser check verified exact copying, denial feedback and no extra provider requests; typecheck passed.
+
 ## Image generation and regeneration review fixes (2026-12-09) — targeted tests pass
 
 Branch `claude/nice-ptolemy-fmdidd`. Fixes from the code review of image generation and regenerations; no change to generation, queueing or budgets.
