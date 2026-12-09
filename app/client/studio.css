@@ -1918,3 +1918,9 @@ button .ai-spark{flex:none;margin-right:6px;vertical-align:-2px}
 .artwork-review-row .artwork-review-bar{display:contents}
 .artwork-review-row .checkline{margin-left:auto;order:9}
 .reference-workflow-banner>.artwork-review-row{flex:1 1 100%}
+/* Reference version history: one card per version, aligned in a grid. */
+.version-history{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:14px;align-items:start}
+.version-item{display:grid;gap:8px;min-width:0;padding:10px;border:1px solid var(--border);border-radius:14px;background:var(--surface-top)}
+.version-item .artwork-thumbnail{width:100%;max-width:none;aspect-ratio:3/4;max-height:none;margin:0}
+.version-item small{color:var(--muted)}
+.version-item>button{width:100%;justify-content:center;min-height:40px;white-space:normal}
