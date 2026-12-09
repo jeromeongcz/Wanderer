@@ -5,9 +5,15 @@ import {app,mockComfy,until,job,productionAssets} from './helpers/imagegen-fixtu
 import {encodePng} from '../app/server/imagegen/matte.mjs';
 import {sequenceControlFixture} from './helpers/sequence-control-fixture.mjs';
 
+// Artwork has no sub-tabs now: Scene Assets is always on the page. Animation keeps its tabs in a disclosure.
+async function openScene(panel){
+  const scene=panel.getByRole('button',{name:'Scene Assets',exact:true});
+  if(await scene.count())await scene.click();
+}
+
 async function openMoreTools(panel){
   // By attribute: role queries skip content inside a closed disclosure, which is where Animation keeps these tabs.
-  await panel.locator('nav[aria-label="Workspace sections"]').waitFor({state:'attached'});
+  await panel.locator('.seq-views').waitFor({state:'attached'});
   const tools=panel.locator('.sequence-more-tools');
   if(await tools.count()&&!(await tools.evaluate(el=>el.open)))await tools.locator('summary').click();
 }
@@ -58,11 +64,10 @@ test('prompt inspector requires fresh successful inspection after a targeted cor
     await page.goto(f.url()+'/#project='+setup.id,{waitUntil:'domcontentloaded'});
     const panel=page.getByRole('region',{name:'Automatic sequence production'});
     await openMoreTools(panel);
-    await panel.getByRole('button',{name:'Asset Requirements',exact:true}).click();
-    await panel.getByText('Frame details and versions',{exact:true}).click();
+    await panel.getByText(/Advanced frame tools|Frame details and versions/).first().click();
     const gallery=panel.getByRole('group',{name:'Frame gallery status'});
     await gallery.getByText('1 approved',{exact:true}).waitFor();
-    const card=panel.locator('.frame-card').first();
+    const card=panel.locator('.seq-frames .frame-card').first();
     await card.getByRole('button',{name:/View .* full size/}).click();
     const viewer=page.getByRole('dialog',{name:'Full size frame'});
     await viewer.getByRole('img',{name:/frame 1/}).waitFor();
@@ -180,19 +185,11 @@ test('required references send the user directly to review without losing shot s
     const panel=page.getByRole('region',{name:'Automatic sequence production'});
     await panel.getByLabel('Shot',{exact:true}).selectOption(setup.shot.id);
     await openMoreTools(panel);
-    const tabs=panel.getByRole('navigation',{name:'Workspace sections'});
-    const generateTab=tabs.getByRole('button',{name:'Asset Requirements',exact:true});
-    assert.equal(await tabs.getByRole('button').count(),3);
+    // Artwork is one page: no sub-tabs, and the artwork review sits above Scene Assets.
+    assert.equal(await panel.locator('nav[aria-label="Workspace sections"]').count(),0);
     assert.equal(await panel.getByText('Artwork and version tools',{exact:true}).count(),0);
-    for(const name of ['Generate Artwork','Prepare Assets','Review Artwork'])assert.equal(await tabs.getByRole('button',{name,exact:true}).count(),0);
     assert.equal(await panel.getByRole('button',{name:'Artwork generation',exact:true}).count(),0);
-    await generateTab.click();
-    assert.equal(await generateTab.getAttribute('aria-pressed'),'true');
-    assert.equal(await panel.evaluate(el=>{
-      const nav=el.querySelector('.sequence-sections').getBoundingClientRect();
-      const filters=el.querySelector('.sequence-scope-filters').getBoundingClientRect();
-      return nav.bottom<=filters.top&&nav.right<=innerWidth;
-    }),true);
+    assert.equal(await panel.getByRole('group',{name:'Review'}).first().isVisible(),true);
     const required=panel.getByRole('button',{name:'Review required references',exact:true});
     await required.waitFor();
     await panel.getByRole('list',{name:'Required references'}).getByText('Ancient forest').waitFor();
@@ -271,7 +268,7 @@ test('Scene Assets keeps scope and model filters across workspaces and reviews a
     await page.goto(f.url()+'/#project='+setup.id,{waitUntil:'domcontentloaded'});
     const panel=page.getByRole('region',{name:'Automatic sequence production'});
     await openMoreTools(panel);
-    await panel.getByRole('button',{name:'Scene Assets',exact:true}).click();
+    await openScene(panel);
     await panel.getByLabel('Scene',{exact:true}).selectOption(setup.sceneId);
     await panel.getByLabel('Shot',{exact:true}).selectOption(setup.shot.id);
     await panel.getByLabel('Sequence',{exact:true}).selectOption(sequenceId);
@@ -284,7 +281,9 @@ test('Scene Assets keeps scope and model filters across workspaces and reviews a
     await gallery.getByText('No images match these filters.').waitFor();
     await panel.getByRole('button',{name:'Animation',exact:true}).click();
     await openMoreTools(panel);
-    assert.equal(await panel.getByRole('button',{name:'Scene Assets',exact:true}).getAttribute('aria-pressed'),'true');
+    // Animation opens on its motion tools, not on the gallery that Artwork shows.
+    await panel.getByRole('button',{name:'Generate motion preview'}).waitFor();
+    await openScene(panel);
     assert.equal(await panel.getByLabel('Scene',{exact:true}).inputValue(),setup.sceneId);
     assert.equal(await panel.getByLabel('Shot',{exact:true}).inputValue(),setup.shot.id);
     assert.equal(await panel.getByLabel('Sequence',{exact:true}).inputValue(),sequenceId);
@@ -348,7 +347,7 @@ test('Scene Assets keeps scope and model filters across workspaces and reviews a
     assert.equal(width,390);
     // Artwork opens on Asset Requirements; the gallery keeps its filter when Scene Assets is reopened.
     await panel.getByRole('button',{name:'Artwork',exact:true}).click();
-    await panel.getByRole('button',{name:'Scene Assets',exact:true}).click();
+    await openScene(panel);
     await gallery.getByRole('article',{name:/Approved/}).waitFor();
   }finally{await browser.close();}
 });
@@ -381,7 +380,7 @@ test('the first history click adds earlier images while full-frame production hi
     const glyph=row.uses.find(u=>u.shotId===setup.shot.id).sequenceId;
     await openMoreTools(panel);
     await panel.getByLabel('Sequence',{exact:true}).selectOption(glyph);
-    await panel.getByRole('button',{name:'Scene Assets',exact:true}).click();
+    await openScene(panel);
     const assets=panel.getByRole('region',{name:'Scene Assets gallery'});
     assert.equal(await assets.getByRole('article').count(),8);
     await assets.getByRole('button',{name:'Approved',exact:true}).click();
@@ -528,7 +527,7 @@ test('phone visual assessment is version-specific and never approves artwork or 
   const page=await browser.newPage({viewport:{width:390,height:844}});
   await page.goto(f.url()+'/#project='+setup.id,{waitUntil:'domcontentloaded'});
   const panel=page.getByRole('region',{name:'Automatic sequence production'});
-  await openMoreTools(panel);await panel.getByRole('button',{name:'Scene Assets',exact:true}).click();
+  await openMoreTools(panel);await openScene(panel);
   await panel.getByLabel('Shot',{exact:true}).selectOption(setup.shot.id);
   const gallery=panel.getByRole('region',{name:'Scene Assets gallery'}),card=gallery.getByRole('article',{name:/Draft/});
   await card.getByRole('button',{name:/View .* full size/}).click();
@@ -539,18 +538,27 @@ test('phone visual assessment is version-specific and never approves artwork or 
   assert.equal(await viewer.locator('.big-frame img').evaluate(img=>img.naturalWidth),32);
   assert.ok(await viewer.evaluate(el=>el.getBoundingClientRect().width<=innerWidth&&el.getBoundingClientRect().height<=innerHeight));
   await viewer.getByRole('button',{name:'Close',exact:true}).click();await viewer.waitFor({state:'hidden'});
-  await card.getByText('Your approval check · Not reviewed',{exact:true}).click();
-  const submit=card.getByRole('button',{name:'Save visual assessment'});assert.equal(await submit.isDisabled(),true);
-  for(const criterion of visualReviewCriteria)await card.getByLabel(criterion.label,{exact:true}).selectOption(criterion.id==='state'?'issue':criterion.optional?'not-applicable':'pass');
-  await card.getByLabel('Visual review notes').fill('Synthetic inspection fixture; state needs correction.');
-  const response=page.waitForResponse(r=>r.url().endsWith(setup.scope+'/visual-review')&&r.request().method()==='POST');
-  await submit.click();assert.equal((await response).status(),200);
-  await card.getByText('Your approval check · Needs correction',{exact:true}).waitFor();
+  const assessment=card.locator('.ai-assessment');
+  await assessment.locator('summary').click();
+  const decision=card.getByRole('group',{name:'Your decision'});
+  const decide=async name=>{
+    const response=page.waitForResponse(r=>r.url().endsWith(setup.scope+'/visual-review')&&r.request().method()==='POST');
+    await decision.getByRole('button',{name,exact:true}).click();assert.equal((await response).status(),200);
+  };
+  await decision.getByText('Not decided').waitFor();
+  await decide('Reject picture');
+  await assessment.locator('summary').getByText('Rejected by you').waitFor();
   const saved=(await f.get(setup.scope)).body.assets.find(a=>a.fingerprint===row.fingerprint);
   assert.equal(saved.binding,null);assert.equal(saved.candidates[0].visualReview.status,'needs-correction');
   await gallery.getByRole('button',{name:'Needs correction',exact:true}).click();await card.waitFor();
   await gallery.getByRole('button',{name:'Needs review',exact:true}).click();await card.waitFor({state:'hidden'});
   await gallery.getByRole('button',{name:'All',exact:true}).click();await card.waitFor();
+  if(!await decision.isVisible())await assessment.locator('summary').click();
+  await decide('Accept picture');
+  await assessment.locator('summary').getByText('Accepted by you').waitFor();
+  const accepted=(await f.get(setup.scope)).body.assets.find(a=>a.fingerprint===row.fingerprint);
+  assert.equal(accepted.binding,null,'accepting is not approving the prepared version');
+  assert.equal(accepted.candidates[0].visualReview.status,'accepted');
   await page.setViewportSize({width:320,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),320);
   await page.setViewportSize({width:390,height:844});
   assert.equal(mock.state.submissions,0);

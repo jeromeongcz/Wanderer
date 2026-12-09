@@ -1,27 +1,25 @@
 import {useState} from 'react';
-import {ComputeConfirmDialog} from './ai-confirm.tsx';
 import {visualReviewCriteria} from '../shared/visual-review.ts';
 import type {VisualReview,VisualReviewChoice} from '../shared/visual-review.ts';
 import type {ImageGenResult} from '../shared/model.ts';
 
-type ReviewPayload={basis:string;checks?:Record<string,VisualReviewChoice>;notes?:string;confirm:true;acknowledge?:true;reviewedAt?:number;overrideReason?:string};
-export function VisualAssessment({basis,review,busy,onSave,requiredCriteria=[]}:{basis:string;review?:VisualReview|null;busy:boolean;onSave:(payload:ReviewPayload)=>void;requiredCriteria?:string[]}){
- return <VisualAssessmentEditor key={basis+':'+(review?.reviewedAt??'new')} basis={basis} review={review} busy={busy} onSave={onSave} requiredCriteria={requiredCriteria}/>;
-}
-function VisualAssessmentEditor({basis,review,busy,onSave,requiredCriteria}:{basis:string;review?:VisualReview|null;busy:boolean;onSave:(payload:ReviewPayload)=>void;requiredCriteria:string[]}){
- const [checks,setChecks]=useState<Partial<Record<string,VisualReviewChoice>>>(review?.checks??{}),[notes,setNotes]=useState(review?.notes??'');
- const [reason,setReason]=useState(''),[acknowledging,setAcknowledging]=useState(false);
- const complete=visualReviewCriteria.every(c=>!!checks[c.id]&&(!requiredCriteria.includes(c.id)||checks[c.id]!=='not-applicable'));
- return <details className="soft-details visual-assessment"><summary>Your approval check · {review?.status==='accepted'?'Accepted by you':review?.status==='needs-correction'?(review.override?'Issue acknowledged':'Needs correction'):'Not reviewed'}</summary>
- <p className="muted">Inspect this exact image and compare with the planned state and nearby artwork. This records your visual assessment, not technical artwork or shot approval.</p>
- <fieldset className="form" disabled={busy}>
- {visualReviewCriteria.map(c=><label key={c.id}>{c.label}<select aria-label={c.label} value={checks[c.id]??''} onChange={e=>setChecks(old=>({...old,[c.id]:(e.target.value||undefined) as VisualReviewChoice|undefined}))}><option value="">Not reviewed</option><option value="pass">Pass</option><option value="issue">Needs correction</option>{c.optional&&!requiredCriteria.includes(c.id)&&<option value="not-applicable">Not applicable</option>}</select></label>)}
- <label>Visual review notes<textarea aria-label="Visual review notes" rows={3} maxLength={1500} value={notes} onChange={e=>setNotes(e.target.value)}/></label>
- <button type="button" disabled={!complete||busy} onClick={()=>onSave({basis,checks:checks as Record<string,VisualReviewChoice>,notes,confirm:true})}>Save visual assessment</button>
- </fieldset>
- {review?.status==='needs-correction'&&(review.override?<p className="warn-text">Acknowledged exception: {review.override.reason}. This is not a visual pass.</p>:<div className="form"><p className="warn-text">This unresolved issue prevents shot approval when this version is used.</p><label>Reason to accept this issue<textarea aria-label="Visual issue override reason" maxLength={500} rows={2} value={reason} onChange={e=>setReason(e.target.value)}/></label><button type="button" disabled={busy||!reason.trim()} onClick={()=>setAcknowledging(true)}>Acknowledge visual issue</button></div>)}
- {acknowledging&&review&&<ComputeConfirmDialog title="Accept this visual issue?" confirm="Acknowledge issue" lines={['This records an exception for this exact saved version. It does not mark the failed criteria as passed or approve the shot.',reason]} onCancel={()=>setAcknowledging(false)} onConfirm={()=>{setAcknowledging(false);onSave({basis,confirm:true,acknowledge:true,reviewedAt:review.reviewedAt,overrideReason:reason});}}/>}
- </details>;
+type ReviewPayload={basis:string;checks:Record<string,VisualReviewChoice>;notes:string;confirm:true};
+export const decisionLabel=(review?:VisualReview|null)=>!review?'':review.status==='accepted'?'Accepted by you':review.override?'Issue accepted by you':'Rejected by you';
+/** Your own accept or reject of this exact saved picture. The AI review beside it only advises. */
+export function VisualDecision({basis,review,busy,onSave,requiredCriteria=[]}:{basis:string;review?:VisualReview|null;busy:boolean;onSave:(payload:ReviewPayload)=>void;requiredCriteria?:string[]}){
+ const decide=(choice:'pass'|'issue')=>onSave({basis,confirm:true,notes:review?.notes??'',
+   checks:Object.fromEntries(visualReviewCriteria.map(c=>[c.id,c.optional&&!requiredCriteria.includes(c.id)?'not-applicable':choice])) as Record<string,VisualReviewChoice>});
+ const rejected=review?.status==='needs-correction'&&!review.override;
+ return <div className="visual-decision" role="group" aria-label="Your decision">
+  <small>Your decision: <strong>{decisionLabel(review)||'Not decided'}</strong></small>
+  <div className="inline">
+   <button type="button" aria-pressed={review?.status==='accepted'} disabled={busy||review?.status==='accepted'} onClick={()=>decide('pass')}>Accept picture</button>
+   <button type="button" aria-pressed={rejected} disabled={busy||rejected} onClick={()=>decide('issue')}>Reject picture</button>
+  </div>
+  {rejected&&<small className="warn-text">A rejected picture blocks shot approval while it is in use.</small>}
+  {review?.override&&<small className="warn-text">Accepted exception: {review.override.reason}</small>}
+  {review?.notes&&<small className="muted">Your note: {review.notes}</small>}
+ </div>;
 }
 export function RecordedGeneration({meta}:{meta?:ImageGenResult['meta']}){
  const [showGraph,setShowGraph]=useState(false);

@@ -37,12 +37,11 @@ test('exact wording is placed, saved as a new version and edited again',async t=
     page.on('pageerror',e=>errors.push(e.message));
     await page.goto(f.url()+'/#project='+id,{waitUntil:'domcontentloaded'});
     const panel=page.getByRole('region',{name:'Automatic sequence production'});
-    await panel.locator('nav[aria-label="Workspace sections"]').waitFor({state:'attached'});
+    await panel.locator('.seq-views').waitFor({state:'attached'});
     const tools=panel.locator('.sequence-more-tools');
     if(await tools.count()&&!(await tools.evaluate(el=>el.open)))await tools.locator('summary').click();
-    await panel.getByRole('button',{name:'Asset Requirements',exact:true}).click();
-    await panel.getByText('Frame details and versions',{exact:true}).click();
-    const card=panel.locator('.frame-card').first();
+    await panel.getByText(/Advanced frame tools|Frame details and versions/).first().click();
+    const card=panel.locator('.seq-frames .frame-card').first();
     await card.getByText('Versions & tools',{exact:true}).click();
     const versions=card.getByRole('group',{name:'Saved frame versions'});
     const first=width===1280;
