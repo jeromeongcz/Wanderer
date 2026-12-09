@@ -94,3 +94,26 @@ test('waiting jobs do not start by themselves after a restart, and the line is c
   assert.equal(mock.state.submissions,1);
   mock.release();
 });
+
+test('a picture can be prepared for approval while images are generating',async t=>{
+  const mock=await mockComfy();t.after(()=>mock.close());
+  const f=await app(t,{mock}),project=await sequenceControlFixture(f,{prepare:false,fullFrame:true});
+  const sheet=(await f.get(project.scope)).body,row=sheet.assets.find(a=>a.fullFrame);
+  assert.ok(row,'a complete-shot frame exists');
+  // Give the frame an unprepared picture to prepare.
+  const bytes=(await import('../app/server/imagegen/matte.mjs')).encodePng({width:32,height:32,rgba:Buffer.alloc(32*32*4,255)});
+  const imported=await fetch(f.url()+'/api'+project.scope+'/import/'+row.fingerprint,{method:'POST',headers:{'Content-Type':'image/png','X-Wanderer':'1','X-File-Name':'prepare-while-generating.png'},body:bytes});
+  assert.equal(imported.status,201,await imported.clone().text());
+  const candidate=(await f.get(project.scope)).body.assets.find(a=>a.fingerprint===row.fingerprint).candidates[0];
+  const {scene}=await sceneFor(f);
+  mock.hold();
+  const running=await f.post(`/scenes/${scene}/imagegen/generate`,request);
+  assert.equal(running.status,202);
+  await until(()=>mock.state.submissions===1);
+  const prepared=await f.post(project.scope+'/prepare',{fingerprint:row.fingerprint,candidateId:candidate.id});
+  assert.equal(prepared.status,202,JSON.stringify(prepared.body));
+  assert.equal((await job(f,running.body.id)).state,'running','the image job is still generating');
+  mock.release();
+  await until(async()=>(await f.state()).jobs.filter(j=>j.name==='Prepare sequence artwork').every(j=>!['running','queued'].includes(j.state)));
+  assert.equal((await f.get(project.scope)).body.assets.find(a=>a.fingerprint===row.fingerprint).candidates[0].prepared!=null,true);
+});

@@ -702,7 +702,9 @@ export function createSequenceProduction({store,creative,imagegen,publish,media,
     if(!items.length)throw err(409,'No generated frames in this scope need preparation.');
     if(items.length>120)throw err(409,'Prepare up to 120 frames at a time. Choose a smaller scope.');
     const job=randomUUID(),sceneId=items[0].candidate.sceneId;
-    if(get("SELECT id FROM jobs WHERE scene_id=? AND state='running'",sceneId)||!lock.acquire('sequence-prepare',job))
+    // Preparing is local resizing, not ComfyUI generation, so it runs alongside image jobs.
+    // It still waits for a video render, another preparation, and any other job in this scene.
+    if(lock.holder()?.kind==='export'||get("SELECT id FROM jobs WHERE state='running' AND name='Prepare sequence artwork'")||get("SELECT id FROM jobs j WHERE j.scene_id=? AND j.state='running' AND j.id NOT IN (SELECT job_id FROM imagegen_jobs)",sceneId))
       throw err(409,'Wait for the current media job to finish.');
     try{
       tx(()=>{run('INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?,?,?)',job,sceneId,'Prepare sequence artwork','running','Checking images',0,items.length,Date.now(),Date.now(),null);
