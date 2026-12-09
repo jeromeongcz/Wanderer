@@ -1068,3 +1068,8 @@ Shot planning no longer throws away a whole AI answer for a fixable slip. A repa
 
 - The shot warnings panel offers **Retry N rejected shots · AI** (up to 9, as one confirmed batch). It asks for confirmation with the shot list, sends one bounded AI request per shot, and never retries automatically. Disabled while usable proposals are waiting or the route is limited.
 - Typecheck passes. Not yet checked in the running app.
+
+## Approval appears when the AI motion repair finishes — December 9, 2026
+
+- Saved motion proposals were loaded only on Review & Approval or when a repair view was open, so **Approve N usable repairs** appeared on Scene & Shot Planning only after opening the bulk review. The read-only saved-results load now also runs on Scene & Shot Planning, and re-runs when the repair job finishes. No AI request is sent.
+- Typecheck passes. Not yet checked in the running app.

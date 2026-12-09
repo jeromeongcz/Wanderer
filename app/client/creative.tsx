@@ -208,7 +208,8 @@ export function CreativePlanner({project,document,routes,limits,active,jobs=[],o
   const waitingForRepair=!!requestedRepair&&requestedRepair.projectId===project.id&&requestedRepair.version===seenVersion&&!(repairProjectId===project.id&&aiRepair?.version===seenVersion&&aiRepair.attempt?.jobId===requestedRepair.id&&aiRepair.attempt.proposal!==null)&&!jobs.some(j=>j.id===requestedRepair.id&&['completed','failed','cancelled','interrupted','limit'].includes(j.state));
   const repairReadEpoch=useRef(0);
   useEffect(()=>{
-    if((tab!=='review'&&!(tab==='scenes'&&sceneRepair&&sceneRepair.kind!=='background'))||!online||locked||newVideo||stale||draftDirty||configDirty||!draft||active||busy||waitingForRepair||!wantsSequences(config.details?.fields))return;
+    // Saved motion proposals load on Scene & Shot Planning too, so the approval shows when the AI job finishes.
+    if((tab!=='review'&&!(tab==='scenes'&&(!sceneRepair||sceneRepair.kind!=='background')))||!online||locked||newVideo||stale||draftDirty||configDirty||!draft||active||busy||waitingForRepair||!wantsSequences(config.details?.fields))return;
     let cancelled=false;
     const epoch=++repairReadEpoch.current;
     void request<NonNullable<typeof aiRepair>>(`/projects/${project.id}/creative/scoped-production-repair`,{operation:'review',version:seenVersion})
