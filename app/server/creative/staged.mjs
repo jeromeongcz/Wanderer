@@ -197,6 +197,9 @@ export function compileScene(result,draft,scene,p,config,namespace,notes=[]){
    const dirs=states.map((x,i)=>{
      const visibleSubjectIds=list(x.visibleSubjectIds,24,'visible identities');
      if(visibleSubjectIds.some(x=>!allowed.has(x)))fail('Shot '+s.title+': visible identities must belong to this shot.');
+     // The state is built around its main reference, so that reference is shown. A reference the list leaves out is a slip in the list, not new content.
+     const primary=typeof x.primaryConditioningId==='string'?x.primaryConditioningId:null;
+     if(primary&&allowed.has(primary)&&!visibleSubjectIds.includes(primary)){visibleSubjectIds.push(primary);notes.push(`${s.title}: added ${names.get(primary)??primary} to the visible subjects because it is this state's main reference.`);}
      const overrides=Object.fromEntries(list(x.overrides??[],overrideKeys.length,'state overrides').map(v=>{if(!overrideKeys.includes(v.key))fail('Unknown state override.');return [v.key,compactText(v.value,creativeTextSafetyMax,'state override',true)];}));
      return {...overrides,...(x.primaryConditioningId!=null?{primaryConditioningId:x.primaryConditioningId}:{}),...(x.subjectStates?.length?{subjectStates:x.subjectStates}:{}),state:method==='static'?staticVisualState:descriptions[i],stateId:id(seqId,'state',i,descriptions[i]),change:x.change,preserve:compactText(x.preserve,creativeTextSafetyMax,'preservation',true),visibleSubjectIds,focus:compactText(x.focus,creativeTextSafetyMax,'focus',true),framing:compactText(x.framing,creativeTextSafetyMax,'framing',true),visibleText:compactText(x.visibleText,creativeTextSafetyMax,'visible text',true)};
    });

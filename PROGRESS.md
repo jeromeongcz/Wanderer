@@ -1,3 +1,12 @@
+## Scene & shot planning: staged scene compile repairs the main-reference slip (2026-12-09) — targeted tests pass
+
+The earlier AI-only repair (`repair.mjs`) never ran on the staged scene path: `compileScene` calls `validatePlan` without the AI flag, so the production validator ran in strict mode. A saved Codex scene plan ("Today’s Circle", six shots) was refused for the calendar as main reference missing from the Today shot's visible list. The fix is in `compileScene` (`app/server/creative/staged.mjs`): a state’s main reference that its shot contains is added to the visible subjects, with a note. Saved and hand-written plans keep the blocking rule.
+
+- The saved response now compiles to six shots (checked outside the repo against the same approved script).
+- Regression test in `tests/staged-creative.test.mjs`; fails with the reported message without the fix.
+- Verification: 106 tests pass across staged-creative, full-frame-production, auto-repair, creative-v2, sequence-production, id-references and artwork-direction; 10-story smoke test passes 10/10.
+- Not repaired: a state whose subject overrides name a non-visible identity still refuses; the production validator's silent proportional length rescale and the missing complete-shot rule are unchanged (see the fault-injection report).
+
 ## Scene & shot planning: primary identity slip repaired (2026-12-09) — targeted tests pass, not committed
 
 Reported: "Primary conditioning identity must be visible in this state." made a complete-shot draft fail with "Draft not saved". An AI state named a registered primary identity that its own visible-subject list did not include.

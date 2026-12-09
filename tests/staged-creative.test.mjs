@@ -61,6 +61,20 @@ test('compact scene rejects incomplete durations, incorrect nesting, invalid vis
  assert.equal(stagedStatus(draft,p,config).scenes[0].planned,false);
 });
 
+test('a state whose main reference is missing from its visible list saves with that reference shown, and says so',()=>{
+ const draft=approveNarrative(compileNarrative(raw,null,p,config,namespace),p,config,namespace);
+ const scene=draft.scenes[0],valid=plan(draft,scene),phone=draft.props[0].id;
+ const slipped=structuredClone(valid);
+ slipped.shots[0].states[0].primaryConditioningId=phone;
+ slipped.shots[0].states[0].visibleSubjectIds=slipped.shots[0].states[0].visibleSubjectIds.filter(x=>x!==phone);
+ const notes=[];
+ const saved=compileScene(slipped,draft,scene,p,config,namespace,notes);
+ const direction=saved.scenes[0].production.shots[0].sequences.find(x=>x.fullFrame).stateDirections[0];
+ assert.equal(direction.primaryConditioningId,phone);
+ assert.ok(direction.visibleSubjectIds.includes(phone));
+ assert.match(notes.join(' '),/main reference/);
+});
+
 test('compact scene repairs lossless slips instead of rejecting the batch, and says what changed',()=>{
  const draft=approveNarrative(compileNarrative(raw,null,p,config,namespace),p,config,namespace);
  const scene=draft.scenes[0],valid=plan(draft,scene);
