@@ -53,3 +53,12 @@ test('references outside the batch scope are reported by kind and name',()=>{
   assert.deepEqual(outside.map(r=>r.name),['Kael','Temple']);
   assert.deepEqual(referencesOutsideScope(references,rows,'required'),[]);
 });
+
+// Regression: the count on each scope button must equal what its batch queues.
+test('every scope count matches the batch it starts', () => {
+  for (const scope of ['required', 'background', 'character', 'object']) {
+    assert.equal(referenceCounts(rows, scope).missing, referenceBatch(rows, scope, 'missing').count, scope);
+  }
+  assert.equal(referenceBatch(rows, 'object', 'missing').count, 1);
+  assert.equal(referenceBatch(rows, 'required', 'missing').count, 2);
+});
